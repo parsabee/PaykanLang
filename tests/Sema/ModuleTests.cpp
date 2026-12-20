@@ -1513,3 +1513,46 @@ TEST(Module, ASubmodulesTypeIsNotTheModulesOwn) {
                  tmp);
   std::filesystem::remove_all(tmp);
 }
+
+// An importer names a variant and reads a variant's field whatever its
+// name: a variant is as visible as its enum (the module's own compile warns
+// about the underscore).
+TEST(Module, AnImportersVariantsAndTheirFieldsArePublic) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_variant_public").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "m/lib.pkn",
+            "enum E { A, _Hidden, C(_x: int), D(__y: int) }\n"
+            "enum G<T> { Q(_w: T) }\n");
+  auto main = writeFile(tmp, "main.pkn", R"(
+import m::lib;
+fn main() -> int {
+  let e = lib::E::_Hidden;
+  match e {
+    _Hidden { }
+    _ { }
+  }
+  let c = lib::E::C(3);
+  match c {
+    k: C { return k._x; }
+    _ { }
+  }
+  let d = lib::E::D(4);
+  match d {
+    k: D { return k.__y; }
+    _ { }
+  }
+  let g = lib::G<int>::Q(5);
+  match g {
+    k: Q { return k._w; }
+    _ { }
+  }
+  return 0;
+}
+)");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
+  EXPECT_EQ(r.Diagnostics.find("is private"), std::string::npos)
+      << r.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}

@@ -96,6 +96,11 @@ bool Sema::checkMemberAccess(ast::Type *owner, const std::string &member,
                              ast::SourceLocation loc) {
   if (!owner)
     return true;
+  // A variant's fields are as visible as its enum: the underscore is warned
+  // about where the variant is declared.
+  if (auto *st = ast::dyn_cast<ast::StructType>(owner);
+      st && st->getVariantEnum())
+    return true;
   if (names::isModulePrivateName(member)) {
     const std::string module = moduleOf(owner);
     if (module == currentModule())
@@ -341,10 +346,43 @@ bool Sema::rejectTopLevelTypePrivate(ast::TranslationUnit *tu) {
     check(sd->getName(), "struct", sd->getLocation());
   for (auto *sd : tu->getGenericStructDecls())
     check(sd->getName(), "struct", sd->getLocation());
-  for (auto *ed : tu->getEnumDecls())
+  // A variant and its fields are as visible as the enum: an underscore on
+  // one marks nothing, so it is warned about.  A variant has no location of
+  // its own, so its warning is at the enum.
+  auto warnVariants = [&](const ast::EnumDecl *ed) {
+    const std::string en = shortTypeName(ed->getName());
+    for (size_t i = 0; i < ed->getNumVariants(); ++i) {
+      const std::string &v = *ed->getVariants()[i];
+      if (names::isPrivateName(v)) {
+        std::string msg = "a leading underscore does not make variant '";
+        msg += v;
+        msg += "' of enum '";
+        msg += en;
+        msg += "' private: a variant is as visible as its enum";
+        warning(ed->getLocation(), msg);
+      }
+      for (const ast::VarDecl *f : ed->getPayload(i)) {
+        if (!names::isPrivateName(f->getName()))
+          continue;
+        std::string msg = "a leading underscore does not make field '";
+        msg += f->getName();
+        msg += "' of variant '";
+        msg += en;
+        msg += "::";
+        msg += v;
+        msg += "' private: a variant's fields are as visible as its enum";
+        warning(f->getLocation(), msg);
+      }
+    }
+  };
+  for (auto *ed : tu->getEnumDecls()) {
     check(ed->getName(), "enum", ed->getLocation());
-  for (auto *ed : tu->getGenericEnumDecls())
+    warnVariants(ed);
+  }
+  for (auto *ed : tu->getGenericEnumDecls()) {
     check(ed->getName(), "enum", ed->getLocation());
+    warnVariants(ed);
+  }
   for (auto *td : tu->getTraitDecls())
     check(td->getName(), "trait", td->getLocation());
   return ok;

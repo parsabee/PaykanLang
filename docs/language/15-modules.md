@@ -250,7 +250,10 @@ a member private to its own class or struct
 ([Classes](05-classes.md#private-fields-and-methods)), and a top-level declaration cannot
 have them. A generic class or function the module exports may use its private names in its
 bodies; an importer that instantiates it still runs that code, it just cannot write the
-names.
+names. An enum's variants and their fields are as visible as the enum: an underscore on a
+variant (`_Hidden`) or on a variant's field (`C(_x: int)`) marks nothing, and draws the
+warning `a leading underscore does not make variant '_Hidden' of enum 'E' private: a
+variant is as visible as its enum`.
 
 Because an importer could not name what it received, a public declaration cannot expose a
 private type: a free function's parameter or result, a public field, or a public method of a
