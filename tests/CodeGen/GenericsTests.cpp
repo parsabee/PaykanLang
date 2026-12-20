@@ -446,11 +446,12 @@ TEST(GenericsTypes, OptionalFieldsAndUnwrapInTemplates) {
 // values of type T are: it is compared with a T and put in a `(T, T)`, and
 // through `x: inout T` (directly, or passed on to an `inout T` parameter) it
 // is assigned a T that goes back to the subject (the functions that make it
-// borrow the old value).  So for a string and a struct.
+// borrow the old value).  So for a string, a struct and a tagged union.
 TEST(GenericsTypes, AnArmNamingTBindsAT) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     struct P { s: Str; n: int; }
+    enum Sh { E, L(s: Str) }
     class Slot<T> {
       v: T?;
       fn poke(f: (view T) -> T) { match self.v { x: inout T { x = f(x); } None { } } }
@@ -465,6 +466,9 @@ TEST(GenericsTypes, AnArmNamingTBindsAT) {
     fn bump<T>(p: inout T, f: (view T) -> T) { p = f(p); }
     fn twice(s: view Str) -> Str { return s + s; }
     fn grow(p: view P) -> P { return P(p.s + "+", p.n + 1); }
+    fn sh(s: view Sh) -> Sh {
+      match s { l: view L { return Sh::L(l.s + "!"); } _ { return Sh::E; } }
+    }
     fn main() -> int {
       a = Slot<Str>("a" + "");
       a.poke(twice);
@@ -472,7 +476,10 @@ TEST(GenericsTypes, AnArmNamingTBindsAT) {
       e = Slot<P>(P("e" + "", 1));
       e.poke(grow);
       e.pass(grow);
-      io::println(a.v.toString() + " " + e.v.toString());
+      h = Slot<Sh>(Sh::L("h" + ""));
+      h.poke(sh);
+      h.pass(sh);
+      io::println(a.v.toString() + " " + e.v.toString() + " " + h.v.toString());
       s: Str? = "s" + "";
       n: int? = 1;
       q: P? = P("q" + "", 3);
@@ -484,7 +491,7 @@ TEST(GenericsTypes, AnArmNamingTBindsAT) {
     }
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "aaaa P(s: e++, n: 3)\n"
+  EXPECT_EQ(r.StdOut, "aaaa P(s: e++, n: 3) L(s: h!!)\n"
                       "True False True\n"
                       "(s, t) (1, 2) (P(s: q, n: 3), P(s: r, n: 4))\n");
   g.expectNoLeaks("AnArmNamingTBindsAT");

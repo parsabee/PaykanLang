@@ -2049,17 +2049,11 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
     // it (so `grow(p.left)` keeps the `let`).
     const std::string letRoot = letValueRoot(subject);
     // A result's (or an error set value's) arm goes back as its case,
-    // whatever it binds; an optional's primitive or enum cannot yet.
-    const bool tagged =
-        taggedFt || (taggedTy && ast::isa<ast::ErrorSetType>(taggedTy));
+    // whatever it binds, and an optional's as its present value.
     if (!ast::isa<ast::Identifier>(subject) &&
         !ast::isa<ast::MemberAccessExpr>(subject) &&
         !ast::isa<ast::SubscriptExpr>(subject) && !isInoutResult(subject))
       msg = what + " needs a variable or a field to match on";
-    else if (!tagged && (ast::isa<ast::BuiltinType>(bindTy) ||
-                         ast::isa<ast::EnumType>(bindTy)))
-      msg = what + " cannot change the '" + typeName(bindTy) +
-            "' inside an optional yet";
     else {
       const bool saved = std::exchange(InoutArmBindsError, bindsError);
       msg = inoutPlaceError(subject, "bound by " + what, !letRoot.empty());

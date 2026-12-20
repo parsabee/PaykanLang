@@ -995,6 +995,55 @@ fn main() -> int {
   g.expectNoLeaks("AValueOfAnySizeIsHeldInPlace");
 }
 
+// An `inout` arm changes the value inside an optional in place: a
+// primitive's and an enum's, held as a value, are put back wrapped, a
+// tagged union's, held in memory, after its presence flag; in a variable,
+// a field and an array element, and through an `inout` parameter.  A None
+// subject runs its None arm and stays None.
+TEST(Optional, AnInoutArmChangesTheValueInsideAnOptional) {
+  LeakGuard g;
+  auto r = compileAndRun(R"pkn(import ::io;
+enum Color { Red, Green, Blue }
+enum Sh { E, L(s: Str), N(n: int) }
+class Holder { c: Color?; s: Sh?; n: int?; }
+fn grow(x: inout int) { x *= 10; }
+fn main() -> int {
+  n: int? = 1;
+  match n { k: inout int { k += 4; } None { } }
+  f: float? = 1.5;
+  match f { k: inout float { k *= 2.0; } None { } }
+  b: bool? = False;
+  match b { k: inout bool { k = not k; } None { } }
+  c: char? = 'a';
+  match c { k: inout char { k = 'z'; } None { } }
+  col: Color? = Color::Red;
+  match col { k: inout Color { k = Color::Blue; } None { } }
+  s: Sh? = Sh::L("x" + "y");
+  match s { k: inout Sh { k = Sh::L("q" + "r"); } None { } }
+  m: int? = 3;
+  match m { k: inout int { grow(k); } None { } }
+  e: int? = None;
+  match e { k: inout int { k = 99; } None { io::println("none"); } }
+  io::println(n.toString() + " " + f.toString() + " " + b.toString() + " " +
+              c.toString() + " " + col.toString() + " " + s.toString() + " " +
+              m.toString() + " " + e.toString());
+  h = Holder(Color::Green, Sh::L("w" + ""), 7);
+  match h.c { k: inout Color { k = Color::Red; } None { } }
+  match h.s { k: inout Sh { k = Sh::N(8); } None { } }
+  match h.n { k: inout int { k -= 2; } None { } }
+  io::println(h.c.toString() + " " + h.s.toString() + " " + h.n.toString());
+  arr: int?[3] = [1, None, 3];
+  match arr[2] { k: inout int { k = 30; } None { } }
+  io::println(arr[0].toString() + " " + arr[1].toString() + " " + arr[2].toString());
+  return 0;
+}
+)pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "none\n5 3 True z Blue L(s: qr) 30 None\n"
+                      "Red N(n: 8) 5\n1 None 30\n");
+  g.expectNoLeaks("AnInoutArmChangesTheValueInsideAnOptional");
+}
+
 // `match s as p: inout P { }`: one arm, written after `as`.  It runs the
 // block for what it names and passes over the rest, an `inout` binding
 // written back to the subject as in the braces, and an object the arm does

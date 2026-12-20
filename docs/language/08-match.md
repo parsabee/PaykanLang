@@ -812,11 +812,9 @@ Output:
   (`g.h = H(...)` with `g = o`), the binding's value goes back to that object, which
   nothing else reaches any more.
 - The `match` keeps the object it matched until it ends, so the arm can replace it.
-- A tuple or a struct inside an optional (`p: inout Point` on a `Point?`) is the present
-  value, put back as one, so a write through the binding changes the subject. A
-  primitive or an enum inside one (`n: inout int` on an `int?`, `k: inout Suit` on a
-  `Suit?`) cannot be changed this way yet (`'inout' arm 'n' cannot change the 'int' inside
-  an optional yet`).
+- A value inside an optional (`p: inout Point` on a `Point?`, `n: inout int` on an
+  `int?`, `k: inout Suit` on a `Suit?`) is the present value, put back as one, so a write
+  through the binding changes the subject.
 
 The mode goes after the colon: `view d: Dog { }` is a syntax error that shows the fix,
 `d: view Dog`. A subject reached through a `view` (a `view` parameter, or `self.msg` in
