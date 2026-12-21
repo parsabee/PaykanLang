@@ -6311,3 +6311,101 @@ fn main() -> int { return 0; }
                 .find("call @\".drop.(Str, Str, Str, Str, Str) ! A\"("),
             std::string::npos);
 }
+
+namespace {
+
+/// The first line where @p a and @p b differ, both shown, for a failure.
+std::string firstDifference(const std::string &a, const std::string &b) {
+  std::istringstream ia(a);
+  std::istringstream ib(b);
+  std::string la;
+  std::string lb;
+  for (int line = 1;; ++line) {
+    const bool moreA = static_cast<bool>(std::getline(ia, la));
+    const bool moreB = static_cast<bool>(std::getline(ib, lb));
+    if (!moreA && !moreB)
+      return "";
+    if (!moreA || !moreB || la != lb)
+      return "line " + std::to_string(line) +
+             ":\n  inferred: " + (moreA ? la : "<end>") +
+             "\n  written:  " + (moreB ? lb : "<end>");
+  }
+}
+
+} // namespace
+
+// A generic call whose type arguments are inferred does what it does with
+// them written (docs/language/13-generics.md, "Inference"), with a cell or
+// a fixed array among its arguments, or a cell for its result (#435,
+// #436): a moved cell is the cell, not a new one; a fixed array (in its
+// elements' form), a cell and an array value give T; a declared cell's
+// slot gives it to an
+// `atomic` result; a bare T is the cell where the slot or another argument
+// makes it one; `Str(...)` gives none; and a call whose T only a cell gives
+// is typed before the literal it is compared with.
+TEST(Lowering, AnInferredCallIsLoweredAsItsWrittenForm) {
+  const std::string decls = R"pkn(import ::io;
+class Bx<T> { v: T; }
+class O { k: int; }
+impl O {
+  view fn bumpM<U is Showable>(c: atomic int, by: view U) -> Str { c += 1; return by.toString(); }
+  static fn bumpS<U is Showable>(c: atomic int, by: view U) -> Str { c += 2; return by.toString(); }
+}
+fn fbump<U is Showable>(c: atomic int, by: view U) -> Str { c += 1000; return by.toString(); }
+fn f<T is Copyable>(x: T[2]) -> T { return x[0]; }
+fn firstS<T>(c: view atomic T) -> T { return c; }
+fn first<T>(c: view atomic T[2]) -> T { return c[0]; }
+fn mk<T>() -> atomic T[2] { x: atomic T[2] = [0; 2]; return move x; }
+fn mkS<T>() -> atomic T { x: atomic T = 0; return move x; }
+fn freshArr(v: int) -> atomic int[2] { return [v; 2]; }
+fn two<T>(x: T, y: T) -> int { y[0] += 5; return 1; }
+fn k<T>(c: atomic T, t: T) -> T { c += t; return c; }
+class Node { n: int; }
+fn g<T is Copyable>(x: view T[2]) -> T { return x[0]; }
+fn main() -> int {
+  m: atomic int = 1;
+  n: atomic int = 7;
+  a: atomic int[2] = [0; 2];
+  b: atomic u8[2] = [3, 4];
+  arr: int[2] = [3, 4];
+  o = O(1);
+  nodes: shared Node[2] = [Node(1), Node(2)];
+)pkn";
+  const std::vector<std::pair<std::string, std::string>> calls = {
+      {"io::println(fbump(move m, \"x\"));",
+       "io::println(fbump<Str>(move m, \"x\"));"},
+      {"io::println(o.bumpM(move m, \"x\"));",
+       "io::println(o.bumpM<Str>(move m, \"x\"));"},
+      {"io::println(O::bumpS(move m, \"x\"));",
+       "io::println(O::bumpS<Str>(move m, \"x\"));"},
+      {"let p = f(arr);", "let p = f<int>(arr);"},
+      {"let x = firstS(n);", "let x = firstS<int>(n);"},
+      {"let x = first(arr);", "let x = first<int>(arr);"},
+      {"c: atomic float[2] = mk();", "c: atomic float[2] = mk<float>();"},
+      {"s: atomic float = mkS();", "s: atomic float = mkS<float>();"},
+      {"b1: Bx<atomic int[2]> = Bx(move a);",
+       "b1: Bx<atomic int[2]> = Bx<atomic int[2]>(move a);"},
+      {"let e = two(freshArr(1), move a);",
+       "let e = two<atomic int[2]>(freshArr(1), move a);"},
+      {"io::println(Str(first(arr)) + Str(firstS(n)));",
+       "io::println(Str(first<int>(arr)) + Str(firstS<int>(n)));"},
+      {"let z = k(5, 2.5);", "let z = k<float>(5, 2.5);"},
+      {"let h = g(nodes);", "let h = g<shared Node>(nodes);"},
+      {"let r = first(b) == 3 and first(b) != 4;",
+       "let r = first<u8>(b) == 3 and first<u8>(b) != 4;"},
+  };
+  auto program = [&](const std::string &call) {
+    std::string src = decls;
+    src += "  " + call;
+    src += "\n  return 0;\n}\n";
+    return src;
+  };
+  for (const auto &[inferred, written] : calls) {
+    Lowered li = lower(program(inferred));
+    Lowered lw = lower(program(written));
+    ASSERT_TRUE(li.Ok) << inferred << "\n" << li.Error;
+    ASSERT_TRUE(lw.Ok) << written << "\n" << lw.Error;
+    EXPECT_TRUE(li.Text == lw.Text) << inferred << "\n"
+                                    << firstDifference(li.Text, lw.Text);
+  }
+}

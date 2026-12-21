@@ -801,6 +801,10 @@ first<Str>(words);        // explicit — always allowed
 ```
 
 Inference looks through slices (`view T[]`, against an array's elements),
+fixed arrays (`T[2]` or `view T[2]`, against a fixed array's elements),
+cells (`atomic T` against a cell or an `atomic` result, `atomic T[2]` against a cell of an
+array or an array value; a number gives an `atomic T` nothing, so `k(5, 2.5)` with
+`fn k<T>(c: atomic T, t: T)` is `k<float>`),
 tuples (`(A, B)`, element by element), optionals (`T?` against a `U?` or a
 plain `U`), function types (`(T) -> U`, parameter by parameter and the
 result, see [Function types and lambdas](14-function-types.md)) and instantiations
@@ -839,6 +843,19 @@ s: Str? = none();                       // T = Str, from the variable
 p: (int, Str?) = paired(1);             // T = int from 1, U = Str from the variable
 x = none();               // error: cannot infer type parameter 'T' of 'none' from the call arguments
 ```
+
+A conversion's argument flows into no one type (`Str(x)` takes any `Showable`), so it
+gives a call in it nothing: `Str(none())` is the same error as `x = none()`, and
+`Str(first(vals))` takes `T` from `vals` alone.
+
+A cell a place names (`a: atomic int[2]`, `n: atomic int`), given to a bare `T`, gives `T`
+only where nothing else does. Then `T` is what the cell holds, which the call reads: `id(n)`
+with `fn id<T>(x: T) -> T` is `id<int>`, and `id(a)` is an error, a cell of an array being
+read by element only. Where the slot or another argument makes `T` the cell's type, the
+call is that instance, as written: `b: Bx<atomic int[2]> = Bx(move a)` is
+`Bx<atomic int[2]>(move a)`, and `two(freshArr(1), a)`, with `freshArr` returning an
+`atomic int[2]`, is `two<atomic int[2]>(freshArr(1), a)`, which refuses to copy `a`. A
+`move` of a cell hands the cell over, so `keep(move n)` is `keep<atomic int>`.
 
 A generic **class** may be constructed without type arguments when they can be
 inferred from its `__init__` parameters, or its fields' types when it has the

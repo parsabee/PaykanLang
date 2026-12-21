@@ -1389,4 +1389,18 @@ fn main() -> int { return 0; }
   EXPECT_NE(lends.Diagnostics.find("its result is 'Node', not 'shared Node'"),
             std::string::npos)
       << lends.Diagnostics;
+  // A result passed another way is the modes' error alone.
+  auto modes = semaCheck(R"(class Node { id: int; }
+class Base<A> {
+  v: A;
+  view fn get() -> view A { return self.v; }
+}
+class D extn Base<shared Node> {
+  view fn get() -> Node { return Node(1); }
+}
+fn main() -> int { return 0; }
+)");
+  EXPECT_EQ(modes.ErrorCount, 1u) << modes.Diagnostics;
+  EXPECT_EQ(modes.Diagnostics.find("forms it does"), std::string::npos)
+      << modes.Diagnostics;
 }

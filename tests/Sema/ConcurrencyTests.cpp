@@ -3050,17 +3050,17 @@ fn main() -> int {
   return 0;
 }
 )");
-  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  // An array value gives T as a cell does (#435): `first(vals)` is
+  // `first<int>`, which makes a new cell of it.
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
   expectErrors(
       r, {":8:17: error: argument 1 of 'three<int>' has type 'atomic int[2]', "
           "expected 'atomic int[3]'",
           ":9:11: error: cannot infer type parameter 'T' of 'fill': deduced "
           "as both 'int' and 'float'",
           ":10:11: error: cannot infer type parameter 'T' of 'first' from the "
-          "call arguments",
-          ":11:11: error: cannot infer type parameter 'T' of 'first' from the "
           "call arguments"});
-  expectCleanLines(r, {":12:"});
+  expectCleanLines(r, {":11:", ":12:"});
 }
 
 // A call that takes its T from a cell of an array, through an `atomic
@@ -3844,7 +3844,8 @@ fn main() -> int {
 })");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   // The number a place that is not moved reads is what `T` becomes, and an
-  // array's cell is its handle, which no value parameter takes.
+  // array's cell, which is never read whole, is refused there; moved, it is
+  // the cell, as a cell of one value is (#435).
   auto num = semaCheck(R"(fn keep<T>(v: T) -> T { return v; }
 fn main() -> int {
   c: atomic int = 5;
@@ -3855,11 +3856,112 @@ fn main() -> int {
   auto bad = semaCheck(R"(fn keep<T>(v: T) -> T { return v; }
 fn main() -> int {
   a: atomic int[2] = [0; 2];
-  let _ = keep(move a);
-  return 0;
+  let _ = keep(a);
+  b: atomic int[2] = [0; 2];
+  let k: atomic int[2] = keep(move b);
+  return k[1];
 })");
-  expectErrors(bad, {":4:21: error: 'a' is an 'atomic int[2]': it is read by "
+  EXPECT_EQ(bad.ErrorCount, 1u) << bad.Diagnostics;
+  expectErrors(bad, {":4:16: error: 'a' is an 'atomic int[2]': it is read by "
                      "element"});
+}
+
+// An inferred call is refused where its written form is (#435): a cell a
+// place names is never copied into a T the slot or another argument makes
+// the cell's type, an array's cell is never read whole, a number gives an
+// `atomic T` nothing, a literal against an array's elements is the
+// documented conflict, `Str(...)` gives a call in it no T, and a cell that
+// is no place goes to a value parameter as it does in any call.
+TEST(Concurrency, AnInferredCallIsRefusedAsItsWrittenFormIs) {
+  auto r = semaCheck(R"(class Bx<T> { v: T; }
+fn freshArr(v: int) -> atomic int[2] { return [v; 2]; }
+fn two<T>(x: T, y: T) -> int { return 1; }
+fn id<T>(x: T) -> T { return x; }
+fn firstM<T>(c: atomic T) -> T { return c; }
+fn fill<T>(c: atomic T[2], v: T) -> T { c[0] += v; return c[0]; }
+fn firstV<T>(x: view T[]) -> T { return x[0]; }
+fn none<T>() -> T? { return None; }
+fn freshN() -> atomic int { return 5; }
+fn addTo<U>(x: U, y: int) -> int { return y + 1; }
+struct O { k: int; }
+impl O { view fn addM<U>(x: U, y: int) -> int { return y + 1; } }
+fn main() -> int {
+  a: atomic int[2] = [0; 2];
+  n: atomic int = 0;
+  b1: Bx<atomic int[2]> = Bx(a);
+  b2: Bx<atomic int> = Bx(n);
+  let e = two(freshArr(1), a);
+  let w = id(a);
+  let v = id(n);
+  let x = firstM(5);
+  fv: f32[2] = [1, 2];
+  let y = fill(fv, 5);
+  let s = Str(firstV(5));
+  let t = Str(none());
+  let u = addTo(1, freshN());
+  o = O(1);
+  let w2 = o.addM(1, freshN());
+  return 0;
+}
+)");
+  EXPECT_EQ(r.ErrorCount, 10u) << r.Diagnostics;
+  expectErrors(
+      r, {":16:30: error: cannot copy 'a' (an 'atomic int[2]'); write 'move "
+          "a' to transfer it",
+          ":17:27: error: cannot copy 'n' (an 'atomic int'); write 'move n' to "
+          "transfer it",
+          ":18:28: error: cannot copy 'a' (an 'atomic int[2]'); write 'move "
+          "a' to transfer it",
+          ":19:14: error: 'a' is an 'atomic int[2]': it is read by element",
+          ":21:11: error: cannot infer type parameter 'T' of 'firstM' from the "
+          "call arguments",
+          ":23:11: error: cannot infer type parameter 'T' of 'fill': deduced "
+          "as both 'f32' and 'int'",
+          ":24:15: error: cannot infer type parameter 'T' of 'firstV' from the "
+          "call arguments",
+          ":25:15: error: cannot infer type parameter 'T' of 'none' from the "
+          "call arguments",
+          ":26:20: error: argument 2 of 'addTo<int>' has type 'atomic int', "
+          "expected 'int'",
+          ":28:22: error: argument 2 of 'addM<int>' has type 'atomic int', "
+          "expected 'int'"});
+  expectCleanLines(r, {":20:"});
+}
+
+// A call whose T only a cell gives is typed before the other operand of
+// `==` or `!=`, or the other arm of a conditional, as its written form is
+// (#436): the literal or the call beside it takes its type.
+TEST(Concurrency, ACallTakingItsTFromACellIsTypedFirst) {
+  auto r = semaCheck(R"(class Bx<T> { v: T; }
+struct P { x: int; }
+impl P {
+  static fn sf<T>(c: view atomic T[2]) -> T { return c[0]; }
+  view fn m<T>(c: view atomic T[2]) -> T { return c[1]; }
+}
+fn first<T>(c: view atomic T[2]) -> T { return c[0]; }
+fn g<T>(b: view Bx<atomic T[2]>) -> T { return b.v[0]; }
+fn one<T>(c: view atomic T) -> T { return c; }
+fn zero<T>() -> T { x: T = 0; return x; }
+fn main() -> int {
+  b: atomic u8[2] = [3, 4];
+  i: atomic i32[2] = [7, 8];
+  n: atomic u8 = 9;
+  bx: Bx<atomic u8[2]> = Bx<atomic u8[2]>([1, 2]);
+  p = P(1);
+  let t = True;
+  let r1 = first(b) == 3;
+  let r2 = first(b) != 3;
+  let r3 = zero() == first(b);
+  let r4 = if t then zero() else first(b);
+  let r5 = P::sf(i) != 7;
+  let r6 = p.m(i) == 8;
+  let r7 = g(bx) == 3;
+  let r8 = one(n) == 9;
+  let r9 = if t then zero() else one(n);
+  return 0;
+}
+)");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
 // A cell is borrowed where it stands, so a call that takes an object's

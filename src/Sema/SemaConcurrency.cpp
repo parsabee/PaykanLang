@@ -428,18 +428,25 @@ ast::AtomicType *Sema::cellSlot(ast::Type *want) {
   return nullptr;
 }
 
+ast::Type *Sema::cellContents(ast::Type *want) {
+  ast::AtomicType *cell = cellSlot(want);
+  return cell ? cell->getInnerType() : want;
+}
+
 bool Sema::isPlaceChain(const ast::Expr *e) {
   if (ast::isa<ast::Identifier>(e))
     return true;
   if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
       u && u->getOpcode() == ast::UnaryOpcode::Move)
     return ast::isa<ast::Identifier>(u->getOperand());
+  // A field, of a place or of an element of one (`gs[1].n`, #434): a cell
+  // held there is reached where it stands.
   if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(e))
-    return isPlaceChain(ma->getReceiver());
-  // A tuple's element is a place of the tuple's storage: a cell held there
-  // is reached where it stands, as a field's is.
+    return isPlaceChain(ma->getReceiver()) ||
+           isElementOfPlace(ma->getReceiver());
+  // A tuple's element is a place of the tuple's storage, as a field is.
   if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(e))
-    return isPlaceChain(ti->getTuple());
+    return isPlaceChain(ti->getTuple()) || isElementOfPlace(ti->getTuple());
   return false;
 }
 

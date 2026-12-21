@@ -1621,6 +1621,108 @@ TEST(Concurrency, ACellReadFromAViewedObjectLeaksNothing) {
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
+// A cell field of a tuple's or an array's element is lent where it is, as a
+// variable's is: the callee's writes reach it (#434).
+TEST(Concurrency, ACellOfAnElementIsLentWhereItIs) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    class G { n: atomic int; }
+    class H { cells: atomic int[2]; }
+    fn bumpS(c: view atomic int) -> int { c += 10; return c; }
+    fn take(c: view atomic int[2]) -> int { c[0] += 10; return c[0]; }
+    fn main() -> int {
+      t = (G(1), 3);
+      gs: shared G[2] = [G(1), G(2)];
+      g = G(5);
+      let x1 = bumpS(g.n);
+      let x2 = bumpS(t.0.n);
+      let x3 = bumpS(gs[1].n);
+      io::println(Str(g.n) + " " + Str(t.0.n) + " " + Str(gs[1].n));
+      u = (H([1, 2]), 3);
+      hs: shared H[2] = [H([1, 2]), H([3, 4])];
+      h = H([5, 6]);
+      let y = take(h.cells) + take(u.0.cells) + take(hs[1].cells);
+      io::println(Str(h.cells[0]) + " " + Str(u.0.cells[0]) + " " +
+                  Str(hs[1].cells[0]) + " " + Str(y));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "15 11 12\n15 11 13 39\n");
+  EXPECT_EQ(liveBlocksAfterRun(), 0);
+}
+
+// A literal given for a cell is what the cell holds, of its type: an array
+// of `u8`, `i16`, `f32` or `bool` elements, or one number, for an optional
+// cell too (#434).  A conversion with its source type written reads a
+// cell.
+TEST(Concurrency, ALiteralForACellIsWhatItHolds) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    class Bx<T> { v: T; }
+    class Opt<T> { v: T?; }
+    class Hc { c: atomic u8[4]; }
+    fn take(c: atomic u8[4]) -> int { return int(c[3]) + 1; }
+    fn takeS(c: atomic u8) -> int { return int(c); }
+    fn fresh() -> atomic u8[4] { return [9; 4]; }
+    fn main() -> int {
+      let h = Hc([1; 4]);
+      let n = take([0; 4]) + takeS(5);
+      let b = Bx<atomic u8[4]>(fresh());
+      let d = Bx<atomic u8[4]>([2; 4]);
+      let e: atomic i16[2] = [1, 2];
+      let f = Bx<atomic f32[2]>([1, 2]);
+      let k = Bx<atomic bool[2]>([True, False]);
+      let s = Bx<atomic u8>(200);
+      io::println(Str(n) + " " + Str(h.c[0]) + " " + Str(b.v[1]) + " " +
+                  Str(d.v[2]) + " " + Str(e[1]) + " " + Str(f.v[1]) + " " +
+                  Str(k.v[0]) + " " + Str(s.v));
+      o = Opt<atomic u8>(201);
+      q = Opt<atomic u8[2]>([1, 2]);
+      match o.v { x: view atomic u8 { io::println(Str(x)); } None { } }
+      match q.v { y: view atomic u8[2] { io::println(Str(y[1])); } None { } }
+      c: atomic u8 = 5;
+      io::println(Str(int<u8>(c) + 1) + " " + Str<u8>(c));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "6 1 9 2 2 2 True 200\n201\n2\n6 5\n");
+  EXPECT_EQ(liveBlocksAfterRun(), 0);
+}
+
+// A swap with a `shared mutable` place through a parameter of the plain
+// type is checked where the value arrives (#547): with nothing else
+// holding the object it runs (the panics are in tests/Stdlib/panics), and
+// one between two `shared mutable` places needs no check.
+TEST(Concurrency, ASwapWithASharedPlaceRunsWhenItIsTheOnlyHolder) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    import ::memory as mem;
+    class Node { id: int; }
+    fn sw(a: inout Node, b: inout Node) { mem::swap(a, b); }
+    fn main() -> int {
+      q: shared mutable Node = Node(1);
+      n = Node(2);
+      mem::swap<Node>(q, n);
+      p: shared mutable Node = Node(5);
+      m = Node(6);
+      sw(p, m);
+      r: shared mutable Node = Node(3);
+      let t = r;
+      s: shared mutable Node = Node(4);
+      mem::swap(r, s);
+      io::println(Str(q.id) + " " + Str(n.id) + " " + Str(p.id) + " " +
+                  Str(m.id) + " " + Str(r.id) + " " + Str(s.id) + " " +
+                  Str(t.id));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "2 1 6 5 4 3 3\n");
+  EXPECT_EQ(liveBlocksAfterRun(), 0);
+}
+
 TEST(Concurrency, ACompoundAssignmentWhoseIndexTakesAnArgumentCompiles) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;

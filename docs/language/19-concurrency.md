@@ -403,7 +403,12 @@ Output:
   its slot's forms, or with none their own `shared` one: `("a", s)` is a `(Str, shared mutable
   Node)`, and an array literal's elements agree on it. An inferred result is held as its
   value is (`fn(n: shared Node) => n` gives a `shared Node`), and a constructor's type
-  arguments also come from the slot's type (`h: Box<shared Node> = Box(Node(1))`).
+  arguments also come from the slot's type (`h: Box<shared Node> = Box(Node(1))`). A cell
+  gives `T` as its written instance takes it: `atomic T` and `atomic T[2]` bind what the cell
+  holds, `atomic T[2]` an array value's elements too, and a declared cell's slot gives an
+  `atomic` result's (`s: atomic float = mkS()`). A cell a place names, given to a bare `T`,
+  is its contents unless the slot or another argument makes `T` the cell's type
+  ([Inference](13-generics.md#inference)).
 - **A borrow of a type argument's form** (`view T`, `inout T` with T = `shared Node`) reads as
   that form, so the template's code may keep a copy of it or trade it for another
   (`mem::replace`). Under `T is Copyable` the copy is the reference itself: a `view fn`'s

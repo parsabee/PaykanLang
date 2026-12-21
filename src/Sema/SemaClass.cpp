@@ -4139,8 +4139,9 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
   // pattern's.
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(pattern)) {
     // `atomic T` and `atomic T[2]` are the cell where T is a number
-    // (resolveQualifiedAnnotation): the argument is the cell, and T binds
-    // to what it holds, as against the cell written as a type below.
+    // (resolveQualifiedAnnotation): given a cell, a place's or an `atomic`
+    // result, T binds to what it holds, as `first<int>(a)` writes it
+    // (#435).
     if (auto *at = ast::dyn_cast<ast::AtomicType>(actual);
         at && qt->getQualifier().Form == ast::QualForm::Atomic) {
       ast::Type *inner = qt->getInnerType();
@@ -4156,6 +4157,17 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
       }
       return unifyTypes(inner, at->getInnerType(), typeParams, bindings,
                         conflict);
+    }
+    // Given a value, of which the parameter makes a new cell: an array's
+    // elements bind T, a number nothing, a literal saying less of a cell
+    // than another argument does (`k(5, 2.5)` with `fn k<T>(c: atomic T,
+    // t: T)` is `k<float>`).
+    if (qt->getQualifier().Form == ast::QualForm::Atomic) {
+      ast::Type *inner = qt->getInnerType();
+      if (!inner || !ast::isa<ast::FixedArrayType>(inner) ||
+          !ast::isa<ast::FixedArrayType>(actual))
+        return true;
+      return unifyTypes(inner, actual, typeParams, bindings, conflict);
     }
     if (auto *aq = ast::dyn_cast<ast::QualifiedType>(actual);
         aq && aq->getQualifier() == qt->getQualifier())
@@ -4273,21 +4285,16 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
     return true;
   }
 
-  if (auto *at = ast::dyn_cast<ast::AtomicType>(pattern)) {
-    // `atomic T[2]` binds T to the element type of the cell of an array it
-    // is given, as `first<int>(a)` writes it: the handle such a cell gives
-    // to infer (WantArrayCellHandle), or an `atomic` result.  Another length
-    // is the argument check's.  An array value, of which the parameter makes
-    // a new cell, binds nothing, as before, and so does any other `atomic`
-    // pattern or argument.
-    auto *pa = ast::dyn_cast<ast::FixedArrayType>(at->getInnerType());
-    auto *cell = ast::dyn_cast<ast::AtomicType>(actual);
-    auto *aa = cell ? ast::dyn_cast<ast::FixedArrayType>(cell->getInnerType())
-                    : nullptr;
-    if (!pa || !aa)
-      return true;
-    return unifyTypes(pa->getElementType(), aa->getElementType(), typeParams,
-                      bindings, conflict);
+  if (auto *pf = ast::dyn_cast<ast::FixedArrayType>(pattern)) {
+    // `T[2]` (`view T[2]`) against a fixed-size array gives its element
+    // type, in its form, as a slice pattern does (#435).  Another length is
+    // the argument check's.
+    if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(actual))
+      return unifyTypes(
+          pf->getElementType(),
+          Ctx.getQualifiedType(ft->getElemQual(), ft->getElementType()),
+          typeParams, bindings, conflict);
+    return true;
   }
 
   if (auto *tt = ast::dyn_cast<ast::TupleType>(pattern)) {
@@ -4462,26 +4469,53 @@ bool Sema::inferTypeArgs(const std::string &templateName,
                    " argument(s), got " + std::to_string(argTypes.size()));
     return false;
   }
+  StringSet params;
+  for (auto *p : typeParams)
+    params.insert(*p);
+  // A cell a place names, given to a bare `T`, binds T only where nothing
+  // else does (#435): then T is what the cell holds, which the call reads,
+  // and where the slot or another argument makes T the cell's type, the
+  // instance takes the cell.
+  // (`move c` hands the cell over: T is the cell's type.)
+  std::vector<std::pair<size_t, ast::Expr *>> cellArgs;
+  auto bare = [&](size_t i) {
+    const auto *ct = ast::dyn_cast<ast::ClassType>(paramTypes[i]);
+    return ct && params.count(ct->getName());
+  };
+  auto deferred = [&](size_t i) {
+    return bare(i) && argExprs && i < argExprs->size() &&
+           ast::isa<ast::AtomicType>(argTypes[i]) &&
+           isPlaceChain((*argExprs)[i]) && !movesPlace((*argExprs)[i]);
+  };
   // A cell of an array, typed as its handle for this (it is never read
   // whole), goes to a parameter that is a cell, which takes the handle as
   // it does once the instance is known (an `atomic T[2]` takes T from it,
   // unifyTypes); any other parameter would read it, which is refused before
-  // anything is made.
+  // anything is made.  (A bare `T` is either, as above.)
   bool cellsOk = true;
   for (size_t i = 0; argExprs && i < argTypes.size() && i < argExprs->size();
        ++i)
-    if (ast::AtomicArrayType *cell = arrayCellArg((*argExprs)[i], argTypes[i]))
+    if (ast::AtomicArrayType *cell = arrayCellArg((*argExprs)[i], argTypes[i]);
+        cell && !bare(i))
       cellsOk =
           checkArrayCellArg((*argExprs)[i], cell, paramTypes[i]) && cellsOk;
   if (!cellsOk)
     return false;
-  StringSet params;
-  for (auto *p : typeParams)
-    params.insert(*p);
 
   StringMap<ast::Type *> bindings;
   InferenceConflict conflict;
+  auto conflicts = [&] {
+    error(loc, "cannot infer type parameter '" + conflict.Param + "' of '" +
+                   shown + "': deduced as both '" + typeName(conflict.First) +
+                   "' and '" + typeName(conflict.Second) + "'");
+    note(loc, hint);
+    return false;
+  };
   for (size_t i = 0; i < paramTypes.size(); ++i) {
+    if (argExprs && deferred(i)) {
+      cellArgs.emplace_back(i, (*argExprs)[i]);
+      continue;
+    }
     // A by-value or `inout` `T` (or `T?`) parameter given a `shared`
     // reference binds T to its form (#368): `twice(s)` with `s: shared Node`
     // is `twice<shared Node>`, and `mem::replace(m, n)` with `m: shared mutable
@@ -4512,20 +4546,23 @@ bool Sema::inferTypeArgs(const std::string &templateName,
                      af->getErrorTypes())
                : Ctx.getQualifiedType(argForms[i], actual);
     }
-    if (!unifyTypes(paramTypes[i], actual, params, bindings, conflict)) {
-      error(loc, "cannot infer type parameter '" + conflict.Param + "' of '" +
-                     shown + "': deduced as both '" + typeName(conflict.First) +
-                     "' and '" + typeName(conflict.Second) + "'");
-      note(loc, hint);
-      return false;
-    }
+    if (!unifyTypes(paramTypes[i], actual, params, bindings, conflict))
+      return conflicts();
   }
   // The ones the arguments leave open, from the type the result flows into
   // (never against the arguments: a conflict there is the argument check's).
   if (resultPattern && expected) {
+    // A declared cell's initializer flows into what the cell holds
+    // (`s: atomic float = mkS()`), which gives T as the cell would; a
+    // number an argument gives binds nothing (unifyTypes).
+    ast::Type *pattern = resultPattern;
+    if (auto *q = ast::dyn_cast<ast::QualifiedType>(pattern);
+        q && q->getQualifier().Form == ast::QualForm::Atomic &&
+        !ast::isa<ast::AtomicType>(expected))
+      pattern = q->getInnerType();
     StringMap<ast::Type *> fromResult;
     InferenceConflict ignored;
-    if (unifyTypes(resultPattern, expected, params, fromResult, ignored))
+    if (unifyTypes(pattern, expected, params, fromResult, ignored))
       for (auto &[name, ty] : fromResult) {
         auto [it, fresh] = bindings.try_emplace(name, ty);
         // An argument's plain type takes the form the slot gives it
@@ -4538,6 +4575,19 @@ bool Sema::inferTypeArgs(const std::string &templateName,
             joinPartForms(it->second, ty) == ty)
           it->second = ty;
       }
+  }
+  for (const auto &[i, arg] : cellArgs) {
+    auto *cell = ast::cast<ast::AtomicType>(argTypes[i]);
+    const auto *t = ast::cast<ast::ClassType>(paramTypes[i]);
+    auto it = bindings.find(t->getName());
+    if (it != bindings.end() && it->second == cell)
+      continue;
+    // Read, which a cell of an array never is whole.
+    if (!checkAtomicReadable(cell, placeText(arg), arg->getLocation()))
+      return false;
+    if (!unifyTypes(paramTypes[i], cell->getInnerType(), params, bindings,
+                    conflict))
+      return conflicts();
   }
   out.clear();
   // A None among the arguments (#394) types nothing: a parameter it leaves

@@ -732,12 +732,6 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// its value) is checked: an argument to an `atomic` parameter, the
   /// initializer of an `atomic` variable.
   bool WantAtomicHandle = false;
-  /// Set while a place is typed as the argument of a call whose type
-  /// arguments are inferred, before the instance, and so its parameters,
-  /// are known: a cell of an array, which is never read whole, is its
-  /// handle there, and a cell of one value its value, as ever
-  /// (arrayCellArg).
-  bool WantArrayCellHandle = false;
   /// The `parallel for` loops being checked, innermost last: the loop and
   /// the scope its variable is bound in (names bound there or inside its
   /// body are an iteration's own).
@@ -869,7 +863,12 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// of an optional of one (`T?` of a generic's `atomic int`), which takes
   /// the cell as the bare type does.  nullptr for anything else.
   static ast::AtomicType *cellSlot(ast::Type *want);
-  /// A variable, or a field reached through variables and fields only.
+  /// What a literal flowing into @p want is: a cell's contents for a cell
+  /// or an optional cell, which a new cell then holds; @p want itself for
+  /// any other slot.
+  ast::Type *cellContents(ast::Type *want);
+  /// A variable, or a field or tuple element reached through variables,
+  /// fields, tuple elements and elements of those (`gs[1].n`, #434).
   static bool isPlaceChain(const ast::Expr *e);
   /// Whether @p e, a method call's receiver, is taken as the cell it names
   /// where it names one: a place, an element of one, or a field or tuple
@@ -1868,6 +1867,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// without type arguments takes the slot's (`Maybe::Nothing` into a
     /// `Maybe<int>`), in a conditional expression's arms too.
     ast::Type *visitExpecting(ast::Expr *e, ast::Type *expected) {
+      // A literal flowing into a cell makes a new one holding it, so it
+      // takes the contents' type (#434), as a declaration's initializer
+      // does: `[0; 4]` into an `atomic u8[4]` is a `u8[4]`.
+      if (ast::isa<ast::ArrayLiteralExpr>(e) || isNumericLiteral(e))
+        expected = S.cellContents(expected);
       // A `try` passes a call into a result-typed slot as it is.
       if (expected || !S.TryStack.empty())
         S.noteExpectation(e, expected);
@@ -1985,10 +1989,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// The type of @p node, a read of a cell field of type @p at (a class's
     /// or a struct's): @p at itself where the cell is wanted -- which the
     /// node is marked for -- and otherwise the number in it, read
-    /// atomically.  @p arrayCellHandle: the caller wants the cell of an
-    /// array (WantArrayCellHandle, taken before the receiver was typed).
-    ast::Type *cellField(ast::MemberAccessExpr *node, ast::AtomicType *at,
-                         bool arrayCellHandle);
+    /// atomically.
+    ast::Type *cellField(ast::MemberAccessExpr *node, ast::AtomicType *at);
 #define EXPR_VISIT(Kind, Name, Cast) ast::Type *visit##Name(ast::Cast *node);
     PAYKAN_EXPR_NODES(EXPR_VISIT)
 #undef EXPR_VISIT
@@ -2663,9 +2665,12 @@ private:
   /// In the body of `mem::replace` or `mem::take`.
   bool inMemoryModuleTake() const;
   /// The call @p e has a borrowed and an owned `inout` place of one
-  /// move-only type: what it exchanges is checked in the owned one.
+  /// move-only type: what it exchanges is checked in the owned one.  A
+  /// `shared` place given to a parameter of the plain type @p params names
+  /// is borrowed too.
   void noteExchange(ast::Expr *e, const std::vector<ast::Expr *> &args,
-                    const ast::ParamModes &modes);
+                    const ast::ParamModes &modes,
+                    const std::vector<ast::Type *> &params);
   /// Whether evaluating the place @p e again gives the same place and runs
   /// nothing.
   static bool isPurePlace(const ast::Expr *e);

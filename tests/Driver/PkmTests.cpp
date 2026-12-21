@@ -2360,6 +2360,13 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
                 value);
   writeFile(dir / "pre" / "hq.pkm", pristine);
   rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
+    named(i.Functions, "p7").ReturnTypeName = "shared async Task<int>";
+  });
+  expectRefused("has a bad IFACE section: return type of function 'p7' is "
+                "'shared async Task<int>': 'shared" +
+                value);
+  writeFile(dir / "pre" / "hq.pkm", pristine);
+  rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
     std::string &name = named(i.Functions, "p8").ReturnTypeName;
     ASSERT_TRUE(name.starts_with("(int, int) ! ")) << name;
     name = "(shared int, int)" + name.substr(10);
