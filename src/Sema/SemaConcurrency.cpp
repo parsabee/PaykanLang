@@ -158,10 +158,41 @@ bool Sema::checkParallelRead(const ast::Expr *node, const std::string &name,
   // counted by the body.
   if (ast::Type *elem = bufferElementType(ty); elem && value(elem))
     return true;
-  // A handle: a `mutex` cell or an `atomic` object.
+  // A handle: a `mutex` cell or an `atomic` object.  A result's form is
+  // its value's (#554): its errors are values each iteration copies, and
+  // must be plain ones, as they must be held anywhere else.
   if (const ast::Qualifier q = qualifierOfVar(name);
-      q.Form == ast::QualForm::Mutex || q.Form == ast::QualForm::Atomic)
+      q.Form == ast::QualForm::Mutex || q.Form == ast::QualForm::Atomic) {
+    const auto *ft = ast::dyn_cast<ast::FallibleType>(ty);
+    for (ast::Type *e : ft ? ft->getErrorTypes() : std::vector<ast::Type *>{}) {
+      pinned = nullptr;
+      if (value(e))
+        continue;
+      std::string why = "its error '" + typeName(e) + "' ";
+      if (pinned) {
+        why = notSendableReason(pinned);
+      } else if (const auto *st = ast::dyn_cast<ast::StructType>(e)) {
+        why += "is no value of plain parts";
+        for (size_t i = 0; i < st->getNumFields(); ++i)
+          if (!isPlainValue(st->getElementType(i))) {
+            why += ": its field '" + st->getFieldName(i) + "' is a '" +
+                   qualifiedName(st->findFieldQualifier(st->getFieldName(i)),
+                                 st->getElementType(i)) +
+                   "'";
+            break;
+          }
+      } else {
+        why += "is no value of plain parts";
+      }
+      std::string msg = "'" + name + "' (a '";
+      msg += qualifiedName(q.form(), ty);
+      msg += "') cannot be used in a 'parallel for' body: ";
+      msg += why;
+      error(loc, msg);
+      return false;
+    }
     return true;
+  }
   ast::Type *elem = nullptr;
   if (auto *a = ast::dyn_cast<ast::ArrayType>(ty))
     elem = a->getElementType();
@@ -3945,9 +3976,20 @@ bool Sema::checkNotMutex(const ast::Expr *place, ast::SourceLocation loc) {
   if (q.Form != ast::QualForm::Mutex)
     return true;
   const std::string text = placeText(place);
-  error(loc, "'" + text + "' is a '" +
-                 qualifiedName(q.form(), place->getResolvedType()) +
-                 "': reach its contents in 'lock " + text +
+  ast::Type *ty = place->getResolvedType();
+  const std::string shown =
+      "'" + text + "' is a '" + qualifiedName(q.form(), ty) + "': ";
+  // A result's form is its value's, and an optional's its object's: the
+  // cell is what a `match` arm binds (#550).
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::OptionalType>(ty)) {
+    error(loc, shown +
+                   "'match' it, and reach the contents in 'lock v as c: view "
+                   "{ }' on the cell its " +
+                   (ast::isa<ast::FallibleType>(ty) ? "success arm" : "arm") +
+                   " binds");
+    return false;
+  }
+  error(loc, shown + "reach its contents in 'lock " + text +
                  " as c: view { }' (or 'inout')");
   return false;
 }

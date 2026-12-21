@@ -804,9 +804,10 @@ Inference looks through slices (`view T[]`, against an array's elements),
 tuples (`(A, B)`, element by element), optionals (`T?` against a `U?` or a
 plain `U`), function types (`(T) -> U`, parameter by parameter and the
 result, see [Function types and lambdas](14-function-types.md)) and instantiations
-(`Box<T>`, or a generic struct's `Pair<A, B>`). A by-value or `inout` `T` or `T?` parameter
-takes a `shared` argument's form (`twice(s)` with `s: shared Node` is `twice<shared Node>`),
-and a `view` one the plain type; a slice's, a tuple's or a function type's part takes the
+(`Box<T>`, or a generic struct's `Pair<A, B>`). A by-value or `inout` `T`, `T?` or `T ! E`
+parameter takes a `shared` argument's form (`twice(s)` with `s: shared Node` is `twice<shared Node>`,
+and `pass(x)` with `fn pass<T>(x: T ! E)` and `x: shared Node ! E` is `pass<shared Node>`,
+a result's form being its value's), and a `view` one the plain type; a slice's, a tuple's or a function type's part takes the
 part's form ([Qualifiers in a type](19-concurrency.md#qualifiers-in-a-type)). A `None` argument has no type of its own and
 carries no information about `T`: `unwrapOr(None, Node(3))` infers `T = Node` from the
 second argument, but `wrap(None)` alone cannot be inferred and needs

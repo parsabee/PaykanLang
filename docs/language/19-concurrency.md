@@ -1013,7 +1013,10 @@ ys[7] = 15
 A body may read values of the enclosing function (numbers, `bool`, `char`, enums, results
 whose success and errors are such values ([Errors](20-errors.md#results-are-values)), and
 arrays of them, `view` or `inout`), its cells and frozen objects (`atomic`, `mutex` and
-`atomic` variables); a reference, a `Str` or a function value of the enclosing function
+`atomic` variables; a `mutex Node ! E` or an `atomic Node ! E` result when its errors are
+such values too, since each iteration copies its error: `'z' (an 'atomic Node ! E') cannot be
+used in a 'parallel for' body: its error 'E' is no value of plain parts: its field 's' is a
+'shared Node'`); a reference, a `Str` or a function value of the enclosing function
 cannot be used, since reading one would count its object from several threads. A reduction
 variable is only accumulated: an iteration sees just its own part of it, so reading it in the
 body is an error (`'s' is a reduction of this 'parallel for' and cannot be read in its body`),
@@ -2389,8 +2392,12 @@ one.
   as c: inout { }` and `lock x as c: view { }` take the mutex for the block, where `x` is a
   `mutex` variable, field or parameter (`'n' is not a 'mutex': a 'lock' block takes a
   'mutex' variable, field or parameter`). Outside a block the contents cannot be reached
-  (`'counts' is a 'mutex Counts': reach its contents in 'lock counts as c: view { }' (or 'inout')`),
-  and inside one `await` (`'await' cannot be used in a 'lock' block: the task would wait while it holds the lock`), another `lock` (`a 'lock' block cannot hold another 'lock'`), a `parallel for`,
+  (`'counts' is a 'mutex Counts': reach its contents in 'lock counts as c: view { }' (or 'inout')`).
+  A `mutex Node?` or a `mutex Node ! E` holds a cell only once a `match` has taken it out:
+  its arm binds the cell, which the block then locks (`'m' may hold an error: 'match' it,
+  and lock the cell its success arm binds`; reaching into it, `'m' is a 'mutex Node ! Status':
+  'match' it, and reach the contents in 'lock v as c: view { }' on the cell its success arm
+  binds`). Inside a block, `await` (`'await' cannot be used in a 'lock' block: the task would wait while it holds the lock`), another `lock` (`a 'lock' block cannot hold another 'lock'`), a `parallel for`,
   `return`, `break` and `continue` are errors, and so is a call of what may wait or of what
   the compiler cannot resolve ([What a `lock` block calls](#what-a-lock-block-calls)).
 - **`atomic T`, the cell.** Over a value, `T` is a number type, `bool`, `char` or a fixed

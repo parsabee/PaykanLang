@@ -4629,3 +4629,45 @@ fn main() -> int { return 0; }
             ":8:16: note: in instantiation of 'Outer<int>' requested here\n")
       << early.Diagnostics;
 }
+
+// A result's form is its value's (#554): a `mutex` or `atomic` result is a
+// handle a `parallel for` body may read, but its errors are values each
+// iteration copies, so they are plain ones, as anywhere else.  An error
+// holding a `shared Node` had its count changed from the pool's threads.
+TEST(Concurrency, AParallelBodyReadsAResultWithPlainErrors) {
+  auto r = semaCheck(R"(
+class Node { id: int; }
+struct E is Raisable { s: shared Node; }
+impl E { view fn message() -> Str => "E"; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+fn fail(s: shared Node) -> Node ! E { raise E(s); }
+fn both(s: shared Node) -> Node ! E | D { raise D(3); }
+fn plain() -> Node ! D { raise D(7); }
+fn main() -> int {
+  let s: shared Node = Node(1);
+  let z: atomic Node ! E = fail(s);
+  let m: mutex Node ! E = fail(s);
+  let y: atomic Node ! E | D = both(s);
+  let d: atomic Node ! D = plain();
+  let c: mutex Node ! D = plain();
+  total: atomic int = 0;
+  parallel for i in 0..4 {
+    match z { n: view Node { } ! e: view E { total += e.s.id; } }
+    match m { n: view Node { } ! e: view E { } }
+    match y { n: view Node { } ! e: view E { } ! e: view D { } }
+    match d { n: view Node { } ! e: view D { total += e.code; } }
+    match c { n: view Node { } ! e: view D { total += e.code; } }
+  }
+  return total;
+}
+)");
+  const std::string why = " cannot be used in a 'parallel for' body: its "
+                          "error 'E' is no value of plain parts: its field "
+                          "'s' is a 'shared Node'";
+  expectErrors(
+      r, {(":19:11: error: 'z' (an 'atomic Node ! E')" + why).c_str(),
+          (":20:11: error: 'm' (a 'mutex Node ! E')" + why).c_str(),
+          (":21:11: error: 'y' (an 'atomic Node ! D | E')" + why).c_str()});
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+}

@@ -4496,11 +4496,21 @@ bool Sema::inferTypeArgs(const std::string &templateName,
       if (auto *qt = p ? ast::dyn_cast<ast::QualifiedType>(p) : nullptr;
           qt && qt->getInnerType())
         p = qt->getInnerType();
+      // A result's form is its value's (#546): a `T ! E` given a `shared
+      // Node ! E` binds T to `shared Node`, as a `T` given a `shared Node`.
+      auto *pf = p ? ast::dyn_cast<ast::FallibleType>(p) : nullptr;
+      auto *af = pf ? ast::dyn_cast<ast::FallibleType>(actual) : nullptr;
+      if (af)
+        p = pf->getSuccessType();
       if (auto *ot = p ? ast::dyn_cast<ast::OptionalType>(p) : nullptr)
         p = ot->getInnerType();
       if (const auto *ct = p ? ast::dyn_cast<ast::ClassType>(p) : nullptr;
           ct && params.count(ct->getName()))
-        actual = Ctx.getQualifiedType(argForms[i], actual);
+        actual =
+            af ? Ctx.getFallibleType(
+                     Ctx.getQualifiedType(argForms[i], af->getSuccessType()),
+                     af->getErrorTypes())
+               : Ctx.getQualifiedType(argForms[i], actual);
     }
     if (!unifyTypes(paramTypes[i], actual, params, bindings, conflict)) {
       error(loc, "cannot infer type parameter '" + conflict.Param + "' of '" +

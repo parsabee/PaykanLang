@@ -418,16 +418,21 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     }
     if (anyMode)
       return nullptr;
+    // A result in parentheses keeps its qualifier there, the elements' of
+    // the array suffix after it: `(shared Node ! E)[]` (#519).
     if (elems.size() == 1 &&
         (ast::isa<ast::FunctionType>(elems[0]) ||
          ast::isa<ast::FallibleType>(elems[0]) ||
          ast::isa<ast::ErrorSetType>(elems[0])) &&
-        quals[0].isUnique())
+        (quals[0].isUnique() || qual.isUnique())) {
       ty = elems[0];
-    else if (elems.size() < 2)
+      if (!quals[0].isUnique())
+        qual = quals[0];
+    } else if (elems.size() < 2) {
       return nullptr;
-    else
+    } else {
       ty = ctx.getTupleType(std::move(elems), std::move(quals));
+    }
   } else {
     const size_t start = pos;
     pos = exportedNameEnd(text, start);

@@ -7260,6 +7260,15 @@ bool Sema::visitLockStmt(ast::LockStmt *node) {
               "' may be None: 'match' it, and lock the cell its arm binds");
     return false;
   }
+  // A result's form is its value's (#549): its cell is there once a
+  // `match` has taken the value out.
+  if (ast::isa<ast::FallibleType>(cellTy)) {
+    error(node->getCell()->getLocation(),
+          "'" + placeText(node->getCell()) +
+              "' may hold an error: 'match' it, and lock the cell its "
+              "success arm binds");
+    return false;
+  }
   ast::VarDecl *b = node->getBinding();
   if (!checkBinderName(b->getName(), b->getLocation()) ||
       !checkNotSelf(b->getName(), b->getLocation()))
