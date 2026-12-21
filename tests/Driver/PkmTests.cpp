@@ -3264,6 +3264,59 @@ TEST(Pkm, AnImportsDroppedImplMethodOfAClassCopy) {
   fs::remove_all(dir);
 }
 
+// An array of a struct with a cell field and one of a tuple holding a cell
+// are a module's results, parameters and an importer's field type, from
+// the source, from the module file and with no cache, each element's cells
+// its own.
+TEST(Pkm, AnArrayOfValuesWithCellsCrossesAModule) {
+  REQUIRE_BACKEND();
+  auto dir = fs::temp_directory_path() /
+             ("pkm_cell_arrays_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  writeFile(dir / "cnt.pkn",
+            "struct Counter {\n"
+            "  hits: atomic int;\n"
+            "  name: Str;\n"
+            "}\n"
+            "fn make(n: int) -> Counter[2] {\n"
+            "  return [Counter(n, \"x\"), Counter(n + 1, \"y\")];\n"
+            "}\n"
+            "fn pairs() -> (atomic int, Str)[2] {\n"
+            "  return [(7, \"p\"), (8, \"q\")];\n"
+            "}\n"
+            "fn sum(cs: view Counter[]) -> int {\n"
+            "  t = 0;\n"
+            "  for i in 0..cs.len() { t += cs[i].hits; }\n"
+            "  return t;\n"
+            "}\n");
+  writeFile(dir / "main.pkn", "import ::io;\n"
+                              "import cnt;\n"
+                              "class K { cs: cnt::Counter[2]; }\n"
+                              "fn main() -> int {\n"
+                              "  cs = cnt::make(10);\n"
+                              "  io::println(cnt::sum(cs));\n"
+                              "  ps = cnt::pairs();\n"
+                              "  ps[0].0 += 1;\n"
+                              "  io::println(Str(ps[0].0) + ps[1].1);\n"
+                              "  k = K(cnt::make(1));\n"
+                              "  k.cs[1].hits += 5;\n"
+                              "  io::println(Str(k.cs[1].hits) + \" \" +\n"
+                              "              Str(k.cs[0].hits));\n"
+                              "  return 0;\n}\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args +
+               " 2>&1");
+  };
+  for (const char *args :
+       {"main.pkn", "main.pkn", "--no-module-cache main.pkn"}) {
+    auto r = paykan(args);
+    EXPECT_EQ(r.exitCode, 0) << args << "\n" << r.out;
+    EXPECT_EQ(r.out, "21\n8q\n7 1\n") << args;
+  }
+  fs::remove_all(dir);
+}
+
 // A class's `__deinit__` is in its module's interface: an importer's class
 // derived from it runs its own and then the module's (which sees what the
 // importer's left: a module's `__deinit__` calls no method an importer may

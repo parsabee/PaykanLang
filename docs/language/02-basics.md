@@ -475,8 +475,10 @@ Output:
   unsigned types.
 - **Literals take the type the context expects.**  An integer literal (and `-literal`)
   flowing into a slot of a sized integer type — a variable with a declared type, a
-  parameter, a field, an element, a `match` arm, or the other operand of an operator — has
-  that type when it fits it (`x: u8 = 255`, `x + 1`, `x == 0`), and is an error when it does
+  parameter, a field, an element, a `match` arm, the other operand of an operator, the
+  other arm of a conditional expression, or a generic function's parameter whose type the
+  other arguments give — has that type when it fits it (`x: u8 = 255`, `x + 1`, `x == 0`,
+  `if c then x else 0`, `mem::replace(xs[0], 5)`), and is an error when it does
   not (`the literal 256 does not fit in 'u8' (0 to 255)`).  A float literal (or an integer
   literal) flowing into an `f32` or `f16` slot is that float: an integer literal rounded to
   the type once, as `f32(n)` is, and a float literal as its text is (see [Parsing a

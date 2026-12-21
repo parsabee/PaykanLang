@@ -815,9 +815,16 @@ a result's form being its value's), and a `view` one the plain type; a slice's, 
 part's form ([Qualifiers in a type](19-concurrency.md#qualifiers-in-a-type)). A `None` argument has no type of its own and
 carries no information about `T`: `unwrapOr(None, Node(3))` infers `T = Node` from the
 second argument, but `wrap(None)` alone cannot be inferred and needs
-`wrap<Node>(None)`. It is exact: a parameter that appears twice must be
-deduced as the same type, and no promotion or subtyping is applied. When inference is
-impossible or ambiguous the call is an error with a hint to write the arguments explicitly:
+`wrap<Node>(None)`. A literal of numbers (`5`, `2.5`, `(7, 8)`, `[3, 4]`) takes the
+type the other arguments give its parameter, as an operator's literal operand takes the
+other operand's: `mem::replace(xs[0], 5)` with `xs: u8[2]` is `mem::replace<u8>`, and
+`keep(p, (7, 8))` with `p: (i8, f32)` is `keep<(i8, f32)>`. Otherwise it is exact: a
+parameter that appears twice must be deduced as the same type, and no promotion or
+subtyping is applied: two literals of different types are a conflict (`same(1, 2.0)`
+below), and a literal that does not fit the type the others give is an error (`keep(x,
+300)` with `x: u8` is `the literal 300 does not fit in 'u8' (0 to 255)`). When inference
+is impossible or ambiguous the call is an error with a hint to write the arguments
+explicitly:
 
 ```pkn
 fn mk<T>() -> int { return 1; }

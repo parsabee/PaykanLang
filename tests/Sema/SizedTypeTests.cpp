@@ -179,6 +179,45 @@ TEST(SizedTypes, TheOperandsOfAnOperationHaveOneType) {
                   "d: i32 = a + i32(b);"));
 }
 
+TEST(SizedTypes, AConditionalsLiteralArmTakesTheSlotsOrTheOtherArmsType) {
+  // As an operator's literal operand does (`x + 1`): the other arm, typed
+  // first on either side and through a nested conditional, gives its type,
+  // and so does the slot the conditional flows into: a variable's, an
+  // optional's, a cell's contents', a parameter's and a result's.
+  expectOk(R"(
+    fn takes(n: u8) -> u8 { return n; }
+    fn pick(t: bool, x: i32) -> i32 { return if t then x else 5; }
+    fn main() -> int {
+      x: i32 = 7;  t = True;
+      a = if t then x else 5;  a2: i32 = a;
+      b = if t then 5 else x;  b2: i32 = b;
+      c = if t then x else if t then 3 else -4;  c2: i32 = c;
+      d = if t then (if t then 3 else 4) else x;  d2: i32 = d;
+      e: u8 = if t then 1 else 2;
+      f: i32? = if t then 9 else None;
+      g: f32 = if t then 1.5 else 2.5;
+      h = if t then 0xFF else e;  h2: u8 = h;
+      m: atomic u8 = if t then 200 else 1;
+      n = takes(if t then 255 else 0);
+      return int(pick(t, x));
+    }
+  )");
+  // The literal is checked against that type.
+  expectError(inMain("t = True; e: u8 = if t then 300 else 2;"),
+              "the literal 300 does not fit in 'u8' (0 to 255)");
+  expectError(inMain("t = True; x: i8 = 1; e = if t then 128 else x;"),
+              "the literal 128 does not fit in 'i8' (-128 to 127)");
+  // Without a slot, two literals keep their own type, and only a literal
+  // adapts: an `int` arm stays one.
+  expectError(inMain("t = True; c = if t then 5 else 6; d: i32 = c;"),
+              "initializer of type 'int' does not match declared type 'i32' "
+              "for variable 'd'");
+  expectError(inMain("t = True; x: i32 = 7; n = 5; a = if t then x else n;"),
+              "ternary branches have incompatible types 'i32' and 'int'");
+  expectError(inMain("t = True; x: u8 = 1; a = if t then x else 1.5;"),
+              "ternary branches have incompatible types 'u8' and 'float'");
+}
+
 TEST(SizedTypes, ArithmeticHasTheOperandsTypeAndComparisonsAreBool) {
   expectOk(inMain(R"(
     a: u8 = 1;  b: u8 = a + a;  c: u8 = a * a - a;  d: u8 = a / a;  e: u8 = a % a;

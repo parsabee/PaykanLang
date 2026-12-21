@@ -1092,6 +1092,65 @@ TEST(Generics, InferenceAmbiguous) {
   EXPECT_TRUE(r2.Ok) << r2.Diagnostics;
 }
 
+// A literal of numbers takes the type the other arguments give its
+// parameter, as an operator's literal operand does, whichever side it is on,
+// a tuple's or an array's elements included, and a cell's (`k(5, x)` gives
+// the `atomic T` a `u8`); a tuple with any other element is typed once, as
+// any argument is (`(move node, 5)` moves `node` once).  Two literals still
+// conflict, either way round, a literal that does not fit is the literal's
+// error, and a type that is no number's keeps the literal's, which conflicts in
+// argument order.
+TEST(Generics, ALiteralArgumentTakesTheOtherArgumentsType) {
+  const std::string decls =
+      "import ::memory as mem;\n"
+      "fn keep<T>(a: T, b: T) -> T { return b; }\n"
+      "fn both<T>(a: view T[2], b: view T[2]) -> int { return 1; }\n"
+      "fn k<T>(c: atomic T, t: T) -> T { return t; }\n"
+      "class Node { v: int; }\n";
+  auto r = semaCheck(withMain(decls, R"(
+    xs: u8[2] = [1, 2];
+    let old: u8 = mem::replace(xs[0], 255);
+    ps: (u8, i16)[1] = [(1, 2)];
+    let op: (u8, i16) = mem::replace(ps[0], (7, -8));
+    x: u8 = 1;
+    let a: u8 = keep(x, 200);
+    let b: u8 = keep(5, x);
+    p: (i8, f32) = (1, 2.5);
+    let q: (i8, f32) = keep(p, (7, 8));
+    f: float = 1.5;
+    let s: float = keep(5, f);
+    ar: i16[2] = [1, 2];
+    let n = both([3, 4], ar);
+    let kk: u8 = k(5, x);
+    pair: (Node, int) = (Node(1), 2);
+    node = Node(3);
+    let r = keep(move pair, (move node, 5));
+  )"));
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  auto bad = semaCheck(withMain(decls, R"(
+    x: u8 = 1;
+    let a = keep(x, 300);
+    let b = keep(5, 2.5);
+    let c = keep(2.5, 5);
+    let d = keep(1, "a");
+    let e = keep("a", 1);
+    let f = keep(x, -1);
+  )"));
+  EXPECT_EQ(bad.ErrorCount, 6u) << bad.Diagnostics;
+  for (const char *want :
+       {"error: the literal 300 does not fit in 'u8' (0 to 255)",
+        "error: cannot infer type parameter 'T' of 'keep': deduced as both "
+        "'int' and 'float'",
+        "error: cannot infer type parameter 'T' of 'keep': deduced as both "
+        "'float' and 'int'",
+        "error: cannot infer type parameter 'T' of 'keep': deduced as both "
+        "'int' and 'Str'",
+        "error: cannot infer type parameter 'T' of 'keep': deduced as both "
+        "'Str' and 'int'",
+        "error: the literal -1 does not fit in 'u8' (0 to 255)"})
+    EXPECT_TRUE(has(bad.Diagnostics, want)) << want << "\n" << bad.Diagnostics;
+}
+
 TEST(Generics, ConstructorArgumentInference) {
   auto r = semaCheck(withMain(kBox, "b = Box(5); n: int = b.get(); "
                                     "c: Box<Str> = Box(\"s\");"));

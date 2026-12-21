@@ -3815,3 +3815,61 @@ fn main() -> int {
                 "set value message"),
             "BBB\nB\nB\nB1\nB1\nAAA\nA\nA\nA1\nA1\n");
 }
+
+// A `try` around a conditional covers the call in each arm, into a result
+// slot too: a failing arm leaves the function, whose later `return` never
+// runs, as a `try` of the call alone does.  Passed to a parameter that is a
+// result, the arms' calls go as they are, as a call alone does, through a
+// nested conditional too, and to one that is not, they are covered.
+TEST(ErrorResultCodeGen, ATryCoversTheArmsOfAConditional) {
+  EXPECT_EQ(run(R"pkn(
+fn f(n: int) -> int ! A {
+  if n < 0 { raise A(); }
+  return n;
+}
+fn one(c: bool) -> int ! A {
+  let r: int ! A = try f(if c then 1 else -1);
+  return 7;
+}
+fn arms(c: bool) -> int ! A {
+  let r: int ! A = try (if c then f(1) else f(-1));
+  return 7;
+}
+fn plain(c: bool) -> int ! A {
+  let r = try (if c then f(1) else f(-1));
+  return r + 7;
+}
+fn keep(r: int ! A) -> int ! A { return 5; }
+fn use(n: int) -> int { return n; }
+fn passed(c: bool) -> int ! A {
+  let a = try keep(f(-1));
+  let b = try keep(if c then f(1) else f(-1));
+  let d = try keep(if c then f(1) else if c then f(2) else f(-1));
+  return a + b + d;
+}
+fn covered(c: bool) -> int ! A {
+  let n = try use(if c then f(1) else f(-1));
+  return n + 7;
+}
+fn show(r: int ! A) {
+  match move r {
+    v: int { io::println(v); }
+    ! e: A { io::println(e.message()); }
+  }
+}
+fn main() -> int {
+  show(one(True));
+  show(one(False));
+  show(arms(True));
+  show(arms(False));
+  show(plain(True));
+  show(plain(False));
+  show(passed(False));
+  show(covered(True));
+  show(covered(False));
+  return 0;
+}
+)pkn",
+                "try of a conditional"),
+            "7\nA\n7\nA\n8\nA\n15\n8\nA\n");
+}

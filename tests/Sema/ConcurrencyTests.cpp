@@ -3783,6 +3783,94 @@ fn main() -> int {
        "int')"});
 }
 
+// A fixed array holds values with cells, each element's cells its own; the
+// array moves and clones as the values do, and an element's cell is lent
+// where it stands.  A cell is no element of its own, and a tuple literal's
+// element takes a place's cell as a variable does: `(move c, 1)` holds it,
+// `(c, 1)` would copy it, and a tuple of numbers reads the number.
+TEST(Concurrency, AnArrayHoldsValuesWithCells) {
+  auto r = semaCheck(R"(import ::memory as mem;
+struct Counter { hits: atomic int; name: Str; }
+fn bump(c: view atomic int) { c += 1; }
+fn total(cs: view Counter[2]) -> int { return cs[0].hits + cs[1].hits; }
+fn main() -> int {
+  cs = [Counter(0, "a"), Counter(5, "b")];
+  cs[0].hits += 10;
+  bump(cs[1].hits);
+  ts: (atomic int, int)[2] = [(1, 2), (3, 4)];
+  ts[1].0 += 5;
+  bump(ts[0].0);
+  ws: (atomic int[2], int)[2] = [([1, 2], 3), ([4, 5], 6)];
+  ws[1].0[1] += 10;
+  grid: (atomic int, Str)[2][2] = [[(1, "a"), (2, "b")], [(3, "c"), (4, "d")]];
+  old = mem::replace(cs[1], Counter(50, "new"));
+  ds = cs.clone();
+  es = move cs;
+  c: atomic int = 5;
+  t = (move c, 1);
+  let was = t.0.exchange(3);
+  a: atomic int[2] = [1, 2];
+  u = (move a, "a");
+  u.0[1] += 5;
+  v: (int, int) = (t.0, 2);
+  e: atomic int = 1;
+  ns: int[2] = [e, 2];
+  ms = [int(e), 3];
+  return total(es) + ts[1].0 + grid[1][0].0 + old.hits + ds[0].hits + was +
+         v.0 + ns[0] + ms[0];
+})");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  auto bad = semaCheck(R"(struct Counter { hits: atomic int; name: Str; }
+fn mk() -> atomic int { return 1; }
+fn main() -> int {
+  cs = [Counter(0, "a"), Counter(5, "b")];
+  ds = cs;
+  ts: (atomic int, int)[2] = [(1, 2), (3, 4)];
+  let x = ts[0].0;
+  let y = move ts[1].0;
+  t3: (atomic int, int, Str) = (1, 2, "x");
+  let z = move t3.0;
+  c: atomic int = 1;
+  d: atomic int = 2;
+  xs = [c, d];
+  ys = [move c, 5];
+  zs = [mk(), mk()];
+  a1: atomic int[2] = [1, 2];
+  bs = [move a1];
+  p = (d, 1);
+  o: atomic int? = d;
+  return 0;
+})");
+  EXPECT_EQ(bad.ErrorCount, 10u) << bad.Diagnostics;
+  expectErrors(
+      bad,
+      {":5:3: error: cannot copy 'cs': 'Counter[2]' holds move-only field "
+       "'hits' ('atomic int'); write 'move cs' to transfer it, or "
+       "'cs.clone()' to copy it",
+       ":7:3: error: cannot copy 'ts[0].0' (an 'atomic int'): an element "
+       "leaves its tuple only with the others; take the tuple out of its "
+       "array by 'mem::replace', or write 'ts[0].0.clone()' to copy it or "
+       "'let v: int = ts[0].0' to take its value",
+       ":8:11: error: cannot move 'ts[1].0': an element leaves its tuple only "
+       "with the others; take the tuple out of its array by 'mem::replace'",
+       ":10:11: error: cannot move 't3.0': an element leaves its tuple only "
+       "with the others; destructure it ('a, b, c = move t3;')",
+       ":13:9: error: 'c' is an 'atomic int', a cell, and an array's element "
+       "is no cell of its own: a struct's field holds one, 'atomic int[n]' is "
+       "one cell of n numbers, and 'int(c)' reads the number it holds",
+       ":14:9: error: 'c' is an 'atomic int', a cell",
+       ":15:9: error: array element 0 is an 'atomic int', a cell, and an "
+       "array's element is no cell of its own: a struct's field holds one, "
+       "'atomic int[n]' is one cell of n numbers, and 'int(...)' reads the "
+       "number it holds",
+       ":17:9: error: 'a1' is an 'atomic int[2]', a cell, and an array's "
+       "element is no cell of its own: a struct's field holds one\n",
+       ":18:8: error: cannot copy 'd' (an 'atomic int'); write 'move d' to "
+       "transfer it",
+       ":19:3: error: cannot copy 'd' (an 'atomic int'); write 'move d' to "
+       "transfer it"});
+}
+
 // `atomic int?` is the optional of a cell, written or reached through a
 // generic's `T?`: it is matched, cloned and moved as the cell it holds, and
 // named as that cell when it is copied (no `shared` makes a cell Copyable).
@@ -3869,9 +3957,10 @@ fn main() -> int {
 // An inferred call is refused where its written form is (#435): a cell a
 // place names is never copied into a T the slot or another argument makes
 // the cell's type, an array's cell is never read whole, a number gives an
-// `atomic T` nothing, a literal against an array's elements is the
-// documented conflict, `Str(...)` gives a call in it no T, and a cell that
-// is no place goes to a value parameter as it does in any call.
+// `atomic T` nothing, an `int` against an array's elements is the
+// documented conflict (a literal takes their type), `Str(...)` gives a call
+// in it no T, and a cell that is no place goes to a value parameter as it
+// does in any call.
 TEST(Concurrency, AnInferredCallIsRefusedAsItsWrittenFormIs) {
   auto r = semaCheck(R"(class Bx<T> { v: T; }
 fn freshArr(v: int) -> atomic int[2] { return [v; 2]; }
@@ -3895,7 +3984,7 @@ fn main() -> int {
   let v = id(n);
   let x = firstM(5);
   fv: f32[2] = [1, 2];
-  let y = fill(fv, 5);
+  let y = fill(fv, int(5));
   let s = Str(firstV(5));
   let t = Str(none());
   let u = addTo(1, freshN());

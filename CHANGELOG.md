@@ -1713,6 +1713,41 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   written outside a `lock`. It is checked where the value arrives, as `mem::replace` is:
   the program stops with `a value moved out of 'q' is still borrowed` while another handle
   holds the object (#547).
+- A number literal in an arm of a conditional expression took neither the other arm's type
+  nor the type of the slot the conditional flows into, so `if c then x else 5` with `x: i32`
+  was `ternary branches have incompatible types 'i32' and 'int'`, and `d: u8 = if c then 1
+  else 2` and `f: i32? = if c then 9 else None` were refused. An arm takes the type as a
+  value flowing into any slot does: the literal is of the other arm's or the slot's type
+  (a cell's contents for an `atomic` one) and is checked against it (`the literal 300 does
+  not fit in 'u8' (0 to 255)`).
+- A fixed array of a struct with a cell field or of a tuple holding a cell was refused (`an
+  array of 'Counter' is not supported yet`, `a fixed-size array of '(atomic int, int)' is
+  not supported yet`). Such an array is moved, lent, cloned, returned and nested as any
+  array of values, and each element's cells are its own, lent where they stand
+  (`bump(cs[1].hits)`); an element is taken out by `mem::replace`. A tuple literal read a
+  moved cell's number, so `(move c, 1)` was an `(int, int)`, and an array for a cell element
+  (`t: (atomic int[2], int) = ([1, 2], 3)`) was refused as a fixed array in a tuple. An
+  element takes a place's cell as a variable does, so `(move c, 1)` holds `c`'s cell, `(c,
+  1)` is refused as a copy of it, and into a tuple of numbers the element reads the number;
+  an array for a cell element is the new cell's contents, as for a struct's field. An
+  array literal of cells read their numbers (`[c, d]` was an `int[2]`, unlike `x = c`, and
+  `[move c, move d]` too); an element is no cell of its own, so it is refused with the
+  ways to write it (`'atomic int[n]' is one cell of n numbers, and 'int(c)' reads the
+  number it holds`), and the advice
+  to move a tuple's element out names every element (`a, b, c = move t3;`), or
+  `mem::replace` when the tuple is an array's element.
+- A literal argument of a generic call kept its own type against the other arguments, so
+  `mem::replace(xs[0], 5)` with `xs: u8[2]` was `deduced as both 'u8' and 'int'`, as was
+  `keep(f, 5)` with `f: float`. A literal of numbers, a tuple's or an array's included,
+  takes the type the other arguments give its parameter, as an operator's literal operand
+  does, and is checked against it (`the literal 300 does not fit in 'u8' (0 to 255)`); two
+  literals of different types still conflict, and a conflict names its two types in the
+  order the arguments are written.
+- Inside a `try`, the calls in a conditional's arms passed to a parameter that is a result
+  were covered, though a call passed there alone goes as it is: `try keep(if c then
+  parse(a) else parse(b))` with `keep(r: int ! E)` left the function when the arm failed
+  instead of handing the result to `keep`. The arms take the slot the conditional is
+  passed to, as one call does, through a nested conditional too.
 
 ### Removed
 

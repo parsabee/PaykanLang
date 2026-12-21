@@ -1729,6 +1729,49 @@ A container holds cells too: the slots of a `mem::Buffer<atomic int>`, a
 value moves into a slot, `at` borrows the cell where it stands (`view atomic int`), and
 `get`, which clones, hands out a new cell of its own.
 
+A [fixed array](09-arrays.md) holds such values: `Counter[2]` for a struct with a cell field,
+`(atomic int, Str)[2]` or `(atomic int[2], int)[2]` is moved, borrowed and cloned whole, and
+each element's cells are its own, reached where they stand (`cs[1].hits += 10`,
+`bump(ts[0].0)`); an element is taken out by `mem::replace`. A cell is no element of its own,
+so `[c, d]` with `c` and `d` cells is refused (`'c' is an 'atomic int', a cell, and an array's
+element is no cell of its own: a struct's field holds one, 'atomic int[n]' is one cell of n
+numbers, and 'int(c)' reads the number it holds`). A tuple literal's element takes a place's
+cell as a variable does: `(move c, "t")` holds `c`'s cell, `(c, "t")` is refused as a copy of
+it, and into a tuple of numbers (`t: (int, Str) = (c, "t")`) the element reads the number.
+
+```pkn
+import ::io;
+import ::memory as mem;
+
+struct Counter {
+  hits: atomic int;
+  name: Str;
+}
+
+fn bump(c: view atomic int) { c += 1; }
+
+fn main() -> int {
+  cs = [Counter(0, "a"), Counter(5, "b")];
+  cs[1].hits += 10;
+  bump(cs[0].hits);
+  let old = mem::replace(cs[0], Counter(7, "c"));
+  io::println(Str(old.hits) + old.name + " " + Str(cs[0].hits) + cs[0].name + " " + Str(cs[1].hits));
+
+  let c: atomic int = 3;
+  let t = (move c, "t");
+  bump(t.0);
+  io::println(Str(t.0) + t.1);
+  return 0;
+}
+```
+
+Output:
+
+```
+1a 7c 15
+4t
+```
+
 An enum holding a cell is not Cloneable yet, as no enum whose payloads are not Copyable is
 (`'Work' is not Cloneable: an enum whose payloads are not Copyable is not Cloneable yet`),
 and an optional of an atomic array is held back by the rule on

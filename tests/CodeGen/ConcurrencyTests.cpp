@@ -1471,6 +1471,100 @@ TEST(Concurrency, ACellMovesAndSoDoesATupleHoldingOne) {
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
+// A fixed array holds values with cells: a struct with a cell field and a
+// tuple with a cell or an array's cell, each element's cells its own, the
+// array moved, lent, cloned (new cells), returned and nested, an element
+// replaced, assigned and repeated (a new cell for each).  With and without
+// the passes the driver runs.
+TEST(Concurrency, AnArrayHoldsValuesWithCells) {
+  const std::string source = R"(import ::io;
+    import ::memory as mem;
+    struct Counter { hits: atomic int; name: Str; }
+    struct W { c: atomic int[2]; k: int; }
+    fn total(cs: view Counter[2]) -> int { return cs[0].hits + cs[1].hits; }
+    fn bumpAll(cs: inout Counter[2]) { for i in 0..2 { cs[i].hits += 100; } }
+    fn make(n: int) -> Counter[2] {
+      return [Counter(n, "m0"), Counter(n + 1, "m1")];
+    }
+    fn main() -> int {
+      cs = make(1);
+      io::println(total(cs));
+      bumpAll(cs);
+      io::println(total(cs));
+      ds = move cs;
+      io::println(Str(ds[1].hits) + ds[1].name);
+      es = ds.clone();
+      es[0].hits += 1;
+      io::println(Str(ds[0].hits) + " " + Str(es[0].hits));
+      old = mem::replace(es[1], Counter(50, "new"));
+      io::println(Str(old.hits) + old.name + " " + Str(es[1].hits) + es[1].name);
+      es[0] = Counter(9, "nine");
+      io::println(Str(es[0].hits) + es[0].name);
+      grid: (atomic int, Str)[2][2] = [[(1, "a"), (2, "b")], [(3, "c"), (4, "d")]];
+      grid[1][0].0 += 30;
+      io::println(Str(grid[1][0].0) + grid[1][1].1);
+      reps = [Counter(3, "r"); 3];
+      reps[2].hits += 1;
+      io::println(Str(reps[0].hits) + " " + Str(reps[2].hits));
+      ws: (atomic int[2], int)[2] = [([1, 2], 3), ([4, 5], 6)];
+      ws[1].0[1] += 10;
+      io::println(Str(ws[1].0[1]) + " " + Str(ws[0].1));
+      vs = [W([1, 2], 3), W([4, 5], 6)];
+      vs[1].c[1] += 10;
+      io::println(Str(vs[1].c[1]) + " " + Str(vs[0].k));
+      return 0;
+    }
+  )";
+  for (bool passes : {false, true}) {
+    LeakGuard g;
+    paykan::pir::Statistics stats;
+    auto r =
+        passes ? compilePassesAndRun(source, stats) : compileAndRun(source);
+    ASSERT_TRUE(r.CompileOk) << r.StdErr;
+    EXPECT_EQ(r.StdOut, "3\n203\n102m1\n101 102\n102m1 50new\n9nine\n33d\n"
+                        "3 4\n15 3\n15 3\n")
+        << passes;
+    EXPECT_EQ(liveBlocksAfterRun(), 0) << passes;
+  }
+}
+
+// A generic call infers its T from a cell an array's element holds, lent
+// where it stands (`put(ts[1].0, 30)` writes the array's own cell), and a
+// tuple literal holds a moved cell, plain or of an array, which a tuple of
+// numbers reads instead.
+TEST(Concurrency, ACellInAnElementOrATupleLiteralIsTheCellItself) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    fn put<T>(c: view atomic T, v: T) -> T { return c.exchange(v); }
+    fn putAll<T>(c: view atomic T[2], v: T) -> T { return c[1].exchange(v); }
+    fn take(t: (atomic int, int)) -> int { return t.0 + t.1; }
+    struct S { k: atomic int; }
+    fn main() -> int {
+      ts: (atomic int, int)[2] = [(1, 2), (3, 4)];
+      let a = put(ts[1].0, 30);
+      ss = [S(5), S(6)];
+      let b = put(ss[0].k, 50);
+      ws: (atomic int[2], int)[2] = [([1, 2], 3), ([4, 5], 6)];
+      let c = putAll(ws[0].0, 20);
+      io::println(Str(a) + " " + Str(ts[1].0) + " " + Str(b) + " " +
+                  Str(ss[0].k) + " " + Str(c) + " " + Str(ws[0].0[1]));
+      n: atomic int = 5;
+      t = (move n, 1);
+      let was = t.0.exchange(3);
+      m: atomic int[2] = [1, 2];
+      u = (move m, "a");
+      u.0[1] += 5;
+      v: (int, int) = (t.0, 2);
+      io::println(Str(was) + " " + Str(t.0) + " " + Str(u.0[1]) + " " +
+                  Str(v.0) + " " + Str(take(move t)));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "3 30 5 50 2 20\n5 3 7 3 4\n");
+  EXPECT_EQ(liveBlocksAfterRun(), 0);
+}
+
 TEST(Concurrency, APlainArrayFlowsIntoAnAtomicSlotAsANewCell) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;

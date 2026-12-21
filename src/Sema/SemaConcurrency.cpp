@@ -450,6 +450,10 @@ bool Sema::isPlaceChain(const ast::Expr *e) {
   return false;
 }
 
+bool Sema::givesCell(ast::Type *slot, const ast::Expr *e) {
+  return (!slot || cellSlot(slot)) && isPlaceChain(e);
+}
+
 bool Sema::receiverTakesCell(const ast::Expr *e) {
   // A place, an element of one, or a field or element of any value: the
   // cell where it stands, a temporary's included (`mk().state.num()`).
@@ -2694,6 +2698,36 @@ bool Sema::checkMovable(const std::string &name, ast::SourceLocation loc,
   return true;
 }
 
+std::string Sema::tupleLeavesAdvice(const ast::TupleIndexExpr *ti) const {
+  const ast::Expr *tuple = ti->getTuple();
+  // A tuple reached through an array's element is no variable to move.
+  for (const ast::Expr *e = tuple; e;) {
+    if (ast::isa<ast::SubscriptExpr>(e))
+      return "take the tuple out of its array by 'mem::replace'";
+    if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(e))
+      e = ma->getReceiver();
+    else if (const auto *in = ast::dyn_cast<ast::TupleIndexExpr>(e))
+      e = in->getTuple();
+    else
+      break;
+  }
+  // (A `move`'s operand is checked before it is typed: a variable's tuple
+  // is its declared one.)
+  size_t arity = 2;
+  const ast::Type *ty = const_cast<ast::Expr *>(tuple)->getResolvedType();
+  if (const auto *id = ast::dyn_cast<ast::Identifier>(tuple);
+      !ty && id && CurrentScope)
+    ty = CurrentScope->lookup(id->getName());
+  if (const auto *tt = ty ? ast::dyn_cast<ast::TupleType>(ty) : nullptr)
+    arity = tt->getArity();
+  std::string names;
+  for (size_t i = 0; i < arity; ++i)
+    names += (i ? ", " : "") + (arity <= 26
+                                    ? std::string(1, static_cast<char>('a' + i))
+                                    : "e" + std::to_string(i));
+  return "destructure it ('" + names + " = move " + placeText(tuple) + ";')";
+}
+
 ast::Type *Sema::checkMove(ast::UnaryExpr *node) {
   // `move` leaves zeros behind: it writes what it moves from.
   if (!checkParallelWrite(node->getOperand(), nullptr, "moved",
@@ -2718,9 +2752,8 @@ ast::Type *Sema::checkMove(ast::UnaryExpr *node) {
     if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(operand)) {
       error(node->getLocation(),
             "cannot move '" + placeText(operand) +
-                "': an element leaves its tuple only with the others; "
-                "destructure it ('a, b = move " +
-                placeText(ti->getTuple()) + ";')");
+                "': an element leaves its tuple only with the others; " +
+                tupleLeavesAdvice(ti));
       return nullptr;
     }
     // A conditional moves a branch: write `move` in each (#368: as a whole
@@ -3705,8 +3738,7 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
     if (ti) {
       // A tuple's element is no `inout` place: it leaves with the others.
       msg += ": an element leaves its tuple only with the others";
-      ways.push_back("destructure it ('a, b = move " +
-                     placeText(ti->getTuple()) + ";')");
+      ways.push_back(tupleLeavesAdvice(ti));
     } else {
       // A field of a variable that owns its object alone leaves by `move`,
       // which ends the variable; a field of what can be written through,

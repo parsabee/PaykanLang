@@ -3116,7 +3116,7 @@ Sema::instantiateMember(const FoundMethodTemplate &found,
 
 bool Sema::inferMemberTypeArgs(const FoundMethodTemplate &found,
                                const std::vector<ast::Expr *> &argExprs,
-                               const std::vector<ast::Type *> &argTypes,
+                               std::vector<ast::Type *> &argTypes,
                                ast::Type *expected, ast::SourceLocation loc,
                                std::vector<ast::Type *> &out) {
   // The member's own parameters, from the arguments, the result and the
@@ -3150,7 +3150,7 @@ bool Sema::inferMemberTypeArgs(const FoundMethodTemplate &found,
 bool Sema::resolveGenericStatic(ast::CallExpr *node,
                                 const FoundMethodTemplate &found,
                                 std::vector<ast::Type *> typeArgs,
-                                const std::vector<ast::Type *> &argTypes,
+                                std::vector<ast::Type *> &argTypes,
                                 ast::Type *expected) {
   const ast::SourceLocation loc = node->getLocation();
   if (typeArgs.empty() &&
@@ -3165,11 +3165,9 @@ bool Sema::resolveGenericStatic(ast::CallExpr *node,
   return true;
 }
 
-ast::MethodDecl *
-Sema::resolveGenericMethodCall(ast::MethodCallExpr *node, ast::ClassType *ct,
-                               ast::Type *value,
-                               const std::vector<ast::Type *> &argTypes,
-                               ast::Type *expected, bool &failed) {
+ast::MethodDecl *Sema::resolveGenericMethodCall(
+    ast::MethodCallExpr *node, ast::ClassType *ct, ast::Type *value,
+    std::vector<ast::Type *> &argTypes, ast::Type *expected, bool &failed) {
   failed = false;
   FoundMethodTemplate found;
   if (!findMethodTemplate(ct, value, node->getMethodName(), found))
@@ -4447,10 +4445,31 @@ ast::Type *Sema::joinPartForms(ast::Type *a, ast::Type *b) {
   return Ctx.getTupleType(std::move(elems), std::move(quals));
 }
 
+bool Sema::isLiteralOfNumbers(const ast::Expr *e) {
+  bool number = false;
+  std::vector<const ast::Expr *> work{e};
+  while (!work.empty()) {
+    const ast::Expr *x = work.back();
+    work.pop_back();
+    if (ExprChecker::isNumericLiteral(x))
+      number = true;
+    else if (const auto *tl = ast::dyn_cast<ast::TupleLiteralExpr>(x))
+      work.insert(work.end(), tl->getElements().begin(),
+                  tl->getElements().end());
+    else if (const auto *al = ast::dyn_cast<ast::ArrayLiteralExpr>(x))
+      work.insert(work.end(), al->getElements().begin(),
+                  al->getElements().end());
+    else if (!ast::isa<ast::StringLiteral>(x) &&
+             !ast::isa<ast::BoolLiteral>(x) && !ast::isa<ast::CharLiteral>(x))
+      return false;
+  }
+  return number;
+}
+
 bool Sema::inferTypeArgs(const std::string &templateName,
                          const std::vector<const std::string *> &typeParams,
                          const std::vector<ast::Type *> &paramTypes,
-                         const std::vector<ast::Type *> &argTypes,
+                         std::vector<ast::Type *> &argTypes,
                          ast::SourceLocation loc, std::vector<ast::Type *> &out,
                          const std::string &spelling, ast::Type *resultPattern,
                          ast::Type *expected,
@@ -4511,9 +4530,18 @@ bool Sema::inferTypeArgs(const std::string &templateName,
     note(loc, hint);
     return false;
   };
+  std::vector<std::pair<size_t, ast::Expr *>> literalArgs;
+  // The argument that bound each parameter first, so that a conflict names
+  // its two types in the order the arguments are written.
+  StringMap<size_t> boundBy;
   for (size_t i = 0; i < paramTypes.size(); ++i) {
     if (argExprs && deferred(i)) {
       cellArgs.emplace_back(i, (*argExprs)[i]);
+      continue;
+    }
+    if (argExprs && i < argExprs->size() &&
+        isLiteralOfNumbers((*argExprs)[i])) {
+      literalArgs.emplace_back(i, (*argExprs)[i]);
       continue;
     }
     // A by-value or `inout` `T` (or `T?`) parameter given a `shared`
@@ -4548,6 +4576,57 @@ bool Sema::inferTypeArgs(const std::string &templateName,
     }
     if (!unifyTypes(paramTypes[i], actual, params, bindings, conflict))
       return conflicts();
+    for (const auto &binding : bindings)
+      boundBy.emplace(binding.first, i);
+  }
+  // A literal of numbers takes the type the other arguments give its
+  // parameter, as an operator's literal operand takes the other operand's:
+  // typed again against it, which it can be, as it reads and moves nothing
+  // (`mem::replace(xs[0], 5)` with `xs: u8[2]` is `mem::replace<u8>`), and
+  // taken into it as into any slot (its elements into a tuple's cells).
+  // Its own type binds what they leave open, before the slot does (an
+  // argument's binding stays its own), and one that does not go into its
+  // parameter is a conflict; so is one literal against another
+  // (`keep(5, 2.5)`, either way round).
+  StringSet fromOthers;
+  for (const auto &binding : bindings)
+    fromOthers.insert(binding.first);
+  for (const auto &[i, arg] : literalArgs) {
+    StringSet named;
+    inferableNames(paramTypes[i], named);
+    Subst bound;
+    bool open = false;
+    for (const std::string &name : named) {
+      if (!params.count(name))
+        continue;
+      if (!fromOthers.count(name)) {
+        open = true;
+        break;
+      }
+      bound[name] = bindings.find(name)->second;
+    }
+    if (!open && !bound.empty()) {
+      ast::Type *want = ast::ASTCloner(Ctx, std::move(bound), nullptr, false)
+                            .cloneType(paramTypes[i]);
+      // A literal for a cell (`atomic T`) is what the cell holds.
+      if (auto *q = ast::dyn_cast<ast::QualifiedType>(want);
+          q && q->getQualifier().Form == ast::QualForm::Atomic)
+        want = q->getInnerType();
+      ast::Type *typed = resolveExprType(arg, want);
+      if (!typed)
+        return false;
+      argTypes[i] = typed;
+      if (typed == want || checkAssignable(want, typed, arg))
+        continue;
+    }
+    if (!unifyTypes(paramTypes[i], argTypes[i], params, bindings, conflict)) {
+      if (auto it = boundBy.find(conflict.Param);
+          it != boundBy.end() && it->second > i)
+        std::swap(conflict.First, conflict.Second);
+      return conflicts();
+    }
+    for (const auto &binding : bindings)
+      boundBy.emplace(binding.first, i);
   }
   // The ones the arguments leave open, from the type the result flows into
   // (never against the arguments: a conflict there is the argument check's).
@@ -4691,7 +4770,7 @@ void Sema::defaultInitParams(const ast::ClassDecl *tmpl,
 }
 
 bool Sema::resolveGenericCall(ast::CallExpr *node,
-                              const std::vector<ast::Type *> &argTypes,
+                              std::vector<ast::Type *> &argTypes,
                               ast::Type *expected) {
   const std::string &callee = node->getCalleeName();
   const ast::SourceLocation loc = node->getLocation();

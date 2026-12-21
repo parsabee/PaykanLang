@@ -589,6 +589,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// A message shows it (error()): a callee in it keeps its hidden
   /// qualifiers (`pick<$lib::C>(...)`), which displayName shows.
   static std::string placeText(const ast::Expr *e);
+  /// How element @p ti leaves its tuple, which it leaves only with the
+  /// others: destructured from the tuple, a binding for each element
+  /// (`a, b, c = move t;`), or, for a tuple that is an array's element, the
+  /// tuple taken out of its array by `mem::replace`.
+  std::string tupleLeavesAdvice(const ast::TupleIndexExpr *ti) const;
   /// The variables a `move` has ended, by varKey: a forward "maybe moved"
   /// set over the body (the design's SemaMoves).
   MovedMap MovedVars;
@@ -870,6 +875,27 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// A variable, or a field or tuple element reached through variables,
   /// fields, tuple elements and elements of those (`gs[1].n`, #434).
   static bool isPlaceChain(const ast::Expr *e);
+  /// Whether @p e, flowing into a slot of type @p slot (null where no type
+  /// is written), is typed as the cell it names (WantAtomicHandle): a place
+  /// given to a cell slot, an optional one too, or to no written type gives
+  /// its cell, which then moves (`move c`) or is refused as a copy; to any
+  /// other slot it gives the number it holds (`let v: int = c`).
+  static bool givesCell(ast::Type *slot, const ast::Expr *e);
+  /// Whether @p e is a literal of literals holding a number (`5`, `(7,
+  /// 8)`, `[1, 2]`, `(1, "a")`): it reads and moves nothing, so an inferred
+  /// call types it again after the other arguments, against the type they
+  /// give its parameter (`mem::replace(xs[0], 5)` with `xs: u8[2]`), as an
+  /// operator's literal operand takes the other operand's.
+  static bool isLiteralOfNumbers(const ast::Expr *e);
+  /// Adds to @p out the names in @p t where inference can bind a type
+  /// parameter (unifyTypes): a named type, and the parts of a slice, fixed
+  /// array, qualified type (`atomic T[2]` among them), result's value,
+  /// tuple, optional, function or generic type.
+  static void inferableNames(ast::Type *t, StringSet &out);
+  /// Whether @p types name every one of @p params where inference can bind
+  /// it (inferableNames).
+  static bool inferableFrom(const std::vector<const std::string *> &params,
+                            const std::vector<ast::Type *> &types);
   /// Whether @p e, a method call's receiver, is taken as the cell it names
   /// where it names one: a place, an element of one, or a field or tuple
   /// element of any value.
@@ -1867,14 +1893,21 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// without type arguments takes the slot's (`Maybe::Nothing` into a
     /// `Maybe<int>`), in a conditional expression's arms too.
     ast::Type *visitExpecting(ast::Expr *e, ast::Type *expected) {
+      // A `try` passes a call into a result-typed slot as it is.
+      if (expected || !S.TryStack.empty())
+        S.noteExpectation(e, expected);
+      return visitInto(e, expected);
+    }
+    /// visitExpecting's typing of @p e by @p expected, without the note a
+    /// `try` or a lambda takes of the slot: a conditional expression's arm,
+    /// which a `try` around the conditional covers, takes the slot's type,
+    /// or the other arm's, this way.
+    ast::Type *visitInto(ast::Expr *e, ast::Type *expected) {
       // A literal flowing into a cell makes a new one holding it, so it
       // takes the contents' type (#434), as a declaration's initializer
       // does: `[0; 4]` into an `atomic u8[4]` is a `u8[4]`.
       if (ast::isa<ast::ArrayLiteralExpr>(e) || isNumericLiteral(e))
         expected = S.cellContents(expected);
-      // A `try` passes a call into a result-typed slot as it is.
-      if (expected || !S.TryStack.empty())
-        S.noteExpectation(e, expected);
       if (expected && (ast::isa<ast::ArrayLiteralExpr>(e) ||
                        ast::isa<ast::TupleLiteralExpr>(e)))
         S.LiteralExpectation = expected;
@@ -1949,10 +1982,12 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// How much an operand of `==` or `!=`, or an arm of a conditional
     /// expression, needs the type of the other operand or arm: a generic
     /// enum's variant, or a call of a generic function, written without
-    /// type arguments takes them from it.
+    /// type arguments takes them from it, and a literal its element types
+    /// or its sized number type.
     enum class OtherSide {
       NotNeeded, ///< typed on its own
-      Helps,     ///< `Maybe::Just(n)`: may infer them from its fields
+      Helps,     ///< `Maybe::Just(n)`: may infer them from its fields; a
+                 ///< literal: has a type of its own (`5`, `(1, s)`)
       Needed,    ///< `Maybe::Nothing`, `Result::Ok(1)`, `none()`: cannot
                  ///< infer them all from its fields or arguments
     };
@@ -4639,7 +4674,7 @@ private:
   /// from the arguments, the result and the type the call flows into.
   bool inferMemberTypeArgs(const FoundMethodTemplate &found,
                            const std::vector<ast::Expr *> &argExprs,
-                           const std::vector<ast::Type *> &argTypes,
+                           std::vector<ast::Type *> &argTypes,
                            ast::Type *expected, ast::SourceLocation loc,
                            std::vector<ast::Type *> &out);
   /// A call of a generic `static fn` (#353), @p typeArgs its own written
@@ -4648,18 +4683,18 @@ private:
   bool resolveGenericStatic(ast::CallExpr *node,
                             const FoundMethodTemplate &found,
                             std::vector<ast::Type *> typeArgs,
-                            const std::vector<ast::Type *> &argTypes,
+                            std::vector<ast::Type *> &argTypes,
                             ast::Type *expected);
   /// A call of a generic method (#353): resolves the written type arguments
   /// of @p node, or infers them from @p argTypes and @p expected, makes the
   /// instantiation and rebinds the call to it.  Null when the receiver has
   /// no generic method of that name (@p failed false) or the call is in
   /// error (@p failed true, reported).
-  ast::MethodDecl *
-  resolveGenericMethodCall(ast::MethodCallExpr *node, ast::ClassType *ct,
-                           ast::Type *value,
-                           const std::vector<ast::Type *> &argTypes,
-                           ast::Type *expected, bool &failed);
+  ast::MethodDecl *resolveGenericMethodCall(ast::MethodCallExpr *node,
+                                            ast::ClassType *ct,
+                                            ast::Type *value,
+                                            std::vector<ast::Type *> &argTypes,
+                                            ast::Type *expected, bool &failed);
 
   /// A template one of whose instantiations is in progress, and that
   /// instantiation's name (interned, as its copy of the template has it).
@@ -5338,7 +5373,9 @@ private:
   /// (`p: (int, Str?) = paired(1)` gives `paired`'s `U`).  The arguments
   /// @p argExprs, when given, are those the types are of: a cell of an
   /// array one gives as its handle goes to a parameter that is a cell
-  /// (checkArrayCellArg).
+  /// (checkArrayCellArg), and a literal of numbers is typed again against
+  /// the type the others give its parameter (isLiteralOfNumbers), its entry
+  /// of @p argTypes with it.
   /// @p a and @p b, types that differ in their parts' forms only (#368), as
   /// the one whose parts are the stronger of each pair (a unique part and a
   /// `shared` one join to the `shared` one); nullptr when they differ
@@ -5347,7 +5384,7 @@ private:
   bool inferTypeArgs(const std::string &templateName,
                      const std::vector<const std::string *> &typeParams,
                      const std::vector<ast::Type *> &paramTypes,
-                     const std::vector<ast::Type *> &argTypes,
+                     std::vector<ast::Type *> &argTypes,
                      ast::SourceLocation loc, std::vector<ast::Type *> &out,
                      const std::string &spelling = "",
                      ast::Type *resultPattern = nullptr,
@@ -5368,7 +5405,7 @@ private:
   /// @p expected, the type its value flows into.  Returns false after
   /// reporting an error.
   bool resolveGenericCall(ast::CallExpr *node,
-                          const std::vector<ast::Type *> &argTypes,
+                          std::vector<ast::Type *> &argTypes,
                           ast::Type *expected = nullptr);
 
   /// True when @p name is a conversion target (`Str`, `int`, `float`,

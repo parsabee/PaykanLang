@@ -963,3 +963,34 @@ fn main() -> int {
   EXPECT_EQ(r.StdOut, "14\n1.5:5 x:5\n1two\n");
   g.expectNoLeaks("ImplMethodsTakeUntypedParameters");
 }
+
+// A literal argument has the type the other arguments give its parameter,
+// so it holds that type's value and its arithmetic is that type's: a `u8`
+// put by `mem::replace` wraps, a tuple literal's elements are the tuple's,
+// and a literal for an `atomic T` is the cell's contents.
+TEST(Generics, ALiteralArgumentHasTheOtherArgumentsType) {
+  LeakGuard g;
+  auto r = compileAndRun(R"pkn(import ::io;
+import ::memory as mem;
+fn keep<T>(a: T, b: T) -> T { return b; }
+fn k<T>(c: atomic T, t: T) -> T { return c + t; }
+fn main() -> int {
+  xs: u8[2] = [1, 2];
+  let old = mem::replace(xs[0], 255);
+  io::println(Str(old) + " " + Str(xs[0] + 1));
+  ps: (u8, i16)[1] = [(1, 2)];
+  let op = mem::replace(ps[0], (7, -8));
+  io::println(Str(op.0) + " " + Str(ps[0].0 + 250) + " " + Str(ps[0].1));
+  x: u8 = 1;
+  io::println(Str(keep(x, 200) + 100) + " " + Str(keep(250, x) + 255));
+  p: (i8, f32) = (1, 2.5);
+  let q = keep(p, (127, 0.1));
+  io::println(Str(q.0 + 1) + " " + Str(q.1));
+  io::println(Str(k(255, x)));
+  return 0;
+}
+)pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "1 0\n1 1 -8\n44 0\n-128 0.1\n0\n");
+  g.expectNoLeaks("ALiteralArgumentHasTheOtherArgumentsType");
+}

@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <optional>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -984,12 +985,14 @@ int64_t Sema::fixedElementBytes(const ast::Type *ty) {
     int64_t elem = fixedElementBytes(ft->getElementType());
     return elem < 0 ? -1 : elem * ft->getLength();
   }
-  // A tuple: its elements at their alignments, like a C struct's fields.
+  // A tuple: its elements at their alignments, like a C struct's fields.  A
+  // cell element (a struct's cell field) is its handle, as a reference is,
+  // though no array's element is a cell.
   if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     auto alignUp = [](int64_t n, int64_t a) { return (n + a - 1) / a * a; };
     int64_t size = 0;
     for (const ast::Type *e : tt->getElementTypes()) {
-      int64_t bytes = fixedElementBytes(e);
+      int64_t bytes = ast::isa<ast::AtomicType>(e) ? 8 : fixedElementBytes(e);
       if (bytes < 0)
         return -1;
       size = alignUp(size, elementAlign(e)) + bytes;
@@ -2934,7 +2937,8 @@ ast::EnumType *Sema::ExprChecker::genericVariantEnum(
           tmplName, tmpl->getTypeParams(), paramTypes, tys, loc, typeArgs,
           code + "<...>" + names::kQualSep + variant + "(...)", nullptr,
           nullptr,
-          S.inferenceForms(args, [](size_t) { return ast::ParamMode::Value; })))
+          S.inferenceForms(args, [](size_t) { return ast::ParamMode::Value; }),
+          &args))
     return nullptr;
   return S.instantiateEnum(tmplName, typeArgs, loc);
 }
@@ -3211,17 +3215,12 @@ void Sema::ExprChecker::typeChainBelow(ast::Expr *e) {
   S.WantAtomicHandle = wanted;
 }
 
-namespace {
-
-// Adds to @p out the names in @p t where inference can bind a type
-// parameter (Sema::unifyTypes): a named type, and the parts of a slice,
-// fixed array, qualified type (`atomic T[2]` among them), result's value,
-// tuple, optional, function or generic type.  A call whose T only an `atomic
-// T[2]` gives is so typed before the other operand of `==` or the other arm of
-// a conditional, as `first<u8>(b)` is (#436): the arms are checked from the
-// moves after the condition, whichever is typed first, and the moves in
-// the operands of `==` in the order the operands run (MovesInRunOrder).
-void inferableNames(ast::Type *t, StringSet &out) {
+// A call whose T only an `atomic T[2]` gives is so typed before the other
+// operand of `==` or the other arm of a conditional, as `first<u8>(b)` is
+// (#436): the arms are checked from the moves after the condition,
+// whichever is typed first, and the moves in the operands of `==` in the
+// order the operands run (MovesInRunOrder).
+void Sema::inferableNames(ast::Type *t, StringSet &out) {
   if (!t)
     return;
   if (auto *ct = ast::dyn_cast<ast::ClassType>(t)) {
@@ -3249,9 +3248,8 @@ void inferableNames(ast::Type *t, StringSet &out) {
   }
 }
 
-// Whether @p types name every one of @p params where inference can bind it.
-bool inferableFrom(const std::vector<const std::string *> &params,
-                   const std::vector<ast::Type *> &types) {
+bool Sema::inferableFrom(const std::vector<const std::string *> &params,
+                         const std::vector<ast::Type *> &types) {
   StringSet named;
   for (ast::Type *t : types)
     inferableNames(t, named);
@@ -3259,16 +3257,16 @@ bool inferableFrom(const std::vector<const std::string *> &params,
                      [&](const std::string *p) { return named.count(*p); });
 }
 
-} // namespace
-
 Sema::ExprChecker::OtherSide
 Sema::ExprChecker::needsOtherSide(const ast::Expr *e) const {
   if (const auto *t = ast::dyn_cast<ast::TernaryExpr>(e))
     return std::min(needsOtherSide(t->getTrueExpr()),
                     needsOtherSide(t->getFalseExpr()));
   // A literal takes the other side's element types and forms (#368: `if c
-  // then (1, Node(3)) else (2, s)` holds a `shared` element).
-  if (ast::isa<ast::TupleLiteralExpr>(e) || ast::isa<ast::ArrayLiteralExpr>(e))
+  // then (1, Node(3)) else (2, s)` holds a `shared` element), and a number
+  // literal its sized type (`if c then 5 else x` with `x: u8`).
+  if (ast::isa<ast::TupleLiteralExpr>(e) ||
+      ast::isa<ast::ArrayLiteralExpr>(e) || isNumericLiteral(e))
     return OtherSide::Helps;
   if (const auto *ev = ast::dyn_cast<ast::EnumValueExpr>(e))
     return S.EnumTemplates.count(ev->getEnumName()) && !ev->hasTypeArgs()
@@ -3816,7 +3814,8 @@ Sema::ExprChecker::checkCallBeforeArgs(ast::CallExpr *node, ast::Type *expected,
        (genericStatic ? node->hasTypeArgs()
                       : (node->hasTypeArgs() || node->hasOwnerTypeArgs()) &&
                             S.isTemplateStatic(node->getCalleeName())));
-  if (explicitInstance && !S.resolveGenericCall(node, {}))
+  if (std::vector<ast::Type *> none;
+      explicitInstance && !S.resolveGenericCall(node, none))
     return nullptr;
   // A conversion's argument flows into no one type (`Str(x)` takes any
   // `Showable`), so it gives none to a generic call in it (#435): the `Str`
@@ -4819,13 +4818,41 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
   const MovedMap movedBefore =
       node->isRepeat() ? S.MovedVars : MovedMap{}; // checkRepeatValue's
   for (ast::Expr *elem : node->getElements()) {
+    // A place's cell is the element, as it is an untyped variable's
+    // initializer (givesCell), and no element is a cell: `[c, d]` is no
+    // quiet snapshot of the numbers they hold.
+    S.WantAtomicHandle = Sema::givesCell(nullptr, elem);
     auto *ty = visit(elem);
+    S.WantAtomicHandle = false;
     if (!ty)
       return nullptr;
     if (ty == S.Ctx.getVoidTy()) {
       S.error(elem->getLocation(),
               "array element " + std::to_string(elemTys.size()) +
                   " has type 'void' (the expression produces no value)");
+      return nullptr;
+    }
+    if (auto *cell = ast::dyn_cast<ast::AtomicType>(ty)) {
+      // The place, named without its `move`.
+      const ast::Expr *place = elem;
+      if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(elem);
+          u && u->getOpcode() == ast::UnaryOpcode::Move)
+        place = u->getOperand();
+      const std::string text =
+          Sema::isPlaceChain(elem) ? S.placeText(place) : std::string();
+      S.error(elem->getLocation(),
+              (text.empty() ? "array element " + std::to_string(elemTys.size())
+                            : "'" + text + "'") +
+                  " is an '" + typeName(cell) +
+                  "', a cell, and an array's element is no cell of its own: "
+                  "a struct's field holds one" +
+                  (ast::isa<ast::AtomicArrayType>(cell)
+                       ? std::string()
+                       : ", 'atomic " + typeName(cell->getInnerType()) +
+                             "[n]' is one cell of n numbers, and '" +
+                             typeName(cell->getInnerType()) + "(" +
+                             (text.empty() ? "..." : text) +
+                             ")' reads the number it holds"));
       return nullptr;
     }
     elemTys.push_back(ty);
@@ -5161,24 +5188,26 @@ ast::Type *Sema::ExprChecker::visitTernaryExpr(ast::TernaryExpr *node) {
   // Maybe::Just(1) else Maybe::Nothing`, `if c then Maybe::Nothing else
   // Maybe::Just(1)`, `if c then none() else Maybe::Just(1)`).
   ast::Type *expected = std::exchange(S.VariantExpectation, nullptr);
+  // Inside a `try`, the slot the conditional is passed to is each arm's:
+  // into a result-typed parameter its calls go as they are (`try keep(if c
+  // then parse(a) else parse(b))`), as a call alone does (coverResult).
+  std::optional<ast::Type *> cover;
+  if (auto x = S.CoverExpectations.find(node); x != S.CoverExpectations.end()) {
+    cover = x->second;
+    S.CoverExpectations.erase(x);
+  }
   auto visitArm = [&](ast::Expr *arm, ast::Type *want) {
     struct OnSomePaths {
       unsigned &Depth;
       explicit OnSomePaths(unsigned &d) : Depth(d) { ++Depth; }
       ~OnSomePaths() { --Depth; }
     } onSomePaths(S.ConditionalOperand);
-    // A literal arm's elements take the slot's (or the other arm's) types
-    // and forms (#368), as a literal does where it flows.
-    if (want && (ast::isa<ast::ArrayLiteralExpr>(arm) ||
-                 ast::isa<ast::TupleLiteralExpr>(arm)))
-      S.LiteralExpectation = want;
-    else if (want &&
-             (ast::isa<ast::EnumValueExpr>(arm) ||
-              ast::isa<ast::CallExpr>(arm) || ast::isa<ast::TernaryExpr>(arm)))
-      S.VariantExpectation = want;
-    else if (want && ast::isa<ast::MethodCallExpr>(arm))
-      S.MethodExpectations[arm] = want;
-    return visit(arm);
+    if (cover)
+      S.CoverExpectations[arm] = *cover;
+    // An arm takes the slot's (or the other arm's) type as a value flowing
+    // into it does: a literal's elements their types and forms (#368), a
+    // number literal its sized type (`if c then x else 5` with `x: i32`).
+    return visitInto(arm, want);
   };
   auto *condTy = visit(node->getCondition());
   ast::Type *trueTy = nullptr;
@@ -5332,8 +5361,13 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
   bool ok = true;
   for (size_t i = 0; i < node->getNumElements(); ++i) {
     ast::Expr *elem = node->getElements()[i];
-    auto *ty = visitExpecting(elem, expectedTT ? expectedTT->getElementType(i)
-                                               : nullptr);
+    ast::Type *want = expectedTT ? expectedTT->getElementType(i) : nullptr;
+    // A place's cell is the element as it is a variable's initializer
+    // (givesCell): `(move c, 1)` holds `c`'s cell, and `(c, 1)` would copy
+    // it.
+    S.WantAtomicHandle = Sema::givesCell(want, elem);
+    auto *ty = visitExpecting(elem, want);
+    S.WantAtomicHandle = false;
     if (!ty) {
       ok = false;
       continue;
@@ -5366,7 +5400,10 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
                               elem->getLocation(), /*implicitMove=*/false,
                               /*materialize=*/true, /*stored=*/true))
       ok = false;
-    if (holdsFixedArray(ty)) {
+    // An array into a cell element is the contents of a new cell, which the
+    // tuple holds (adoptLiteralElements), as a struct's cell field does.
+    if (holdsFixedArray(ty) &&
+        !(expectedTT && S.cellSlot(expectedTT->getElementType(i)))) {
       S.errorFixedArrayHere(elem->getLocation(), ty,
                             "tuple element " + std::to_string(i));
       ok = false;
@@ -8161,18 +8198,15 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     // An `atomic` variable (the prototype) starts as a new cell holding
     // the value, or as another handle to an `atomic` variable's cell.
     ast::Type *expectedInit = declTy;
-    if (!declTy || ast::isa<ast::AtomicType>(declTy)) {
-      // An `atomic` variable, field or parameter named as the initializer
-      // (`j = k`, `n: atomic int = st.hits`, `let j = k`): its handle.  A
-      // cell copies as another handle to it however the declaration is
-      // spelled, `let` or not -- `let` fixes the storage, and the storage
-      // of a handle is which cell it names.  A value makes a new cell; a
-      // snapshot of one is taken by naming the number's type (`let v: int =
-      // k`), which is a different declaration, not a quieter spelling.
-      WantAtomicHandle = isPlaceChain(node->getInitExpr());
-      if (auto *at = ast::dyn_cast<ast::AtomicType>(declTy))
-        expectedInit = at->getInnerType();
-    }
+    // An `atomic` variable, field or parameter named as the initializer
+    // (`j = k`, `n: atomic int = st.hits`, `o: atomic int? = move k`): its
+    // cell (givesCell), however the declaration is spelled, `let` or not.  A
+    // value makes a new cell; a snapshot of one is taken by naming the
+    // number's type (`let v: int = k`), which is a different declaration,
+    // not a quieter spelling.
+    WantAtomicHandle = givesCell(declTy, node->getInitExpr());
+    if (auto *at = declTy ? ast::dyn_cast<ast::AtomicType>(declTy) : nullptr)
+      expectedInit = at->getInnerType();
     // A lambda stored as a function type is that type (rule 1's reason).
     noteLambdaStored(node, expectedInit);
     auto *initTy = resolveExprType(node->getInitExpr(), expectedInit);
