@@ -220,16 +220,23 @@ public:
     return FilesRead;
   }
 
-  /// The modules built from source whose cache entries are to be written
-  /// once the program verified (none when the cache is not written), and
-  /// the interface of each.
-  std::vector<std::string> cacheable() const;
+  /// The modules built from source whose code is what a module file of
+  /// theirs holds, whether or not the cache is written (each but those
+  /// keepUncached() left out): the lowering trims each as its file will
+  /// hold it, and the driver writes their cache entries once the program
+  /// verified.  With builtInterface(), the interface of each.
+  std::vector<std::string> builtModules() const;
+  /// Whether @p canonical is one of builtModules().
+  bool isBuiltModule(const std::string &canonical) const;
   const pkm::Interface *builtInterface(const std::string &canonical) const;
 
-  /// Write the cache entry of @p canonical, one of cacheable(): @p code is
-  /// its CODE, @p object its compiled code (null when CODE is all of it).
-  /// A failure to write is reported on Verbose and otherwise ignored (the
-  /// cache is only a cache).
+  /// Write the cache entry of @p canonical, one of builtModules(), when the
+  /// cache is written: @p code is its CODE, @p object its compiled code
+  /// (null when CODE is all of it).
+  /// It is written through a temporary file and a rename
+  /// (pkm::writeFileAtomically): a symbolic link or a FIFO at the entry's
+  /// path is replaced, never written through.  A failure to write is
+  /// reported on Verbose and otherwise ignored (the cache is only a cache).
   void writeCacheEntry(const std::string &canonical, const pir::Module &code,
                        const pkm::Object *object);
 
@@ -237,7 +244,8 @@ public:
   /// @p out, from its exports, its direct imports, its source, its CODE,
   /// its TMPL section (empty when it has no templates) and its compiled
   /// code (null when CODE is all of it): MANIFEST, IFACE, TMPL, CODE, OBJ
-  /// and SYMIDX.
+  /// and SYMIDX.  Written as an output file (pkm::writeOutputFile): a link
+  /// or a device at @p out is written through.
   Status writeModuleFile(const std::filesystem::path &out,
                          const std::string &canonical, pkm::Interface iface,
                          std::vector<std::string> deps,

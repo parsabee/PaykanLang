@@ -160,9 +160,11 @@ inline RunResult runJITModule(std::unique_ptr<llvm::Module> module,
   return {*resultOrErr, outStr, errStr, true};
 }
 
-/// The mlir backend: PIR -> MLIR -> LLVM IR (through the bitcode cache,
-/// like the driver) -> JIT, in process, with the compiled code of the
-/// modules @p resolver loaded from a `.pkm` that has some.
+/// The mlir backend: PIR -> MLIR -> LLVM IR (through the bitcode cache
+/// under @p projectRoot, like the driver; with no project root, none: a
+/// test never reads or writes a cache outside its own directory) -> JIT, in
+/// process, with the compiled code of the modules @p resolver loaded from a
+/// `.pkm` that has some.
 inline RunResult runProgramMLIR(
     const pir::Program &program, const std::vector<std::string> *args,
     const std::string &projectRoot,
@@ -184,7 +186,9 @@ inline RunResult runProgramMLIR(
         if (!code)
           return Status::error(llvm::toString(code.takeError()));
         return std::move(*code);
-      });
+      },
+      /*verbose=*/nullptr, /*readCache=*/!projectRoot.empty(),
+      /*writeCache=*/!projectRoot.empty());
   if (!module)
     return {-1, "", module.status().message(), false};
   // As the driver's `run` (MLIRBackend.cpp): the host layout and the LLVM

@@ -4937,6 +4937,35 @@ TEST(Driver, BuildReportsACompilerThatCannotRun) {
   std::filesystem::remove_all(dir);
 }
 
+// `paykan build` started with SIGCHLD ignored, as a daemon or a supervisor
+// may leave it, links and exits 0 (#530): the wait for cc failed with
+// ECHILD, and the build exited 1 after cc had written the program.  (On
+// macOS exec drops the reaping an ignored SIGCHLD asks for, so there this
+// passes either way; Spawn.WaitsForAToolWithSigchldIgnored ignores it in
+// the process itself.)
+TEST(Driver, BuildLinksWithSigchldIgnored) {
+  REQUIRE_BACKEND();
+  auto dir = freshDir("sigchld_ignored");
+  std::ofstream(dir / "hello.pkn") << kHello;
+#ifdef PAYKAN_TEST_DEFAULT_CC
+  const std::string compiler = PAYKAN_TEST_DEFAULT_CC;
+#else
+  const std::string compiler = "cc";
+#endif
+  std::vector<std::string> argv{kPaykan};
+  if (!testBackend().empty())
+    argv.push_back("--backend=" + testBackend());
+  for (const char *arg : {"build", "hello.pkn", "-o", "hello"})
+    argv.emplace_back(arg);
+  auto [rc, out] = runIgnoringSigchld(dir, argv, {"CC", compiler});
+  EXPECT_EQ(rc, 0) << out;
+  EXPECT_EQ(out, "");
+  auto [rc2, out2] = run((dir / "hello").string() + " 2>&1");
+  EXPECT_EQ(rc2, 0) << out2;
+  EXPECT_EQ(out2, "hello\n");
+  std::filesystem::remove_all(dir);
+}
+
 // $CC may carry arguments (finding 71): its first word is the program, the
 // others come right after it (`env cc` runs cc, as `ccache cc` would), where
 // `build` ran the whole value as one program's name (`exec of 'cc -O0'

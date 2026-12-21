@@ -69,6 +69,16 @@ Val ModuleLowering::ExprEmitter::visit(ast::Expr *node) {
     if (fresh)
       L.emitRelease(cell);
   }
+  // A string read that a later operand moves what it was read from: a
+  // string of its own, copied where it is read, as the callee owns the
+  // moved one (DetachedReads, #425).  The read is a reference of its own
+  // here (noteHeldReads, noteBorrowedReads), which the copy replaces.
+  if (v && v.Ty == Type::Box && L.DetachedReads.count(node) &&
+      L.exprProducesFreshBox(node)) {
+    Val copy = L.emitCloneBox(v, node->getResolvedType());
+    L.emitRelease(v);
+    v = copy;
+  }
   // A `Str` stored where it may be changed in place, or held by several
   // names, is not a literal's static object (#363, Expr::isUnshared): the
   // reference it carries is exchanged for one to a string of its own.
@@ -103,6 +113,9 @@ ast::Expr *ModuleLowering::ExprEmitter::visitedFirst(ast::Expr *e) {
     // A field's function value: in a struct's bytes, or in an object.
     if (m->isFieldCall())
       return L.getExprStructType(recv) ? L.memValueVisitsFirst(recv) : recv;
+    // A set value's `message()`: read where it is (emitSetMessage).
+    if (ast::isa<ast::ErrorSetType>(ty))
+      return L.memValueVisitsFirst(recv);
     if (ast::isa<ast::SliceType>(ty))
       return nullptr;
     // A builtin `clone()` of a value held in memory (a function value, an
@@ -1226,7 +1239,7 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
       Type paramTy = initArgs.size() < superFn->Sig.Params.size()
                          ? superFn->Sig.Params[initArgs.size()]
                          : Type::Void;
-      if (L.isMemArg(argExpr) && !argExpr->getNewAtomicCell()) {
+      if (L.isMemArg(argExpr)) {
         Val p = L.emitMemAddress(argExpr); // passed by address
         if (!p)
           return Val();
@@ -1329,7 +1342,7 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
     Type paramTy = args.size() < callee->Sig.Params.size()
                        ? callee->Sig.Params[args.size()]
                        : Type::Void;
-    if (L.isMemArg(arg) && !arg->getNewAtomicCell()) {
+    if (L.isMemArg(arg)) {
       Val p = L.emitMemAddress(arg); // passed by address
       if (!p)
         return Val();
@@ -2398,7 +2411,7 @@ bool ModuleLowering::ExprEmitter::emitMethodArgs(
         return false;
       continue;
     }
-    if (L.isMemArg(argExpr) && !argExpr->getNewAtomicCell()) {
+    if (L.isMemArg(argExpr)) {
       Val p = L.emitMemAddress(argExpr); // passed by address
       if (!p)
         return false;
@@ -2528,10 +2541,26 @@ Val ModuleLowering::visitDestructureStmt(ast::DestructureStmt *node) {
   assert(tt && tt->getArity() == node->getNumTargets() &&
          "Sema must resolve the destructured value to a matching TupleType");
 
+  // An element of a tuple literal whose target is a `weak` variable makes
+  // its weak reference where it is evaluated, as `w = e;` does (#423).
+  std::unordered_map<size_t, pir::LocalId> weakAt;
+  auto *literal = ast::dyn_cast<ast::TupleLiteralExpr>(node->getValue());
+  for (size_t i = 0; literal && i < node->getNumTargets(); ++i) {
+    const auto &target = node->getTargets()[i];
+    if (target.isSkip() || target.DeclType ||
+        !CurrentScope->findOwner(target.getName()) ||
+        !CurrentScope->isWeak(target.getName()))
+      continue;
+    weakAt[i] = B.addLocal(target.getName() + ".weak", Type::Weak);
+    WeakElements[literal->getElements()[i]] = weakAt[i];
+  }
+
   // The tuple's bytes, kept until every element is copied out (`a, b = (b,
   // a);` reads both before either is replaced).
   size_t mark = MemTemps.size();
   Val base = emitMemAddress(node->getValue());
+  for (const auto &entry : weakAt)
+    WeakElements.erase(literal->getElements()[entry.first]);
   if (!base)
     return Val();
 
@@ -2579,6 +2608,12 @@ Val ModuleLowering::visitDestructureStmt(ast::DestructureStmt *node) {
       continue;
     }
 
+    if (auto it = weakAt.find(i); it != weakAt.end()) {
+      pir::LocalId local = owner->lookup(name);
+      B.weakRelease(B.load(local, "old.weak"));
+      B.store(local, B.load(it->second, name + ".weak"));
+      continue;
+    }
     Val v = emitElementLoad(at, elemTy);
     if (ast::isCountedRef(
             elemTy)) // the binding becomes an owner of the element

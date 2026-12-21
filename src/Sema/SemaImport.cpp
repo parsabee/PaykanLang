@@ -14,10 +14,12 @@
 #include "Sema.h"
 #include "paykan/ast/Interchange.h"
 #include "paykan/modules/ModuleResolver.h"
+#include "paykan/pkm/Format.h"
 #include "paykan/pkm/Templates.h"
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -267,10 +269,26 @@ static bool parseExportedMembers(ast::ASTContext &ctx, const std::string &text,
   }
 }
 
+/// The levels parseExportedType is in on this thread, and how many it may
+/// be in: a module file's names are read first with pkm::kMaxTypeNesting
+/// (checkInterfaceTypes), so a name nested deeper is an unknown type, not a
+/// stack that overflows.  The names of a module built from source in this
+/// run are the compiler's own, as deep as its instances are: no limit.
+thread_local unsigned exportedTypeDepth = 0;
+thread_local unsigned exportedTypeLimit = UINT_MAX;
+
 /// A type, then a result's or a set value's tail when one follows.
 static ast::Type *parseExportedType(ast::ASTContext &ctx,
                                     const std::string &text, size_t &pos,
                                     ast::Qualifier &qual) {
+  struct Level {
+    Level() { ++exportedTypeDepth; }
+    ~Level() { --exportedTypeDepth; }
+    Level(const Level &) = delete;
+    Level &operator=(const Level &) = delete;
+  } level;
+  if (exportedTypeDepth > exportedTypeLimit)
+    return nullptr;
   // `! A | B`: a result with no value.
   if (text.compare(pos, 2, "! ") == 0) {
     pos += 2;
@@ -315,7 +333,9 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     pos += kTask.size();
     ast::Qualifier resultQual;
     ast::Type *result = parseExportedType(ctx, text, pos, resultQual);
-    if (!result || pos >= text.size() || text[pos] != '>')
+    // No task is of a task: an `async fn`'s result is its value's.
+    if (!result || ast::isa<ast::TaskType>(result) || pos >= text.size() ||
+        text[pos] != '>')
       return nullptr;
     ++pos;
     ty = ctx.getTaskType(resultQual.isUnique()
@@ -428,6 +448,10 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     return std::exchange(qual, ast::Qualifier{});
   };
   for (;;) {
+    // As the source: `void` takes no suffix.
+    if (ty == ctx.getVoidTy() && pos < text.size() &&
+        (text[pos] == '[' || text[pos] == '?'))
+      return nullptr;
     if (text.compare(pos, 2, "[]") == 0) {
       pos += 2;
       ty = ctx.getSliceType(ty, elements());
@@ -446,6 +470,9 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
         ty = ctx.getFixedArrayType(
             ty, *it, it == lengths.rbegin() ? elemQual : ast::Qualifier{});
     } else if (pos < text.size() && text[pos] == '?') {
+      // As the source: no optional of an optional.
+      if (ast::isa<ast::OptionalType>(ty))
+        return nullptr;
       ++pos;
       ty = ctx.getOptionalType(ty);
     } else {
@@ -1073,6 +1100,12 @@ Sema::ModuleInfo Sema::fromInterface(const pkm::Interface &iface) {
 }
 
 Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
+  const unsigned outerLimit =
+      std::exchange(exportedTypeLimit, pkm::kMaxTypeNesting);
+  struct Restore {
+    unsigned Limit;
+    ~Restore() { exportedTypeLimit = Limit; }
+  } restore{outerLimit};
   // The types an importer reconstructs, by name, before it resolves a
   // signature (injectModule): every type an export names is a builtin or
   // one the interface describes.  A builtin's name or a record's (an
@@ -2408,7 +2441,10 @@ const Sema::InstantiationInfo *Sema::instantiationInfo(ast::ClassType *ct) {
     return nullptr;
   auto tmpl = ClassTemplates.find(hiddenQualifier(origin->second) +
                                   names::kQualSep + base);
-  if (tmpl == ClassTemplates.end())
+  // An instance has an argument for each of its template's parameters,
+  // whatever a module file names (an instance is read by them).
+  if (tmpl == ClassTemplates.end() ||
+      tmpl->second->getTypeParams().size() != args.size())
     return nullptr;
   return &(ClassInstantiationInfo[ct] =
                InstantiationInfo{tmpl->second, std::move(args)});
@@ -2428,7 +2464,10 @@ Sema::structInstantiationInfo(ast::StructType *st) {
     return nullptr;
   auto tmpl = StructTemplates.find(hiddenQualifier(origin->second) +
                                    names::kQualSep + base);
-  if (tmpl == StructTemplates.end())
+  // An instance has an argument for each of its template's parameters,
+  // whatever a module file names (an instance is read by them).
+  if (tmpl == StructTemplates.end() ||
+      tmpl->second->getTypeParams().size() != args.size())
     return nullptr;
   return &(StructInstantiationInfos[st] =
                StructInstantiationInfo{tmpl->second, std::move(args)});
@@ -2448,7 +2487,10 @@ Sema::enumInstantiationInfo(ast::EnumType *et) {
     return nullptr;
   auto tmpl = EnumTemplates.find(hiddenQualifier(origin->second) +
                                  names::kQualSep + base);
-  if (tmpl == EnumTemplates.end())
+  // An instance has an argument for each of its template's parameters,
+  // whatever a module file names (an instance is read by them).
+  if (tmpl == EnumTemplates.end() ||
+      tmpl->second->getTypeParams().size() != args.size())
     return nullptr;
   return &(EnumInstantiationInfos[et] =
                EnumInstantiationInfo{tmpl->second, std::move(args)});
@@ -2708,14 +2750,63 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
   auto mt = std::make_shared<ModuleTemplates>();
   mt->Module = canonical;
   mt->Uses.emplace_back(canonical, "");
-  for (std::string &u : t->Uses)
+  // The modules the bodies use besides this one, each once (as
+  // encodeTemplates lists them): no compilation writes the module among
+  // them, nor one twice.
+  for (std::string &u : t->Uses) {
+    if (std::any_of(mt->Uses.begin(), mt->Uses.end(),
+                    [&](const auto &use) { return use.first == u; }))
+      return Status::error(
+          "TMPL: module '" + u + "' is " +
+          (u == canonical ? "the module itself" : "named twice") +
+          " among the modules its bodies use");
     mt->Uses.emplace_back(std::move(u), "");
+  }
   mt->Classes = tu->getGenericClassDecls();
   mt->Functions = tu->getGenericFuncDecls();
   mt->Structs = tu->getGenericStructDecls();
   mt->Enums = tu->getGenericEnumDecls();
   // The module's own traits, which its bounds and `is` lists name.
   mt->Traits = tu->getTraitDecls();
+  // A template's type parameters, and a block's, are as its module's
+  // source has them (registerGenericTemplates): none named twice, and a
+  // block names as many as its template has.  An instance reads its
+  // arguments by them.
+  auto twice = [](const std::vector<const std::string *> &params)
+      -> const std::string * {
+    for (size_t i = 0; i < params.size(); ++i)
+      for (size_t j = 0; j < i; ++j)
+        if (*params[i] == *params[j])
+          return params[i];
+    return nullptr;
+  };
+  auto checkTemplate = [&](const char *kind, const std::string &name,
+                           const std::vector<const std::string *> &params) {
+    if (params.empty())
+      return Status::error("TMPL: generic " + std::string(kind) + " '" + name +
+                           "' has no type parameter");
+    if (const std::string *p = twice(params))
+      return Status::error("TMPL: duplicate type parameter '" + *p +
+                           "' in generic " + kind + " '" + name + "'");
+    return Status::ok();
+  };
+  for (const ast::ClassDecl *cd : mt->Classes)
+    if (Status s = checkTemplate("class", cd->getName(), cd->getTypeParams());
+        !s)
+      return s;
+  for (const ast::StructDecl *sd : mt->Structs)
+    if (Status s = checkTemplate("struct", sd->getName(), sd->getTypeParams());
+        !s)
+      return s;
+  for (const ast::EnumDecl *ed : mt->Enums)
+    if (Status s = checkTemplate("enum", ed->getName(), ed->getTypeParams());
+        !s)
+      return s;
+  for (const ast::FuncDecl *fd : mt->Functions)
+    if (Status s =
+            checkTemplate("function", fd->getName(), fd->getTypeParams());
+        !s)
+      return s;
   const auto &impls = tu->getImplDecls();
   if (impls.size() != t->Impls.size())
     return Status::error("TMPL: " + std::to_string(impls.size()) +
@@ -2749,6 +2840,30 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
         isClass  ? static_cast<const ast::Decl *>(mt->Classes[owner.Owner])
         : isEnum ? static_cast<const ast::Decl *>(mt->Enums[owner.Owner])
                  : mt->Structs[owner.Owner];
+    const std::vector<const std::string *> &want =
+        isClass  ? mt->Classes[owner.Owner]->getTypeParams()
+        : isEnum ? mt->Enums[owner.Owner]->getTypeParams()
+                 : mt->Structs[owner.Owner]->getTypeParams();
+    const std::string &name = isClass  ? mt->Classes[owner.Owner]->getName()
+                              : isEnum ? mt->Enums[owner.Owner]->getName()
+                                       : mt->Structs[owner.Owner]->getName();
+    const char *kind = isClass ? "class" : isEnum ? "enum" : "struct";
+    const auto &params = impls[i]->getTypeParams();
+    if (params.size() != want.size()) {
+      std::string msg = "TMPL: 'impl " + name;
+      msg += "' names ";
+      msg += std::to_string(params.size());
+      msg += " type parameter(s); generic ";
+      msg += kind;
+      msg += " '";
+      msg += name;
+      msg += "' has ";
+      msg += std::to_string(want.size());
+      return Status::error(msg);
+    }
+    if (const std::string *p = twice(params))
+      return Status::error("TMPL: duplicate type parameter '" + *p +
+                           "' in 'impl' block for '" + name + "'");
     mt->Impls[d].push_back(impls[i]);
   }
   // The blocks the templates' `is` lists stand for, where the module had

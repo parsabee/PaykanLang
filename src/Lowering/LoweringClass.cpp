@@ -678,9 +678,18 @@ Val ModuleLowering::lowerMemberAssignStmt(ast::MemberAssignStmt *node) {
     emitMemAssign(B.fieldAddr(objPtr, ct->getName(), node->getFieldName(),
                               node->getFieldName() + ".addr"),
                   fieldASTTy, node->getValue(), /*reached=*/!first);
+  } else if (ct->isWeakField(node->getFieldName())) {
+    // A `weak` field takes a weak reference to what the value names, and
+    // drops the one it held (null-safe), which a first store has none of.
+    Val weak = emitWeakOf(node->getValue(), node->getFieldName() + ".weak");
+    if (!weak)
+      return Val();
+    if (!first)
+      B.weakRelease(B.fieldLoad(objPtr, ct->getName(), node->getFieldName(),
+                                Type::Weak, "old.field"));
+    B.fieldStore(objPtr, ct->getName(), node->getFieldName(), weak);
   } else if (fieldASTTy && ast::isCountedRef(fieldASTTy)) {
-    // The slot owns a box (or, for a `weak` field, a weak reference):
-    // retain/steal the new one, release the old one.
+    // The slot owns a box: retain/steal the new one, release the old one.
     Val newShared;
     // A unique value flowing into an `atomic` or `mutex` field (the
     // prototype) is frozen, or made a cell, at this store, as one flowing
@@ -707,20 +716,6 @@ Val ModuleLowering::lowerMemberAssignStmt(ast::MemberAssignStmt *node) {
       newShared = exprAlreadyShared(node->getValue())
                       ? takeSharedOwnership(node->getValue(), rhs)
                       : emitSharedNew(rhs, "field.shared");
-    }
-
-    if (ct->isWeakField(node->getFieldName())) {
-      // The field takes a weak reference to the object; the +1 handed over
-      // is dropped, and so is the old weak reference (null-safe).
-      Val weak = B.weakNew(newShared, node->getFieldName() + ".weak");
-      if (!newShared.isNull())
-        emitRelease(newShared);
-      if (!first)
-        B.weakRelease(B.fieldLoad(objPtr, ct->getName(), node->getFieldName(),
-                                  Type::Weak, "old.field"));
-      B.fieldStore(objPtr, ct->getName(), node->getFieldName(), weak);
-      releaseIfOwned(recv.Owned);
-      return Val();
     }
 
     // Release the old value only if it is non-null, and after the store

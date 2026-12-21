@@ -105,7 +105,10 @@ std::string llvmIRText(const std::string &text, std::string &err) {
     return "";
   }
   llvm::LLVMContext ctx;
-  auto module = mlir_backend::compileProgram(*program, ctx, "t", "");
+  auto module =
+      mlir_backend::compileProgram(*program, ctx, "t", "", {}, nullptr,
+                                   /*readCache=*/false,
+                                   /*writeCache=*/false);
   if (!module) {
     err = module.status().message();
     return "";

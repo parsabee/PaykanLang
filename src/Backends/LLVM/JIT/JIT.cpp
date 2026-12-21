@@ -392,11 +392,11 @@ llvm::Expected<int> runModule(std::unique_ptr<llvm::Module> module,
   }
   if (auto err =
           mainDylib.define(llvm::orc::absoluteSymbols(std::move(runtimeSyms))))
-    return std::move(err);
+    return err;
 
   // Add the module.
   if (auto err = jit->addIRModule(std::move(tsm)))
-    return std::move(err);
+    return err;
 
   // The program's native C (#198): its objects and archives are linked like
   // the module, their runtime calls resolve against the table above, and

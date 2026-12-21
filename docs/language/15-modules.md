@@ -659,10 +659,22 @@ uses another module's holds its own copies of the instantiations it uses
   build ID is a hash of the compiler's sources, so two builds of one version from
   different sources do not share entries. A release has none: its version identifies it.
 - **Robustness.** Entries are written atomically (to a temporary file that is then renamed
-  into place), and only after the whole program verified. An entry that is missing,
+  into place, replacing whatever is at the entry's path: a symbolic link there is replaced,
+  never written through), and only after the whole program verified. An entry that is missing,
   truncated, corrupt or out of date is rebuilt. `--rebuild-modules` reads no entry, as if the
   cache were empty, and `--no-module-cache` neither reads nor writes one. The directory is
-  purely a cache: deleting it at any time is safe and only costs a recompile.
+  purely a cache: deleting it at any time is safe and only costs a recompile. No file is
+  written that a reader would refuse: a module whose type names are longer than 64 KiB, or
+  nest more than 1024 levels deep (as an instance's can, by its type arguments), has no
+  module file. It is built from source on every run, `--verbose` says why (`module m:
+  cannot write .paykan_cache/m.pkm: its module file would not be read back: ...`), and
+  `--emit-pkm` fails with that reason.
+- **One program.** A program compiles to the same code wherever its modules come from:
+  built from source in this run, read from the cache or from prebuilt files, or under
+  `--no-module-cache`. A module built from source holds only what its module file would
+  (a copy's method it does not call is left to the importers that do), and the modules are
+  in one order, each after its imports, which come by name. A module file is thus the same,
+  byte for byte, whichever of these runs made it.
 - **The backend's cache.** The mlir backend keeps the LLVM IR of each imported module's PIR
   (its copies of instantiations) in the cache too, as bitcode (`a/b/c.bc`; the main file's is
   never cached), validated by its own key (the part of that PIR the program uses, the

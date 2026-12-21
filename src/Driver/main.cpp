@@ -438,7 +438,7 @@ std::string executableOf(const Options &opts) {
 
 /// Why a file cannot be written at @p path, or "" when nothing says so yet:
 /// it is a directory, or the directory it goes in does not exist, said as
-/// every writer says it (printOutput, pkm::writeFileAtomically).  `build`
+/// every writer says it (printOutput, pkm::writeOutputFile).  `build`
 /// checks its executable before it compiles anything, where the linker
 /// found out last, in its own words (`cannot open output file`).
 std::string unwritablePath(const std::string &path) {
@@ -457,7 +457,7 @@ std::string unwritablePath(const std::string &path) {
 /// standard output without -o.  The file is never one the command reads
 /// (overwritesInput, with @p resolver when the imports were resolved), and
 /// is written once all of it was printed, as a module file is
-/// (pkm::writeFileAtomically): a failure leaves what the path names as it
+/// (pkm::writeOutputFile): a failure leaves what the path names as it
 /// was.
 template <typename Print>
 int printOutput(const Options &opts,
@@ -474,7 +474,7 @@ int printOutput(const Options &opts,
   if (int status = print(text); status != EXIT_SUCCESS)
     return status;
   const std::string bytes = std::move(text).str();
-  paykan::Status s = pkm::writeFileAtomically(
+  paykan::Status s = pkm::writeOutputFile(
       path,
       std::span(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()));
   return s ? EXIT_SUCCESS : fail("cannot write '" + path + "': " + s.message());
@@ -1052,7 +1052,7 @@ int main(int argc, char *argv[]) {
   // could not be written has none, so its code stays in the program, as
   // under --no-module-cache, and so does the code of one that has to do
   // with tasks, which the C runs where they are called.
-  for (const std::string &name : resolver.cacheable()) {
+  for (const std::string &name : resolver.builtModules()) {
     // An import: the main module, first, is never cached (a program's
     // knows what no module that may be imported may know).
     auto mod = std::find_if(

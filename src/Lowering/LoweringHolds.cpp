@@ -215,6 +215,11 @@ private:
   }
   bool replaces(const Effect &effect, const ast::Expr *read,
                 bool forLending = false) const;
+  /// `move @p place`: a read in use of what the place holds, or of what
+  /// that reaches, is let go of with it once the callee given it lets go of
+  /// it, and takes a reference of its own; a string read, a string of its
+  /// own (#425).
+  void moves(const ast::UnaryExpr *move);
   /// The box read @p u leaves, given to a lending callee as a box of its
   /// own: a read of LentReads, in use until the call returns (its one
   /// element), unless its storage is a variable's that the statement may
@@ -289,9 +294,7 @@ bool ModuleLowering::BorrowedReads::gives(ast::Expr *arg, Callee callee) const {
   return !root || L.CurrentScope->inoutType(root->getName()) != Type::Void;
 }
 
-// The variable a read is a part of the storage of (`h` of `h.b.s`, `xs` of
-// `xs[i]`), or null (a call's result).
-static const ast::Identifier *rootOf(const ast::Expr *e) {
+const ast::Identifier *ModuleLowering::rootOf(const ast::Expr *e) {
   while (e) {
     if (const auto *id = ast::dyn_cast<ast::Identifier>(e))
       return id;
@@ -346,6 +349,56 @@ bool ModuleLowering::BorrowedReads::replaces(const Effect &effect,
     if (effect.Types.count(L.slotType(c)))
       return true;
   return false;
+}
+
+// The parts of the place @p e outward from the variable it is rooted in,
+// the variable's name first: a field's name, `.<i>` for a tuple's element,
+// an empty one for any element of an array; none for a call's result.
+static std::vector<std::string> pathOf(const ast::Expr *e) {
+  std::vector<std::string> parts;
+  while (e) {
+    if (const auto *id = ast::dyn_cast<ast::Identifier>(e)) {
+      parts.push_back(id->getName());
+      std::reverse(parts.begin(), parts.end());
+      return parts;
+    }
+    if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(e)) {
+      parts.push_back(ma->getFieldName());
+      e = ma->getReceiver();
+    } else if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(e)) {
+      parts.emplace_back();
+      e = se->getArray();
+    } else if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(e)) {
+      parts.push_back("." + std::to_string(ti->getIndex()));
+      e = ti->getTuple();
+    } else {
+      return {};
+    }
+  }
+  return {};
+}
+
+void ModuleLowering::BorrowedReads::moves(const ast::UnaryExpr *move) {
+  const ast::Expr *place = move->getOperand();
+  ast::Type *ty = const_cast<ast::Expr *>(place)->getResolvedType();
+  if (move->moveIsCopy() ||
+      !(ast::isMemType(ty) ? L.movesBytes(move) : ast::isCountedRef(ty)))
+    return;
+  const std::vector<std::string> from = pathOf(place);
+  if (from.empty())
+    return;
+  for (const ast::Expr *read : Live) {
+    const std::vector<std::string> path = pathOf(read);
+    if (path.size() < from.size() ||
+        !std::equal(from.begin(), from.end(), path.begin()))
+      continue;
+    if (L.LentReads.count(read))
+      L.NotLendable.insert(read);
+    else
+      L.HeldReads.insert(read);
+    if (L.isStringRead(read))
+      L.DetachedReads.insert(read);
+  }
 }
 
 std::vector<const ast::Expr *>
@@ -1011,6 +1064,8 @@ ModuleLowering::BorrowedReads::eval(ast::Expr *e, bool place) {
       return {};
     }
     eval(ue->getOperand());
+    if (ue->getOpcode() == ast::UnaryOpcode::Move)
+      moves(ue);
     return {};
   }
   // A `try` gives its operand's success, or leaves with its error.

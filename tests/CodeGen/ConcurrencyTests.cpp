@@ -1492,6 +1492,47 @@ TEST(Concurrency, APlainArrayFlowsIntoAnAtomicSlotAsANewCell) {
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
+// A plain array passed to an `atomic T[n]` parameter through a function
+// value becomes a new cell, as it does in a direct call (#492): through a
+// lambda, a parameter of function type and a field of function type, a
+// literal and a variable, whose elements the callee's write to its cell
+// leaves as they were.  With and without the passes the driver runs.
+TEST(Concurrency, APlainArrayPassedThroughAFunctionValueBecomesANewCell) {
+  const std::string source = R"(import ::io;
+    class O { cb: (atomic int[3]) -> int; }
+    fn total(a: atomic int[3]) -> int {
+      a[1] = 100;
+      return a[0] + a[1] + a[2];
+    }
+    fn apply(f: (atomic int[3]) -> int) -> int {
+      xs: int[3] = [1, 2, 3];
+      let n = f(xs);
+      return n + xs[1];
+    }
+    fn main() -> int {
+      let f = fn(a: atomic int[3]) -> int => a[0] + a[2];
+      io::println(Str(f([1, 2, 3])));
+      xs: int[3] = [4, 5, 6];
+      io::println(Str(f(xs)) + " " + Str(xs[0]));
+      io::println(Str(apply(total)));
+      o = O(total);
+      ys: int[3] = [1, 2, 3];
+      io::println(Str(o.cb(ys)) + " " + Str(ys[1]));
+      io::println(Str(o.cb([0, 0, 0])));
+      return 0;
+    }
+  )";
+  for (bool passes : {false, true}) {
+    LeakGuard g;
+    paykan::pir::Statistics stats;
+    auto r =
+        passes ? compilePassesAndRun(source, stats) : compileAndRun(source);
+    ASSERT_TRUE(r.CompileOk) << r.StdErr;
+    EXPECT_EQ(r.StdOut, "4\n10 4\n106\n104 2\n100\n") << passes;
+    EXPECT_EQ(liveBlocksAfterRun(), 0) << passes;
+  }
+}
+
 TEST(Concurrency, ACompoundAssignmentOfAnElementIsOneOperation) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;

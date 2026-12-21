@@ -122,15 +122,21 @@ private:
   std::vector<Pending> Pendings;
 };
 
-/// Writes @p bytes at @p path.  A regular file, or a path that names
-/// nothing, is written through a temporary file in the same directory and a
-/// rename, so a reader never sees a partial file; the directory must exist.
-/// What is not a regular file is written in place, as a program writes the
-/// file it is given: a symbolic link keeps naming its file, a device or a
-/// FIFO stays one.  A failure's message is its reason (`No space left on
-/// device`).
+/// Writes @p bytes at @p path through a temporary file in the same
+/// directory and a rename, so a reader never sees a partial file and
+/// whatever was at the path is replaced whole: a symbolic link, a FIFO or a
+/// device there is replaced, never written through (a cache entry).  The
+/// directory must exist; a directory at the path is an error.  A failure's
+/// message is its reason (`No space left on device`).
 Status writeFileAtomically(const std::filesystem::path &path,
                            std::span<const uint8_t> bytes);
+/// Writes @p bytes at @p path as a program writes the output file it is
+/// given (`-o`): a regular file, or a path that names nothing, as
+/// writeFileAtomically writes it; what is not a regular file is written in
+/// place, so a symbolic link keeps naming its file, and a device or a FIFO
+/// stays one (`-o /dev/null`).
+Status writeOutputFile(const std::filesystem::path &path,
+                       std::span<const uint8_t> bytes);
 /// Largest file readFileBytes reads (docs/design/pkm.md §1.6), 256 MiB, as
 /// for a source file (frontend::kMaxSourceBytes).
 inline constexpr uint64_t kMaxFileBytes = uint64_t{256} << 20;

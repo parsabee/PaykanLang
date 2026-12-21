@@ -7,6 +7,41 @@ class Task {
   name: Str;
 }
 
+// A job that, going away, queues follow-ups on the queue it was in: `clear`
+// takes the queue's priorities and push order with its values, so a job a
+// `__deinit__` pushes during the clear keeps the priority it was pushed
+// with (#510).
+class Owner {
+  pq: collections::PriorityQueue<Job>;
+}
+impl Owner {
+  fn __init__() {
+    self.pq = collections::PriorityQueue<Job>(collections::Order::Min);
+  }
+}
+
+class Job {
+  owner: weak mutable Owner?;
+  n: int;
+}
+impl Job {
+  fn __init__(owner: shared mutable Owner, n: int) {
+    self.owner = owner;
+    self.n = n;
+  }
+  fn __deinit__() {
+    if self.n == 1 {
+      match self.owner {
+        o: shared mutable Owner {
+          o.pq.push(Job(o, 2), 100);
+          o.pq.push(Job(o, 4), 200);
+        }
+        _ { }
+      }
+    }
+  }
+}
+
 fn main() -> int {
   mins = collections::PriorityQueue<Str>(collections::Order::Min);
   io::println(Str(mins.len()) + " " + Str(mins.isEmpty()) + " "
@@ -75,5 +110,19 @@ fn main() -> int {
   q.push("x", 1);
   q.clear();
   io::println(Str(q.isEmpty()));
+
+  // Jobs pushed by a `__deinit__` while `clear` drops the queue's.
+  o: shared mutable = Owner();
+  o.pq.push(Job(o, 5), 8);
+  o.pq.push(Job(o, 1), 7);
+  o.pq.clear();
+  io::println("len " + Str(o.pq.len()) + ", job " + Str(o.pq.peek().n)
+      + ", priority " + Str(o.pq.peekPriority()));
+  o.pq.push(Job(o, 3), 50);
+  popped = "pops";
+  while not o.pq.isEmpty() {
+    popped = popped + " " + Str(o.pq.peekPriority()) + ":" + Str(o.pq.pop().n);
+  }
+  io::println(popped);
   return 0;
 }

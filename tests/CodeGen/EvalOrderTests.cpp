@@ -392,3 +392,126 @@ fn main() -> int {
                "101 200 300 1\naz b 2\n10 2 q! 2 3\n6 3 5\n-6 2 1 -5 "
                "7\n4\n113 8\n");
 }
+
+// An operand read before a later operand moves its variable keeps the value
+// it read (#425): the read takes a reference of its own, released once the
+// operator has used it, so the callee given the moved value does not free
+// what the operator then reads.  A string read is a string of its own, as
+// the callee owns the moved one and may change it in place.  Every local's
+// form, a by-value parameter, an optional, a field reached through the
+// variable, and the left operand of `==` (a string's, an object's `equals`).
+TEST(EvalOrder, AReadBeforeAMoveOfItsVariableKeepsItsValue) {
+  expectOutput(
+      "moved", R"(class Job {
+  name: Str;
+  view fn equals(o: Obj) -> bool {
+    match o {
+      j: view Job { return self.name == j.name; }
+      _ { return False; }
+    }
+  }
+}
+fn drop(s: Str) -> Str { return "|"; }
+fn same(s: Str) -> Str { return "12xyz"; }
+fn dropShared(s: shared Str) -> Str { return "|"; }
+fn dropOpt(s: Str?) -> Str? { return "12xyz"; }
+fn keep(j: Job) -> Str { return "|"; }
+fn twin(j: Job) -> Job { return Job("12xyz"); }
+fn param(b: Str) -> Str { return b + drop(move b); }
+fn main() -> int {
+  let b = Str(12) + "xyz";
+  io::println(b + drop(move b));
+  let e = Str(12) + "xyz";
+  io::println(Str(e == same(move e)));
+  x = Str(12) + "xyz";
+  x += drop(move x);
+  io::println(x);
+  let s: shared Str = Str(12) + "xyz";
+  io::println(s + dropShared(move s));
+  io::println(param(Str(12) + "xyz"));
+  let o: Str? = Str(12) + "xyz";
+  io::println(Str(o == dropOpt(move o)));
+  let j = Job(Str(12) + "xyz");
+  io::println(j.name + keep(move j));
+  let k = Job(Str(12) + "xyz");
+  io::println(Str(k == twin(move k)));
+  let l = Job(Str(12) + "xyz");
+  io::println(drop(l.name + keep(move l)) + "~");
+  return 0;
+})",
+      "12xyz|\nTrue\n12xyz|\n12xyz|\n12xyz|\nTrue\n12xyz|\nTrue\n|~\n");
+}
+
+// A store into a field of an object the value moves (#425): the object read
+// first is held until the store, and dies after it, with the value stored
+// (docs/language/02-basics.md, "Evaluation order": the place assigned is
+// evaluated before the value).  So for a compound assignment, a field
+// reached through the variable, and a field that is itself moved.
+TEST(EvalOrder, AStoreIntoAnObjectTheValueMovesWritesItBeforeItDies) {
+  expectOutput("store", R"(class Job {
+  n: int;
+  fn __deinit__() { io::println("deinit " + Str(self.n)); }
+}
+class Box2 { b: Job; }
+fn consume(j: Job) -> int { return j.n + 10; }
+fn box(b: Box2) -> int { return b.b.n + 10; }
+fn main() -> int {
+  a = Job(1);
+  a.n = consume(move a);
+  b = Job(1);
+  b.n += consume(move b);
+  c = Job(1);
+  c.n = c.n + consume(move c);
+  d = Box2(Job(1));
+  d.b.n = consume(move d.b);
+  e = Box2(Job(2));
+  e.b.n = box(move e);
+  io::println("done");
+  return 0;
+})",
+               "deinit 11\ndeinit 12\ndeinit 12\ndeinit 11\ndeinit 12\ndone\n");
+}
+
+// The read before the move is a value of its own, whatever the callee does
+// to what it was given (#425): a literal's string and one made at run time
+// agree, and so do a string field of a struct and of an object, read
+// through the variable moved or through the field moved.  Where nothing is
+// moved, a read names the string a later change is made to, as before (an
+// `inout` argument, a method changing its object's field); so does an
+// `inout` argument whose variable a later operand moves.
+TEST(EvalOrder, AReadBeforeAMoveIsNotChangedByTheCallee) {
+  expectOutput("changed", R"(struct S { name: Str; }
+class Job { name: Str; }
+class Cl { name: Str; fn bang() -> Str { self.name.concat("!"); return "|"; } }
+class Two { b: Job; }
+struct Hold { j: Job; }
+fn own(s: Str) -> Str { s.concat("~"); return s; }
+fn lit() -> Str { return "lit"; }
+fn rename(s: S) -> Str { s.name.concat("!"); return "|"; }
+fn renameJ(j: Job) -> Job { j.name.concat("!"); return j; }
+fn grow(s: inout Str) -> Str { s.concat("+"); return "|"; }
+fn show(j: Job) -> Str { return j.name.clone(); }
+fn main() -> int {
+  let a = lit();
+  io::println(a + own(move a));
+  let b = Str(12) + "x";
+  io::println(b + own(move b));
+  let s = S(Str(12) + "xyz");
+  io::println(s.name + rename(move s));
+  let j = Job(Str(12) + "xyz");
+  io::println(j.name + renameJ(move j).name);
+  d = Two(Job(Str(12) + "xyz"));
+  io::println(d.b.name + renameJ(move d.b).name);
+  h = Hold(Job(Str(12) + "xyz"));
+  io::println(h.j.name + renameJ(move h.j).name);
+  x = Job(Str(12) + "xyz");
+  io::println(grow(x.name) + show(move x));
+  t = "lit";
+  io::println(t + grow(t));
+  c = Cl("lit");
+  io::println(c.name + c.bang());
+  return 0;
+})",
+               "litlit~\n12x12x~\n12xyz|\n12xyz12xyz!\n12xyz12xyz!\n"
+               "12xyz12xyz!\n|12xyz+\nlit+|\nlit!|\n");
+}

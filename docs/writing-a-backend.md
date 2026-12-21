@@ -250,7 +250,7 @@ public:
 | `OptLevel` | `-O<n>`, 0..3; what it means is the backend's choice |
 | `Objects` | the object files and archives of `--object`, which define the program's `native fn`s (the `$c.` externs, [`pir.md`](pir.md) §3); a native backend links them |
 | `Compiled` | for a backend with `CompileModules`: by module name, the code `compileModule` made of each module the program's PIR declares (compiled declarations, [`pir.md`](pir.md) §3); the backend links what the program uses of it |
-| `Verbose` | `--verbose`: where a backend with a cache of its own says, one line each, why it did not use an entry it found; null otherwise |
+| `Verbose` | `--verbose`: where a backend with a cache of its own says, one line each, why it did not use an entry it found or that it could not write one; null otherwise (a plugin backend gets it as the input's `verbose` flag and writes its lines through the host's `log`) |
 | `ReadCache`, `WriteCache` | whether a backend with a cache of its own reads its entries (`--rebuild-modules` and `--no-module-cache` clear it) and writes them (`--no-module-cache` clears it), as the driver does the module files of the cache: under `--no-module-cache` nothing in the cache is read or written |
 
 A PIR program is a plain data structure
