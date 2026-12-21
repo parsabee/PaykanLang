@@ -49,16 +49,25 @@ const ast::CallExpr *frontSuperCall(const std::vector<ast::Stmt *> &stmts) {
 
 std::string Sema::signatureString(const ast::ClassType *owner,
                                   const std::string &methodName,
-                                  ast::Type *retTy,
-                                  const std::vector<ast::Type *> &paramTys) {
+                                  ast::Type *retTy, ast::Qualifier retQual,
+                                  const std::vector<ast::Type *> &paramTys,
+                                  const std::vector<ast::Qualifier> &quals) {
   std::string s = owner->getName() + "." + methodName + "(";
   for (size_t i = 0; i < paramTys.size(); ++i) {
     if (i)
       s += ", ";
-    s += typeName(paramTys[i]);
+    s += qualifiedName(i < quals.size() ? quals[i] : ast::Qualifier{},
+                       paramTys[i]);
   }
-  s += ") -> " + typeName(retTy);
+  s += ") -> " + qualifiedName(retQual, retTy);
   return s;
+}
+
+std::string Sema::signatureString(const ast::ClassType *owner,
+                                  const ast::MethodDecl *method) {
+  return signatureString(owner, method->getName(), method->getReturnType(),
+                         method->getResultQual(), method->getParamTypes(),
+                         method->getParamQuals());
 }
 
 // -- Definite-assignment analysis for __init__ (Check 1)
@@ -1209,26 +1218,22 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
     // through the base gives and takes what the override does, so an
     // override's `-> shared mutable Node` of a base's `-> Node` would be a
     // shared object handed out as a new unique one.
-    // A borrow's form is a type argument's (a written one is refused): it
-    // is what the override takes, exactly.
-    auto seen = [](ast::Qualifier q, ast::ParamMode mode) {
-      if (mode != ast::ParamMode::Value)
-        return q.form();
-      return q.Form != ast::QualForm::Unique ? q.form() : ast::Qualifier{};
-    };
+    // (formMeets: a plain `view` parameter takes what any `view` takes.)
     std::string forms; // the forms that differ, when the types do not
-    if (sigMatches && !(seen(overridden->getResultQual(),
-                             overridden->getParamModes().Result) ==
-                        seen(method->getResultQual(), method->getResultMode())))
+    // (A mode that differs is checkOverrideModes's error.)
+    if (sigMatches &&
+        overridden->getParamModes().Result == method->getResultMode() &&
+        !formMeets(overridden->getResultQual(), method->getResultQual(),
+                   method->getResultMode(), false))
       forms = "its result is '" +
               qualifiedName(method->getResultQual(), retTy) + "', not '" +
               qualifiedName(overridden->getResultQual(),
                             overridden->getReturnType()) +
               "'";
     for (size_t i = 0; sigMatches && forms.empty() && i < paramTys.size(); ++i)
-      if (!(seen(overridden->getParamQual(i),
-                 overridden->getParamModes().mode(i)) ==
-            seen(method->getParams()[i].Qual, method->getParams()[i].Mode)))
+      if (overridden->getParamModes().mode(i) == method->getParams()[i].Mode &&
+          !formMeets(overridden->getParamQual(i), method->getParams()[i].Qual,
+                     method->getParams()[i].Mode, true))
         forms = "its parameter '" + method->getParams()[i].getName() +
                 "' is '" +
                 qualifiedName(method->getParams()[i].Qual, paramTys[i]) +
@@ -1236,20 +1241,19 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
                 qualifiedName(overridden->getParamQual(i), baseParams[i]) + "'";
     if (!forms.empty()) {
       error(method->getLocation(),
-            "override of '" +
-                signatureString(ct->getSuperClass(), overridden->getName(),
-                                overridden->getReturnType(),
-                                overridden->getParamTypes()) +
+            "override of '" + signatureString(ct->getSuperClass(), overridden) +
                 "' takes and gives the forms it does: " + forms);
       ok = false;
     } else if (!sigMatches) {
+      std::vector<ast::Qualifier> quals;
+      for (const ast::Param &p : method->getParams())
+        quals.push_back(p.Qual);
       error(method->getLocation(),
-            "override of '" +
-                signatureString(ct->getSuperClass(), overridden->getName(),
-                                overridden->getReturnType(),
-                                overridden->getParamTypes()) +
+            "override of '" + signatureString(ct->getSuperClass(), overridden) +
                 "' has incompatible signature '" +
-                signatureString(ct, method->getName(), retTy, paramTys) + "'");
+                signatureString(ct, method->getName(), retTy,
+                                method->getResultQual(), paramTys, quals) +
+                "'");
       ok = false;
     }
   }

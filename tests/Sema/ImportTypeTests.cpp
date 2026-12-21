@@ -2060,7 +2060,8 @@ TEST(Module, AnImportedResultKeepsItsValuesQualifier) {
   const std::string shared = "a 'shared' reference is stored only as 'shared'";
   const std::string toMutable = "in variable 'u', a unique reference: ";
   const std::string imported =
-      "main.pkn:5:3: error: override of 'Base.get() -> Node ! Status' takes "
+      "main.pkn:5:3: error: override of 'Base.get() -> shared Node ! Status' "
+      "takes "
       "and gives the forms it does: its result is 'Node ! Status', not "
       "'shared Node ! Status'\n"
       "main.pkn:14:18: error: cannot store a 'shared Node' " +
@@ -2211,7 +2212,8 @@ TEST(Module, AnImportedResultWithSeveralErrorsKeepsItsValuesQualifier) {
   const std::string shared = "a 'shared' reference is stored only as 'shared'";
   const std::string toMutable = "in variable 'u', a unique reference: ";
   const std::string imported =
-      "main.pkn:5:3: error: override of 'Base.get() -> Node ! Status | Gone' "
+      "main.pkn:5:3: error: override of 'Base.get() -> shared Node ! Status | "
+      "Gone' "
       "takes and gives the forms it does: its result is 'Node ! Status | "
       "Gone', not 'shared Node ! Status | Gone'\n"
       "main.pkn:14:18: error: cannot store a 'shared Node' " +

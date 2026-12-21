@@ -464,6 +464,25 @@ TEST(Weak, ADestructuringTargetDeclaresAWeakVariable) {
   EXPECT_EQ(whole.ErrorCount, 1u) << whole.Diagnostics;
   EXPECT_NE(whole.Diagnostics.find("into 3 targets"), std::string::npos)
       << whole.Diagnostics;
+  // Either way a weak target is a weak variable: no `inout` place.
+  auto place = semaCheck(R"(
+    class Point { x: int; }
+    fn f(p: inout Point?) { p = None; }
+    fn main() -> int {
+      x: shared Point = Point(1);
+      w: weak Point?, n = (x, 1);
+      v: weak Point?, k, z = (1, 2);
+      f(w);
+      f(v);
+      return n;
+    }
+  )");
+  expectAll(place, {"into 3 targets",
+                    ":8:9: error: 'w' is a 'weak' reference and cannot be "
+                    "passed to 'inout' parameter 'p'",
+                    ":9:9: error: 'v' is a 'weak' reference and cannot be "
+                    "passed to 'inout' parameter 'p'"});
+  EXPECT_EQ(place.ErrorCount, 3u) << place.Diagnostics;
 }
 
 // A local starts with a value, and only a `weak` one may leave out its

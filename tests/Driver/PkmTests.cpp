@@ -2211,6 +2211,172 @@ TEST(Pkm, ATypeNameNestedTooDeepIsUnknown) {
   fs::remove_all(dir);
 }
 
+// A qualifier in an interface goes where the source writes one (#419):
+// `pkm check` called a module whose parameter was `shared i16` usable, and
+// its importer took it.  CODE holds a qualified type as it holds its type,
+// so only the reader can tell; each name below is held as the one it
+// replaces.  Every form the source writes still reads.
+TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
+  REQUIRE_BACKEND();
+  const fs::path dir =
+      fs::temp_directory_path() / ("pkm_qualifier_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "hq.pkn",
+            "class Node { x: int; }\n"
+            "enum Shape { Dot, Disc(r: int) }\n"
+            "fn p0(t: (int, int)) -> int { return t.0; }\n"
+            "fn p1(f: (int) -> int) -> int { return f(1); }\n"
+            "fn p2(s: view int[]) -> int { return 0; }\n"
+            "fn p3(n: int?) -> int { return 0; }\n"
+            "fn p4(n: i16) -> int { return 0; }\n"
+            "fn p5(a: int[2]) -> int { return a[0]; }\n"
+            "fn p6(s: Shape) -> int { return 0; }\n"
+            "async fn p7() -> int { return 1; }\n"
+            "class Oops;\n"
+            "impl Oops { view fn message() -> Str { return \"oops\"; } }\n"
+            "impl Raisable for Oops;\n"
+            "fn p8() -> (int, int) ! Oops { return (1, 2); }\n"
+            "fn q0(a: shared Node, b: shared mutable Node, c: atomic Node,\n"
+            "      d: mutex Node, n: atomic int) -> int { return 0; }\n"
+            "fn q1(t: (shared Node, int), s: view shared Node[],\n"
+            "      f: (shared Node) -> shared mutable Node) -> int {\n"
+            "  return 0;\n"
+            "}\n"
+            "async fn q2(a: atomic Node) -> atomic Node { return a; }\n");
+  writeFile(dir / "use" / "main.pkn",
+            "import hq;\n"
+            "fn main() -> int { return hq::p0((3, 4)); }\n");
+  const std::string cd = "cd " + dir.string() + " && ";
+  fs::create_directories(dir / "pre");
+  auto r = run(cd + paykanCmd() +
+               " --emit-pkm --module-name=hq -o pre/hq.pkm hq.pkn");
+  ASSERT_EQ(r.exitCode, 0) << r.out;
+  r = run(cd + paykanCmd() + " pkm check pre/hq.pkm");
+  EXPECT_EQ(r.out, "pre/hq.pkm: usable\n");
+  const std::string pristine = slurp(dir / "pre" / "hq.pkm");
+  struct Case {
+    const char *Function;
+    std::string Name;
+    std::string Why;
+  };
+  const std::string value = "' qualifies a reference; 'int' is a value";
+  const Case cases[] = {
+      {"p4", "shared i16", "'shared' qualifies a reference; 'i16' is a value"},
+      {"p4", "shared mutable i16",
+       "'shared mutable' qualifies a reference; 'i16' is a value"},
+      {"p4", "mutex i16",
+       "'mutex' holds an object, not 'i16': share it as 'atomic i16'"},
+      {"p0", "(shared int, int)", "'shared" + value},
+      {"p0", "(shared int, int)?", "'shared" + value},
+      {"p1", "(shared int) -> int", "'shared" + value},
+      {"p1", "(int) -> shared mutable int", "'shared mutable" + value},
+      {"p2", "shared int[]", "'shared" + value},
+      {"p3", "shared int?",
+       "'shared' qualifies a reference; 'int?' is a value"},
+      {"p5", "shared int[2]", "'shared" + value},
+  };
+  const auto expectRefused = [&](const std::string &why) {
+    r = run(cd + paykanCmd() + " pkm check pre/hq.pkm");
+    EXPECT_EQ(r.exitCode, 1) << r.out;
+    EXPECT_EQ(r.out, "pre/hq.pkm: corrupt: " + why + "\n");
+    r = run(cd + "cd use && " + paykanCmd() +
+            " --no-module-cache --module-path=../pre main.pkn");
+    EXPECT_EQ(r.exitCode, 1) << r.out;
+    EXPECT_TRUE(contains(r.out, "error: module 'hq' (../pre/hq.pkm) " + why +
+                                    ". Rebuild it from source.\n"))
+        << r.out;
+  };
+  for (const Case &c : cases) {
+    SCOPED_TRACE(c.Name);
+    writeFile(dir / "pre" / "hq.pkm", pristine);
+    rewriteIface(dir / "pre" / "hq.pkm", "hq", [&](paykan::pkm::Interface &i) {
+      named(i.Functions, c.Function).ParamTypeNames[0] = c.Name;
+    });
+    expectRefused("has a bad IFACE section: parameter 1 of function '" +
+                  std::string(c.Function) + "' is '" + c.Name + "': " + c.Why);
+  }
+  // A tagged union is no cell's contents, nor a reference: `atomic` over
+  // it is refused, as the source refuses it.
+  writeFile(dir / "pre" / "hq.pkm", pristine);
+  rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
+    std::string &name = named(i.Functions, "p6").ParamTypeNames[0];
+    name = "atomic " + name;
+  });
+  expectRefused("has a bad IFACE section: parameter 1 of function 'p6' is "
+                "'atomic hq::Shape': 'atomic' holds a number, a 'bool', a "
+                "'char', an enum whose variants have no fields or a fixed "
+                "array of them, not 'hq::Shape': its variant 'Disc' has "
+                "fields");
+  // A type argument's form (`@`) is one a type argument may take.
+  writeFile(dir / "pre" / "hq.pkm", pristine);
+  rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
+    std::string &name = named(i.Functions, "q0").ParamTypeNames[0];
+    ASSERT_TRUE(name.starts_with("shared ")) << name;
+    name = "@mutex " + name.substr(7);
+  });
+  expectRefused("has a bad IFACE section: parameter 1 of function 'q0' is "
+                "'@mutex hq::Node': 'mutex' cannot qualify a type argument "
+                "yet: a cell's contents are reached in a 'lock' block, which "
+                "a template's code does not write");
+  // A part takes the forms the source lets a part take: a tuple's element
+  // and a function type's parameter are no `mutex`, which a whole type may
+  // be.
+  writeFile(dir / "pre" / "hq.pkm", pristine);
+  rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
+    std::string &name = named(i.Functions, "q1").ParamTypeNames[0];
+    ASSERT_TRUE(name.starts_with("(shared ")) << name;
+    name = "(mutex " + name.substr(8);
+  });
+  expectRefused("has a bad IFACE section: parameter 1 of function 'q1' is "
+                "'(mutex hq::Node, int)': 'mutex' cannot qualify an element "
+                "yet: a tuple's or an array's element is 'shared' or 'shared "
+                "mutable' (a frozen object or a cell goes in a struct's "
+                "field)");
+  writeFile(dir / "pre" / "hq.pkm", pristine);
+  rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
+    std::string &name = named(i.Functions, "q1").ParamTypeNames[2];
+    ASSERT_TRUE(name.starts_with("(shared ")) << name;
+    name = "(mutex " + name.substr(8);
+  });
+  expectRefused("has a bad IFACE section: parameter 3 of function 'q1' is "
+                "'(mutex hq::Node) -> shared mutable hq::Node': 'mutex' cannot "
+                "qualify a function type's parameter or result yet: it takes "
+                "'shared' or 'shared mutable'");
+  // A result, a task's value, a result's value and a field are read so
+  // too.
+  writeFile(dir / "pre" / "hq.pkm", pristine);
+  rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
+    named(i.Functions, "p4").ReturnTypeName = "shared int";
+  });
+  expectRefused("has a bad IFACE section: return type of function 'p4' is "
+                "'shared int': 'shared" +
+                value);
+  writeFile(dir / "pre" / "hq.pkm", pristine);
+  rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
+    named(i.Functions, "p7").ReturnTypeName = "async Task<shared int>";
+  });
+  expectRefused("has a bad IFACE section: return type of function 'p7' is "
+                "'async Task<shared int>': 'shared" +
+                value);
+  writeFile(dir / "pre" / "hq.pkm", pristine);
+  rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
+    std::string &name = named(i.Functions, "p8").ReturnTypeName;
+    ASSERT_TRUE(name.starts_with("(int, int) ! ")) << name;
+    name = "(shared int, int)" + name.substr(10);
+  });
+  expectRefused("has a bad IFACE section: return type of function 'p8' is "
+                "'(shared int, int) ! hq::Oops': 'shared" +
+                value);
+  writeFile(dir / "pre" / "hq.pkm", pristine);
+  rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
+    i.Classes[0].Fields[0].TypeName = "shared mutable int";
+  });
+  expectRefused("has a bad IFACE section: field 'x' of class 'hq::Node' is "
+                "'shared mutable int': 'shared mutable" +
+                value);
+  fs::remove_all(dir);
+}
+
 // A module whose types nest deeper than a reader follows (an instance's,
 // by its arguments), or whose names are longer than a string of a module
 // file may be, has no module file (#419): the compiler wrote one and then

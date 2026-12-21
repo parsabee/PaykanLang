@@ -1698,3 +1698,75 @@ fn main() -> int {
                 "requires of 'T'"});
   EXPECT_EQ(r.ErrorCount, 4) << r.Diagnostics;
 }
+
+// A method meets a requirement with its forms too (#560): a call through a
+// bound hands and holds each part as the requirement declares it, so a
+// unique parameter for a `shared` one, or a `shared` result for a unique
+// one, is refused at the method, in a block and in a class's body alike,
+// and the message spells the forms.
+TEST(Trait, ARequirementIsMetWithItsForms) {
+  auto r = semaCheck(R"(class Node { id: int; }
+trait T {
+  fn take(x: shared Node);
+  fn make() -> Node;
+  fn keep(x: shared mutable Node) -> shared mutable Node;
+}
+class K is T;
+impl K {
+  fn take(x: Node) { }
+  fn make() -> shared Node { return Node(1); }
+  fn keep(x: shared Node) -> shared mutable Node { return Node(2); }
+}
+class L is T {
+  fn take(x: mutex Node) { }
+  fn make() -> Node { return Node(1); }
+  fn keep(x: shared mutable Node) -> shared Node { return Node(3); }
+}
+fn main() -> int { return 0; }
+)");
+  EXPECT_FALSE(r.Ok);
+  expectAll(r, {"9:3: error: 'fn take(Node) -> void' of class 'K' does not "
+                "match 'fn take(shared Node) -> void' of trait 'T'",
+                "10:3: error: 'fn make() -> shared Node' of class 'K' does not "
+                "match 'fn make() -> Node' of trait 'T'",
+                "11:3: error: 'fn keep(shared Node) -> shared mutable Node' of "
+                "class 'K' does not match 'fn keep(shared mutable Node) -> "
+                "shared mutable Node' of trait 'T'",
+                "14:3: error: 'fn take(mutex Node) -> void' of class 'L'",
+                "16:3: error: 'fn keep(shared mutable Node) -> shared Node' of "
+                "class 'L'"});
+  EXPECT_EQ(r.ErrorCount, 5) << r.Diagnostics;
+  // The forms the requirement declares, and its type arguments give, meet
+  // it; a plain `view` takes what any `view` takes.
+  auto ok = semaCheck(R"(class Node { id: int; }
+trait T<A> {
+  fn take(x: shared Node);
+  fn make() -> shared Node;
+  fn give(x: A) -> A;
+  view fn look(x: view A) -> int;
+}
+class K is T<shared Node>;
+impl K {
+  fn take(x: shared Node) { }
+  fn make() -> shared Node { return Node(1); }
+  fn give(x: shared Node) -> shared Node { return x; }
+  view fn look(x: view Node) -> int { return x.id; }
+}
+class M is T<shared mutable Node>;
+impl M {
+  fn take(x: shared Node) { }
+  fn make() -> shared Node { return Node(1); }
+  fn give(x: shared mutable Node) -> shared mutable Node { return x; }
+  view fn look(x: view Node) -> int { return x.id; }
+}
+fn use<X is T<shared Node>>(k: X, n: shared Node) -> int {
+  k.take(n);
+  return k.look(k.give(n));
+}
+fn main() -> int {
+  n: shared Node = Node(5);
+  return use(K(), n);
+}
+)");
+  EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
+}

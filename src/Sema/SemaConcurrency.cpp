@@ -3076,15 +3076,27 @@ std::string Sema::functionValueQualifierError(ast::Qualifier q,
 
 bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
                                  ast::SourceLocation loc, bool isValue) {
-  if (q.isUnique() || !inner)
+  const std::string why =
+      qualifierRefusal(q, inner, isValue, ResolvingWeakDecl);
+  if (why.empty())
     return true;
+  error(loc, why);
+  return false;
+}
+
+std::string Sema::qualifierRefusal(ast::Qualifier q, ast::Type *inner,
+                                   bool isValue, bool weakDecl) {
+  if (q.isUnique() || !inner)
+    return {};
   // A result's qualifier is its value's: `shared Node ! E` keeps `shared` in
   // the slot and the result holds `Node` (resolveFallibleAnnotation).  So a
   // qualifier over a result, as a type argument gives it (`T` with T =
   // `shared Node ! E`), applies where it applies to the value.
-  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(inner);
-      ft && ft->getSuccessType() != Ctx.getVoidTy())
-    return checkQualifierApplies(q, ft->getSuccessType(), loc);
+  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(inner)) {
+    const auto *bt = ast::dyn_cast<ast::BuiltinType>(ft->getSuccessType());
+    if (!bt || bt->getTypeKind() != ast::BuiltinType::Void)
+      return qualifierRefusal(q, ft->getSuccessType(), false, weakDecl);
+  }
   // A struct, a tuple or an array is a value wherever it is, whatever it
   // holds: it takes no qualifier.  One to share, or to freeze for every
   // thread, goes in a `mem::Box<T>`, an object (`atomic
@@ -3093,14 +3105,12 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
       !isValue && (ast::isRefType(inner) || ast::isa<ast::AtomicType>(inner));
   // A weak declaration's form is its parser's: what it may name is
   // checkWeakType's to say.
-  if (ResolvingWeakDecl && q.Form == ast::QualForm::Shared && !ref)
-    return true;
+  if (weakDecl && q.Form == ast::QualForm::Shared && !ref)
+    return {};
   // A function value is one kind of value: its closure, when it has one,
   // is shared by its copies, and nothing changes it.
-  if (ast::isFunctionValue(inner)) {
-    error(loc, functionValueQualifierError(q, typeName(inner)));
-    return false;
-  }
+  if (ast::isFunctionValue(inner))
+    return functionValueQualifierError(q, typeName(inner));
   // (No box holds a fixed-size array or a task yet.)
   const std::string value =
       "'" + typeName(inner) + "' is a value" +
@@ -3120,46 +3130,39 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
     if (const auto *et = ast::dyn_cast<ast::EnumType>(element);
         et && et->hasPayloads())
       for (size_t i = 0; i < et->getNumVariants(); ++i)
-        if (et->getPayload(i)) {
-          error(loc, notAtomicContentsError(typeName(contents), false) +
-                         ": its variant '" + *et->getVariants()[i] +
-                         "' has fields");
-          return false;
-        }
+        if (et->getPayload(i))
+          return notAtomicContentsError(typeName(contents), false) +
+                 ": its variant '" + *et->getVariants()[i] + "' has fields";
   }
   switch (q.Form) {
   case ast::QualForm::Unique: // the bare type, reported above
-    return true;
+    return {};
   // `atomic` over a number is the cell, and never reaches here
   // (resolveAtomicAnnotation); over anything else it names a reference, as
   // `shared` does.
   case ast::QualForm::Shared:
   case ast::QualForm::Atomic:
-    if (!ref) {
-      error(loc, std::string("'") + q.spelling() + "' qualifies a reference; " +
-                     value);
-      return false;
-    }
-    return true;
+    if (!ref)
+      return std::string("'") + q.spelling() + "' qualifies a reference; " +
+             value;
+    return {};
   case ast::QualForm::Mutex:
     // A lock guards an object.  A number is shared as a cell, which its
     // atomic operations change; any other value is locked in a box (a
     // fixed-size array or a task, which no box holds, in a class).
     if (isValue || !ast::isRefType(inner)) {
       const std::string name = typeName(inner);
-      error(loc,
-            std::string("'") + q.spelling() + "' holds an object, not '" +
-                name + "': " +
-                (isAtomicContents(inner) ? "share it as 'atomic " + name + "'"
-                 : ast::isa<ast::FixedArrayType>(inner) ||
-                         ast::isa<ast::TaskType>(inner)
-                     ? std::string("hold it in a class, and lock that")
-                     : "lock a 'mem::Box<" + name + ">'"));
-      return false;
+      return std::string("'") + q.spelling() + "' holds an object, not '" +
+             name + "': " +
+             (isAtomicContents(inner) ? "share it as 'atomic " + name + "'"
+              : ast::isa<ast::FixedArrayType>(inner) ||
+                      ast::isa<ast::TaskType>(inner)
+                  ? std::string("hold it in a class, and lock that")
+                  : "lock a 'mem::Box<" + name + ">'");
     }
-    return true;
+    return {};
   }
-  return true;
+  return {};
 }
 
 bool Sema::isArgumentForm(ast::Qualifier q, ast::Type *ty) const {
@@ -3192,42 +3195,41 @@ bool Sema::joinQualifiers(ast::Qualifier outer, ast::Qualifier inner,
 
 bool Sema::checkPartQualifier(ast::Qualifier q, PartKind kind,
                               ast::SourceLocation loc) {
-  if (q.isUnique())
+  const std::string why = partQualifierRefusal(q, kind);
+  if (why.empty())
     return true;
+  error(loc, why);
+  return false;
+}
+
+std::string Sema::partQualifierRefusal(ast::Qualifier q, PartKind kind) {
+  if (q.isUnique())
+    return {};
   const std::string spelled = std::string("'") + q.spelling() + "'";
   switch (kind) {
   case PartKind::TypeArgument:
     // A template's code reaches its `T` as it is: a cell's contents are
     // reached in a `lock` block, which it does not know.
-    if (q.Form == ast::QualForm::Mutex) {
-      error(loc, spelled +
-                     " cannot qualify a type argument yet: a cell's contents "
-                     "are reached in a 'lock' block, which a template's code "
-                     "does not write");
-      return false;
-    }
-    return true;
+    if (q.Form == ast::QualForm::Mutex)
+      return spelled + " cannot qualify a type argument yet: a cell's contents "
+                       "are reached in a 'lock' block, which a template's code "
+                       "does not write";
+    return {};
   case PartKind::Element:
-    if (q.Form != ast::QualForm::Shared) {
-      error(loc, spelled +
-                     " cannot qualify an element yet: a tuple's or an array's "
-                     "element is 'shared' or 'shared mutable' (a frozen object "
-                     "or a cell goes in a struct's field)");
-      return false;
-    }
-    return true;
+    if (q.Form != ast::QualForm::Shared)
+      return spelled + " cannot qualify an element yet: a tuple's or an "
+                       "array's element is 'shared' or 'shared mutable' (a "
+                       "frozen object or a cell goes in a struct's field)";
+    return {};
   case PartKind::FunctionPart:
-    if (q.Form == ast::QualForm::Atomic || q.Form == ast::QualForm::Mutex) {
-      error(loc, spelled +
-                     " cannot qualify a function type's parameter or result "
-                     "yet: it takes 'shared' or 'shared mutable'");
-      return false;
-    }
-    return true;
+    if (q.Form == ast::QualForm::Atomic || q.Form == ast::QualForm::Mutex)
+      return spelled + " cannot qualify a function type's parameter or result "
+                       "yet: it takes 'shared' or 'shared mutable'";
+    return {};
   case PartKind::Whole:
-    return true; // the declaration's (checkQualifierApplies)
+    return {}; // the declaration's (qualifierRefusal)
   }
-  return true;
+  return {};
 }
 
 ast::Type *Sema::qualifyElements(ast::Qualifier q, ast::Type *ty,

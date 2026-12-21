@@ -399,6 +399,12 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// a requirement (checkBoundArgument).
   bool checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
                              ast::SourceLocation loc, bool isValue = false);
+  /// Why @p q may not qualify a value of type @p inner (checkQualifierApplies,
+  /// and an imported module's types); empty when it may.  @p weakDecl says
+  /// a weak declaration's `shared` is read, which checkWeakType judges.
+  static std::string qualifierRefusal(ast::Qualifier q, ast::Type *inner,
+                                      bool isValue = false,
+                                      bool weakDecl = false);
   /// A reference @p src stored into an owning slot of qualifier @p dst (a
   /// variable, field, element, by-value parameter or result): the
   /// conversion rules, what a unique value becomes there (Materialize),
@@ -1248,11 +1254,16 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   void warning(ast::SourceLocation loc, const std::string &msg);
   void note(ast::SourceLocation loc, const std::string &msg);
 
-  // Render a method signature for diagnostics, e.g. "Animal.describe() -> int".
+  // Render a method signature for diagnostics, e.g. "Animal.describe() ->
+  // int", each part in its form (#552: "Base.put(shared Node) -> void").
   static std::string signatureString(const ast::ClassType *owner,
                                      const std::string &methodName,
-                                     ast::Type *retTy,
-                                     const std::vector<ast::Type *> &paramTys);
+                                     ast::Type *retTy, ast::Qualifier retQual,
+                                     const std::vector<ast::Type *> &paramTys,
+                                     const std::vector<ast::Qualifier> &quals);
+  // The signature of @p method, of @p owner, as signatureString renders it.
+  static std::string signatureString(const ast::ClassType *owner,
+                                     const ast::MethodDecl *method);
 
   // Type equality.  Resolved types are canonical (ASTContext interns them),
   // so this is pointer identity with a structural fallback.
@@ -1550,6 +1561,9 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// reports why at @p loc.
   bool checkPartQualifier(ast::Qualifier q, PartKind kind,
                           ast::SourceLocation loc);
+  /// Why qualifier @p q may not be written on a part of @p kind; empty when
+  /// it may (checkPartQualifier, and an imported module's types).
+  static std::string partQualifierRefusal(ast::Qualifier q, PartKind kind);
   /// The qualifier a template's written @p outer (on `T`) and @p inner (T's
   /// argument's) join to (#368, docs/design/concurrency.md "Generics and
   /// Copyable"), into @p out; false when they join to none.
@@ -3311,6 +3325,8 @@ private:
     /// The result's qualifier, written or its type argument's.
     ast::Qualifier RetQual;
     std::vector<ast::Type *> Params;
+    /// Each parameter's qualifier, written or its type argument's (#560).
+    std::vector<ast::Qualifier> ParamQuals;
     ast::ParamModes Modes;
   };
   using Subst = std::unordered_map<std::string, ast::Type *>;
@@ -4029,9 +4045,28 @@ private:
   /// Record `impl Trait for A` (@p ty, a class or a struct) and check that
   /// A has every method the trait requires, with its signature.
   bool checkTraitImpl(ast::ImplDecl *im, ast::Type *ty);
-  /// Whether method @p m has the signature @p sig of requirement @p req.
+  /// Whether method @p m has the signature @p sig of requirement @p req:
+  /// its types, modes and forms (formMeets).
   static bool sameSignature(const ast::MethodDecl *m, const ast::FuncDecl *req,
                             const RequiredSig &sig);
+  /// Whether a method that takes or gives a part in form @p have meets one
+  /// declared to take or give it in @p want (an override its base, an
+  /// implementation its trait's requirement), the part a parameter (@p
+  /// param) or the result, passed by @p mode: a call through the base or
+  /// the bound hands and holds it as @p want says (#368, #560), so the
+  /// forms are the same.  But a plain `view` parameter takes any form a
+  /// cell's contents are not reached through, as every `view` parameter
+  /// does, and keeps no copy of it.
+  static bool formMeets(ast::Qualifier want, ast::Qualifier have,
+                        ast::ParamMode mode, bool param);
+  /// A method's signature for a message: "shared view fn get(view Node,
+  /// shared Node) -> shared Node", each part in its form.
+  static std::string spellSignature(bool async, bool shared, bool view,
+                                    const std::string &name,
+                                    const std::vector<ast::Type *> &params,
+                                    const std::vector<ast::Qualifier> &quals,
+                                    const ast::ParamModes &modes,
+                                    ast::Type *ret, ast::Qualifier retQual);
   /// "" when @p ty has every method @p tr requires, with its signature;
   /// otherwise why not: "it has no method 'view fn hash() -> int'", "its
   /// 'view fn hash() -> Str' does not match 'view fn hash() -> int'".

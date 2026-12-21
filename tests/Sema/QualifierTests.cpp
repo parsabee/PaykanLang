@@ -1318,3 +1318,75 @@ fn main() -> int {
   expectErrors(type,
                {":3:3: error: variable 'x' has unknown class type 'mut'\n"});
 }
+
+// An override's message spells both signatures in their forms (#552): the
+// base's as it declares them, so it never reads as if the base had the
+// override's forms.  A plain `view` parameter overrides one of a type
+// argument's form, as it takes what any `view` takes.
+TEST(Qualifier, AnOverrideIsSpelledInItsForms) {
+  auto r = semaCheck(R"(class Node { id: int; }
+class Base {
+  n: shared Node;
+  fn get() -> shared Node { return self.n; }
+  fn put(x: shared Node) { }
+  fn two(x: shared Node) { }
+}
+class D extn Base {
+  fn get() -> Node { return Node(1); }
+  fn put(x: Node) { }
+  fn two(x: shared Node, y: int) { }
+}
+fn main() -> int { return 0; }
+)");
+  EXPECT_FALSE(r.Ok);
+  for (const char *d :
+       {"9:3: error: override of 'Base.get() -> shared Node' takes and gives "
+        "the forms it does: its result is 'Node', not 'shared Node'",
+        "10:3: error: override of 'Base.put(shared Node) -> void' takes and "
+        "gives the forms it does: its parameter 'x' is 'Node', not 'shared "
+        "Node'",
+        "11:3: error: override of 'Base.two(shared Node) -> void' has "
+        "incompatible signature 'D.two(shared Node, int) -> void'"})
+    EXPECT_NE(r.Diagnostics.find(d), std::string::npos) << d << "\n"
+                                                        << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+  auto views = semaCheck(R"(class Node { id: int; }
+class Base<A> { fn take(x: view A) -> int { return 1; } }
+class D extn Base<shared Node> { fn take(x: view Node) -> int { return x.id; } }
+class E extn Base<shared mutable Node> {
+  fn take(x: view Node) -> int { return x.id; }
+}
+fn main() -> int { return 0; }
+)");
+  EXPECT_TRUE(views.Ok) << views.Diagnostics;
+  // A borrow that keeps a copy does not override one that lends no form.
+  auto keeps = semaCheck(R"(class Node { id: int; }
+class Base { fn take(x: view Node) -> int { return 1; } }
+class Mid<A> extn Base { fn take(x: view A) -> int { return 2; } }
+fn main() -> int {
+  m = Mid<shared Node>();
+  return 0;
+}
+)");
+  EXPECT_FALSE(keeps.Ok);
+  EXPECT_NE(keeps.Diagnostics.find("its parameter 'x' is 'shared Node', not "
+                                   "'Node'"),
+            std::string::npos)
+      << keeps.Diagnostics;
+  // A borrowed result lends its form, which a caller through the base may
+  // copy as another owner: a plain one does not meet a `shared` one.
+  auto lends = semaCheck(R"(class Node { id: int; }
+class Base<A> {
+  v: A;
+  view fn get() -> view A { return self.v; }
+}
+class D extn Base<shared Node> {
+  view fn get() -> view Node { return Node(1); }
+}
+fn main() -> int { return 0; }
+)");
+  EXPECT_FALSE(lends.Ok);
+  EXPECT_NE(lends.Diagnostics.find("its result is 'Node', not 'shared Node'"),
+            std::string::npos)
+      << lends.Diagnostics;
+}

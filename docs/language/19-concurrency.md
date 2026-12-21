@@ -431,7 +431,10 @@ Output:
 - **An override** takes and gives the forms its base does, its borrows' included: a call
   through the base hands its arguments and holds its result as the base declares them (`fn
   make() -> shared mutable Node` cannot override `fn make() -> Node`, nor `view T` with T =
-  `shared mutable Node` a `view Node`).
+  `shared mutable Node` a `view Node`). A plain `view` parameter takes what any `view`
+  parameter takes, and keeps no copy, so `view Node` overrides `view T` with T = `shared
+  Node` or `shared mutable Node`, but not with T = `mutex Node`, whose contents only a `lock`
+  reaches. A method that meets a trait's requirement takes and gives its forms the same way.
 - **An element declared `shared`** is its object's own form through any root, as a `shared`
   field is: an element of a `shared Node[2]` is read-only, one of a `shared mutable Node[2]` is
   written through, and what a call gives held `shared` is read-only too. Changing what an
