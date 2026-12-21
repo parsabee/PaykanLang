@@ -237,13 +237,12 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
     // is an outer lambda's weak capture, by a lambda inside it.
     const bool weak = kind == VarKind::Weak || kind == VarKind::CapturedWeak;
     lc.Node->addCapture(Ctx.intern(name), ty, weak);
-    lc.Boundary->declare(name, ty);
-    lc.Boundary->Kinds[name] = weak ? VarKind::CapturedWeak : VarKind::Captured;
     // The capture keeps the variable's form (the prototype): a `mutable`
     // object stays writable through it, though the capture itself is a
     // read-only copy.
-    if (auto q = owner->Quals.find(name); q != owner->Quals.end())
-      lc.Boundary->Quals[name] = q->second;
+    const ast::Qualifier *form = owner->formHere(name);
+    lc.Boundary->declare(name, ty, form ? *form : ast::Qualifier{});
+    lc.Boundary->Kinds[name] = weak ? VarKind::CapturedWeak : VarKind::Captured;
     owner = lc.Boundary;
   }
   return true;
@@ -262,12 +261,13 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
     SliceAllowed = p.Mode != ast::ParamMode::Value;
     TypeContext what("parameter '" + p.getName() + "'");
     what.setFunction(enclosingFunction());
-    auto *pty = resolveValueType(p.ParamType, p.Loc, what);
+    const SlotType slot = resolveValueSlot(p.ParamType, p.Loc, what);
+    auto *pty = slot.Ty;
     // The prototype's qualifiers: taken here too, as a function's are.  A
     // borrow's form a type argument gave (`view T` in a template's lambda,
     // #368) is dropped: the lambda's function type carries none, so its
     // callers may lend any form, which its body must not keep a copy of.
-    if (ast::Qualifier q = takeQualifier(); !q.isUnique()) {
+    if (ast::Qualifier q = slot.Qual; !q.isUnique()) {
       if (!checkBorrowQualifier(q, p.Mode, "parameter '" + p.getName() + "'",
                                 p.Loc))
         ok = false;
@@ -295,9 +295,11 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
     FixedArrayAllowed = true; // a result may be a fixed-size array
     TypeContext what("the lambda's result");
     what.setFunction(enclosingFunction());
-    retTy = resolveType(node->getReturnType(), node->getLocation(), what);
     // Its qualifier is its function type's (#368).
-    resultQual = takeQualifier();
+    const SlotType ret =
+        resolveSlot(node->getReturnType(), node->getLocation(), what);
+    retTy = ret.Ty;
+    resultQual = ret.Qual;
     if (!retTy)
       return nullptr;
     node->setReturnType(retTy);
@@ -365,12 +367,11 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
                            savedFunctionScope});
     for (size_t i = 0; i < node->getParams().size(); ++i) {
       const ast::Param &p = node->getParams()[i];
-      CurrentScope->declare(p.getName(), paramTys[i]);
+      CurrentScope->declare(p.getName(), paramTys[i], p.Qual);
       declareParamWritten(p);
       if (p.Mode != ast::ParamMode::Value)
         CurrentScope->Kinds[p.getName()] =
             p.Mode == ast::ParamMode::View ? VarKind::View : VarKind::Inout;
-      CurrentScope->Quals[p.getName()] = p.Qual;
     }
     CurrentResult = {ast::ParamMode::Value, nullptr, CurrentScope};
     TryBarrier ownCalls(*this); // a `try` around the lambda covers none

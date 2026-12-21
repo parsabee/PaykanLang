@@ -143,7 +143,7 @@ to resolve, which reports unknown names.
 | `(member-assign LOC EXPR NAME EXPR (compound)?)` | `recv.field = e;`. With `(compound)`, `recv.field op= e;`: the value is `(binary OP (member LOC EXPR NAME) E)`, its left operand the target as the target is written (a `tuple-index` for a tuple's element), and the target is evaluated once, for the read and the write; `OP` is one of `add sub mul div mod bitand bitor bitxor shl shr` (new in 0.4.0) |
 | `(subscript-assign LOC EXPR EXPR EXPR (compound)?)` | `arr[i] = e;`. With `(compound)`, `arr[i] op= e;`, as for a `member-assign`: the value is `(binary OP (subscript LOC EXPR EXPR) E)` (new in 0.4.0) |
 | `(destructure LOC (targets TARGET TARGET...) EXPR)` | `a, b: int, _ = e;`, at least two targets |
-| `(target LOC STR TYPE?)` | one destructuring target: the name (`""` for `_`) and its annotation |
+| `(target LOC STR TYPE? WEAK?)` | one destructuring target: the name (`""` for `_`) and its annotation. `WEAK` is `(weak)` for a new `weak` variable, whose type is the `shared` form as a `weak` `var`'s is, or `_` for the element's: `w: weak Node?, k = e;` has `(target "w" (qualified-type "shared" (optional-type (named-type "Node"))) (weak))` |
 | `(expr LOC EXPR)` | an expression statement, and a discard (`_ = e;`, `let _ = e;`), which is one |
 | `(return LOC EXPR?)` | `return;` / `return e;` |
 | `(raise LOC EXPR)` | `raise e;` ([Errors](../language/20-errors.md)): the error is required (new in 0.4.0) |

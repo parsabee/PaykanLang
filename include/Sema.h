@@ -219,9 +219,6 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// own value stays frozen; this is the name to blame for it, the binding
     /// being no `let` anyone wrote.
     StringMap<std::string> LetSubjects;
-    /// The qualifier of each reference bound here (the prototype); absent
-    /// for unique.
-    StringMap<ast::Qualifier> Quals;
     /// The scope's number, unique in the program (ScopeGuard): with a name,
     /// the key of a variable's state (varKey).
     unsigned Id = 0;
@@ -231,18 +228,30 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// Look up a name, walking the scope chain.
     ast::Type *lookup(std::string_view name) const;
 
-    /// Declare a name in *this* scope (does not check parent scopes).
-    /// Returns false if the name already exists in this scope.
-    bool declare(std::string_view name, ast::Type *ty);
+    /// Declare a name in *this* scope (does not check parent scopes), with
+    /// its type and the form its place holds it in (#368; unique for a
+    /// value).  Returns false if the name already exists in this scope.
+    bool declare(std::string_view name, ast::Type *ty, ast::Qualifier q);
 
-    /// Insert or update a binding in this scope.
-    void set(std::string_view name, ast::Type *ty);
+    /// Bind @p name in this scope, anew or again, to @p ty in form @p q.
+    void set(std::string_view name, ast::Type *ty, ast::Qualifier q);
+
+    /// Give @p name, bound in this scope, the type @p ty; its form stays.
+    void retype(std::string_view name, ast::Type *ty);
+
+    /// The form @p name is bound in here; nullptr when it is not bound here.
+    const ast::Qualifier *formHere(std::string_view name) const;
 
     /// Returns true if the name exists in *this* scope (not parents).
     bool contains(std::string_view name) const;
 
     /// Find the innermost scope that contains this name, or nullptr.
     Scope *findOwner(std::string_view name);
+
+  private:
+    /// The form of each name bound here that is not unique: set with its
+    /// type, so no binding has one without the other.
+    StringMap<ast::Qualifier> Quals;
   };
 
   Scope *CurrentScope = nullptr;
@@ -350,16 +359,21 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
 
   /// Whether the function being checked is an `async fn`.
   bool InAsyncFn = false;
-  /// The qualifier of the annotation resolveType last resolved (a
-  /// QualifiedType's; unique for any other), taken by the declaration that
-  /// records it on its place.
-  /// The qualifier of the annotation resolveType resolved last, for its
-  /// declaration to take; one a template's type argument gave is marked so
-  /// (ast::Qualifier::FromArgument, #368).
-  ast::Qualifier LastQualifier;
-  ast::Qualifier takeQualifier() {
-    return std::exchange(LastQualifier, ast::Qualifier{});
-  }
+  /// An annotation of a whole place resolved: its type, and the form
+  /// written on it (#368), which the place's declaration records with it.
+  /// A form a template's type argument gave is marked so
+  /// (ast::Qualifier::FromArgument).
+  struct SlotType {
+    ast::Type *Ty = nullptr;
+    ast::Qualifier Qual;
+  };
+  /// The forms of the whole places whose annotations are being resolved,
+  /// innermost last (resolveSlot).  A deque: resolveType holds a reference
+  /// to the innermost while it resolves parts of its own.
+  std::deque<ast::Qualifier> SlotForms;
+  /// Where the form of an annotation resolved for no place goes (a cast's,
+  /// an error member's): nowhere anyone reads.
+  ast::Qualifier UnclaimedForm;
   /// The result qualifier of the function being checked.
   ast::Qualifier CurrentResultQual;
   /// The result's qualifier of each call through a function value whose
@@ -1471,9 +1485,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     const char *NoArray;
   };
   /// Where the annotation being resolved leaves its qualifier: the part's
-  /// frame, or LastQualifier for a whole place's.
+  /// frame, or the whole place's (SlotForms).
   ast::Qualifier &typeSlot() {
-    return inTypePart() ? PartFrames.back().Qual : LastQualifier;
+    if (inTypePart())
+      return PartFrames.back().Qual;
+    return SlotForms.size() > SlotBase ? SlotForms.back() : UnclaimedForm;
   }
   ast::Type *checkedType(ast::Type *canonical);
   ast::Type *resolveQualifiedAnnotation(ast::QualifiedType *qt,
@@ -1518,10 +1534,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// The parts being resolved, innermost last.  Those below PartBase are an
   /// annotation's that a template's instantiation interrupted: at PartBase,
   /// an annotation is a whole place's, whose qualifier is the place's
-  /// (LastQualifier).  A deque: resolveType holds a reference to the
-  /// innermost frame while it resolves parts of its own.
+  /// (SlotForms, above SlotBase).  A deque: resolveType holds a reference to
+  /// the innermost frame while it resolves parts of its own.
   std::deque<PartFrame> PartFrames;
   size_t PartBase = 0;
+  size_t SlotBase = 0;
   bool inTypePart() const { return PartFrames.size() > PartBase; }
   /// `shared X[n]` (or `shared X[]`, through optionals) as the array of
   /// `shared X` it is (#368): resolved @p ty with @p q on its innermost
@@ -1543,6 +1560,13 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   // 'void'`) and nullptr returned.
   ast::Type *resolveValueType(ast::Type *ty, ast::SourceLocation loc,
                               const TypeContext &context);
+  /// resolveType of a whole place's annotation: a variable's, a field's, a
+  /// parameter's, a result's or a match arm's.
+  SlotType resolveSlot(ast::Type *ty, ast::SourceLocation loc,
+                       const TypeContext &context);
+  /// resolveValueType of a whole place's annotation, as resolveSlot.
+  SlotType resolveValueSlot(ast::Type *ty, ast::SourceLocation loc,
+                            const TypeContext &context);
   /// The tuple, optional and function types resolveType has made, each
   /// checked whole, whatever the context: given again (a type argument put
   /// into a template, a signature written back), one is itself at once,
@@ -1743,10 +1767,12 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// checkBinderName for a match arm's binding (of type @p bindTy), and its
   /// kind: `n: view T` is a `view` local, `n: inout T` the storage of
   /// @p subject, which must be a place.  The binding holds the subject's
-  /// form (#368), which a qualifier @p written on the arm must be.  A
-  /// rejected binding is bound poisoned in the arm's scope.
+  /// form (#368), which a qualifier @p written on the arm must be; that
+  /// form goes into @p form, for the binding's declaration.  A rejected
+  /// binding is bound poisoned in the arm's scope.
   bool bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
-                   ast::Type *bindTy, ast::Qualifier written = {});
+                   ast::Type *bindTy, ast::Qualifier written,
+                   ast::Qualifier &form);
   /// Whether a qualifier @p written on a type arm of type @p bindTy is the
   /// form of @p subject (#368), `mutable` included, else an error at @p loc
   /// that @p who ("'n' binds", "the arm matches") part of the subject.

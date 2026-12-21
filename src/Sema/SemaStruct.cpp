@@ -285,13 +285,14 @@ bool Sema::populateStructType(ast::StructDecl *sd, ast::StructType *st) {
     FixedArrayAllowed = true;
     NoArrayHolder =
         st->getVariantEnum() ? "a variant's field" : "a struct field";
-    auto *fty =
-        resolveValueType(field->getType(), field->getLocation(), context);
+    const SlotType slot =
+        resolveValueSlot(field->getType(), field->getLocation(), context);
+    auto *fty = slot.Ty;
     if (!fty) {
       ok = false;
       continue;
     }
-    const ast::Qualifier fieldQual = takeQualifier(); // the prototype
+    const ast::Qualifier fieldQual = slot.Qual; // the prototype
     // (A cell field is allowed: the cell is move-only, so the struct holding
     // it is too, and no copy of the struct shares it.)
     if (holdsFixedArray(fty)) {
@@ -1094,17 +1095,20 @@ bool Sema::checkValueBodies(ast::Type *owner, const std::string &name,
     ast::Qualifier resultQual = method->getResultQual();
     if (method->getReturnType()) {
       FixedArrayAllowed = true;
-      retTy = resolveType(method->getReturnType(), method->getLocation(),
-                          "method '" + method->getName() + "'");
-      if (ast::Qualifier q = takeQualifier(); resultQual.isUnique())
-        resultQual = q;
+      const SlotType ret =
+          resolveSlot(method->getReturnType(), method->getLocation(),
+                      "method '" + method->getName() + "'");
+      retTy = ret.Ty;
+      if (resultQual.isUnique())
+        resultQual = ret.Qual;
     }
     std::vector<ast::Type *> paramTys;
     for (auto &p : method->getParams()) {
       FixedArrayAllowed = true;
-      auto *pty = resolveType(p.ParamType, method->getLocation(),
-                              "parameter '" + p.getName() + "'");
-      (void)takeQualifier(); // the parameter's, recorded on it (p.Qual)
+      // (The parameter's form is recorded on it, p.Qual.)
+      auto *pty = resolveSlot(p.ParamType, method->getLocation(),
+                              "parameter '" + p.getName() + "'")
+                      .Ty;
       paramTys.push_back(pty ? pty : Ctx.getPoisonTy());
     }
     auto *savedRetTy = CurrentReturnType;
@@ -1117,12 +1121,11 @@ bool Sema::checkValueBodies(ast::Type *owner, const std::string &name,
       // `self` is the receiver's storage: read-only in a `view fn`
       // (frozenPlace), the caller's variable, field or element to change
       // in any other method, as an `inout` parameter is.
-      CurrentScope->declare(names::kSelf, owner);
+      CurrentScope->declare(names::kSelf, owner, {});
       for (size_t i = 0; i < method->getParams().size(); ++i) {
         const ast::Param &p = method->getParams()[i];
-        CurrentScope->declare(p.getName(), paramTys[i]);
+        CurrentScope->declare(p.getName(), paramTys[i], p.Qual);
         declareParamWritten(p);
-        CurrentScope->Quals[p.getName()] = p.Qual;
       }
       declareParamKinds(method);
 

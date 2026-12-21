@@ -340,11 +340,13 @@ bool Sema::resolveRequirement(const ast::FuncDecl *fn, const Subst &subst,
     here.Part = "the result of " + what;
     here.PartLoc =
         ret->getLocation().isValid() ? ret->getLocation() : fn->getLocation();
-    out.Ret = resolveType(cloner.cloneType(ret),
-                          block.isValid() ? block : fn->getLocation(), what);
+    const SlotType slot =
+        resolveSlot(cloner.cloneType(ret),
+                    block.isValid() ? block : fn->getLocation(), what);
+    out.Ret = slot.Ty;
     if (!out.Ret)
       return false;
-    out.RetQual = takeQualifier();
+    out.RetQual = slot.Qual;
   }
   // What a method of its colour returns: a task of the result in its form,
   // as declareMethod makes an implementing method's.

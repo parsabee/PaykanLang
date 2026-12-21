@@ -689,3 +689,78 @@ TEST(Weak, ATupleDestructuredIntoAWeakVariableNamesItsObject) {
             "destroy a\ndestroy x\nfresh None3\n");
   g.expectNoLeaks("ATupleDestructuredIntoAWeakVariableNamesItsObject");
 }
+
+// A destructuring that declares a weak variable (`w: weak Node?`, `w:
+// weak`) names its element's object without holding it: from a literal (the
+// element made where it is evaluated), from a call's tuple (the element the
+// tuple holds until every element is copied out), and from a new object,
+// which dies at once, as `w: weak Node? = made("x");` does.
+TEST(Weak, ADestructuringTargetDeclaresAWeakVariable) {
+  LeakGuard g;
+  pir::Statistics stats;
+  auto r = compilePassesAndRun(R"(import ::io;
+    class Node {
+      name: Str;
+      fn __deinit__() { io::println("destroy " + self.name); }
+    }
+    fn show(w: shared Node?) -> Str {
+      match w {
+        n: view Node { return n.name.clone(); }
+        None { return "None"; }
+      }
+    }
+    fn pair(n: shared Node) -> (shared Node, int) { return (n, 7); }
+    fn made(n: Str) -> shared Node {
+      let x: shared = Node(move n);
+      return x;
+    }
+    fn literal() {
+      let a: shared = Node("a");
+      w: weak Node?, k = (a, 1);
+      v: weak, j = (a, 2);
+      io::println("literal " + show(w) + Str(k) + show(v) + Str(j));
+    }
+    fn call() {
+      let b: shared = Node("b");
+      w: weak Node?, k = pair(b);
+      io::println("call " + show(w) + Str(k) + b.name);
+    }
+    fn writes() {
+      let c: shared mutable = Node("c");
+      w: weak mutable Node?, k = (c, 3);
+      match w {
+        n: shared mutable Node { n.name = "c2"; }
+        None { }
+      }
+      io::println("writes " + c.name + Str(k));
+    }
+    fn fresh() {
+      w: weak Node?, k = (made("x"), 4);
+      io::println("fresh " + show(w) + Str(k));
+    }
+    fn outlives() -> Str {
+      w: weak Node? = None;
+      {
+        let d: shared = Node("d");
+        u: weak Node?, k = (d, 5);
+        w = u;
+        io::println("inside " + show(w) + Str(k));
+      }
+      return show(w);
+    }
+    fn main() -> int {
+      literal();
+      call();
+      writes();
+      fresh();
+      io::println("after " + outlives());
+      return 0;
+    }
+  )",
+                               stats);
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "literal a1a2\ndestroy a\ncall b7b\ndestroy b\n"
+                      "writes c23\ndestroy c2\ndestroy x\nfresh None4\n"
+                      "inside d5\ndestroy d\nafter None\n");
+  g.expectNoLeaks("ADestructuringTargetDeclaresAWeakVariable");
+}

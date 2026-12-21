@@ -673,7 +673,8 @@ forStmt   ::= "parallel"? "for" ( IDENT | "_" ) ( ":" typeAnnotation )? "in"
 lockStmt  ::= "lock" expression "as" IDENT ":" ( "view" | "inout" ) block
 
 destructureTargets ::= destructureTarget ( "," destructureTarget )+
-destructureTarget  ::= IDENT | IDENT ":" typeAnnotation | "_"
+destructureTarget  ::= IDENT | IDENT ":" typeAnnotation
+                     | IDENT ":" "weak" "mutable"? typeAnnotation? | "_"
 
 matchStmt ::= "match" expression ( "{" matchArm+ "}" | "as" matchArm )
 matchArm  ::= "!"? typeArm                     -- "!": an error arm
@@ -782,8 +783,9 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   written, is its initializer's, and without an initializer it starts as
   `None`.  It needs a type or an initializer (`a 'weak' declaration needs a
   type or an initial value`), and is neither `let` (`a 'weak' local cannot
-  be 'let'`), a borrow, nor a destructuring (`'weak' declares one
-  variable`).
+  be 'let'`) nor a borrow.  A destructuring target declares one the same
+  way (`DestructureStmt::Target::Weak`), its type, when not written, the
+  element's: `w: weak Node?, k = (a, 1);`, `w: weak, k = (a, 1);`.
 - `borrowDecl` declares a local borrow (`VarDecl::getMode`); its type, when
   not written, is its initializer's.  It needs an initializer, is never
   `let` (`let x: view = e;`) and is not a destructuring target.  With the

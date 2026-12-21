@@ -2913,12 +2913,9 @@ bool Sema::tasksPendingUpTo(const Scope *stop) {
 // -- Qualifiers on places (docs/design/concurrency.md, "The qualifiers")
 
 ast::Qualifier Sema::qualifierOfVar(std::string_view name) const {
-  for (const Scope *s = CurrentScope; s; s = s->Parent) {
-    if (!s->contains(name))
-      continue;
-    auto it = s->Quals.find(name);
-    return it == s->Quals.end() ? ast::Qualifier{} : it->second;
-  }
+  for (const Scope *s = CurrentScope; s; s = s->Parent)
+    if (const ast::Qualifier *q = s->formHere(name))
+      return *q;
   return {};
 }
 

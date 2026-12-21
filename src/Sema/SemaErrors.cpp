@@ -198,8 +198,9 @@ bool Sema::resolveErrorMembers(const std::vector<ast::Type *> &written,
   for (ast::Type *w : written) {
     const ast::SourceLocation at =
         w->getLocation().isValid() && !forUse ? w->getLocation() : loc;
-    ast::Type *m = resolveType(w, at, context);
-    (void)takeQualifier(); // a member takes none (the parser's rule)
+    // A member takes no qualifier (the parser's rule): its slot's form is
+    // dropped, and the success's is the result's.
+    ast::Type *m = resolveSlot(w, at, context).Ty;
     if (!m) {
       ok = false;
       continue;
@@ -2990,9 +2991,10 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           // Only errors are left: the binding holds an error (bindArmName
           // reads the side).
           arm->setTakesError(!successLeft);
-          if (!bindArmName(arm, subject, bindTy, ast::Qualifier{})) {
+          if (ast::Qualifier form;
+              !bindArmName(arm, subject, bindTy, ast::Qualifier{}, form)) {
             ok = false;
-          } else if (!CurrentScope->declare(arm->getBinding(), bindTy)) {
+          } else if (!CurrentScope->declare(arm->getBinding(), bindTy, form)) {
             error(arm->getLocation(),
                   "redeclaration of '" + arm->getBinding() + "' in match arm");
             ok = false;
@@ -3033,9 +3035,10 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       what.setFunction(enclosingFunction());
       // The arm's type as its template writes it, the binding's annotation.
       const ast::Type *annotation = arm->getArmType();
-      ast::Type *armTy =
-          resolveType(arm->getArmType(), arm->getLocation(), what);
-      const ast::Qualifier written = takeQualifier();
+      const SlotType arms =
+          resolveSlot(arm->getArmType(), arm->getLocation(), what);
+      ast::Type *armTy = arms.Ty;
+      const ast::Qualifier written = arms.Qual;
       arm->setArmType(armTy);
       ast::Type *bindTy = nullptr;
       // `! e: E`: the arm takes an error, never the value.
@@ -3233,10 +3236,11 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       // An arm whose side is already wrong (an error arm without its `!`) is
       // not told how it binds on top of that.
       bool bound = false;
+      ast::Qualifier form;
       if (arm->hasBinding() && bindTy) {
         const bool savedSide =
             std::exchange(ArmSideUnmarked, !unmarkedAdvice.empty());
-        bound = bindArmName(arm, subject, bindTy, written);
+        bound = bindArmName(arm, subject, bindTy, written, form);
         ArmSideUnmarked = savedSide;
       }
       if (arm->hasBinding()) {
@@ -3244,7 +3248,7 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           declarePoisoned(CurrentScope, arm->getBinding());
         } else if (!bound) {
           ok = false;
-        } else if (!CurrentScope->declare(arm->getBinding(), bindTy)) {
+        } else if (!CurrentScope->declare(arm->getBinding(), bindTy, form)) {
           error(arm->getLocation(),
                 "redeclaration of '" + arm->getBinding() + "' in match arm");
           ok = false;

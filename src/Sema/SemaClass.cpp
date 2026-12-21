@@ -773,16 +773,17 @@ bool Sema::populateClassType(ast::ClassDecl *cd, ast::ClassType *ct) {
     }
     FixedArrayAllowed = true; // a field may be a fixed-size array
     ResolvingWeakDecl = field->isWeak();
-    auto *fty =
-        resolveValueType(field->getType(), field->getLocation(),
+    const SlotType slot =
+        resolveValueSlot(field->getType(), field->getLocation(),
                          TypeContext({"field '", field->getName(),
                                       "' in class '", cd->getName(), "'"}));
+    auto *fty = slot.Ty;
     ResolvingWeakDecl = false;
     if (!fty) {
       ok = false;
       continue;
     }
-    const ast::Qualifier fieldQual = takeQualifier(); // the prototype
+    const ast::Qualifier fieldQual = slot.Qual; // the prototype
     field->setQualifier(fieldQual);
     field->setType(fty); // canonical write-back for the lowering
     if (field->isWeak() &&
@@ -1080,11 +1081,13 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
     FixedArrayAllowed = true; // a result may be a fixed-size array
     TypeContext what({"method '", method->getName(), "' in '", className, "'"});
     what.setFunction(method);
-    retTy = resolveType(method->getReturnType(), method->getLocation(), what);
+    const SlotType ret =
+        resolveSlot(method->getReturnType(), method->getLocation(), what);
+    retTy = ret.Ty;
     if (!retTy || !checkFixedResult(retTy, method->getResultMode(),
                                     method->getLocation()))
       return nullptr;
-    if (ast::Qualifier q = takeQualifier(); !q.isUnique()) {
+    if (ast::Qualifier q = ret.Qual; !q.isUnique()) {
       if (!checkBorrowQualifier(q, method->getResultMode(),
                                 "the result of '" + method->getName() + "'",
                                 method->getLocation()))
@@ -1118,10 +1121,11 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
     TypeContext what({"parameter '", p.getName(), "' of method '",
                       method->getName(), "' in '", className, "'"});
     what.setFunction(method);
-    auto *pty = resolveValueType(p.ParamType, p.Loc, what);
+    const SlotType slot = resolveValueSlot(p.ParamType, p.Loc, what);
+    auto *pty = slot.Ty;
     if (!pty)
       return nullptr;
-    if (ast::Qualifier q = takeQualifier(); !q.isUnique()) {
+    if (ast::Qualifier q = slot.Qual; !q.isUnique()) {
       if (!checkBorrowQualifier(q, p.Mode, "parameter '" + p.getName() + "'",
                                 p.Loc))
         return nullptr;
@@ -2192,24 +2196,23 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
     CurrentReturnType = retTy;
     {
       ScopeGuard guard(*this);
-      CurrentScope->declare(names::kSelf, ct);
       // `self` is written in every method but a `view fn` (`__init__`
       // builds it); an `inout` parameter is the borrow's writes.  A
       // `shared fn`'s is shared: a Copyable reference it may hand on.  An
       // `atomic fn`'s is an `atomic`, which is what the method promises:
       // its object's `atomic` fields are written and the rest of it is
       // read, as every holder of that form has it.
-      CurrentScope->Quals[names::kSelf] =
+      CurrentScope->declare(
+          names::kSelf, ct,
           method->isAtomicMethod()
               ? ast::Qualifier{ast::QualForm::Atomic, /*Mutable=*/false}
               : ast::Qualifier{method->isShared() ? ast::QualForm::Shared
                                                   : ast::QualForm::Unique,
-                               !method->isView()};
+                               !method->isView()});
       for (size_t i = 0; i < method->getParams().size(); ++i) {
         const ast::Param &p = method->getParams()[i];
-        CurrentScope->declare(p.getName(), paramTys[i]);
+        CurrentScope->declare(p.getName(), paramTys[i], p.Qual);
         declareParamWritten(p);
-        CurrentScope->Quals[p.getName()] = p.Qual;
       }
       declareParamKinds(method);
       CurrentResultQual = method->getResultQual(); // the prototype

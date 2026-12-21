@@ -1272,6 +1272,33 @@ TEST(ASTInterchange, WeakDeclarations) {
     EXPECT_EQ(read(doc, ctx, error), nullptr) << c.Var;
     EXPECT_NE(error.find(c.Error), std::string::npos) << c.Var << ": " << error;
   }
+  // A destructuring target that declares one has the same trailing
+  // (weak), its type written or not.
+  const std::string targets =
+      "(paykan-ast 1 (unit (fn \"f\" (type-params) (params) _ (block "
+      "(destructure (targets (target \"w\" (qualified-type \"shared\" "
+      "(optional-type (named-type \"Node\"))) (weak)) (target \"v\" _ "
+      "(weak)) (target \"k\" _)) (ident \"t\"))))))";
+  tu = read(targets, ctx, error);
+  ASSERT_NE(tu, nullptr) << error;
+  d = dump(tu);
+  EXPECT_NE(d.find("targets={w: weak type, v: weak type, k}"),
+            std::string::npos)
+      << d;
+  written = write(*tu);
+  EXPECT_NE(written.find("(target \"v\" _\n              (weak))"),
+            std::string::npos)
+      << written;
+  ast::ASTContext ctx3;
+  back = read(written, ctx3, error);
+  ASSERT_NE(back, nullptr) << error;
+  EXPECT_EQ(dump(back), d);
+  EXPECT_EQ(read("(paykan-ast 1 (unit (fn \"f\" (type-params) (params) _ "
+                 "(block (destructure (targets (target \"w\" _ (weak x)) "
+                 "(target \"k\" _)) (ident \"t\"))))))",
+                 ctx, error),
+            nullptr);
+  EXPECT_NE(error.find("(weak) takes no fields"), std::string::npos) << error;
   std::string field = "(paykan-ast 1 (unit (struct \"S\" (type-params) "
                       "(fields (var \"p\" (optional-type (named-type \"P\")) "
                       "_ (weak))))))";
