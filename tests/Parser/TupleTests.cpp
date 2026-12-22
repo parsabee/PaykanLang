@@ -300,6 +300,22 @@ TEST(Tuple, DestructureTyped) {
   EXPECT_NE(dump.find("targets={s: type, _}"), std::string::npos);
 }
 
+// A target may declare a weak variable, first or later, its type written
+// or the element's.
+TEST(Tuple, DestructureWeakTargets) {
+  auto dump = dumpAST(R"(
+    fn main() -> int {
+      w: weak Node?, k = (a, 1);
+      j, v: weak mutable, _ = (2, b, 3);
+      return 0;
+    }
+  )");
+  ASSERT_FALSE(dump.empty());
+  EXPECT_NE(dump.find("targets={w: weak type, k}"), std::string::npos) << dump;
+  EXPECT_NE(dump.find("targets={j, v: weak type, _}"), std::string::npos)
+      << dump;
+}
+
 TEST(Tuple, DestructureDoesNotStealPlainAssignment) {
   // `a = ...` and `a: int = ...` must still parse as before.
   auto dump = dumpAST(R"(

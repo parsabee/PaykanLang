@@ -49,16 +49,25 @@ const ast::CallExpr *frontSuperCall(const std::vector<ast::Stmt *> &stmts) {
 
 std::string Sema::signatureString(const ast::ClassType *owner,
                                   const std::string &methodName,
-                                  ast::Type *retTy,
-                                  const std::vector<ast::Type *> &paramTys) {
+                                  ast::Type *retTy, ast::Qualifier retQual,
+                                  const std::vector<ast::Type *> &paramTys,
+                                  const std::vector<ast::Qualifier> &quals) {
   std::string s = owner->getName() + "." + methodName + "(";
   for (size_t i = 0; i < paramTys.size(); ++i) {
     if (i)
       s += ", ";
-    s += typeName(paramTys[i]);
+    s += qualifiedName(i < quals.size() ? quals[i] : ast::Qualifier{},
+                       paramTys[i]);
   }
-  s += ") -> " + typeName(retTy);
+  s += ") -> " + qualifiedName(retQual, retTy);
   return s;
+}
+
+std::string Sema::signatureString(const ast::ClassType *owner,
+                                  const ast::MethodDecl *method) {
+  return signatureString(owner, method->getName(), method->getReturnType(),
+                         method->getResultQual(), method->getParamTypes(),
+                         method->getParamQuals());
 }
 
 // -- Definite-assignment analysis for __init__ (Check 1)
@@ -773,8 +782,8 @@ bool Sema::populateClassType(ast::ClassDecl *cd, ast::ClassType *ct) {
     }
     FixedArrayAllowed = true; // a field may be a fixed-size array
     ResolvingWeakDecl = field->isWeak();
-    auto *fty =
-        resolveValueType(field->getType(), field->getLocation(),
+    const auto [fty, fieldQual] = // the prototype's
+        resolveValueSlot(field->getType(), field->getLocation(),
                          TypeContext({"field '", field->getName(),
                                       "' in class '", cd->getName(), "'"}));
     ResolvingWeakDecl = false;
@@ -782,7 +791,6 @@ bool Sema::populateClassType(ast::ClassDecl *cd, ast::ClassType *ct) {
       ok = false;
       continue;
     }
-    const ast::Qualifier fieldQual = takeQualifier(); // the prototype
     field->setQualifier(fieldQual);
     field->setType(fty); // canonical write-back for the lowering
     if (field->isWeak() &&
@@ -1080,11 +1088,13 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
     FixedArrayAllowed = true; // a result may be a fixed-size array
     TypeContext what({"method '", method->getName(), "' in '", className, "'"});
     what.setFunction(method);
-    retTy = resolveType(method->getReturnType(), method->getLocation(), what);
+    const SlotType ret =
+        resolveSlot(method->getReturnType(), method->getLocation(), what);
+    retTy = ret.Ty;
     if (!retTy || !checkFixedResult(retTy, method->getResultMode(),
                                     method->getLocation()))
       return nullptr;
-    if (ast::Qualifier q = takeQualifier(); !q.isUnique()) {
+    if (ast::Qualifier q = ret.Qual; !q.isUnique()) {
       if (!checkBorrowQualifier(q, method->getResultMode(),
                                 "the result of '" + method->getName() + "'",
                                 method->getLocation()))
@@ -1118,10 +1128,10 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
     TypeContext what({"parameter '", p.getName(), "' of method '",
                       method->getName(), "' in '", className, "'"});
     what.setFunction(method);
-    auto *pty = resolveValueType(p.ParamType, p.Loc, what);
+    const auto [pty, q] = resolveValueSlot(p.ParamType, p.Loc, what);
     if (!pty)
       return nullptr;
-    if (ast::Qualifier q = takeQualifier(); !q.isUnique()) {
+    if (!q.isUnique()) {
       if (!checkBorrowQualifier(q, p.Mode, "parameter '" + p.getName() + "'",
                                 p.Loc))
         return nullptr;
@@ -1205,26 +1215,22 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
     // through the base gives and takes what the override does, so an
     // override's `-> shared mutable Node` of a base's `-> Node` would be a
     // shared object handed out as a new unique one.
-    // A borrow's form is a type argument's (a written one is refused): it
-    // is what the override takes, exactly.
-    auto seen = [](ast::Qualifier q, ast::ParamMode mode) {
-      if (mode != ast::ParamMode::Value)
-        return q.form();
-      return q.Form != ast::QualForm::Unique ? q.form() : ast::Qualifier{};
-    };
+    // (formMeets: a plain `view` parameter takes what any `view` takes.)
     std::string forms; // the forms that differ, when the types do not
-    if (sigMatches && !(seen(overridden->getResultQual(),
-                             overridden->getParamModes().Result) ==
-                        seen(method->getResultQual(), method->getResultMode())))
+    // (A mode that differs is checkOverrideModes's error.)
+    if (sigMatches &&
+        overridden->getParamModes().Result == method->getResultMode() &&
+        !formMeets(overridden->getResultQual(), method->getResultQual(),
+                   method->getResultMode(), false))
       forms = "its result is '" +
               qualifiedName(method->getResultQual(), retTy) + "', not '" +
               qualifiedName(overridden->getResultQual(),
                             overridden->getReturnType()) +
               "'";
     for (size_t i = 0; sigMatches && forms.empty() && i < paramTys.size(); ++i)
-      if (!(seen(overridden->getParamQual(i),
-                 overridden->getParamModes().mode(i)) ==
-            seen(method->getParams()[i].Qual, method->getParams()[i].Mode)))
+      if (overridden->getParamModes().mode(i) == method->getParams()[i].Mode &&
+          !formMeets(overridden->getParamQual(i), method->getParams()[i].Qual,
+                     method->getParams()[i].Mode, true))
         forms = "its parameter '" + method->getParams()[i].getName() +
                 "' is '" +
                 qualifiedName(method->getParams()[i].Qual, paramTys[i]) +
@@ -1232,20 +1238,19 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
                 qualifiedName(overridden->getParamQual(i), baseParams[i]) + "'";
     if (!forms.empty()) {
       error(method->getLocation(),
-            "override of '" +
-                signatureString(ct->getSuperClass(), overridden->getName(),
-                                overridden->getReturnType(),
-                                overridden->getParamTypes()) +
+            "override of '" + signatureString(ct->getSuperClass(), overridden) +
                 "' takes and gives the forms it does: " + forms);
       ok = false;
     } else if (!sigMatches) {
+      std::vector<ast::Qualifier> quals;
+      for (const ast::Param &p : method->getParams())
+        quals.push_back(p.Qual);
       error(method->getLocation(),
-            "override of '" +
-                signatureString(ct->getSuperClass(), overridden->getName(),
-                                overridden->getReturnType(),
-                                overridden->getParamTypes()) +
+            "override of '" + signatureString(ct->getSuperClass(), overridden) +
                 "' has incompatible signature '" +
-                signatureString(ct, method->getName(), retTy, paramTys) + "'");
+                signatureString(ct, method->getName(), retTy,
+                                method->getResultQual(), paramTys, quals) +
+                "'");
       ok = false;
     }
   }
@@ -2192,26 +2197,20 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
     CurrentReturnType = retTy;
     {
       ScopeGuard guard(*this);
-      CurrentScope->declare(names::kSelf, ct);
       // `self` is written in every method but a `view fn` (`__init__`
       // builds it); an `inout` parameter is the borrow's writes.  A
       // `shared fn`'s is shared: a Copyable reference it may hand on.  An
       // `atomic fn`'s is an `atomic`, which is what the method promises:
       // its object's `atomic` fields are written and the rest of it is
       // read, as every holder of that form has it.
-      CurrentScope->Quals[names::kSelf] =
+      CurrentScope->declare(
+          names::kSelf, ct,
           method->isAtomicMethod()
               ? ast::Qualifier{ast::QualForm::Atomic, /*Mutable=*/false}
               : ast::Qualifier{method->isShared() ? ast::QualForm::Shared
                                                   : ast::QualForm::Unique,
-                               !method->isView()};
-      for (size_t i = 0; i < method->getParams().size(); ++i) {
-        const ast::Param &p = method->getParams()[i];
-        CurrentScope->declare(p.getName(), paramTys[i]);
-        declareParamWritten(p);
-        CurrentScope->Quals[p.getName()] = p.Qual;
-      }
-      declareParamKinds(method);
+                               !method->isView()});
+      declareParams(method, paramTys);
       CurrentResultQual = method->getResultQual(); // the prototype
 
       // What the body does to `self`, for warnMissingViewFns.
@@ -3109,7 +3108,7 @@ Sema::instantiateMember(const FoundMethodTemplate &found,
 
 bool Sema::inferMemberTypeArgs(const FoundMethodTemplate &found,
                                const std::vector<ast::Expr *> &argExprs,
-                               const std::vector<ast::Type *> &argTypes,
+                               std::vector<ast::Type *> &argTypes,
                                ast::Type *expected, ast::SourceLocation loc,
                                std::vector<ast::Type *> &out) {
   // The member's own parameters, from the arguments, the result and the
@@ -3143,7 +3142,7 @@ bool Sema::inferMemberTypeArgs(const FoundMethodTemplate &found,
 bool Sema::resolveGenericStatic(ast::CallExpr *node,
                                 const FoundMethodTemplate &found,
                                 std::vector<ast::Type *> typeArgs,
-                                const std::vector<ast::Type *> &argTypes,
+                                std::vector<ast::Type *> &argTypes,
                                 ast::Type *expected) {
   const ast::SourceLocation loc = node->getLocation();
   if (typeArgs.empty() &&
@@ -3158,11 +3157,9 @@ bool Sema::resolveGenericStatic(ast::CallExpr *node,
   return true;
 }
 
-ast::MethodDecl *
-Sema::resolveGenericMethodCall(ast::MethodCallExpr *node, ast::ClassType *ct,
-                               ast::Type *value,
-                               const std::vector<ast::Type *> &argTypes,
-                               ast::Type *expected, bool &failed) {
+ast::MethodDecl *Sema::resolveGenericMethodCall(
+    ast::MethodCallExpr *node, ast::ClassType *ct, ast::Type *value,
+    std::vector<ast::Type *> &argTypes, ast::Type *expected, bool &failed) {
   failed = false;
   FoundMethodTemplate found;
   if (!findMethodTemplate(ct, value, node->getMethodName(), found))
@@ -4132,8 +4129,9 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
   // pattern's.
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(pattern)) {
     // `atomic T` and `atomic T[2]` are the cell where T is a number
-    // (resolveQualifiedAnnotation): the argument is the cell, and T binds
-    // to what it holds, as against the cell written as a type below.
+    // (resolveQualifiedAnnotation): given a cell, a place's or an `atomic`
+    // result, T binds to what it holds, as `first<int>(a)` writes it
+    // (#435).
     if (auto *at = ast::dyn_cast<ast::AtomicType>(actual);
         at && qt->getQualifier().Form == ast::QualForm::Atomic) {
       ast::Type *inner = qt->getInnerType();
@@ -4149,6 +4147,17 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
       }
       return unifyTypes(inner, at->getInnerType(), typeParams, bindings,
                         conflict);
+    }
+    // Given a value, of which the parameter makes a new cell: an array's
+    // elements bind T, a number nothing, a literal saying less of a cell
+    // than another argument does (`k(5, 2.5)` with `fn k<T>(c: atomic T,
+    // t: T)` is `k<float>`).
+    if (qt->getQualifier().Form == ast::QualForm::Atomic) {
+      ast::Type *inner = qt->getInnerType();
+      if (!inner || !ast::isa<ast::FixedArrayType>(inner) ||
+          !ast::isa<ast::FixedArrayType>(actual))
+        return true;
+      return unifyTypes(inner, actual, typeParams, bindings, conflict);
     }
     if (auto *aq = ast::dyn_cast<ast::QualifiedType>(actual);
         aq && aq->getQualifier() == qt->getQualifier())
@@ -4266,21 +4275,16 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
     return true;
   }
 
-  if (auto *at = ast::dyn_cast<ast::AtomicType>(pattern)) {
-    // `atomic T[2]` binds T to the element type of the cell of an array it
-    // is given, as `first<int>(a)` writes it: the handle such a cell gives
-    // to infer (WantArrayCellHandle), or an `atomic` result.  Another length
-    // is the argument check's.  An array value, of which the parameter makes
-    // a new cell, binds nothing, as before, and so does any other `atomic`
-    // pattern or argument.
-    auto *pa = ast::dyn_cast<ast::FixedArrayType>(at->getInnerType());
-    auto *cell = ast::dyn_cast<ast::AtomicType>(actual);
-    auto *aa = cell ? ast::dyn_cast<ast::FixedArrayType>(cell->getInnerType())
-                    : nullptr;
-    if (!pa || !aa)
-      return true;
-    return unifyTypes(pa->getElementType(), aa->getElementType(), typeParams,
-                      bindings, conflict);
+  if (auto *pf = ast::dyn_cast<ast::FixedArrayType>(pattern)) {
+    // `T[2]` (`view T[2]`) against a fixed-size array gives its element
+    // type, in its form, as a slice pattern does (#435).  Another length is
+    // the argument check's.
+    if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(actual))
+      return unifyTypes(
+          pf->getElementType(),
+          Ctx.getQualifiedType(ft->getElemQual(), ft->getElementType()),
+          typeParams, bindings, conflict);
+    return true;
   }
 
   if (auto *tt = ast::dyn_cast<ast::TupleType>(pattern)) {
@@ -4433,10 +4437,157 @@ ast::Type *Sema::joinPartForms(ast::Type *a, ast::Type *b) {
   return Ctx.getTupleType(std::move(elems), std::move(quals));
 }
 
+bool Sema::isLiteralOfNumbers(const ast::Expr *e) {
+  bool number = false;
+  std::vector<const ast::Expr *> work{e};
+  while (!work.empty()) {
+    const ast::Expr *x = work.back();
+    work.pop_back();
+    if (ExprChecker::isNumericLiteral(x))
+      number = true;
+    else if (const auto *tl = ast::dyn_cast<ast::TupleLiteralExpr>(x))
+      work.insert(work.end(), tl->getElements().begin(),
+                  tl->getElements().end());
+    else if (const auto *al = ast::dyn_cast<ast::ArrayLiteralExpr>(x))
+      work.insert(work.end(), al->getElements().begin(),
+                  al->getElements().end());
+    else if (!ast::isa<ast::StringLiteral>(x) &&
+             !ast::isa<ast::BoolLiteral>(x) && !ast::isa<ast::CharLiteral>(x))
+      return false;
+  }
+  return number;
+}
+
+bool Sema::holdsLiteralOfNumbers(const ast::Expr *e) {
+  if (isLiteralOfNumbers(e))
+    return true;
+  auto holds = [](const ast::Expr *x) { return holdsLiteralOfNumbers(x); };
+  if (const auto *tl = ast::dyn_cast<ast::TupleLiteralExpr>(e))
+    return std::any_of(tl->getElements().begin(), tl->getElements().end(),
+                       holds);
+  // An array literal's elements that hold none give the others their type
+  // (visitArrayLiteralExpr).
+  const auto *al = ast::dyn_cast<ast::ArrayLiteralExpr>(e);
+  return al &&
+         std::all_of(al->getElements().begin(), al->getElements().end(), holds);
+}
+
+namespace {
+
+/// What a literal flowing into @p want is typed as: what a cell holds, of
+/// either spelling (`atomic T` written, `atomic int` resolved).
+ast::Type *literalSlot(ast::Type *want) {
+  if (!want)
+    return want;
+  if (auto *q = ast::dyn_cast<ast::QualifiedType>(want);
+      q && q->getQualifier().Form == ast::QualForm::Atomic)
+    return q->getInnerType();
+  // (A cell's optional, as Sema::cellContents.)
+  ast::Type *slot = want;
+  if (auto *ot = ast::dyn_cast<ast::OptionalType>(want))
+    slot = ot->getInnerType();
+  auto *at = ast::dyn_cast<ast::AtomicType>(slot);
+  return at ? at->getInnerType() : want;
+}
+
+/// @p e's tuple type, when @p e is a tuple literal of its arity: what
+/// typeLiteralParts and literalPartsRetyped go into.
+ast::TupleType *tupleOfLiteral(const ast::TupleLiteralExpr *lit,
+                               ast::Type *ty) {
+  auto *tt = ty ? ast::dyn_cast<ast::TupleType>(ty) : nullptr;
+  if (!lit || !tt || ast::isa<ast::StructType>(tt) ||
+      tt->getArity() != lit->getNumElements())
+    return nullptr;
+  return tt;
+}
+
+} // namespace
+
+ast::Type *Sema::literalPartsRetyped(ast::Expr *e) {
+  // An array literal is of the type its elements now agree on; where they
+  // do not (an `int` promoted, an optional's None), of the one it was.
+  if (auto *al = ast::dyn_cast<ast::ArrayLiteralExpr>(e)) {
+    ast::Type *had = e->getResolvedType();
+    auto *ft = had ? ast::dyn_cast<ast::FixedArrayType>(had) : nullptr;
+    if (!ft)
+      return e->getResolvedType();
+    ast::Type *common = nullptr;
+    bool changed = false;
+    for (ast::Expr *x : al->getElements()) {
+      ast::Type *t = holdsLiteralOfNumbers(x) ? literalPartsRetyped(x)
+                                              : x->getResolvedType();
+      changed = changed || t != ft->getElementType();
+      if (!t || (common && !typesEqual(common, t)))
+        return ft;
+      common = t;
+    }
+    if (!changed)
+      return ft;
+    ast::FixedArrayType *retyped =
+        Ctx.getFixedArrayType(common, ft->getLength(), ft->getElemQual());
+    e->setResolvedType(retyped);
+    return retyped;
+  }
+  auto *lit = ast::dyn_cast<ast::TupleLiteralExpr>(e);
+  ast::TupleType *tt = tupleOfLiteral(lit, e->getResolvedType());
+  if (!tt)
+    return e->getResolvedType();
+  // Only the parts typed since change: an element of another kind keeps the
+  // type the tuple took it as (a place's cell, `(move c, 5)`).
+  std::vector<ast::Type *> elems = tt->getElementTypes();
+  for (size_t j = 0; j < elems.size(); ++j)
+    if (ast::Expr *x = lit->getElements()[j]; holdsLiteralOfNumbers(x))
+      if (ast::Type *t = literalPartsRetyped(x))
+        elems[j] = t;
+  if (elems == tt->getElementTypes())
+    return tt;
+  ast::TupleType *retyped =
+      Ctx.getTupleType(std::move(elems), tt->getElemQuals());
+  e->setResolvedType(retyped);
+  return retyped;
+}
+
+ast::Type *Sema::typeLiteralParts(ast::Expr *e, ast::Type *want) {
+  want = literalSlot(want);
+  // A tuple or an array literal, of literals alone too, goes by its parts:
+  // @p want may be as written (`u8[]` of `fn put<U>(xs: view u8[], u: U)`),
+  // which the literal's own check does not take for a slice.
+  auto *al = ast::dyn_cast<ast::ArrayLiteralExpr>(e);
+  auto *lit = ast::dyn_cast<ast::TupleLiteralExpr>(e);
+  if (!al && !lit) // (anything else that holds one is a literal)
+    return resolveExprType(e, want);
+  // An array literal's elements are of the type of an element of @p want.
+  if (al) {
+    ast::Type *slot = want ? ast::stripOptional(want) : nullptr;
+    ast::Type *elem = nullptr;
+    // (A slice is as written here, `T[]`: a resolved one is no array's
+    // element, and no parameter's pattern.)
+    if (auto *ft = slot ? ast::dyn_cast<ast::FixedArrayType>(slot) : nullptr)
+      elem = ft->getElementType();
+    else if (auto *at = slot ? ast::dyn_cast<ast::ArrayType>(slot) : nullptr)
+      elem = at->getElementType();
+    if (!elem)
+      return e->getResolvedType();
+    for (ast::Expr *x : al->getElements())
+      if (holdsLiteralOfNumbers(x) && !typeLiteralParts(x, elem))
+        return nullptr;
+    return literalPartsRetyped(e);
+  }
+  ast::TupleType *wt =
+      tupleOfLiteral(lit, want ? ast::stripOptional(want) : nullptr);
+  if (!wt)
+    return e->getResolvedType();
+  for (size_t j = 0; j < lit->getNumElements(); ++j)
+    if (ast::Expr *x = lit->getElements()[j];
+        holdsLiteralOfNumbers(x) && !typeLiteralParts(x, wt->getElementType(j)))
+      return nullptr;
+  return literalPartsRetyped(e);
+}
+
 bool Sema::inferTypeArgs(const std::string &templateName,
                          const std::vector<const std::string *> &typeParams,
                          const std::vector<ast::Type *> &paramTypes,
-                         const std::vector<ast::Type *> &argTypes,
+                         std::vector<ast::Type *> &argTypes,
                          ast::SourceLocation loc, std::vector<ast::Type *> &out,
                          const std::string &spelling, ast::Type *resultPattern,
                          ast::Type *expected,
@@ -4455,26 +4606,107 @@ bool Sema::inferTypeArgs(const std::string &templateName,
                    " argument(s), got " + std::to_string(argTypes.size()));
     return false;
   }
+  StringSet params;
+  for (auto *p : typeParams)
+    params.insert(*p);
+  // A cell a place names, given to a bare `T`, binds T only where nothing
+  // else does (#435): then T is what the cell holds, which the call reads,
+  // and where the slot or another argument makes T the cell's type, the
+  // instance takes the cell.
+  // (`move c` hands the cell over: T is the cell's type.)
+  std::vector<std::pair<size_t, ast::Expr *>> cellArgs;
+  auto bare = [&](size_t i) {
+    const auto *ct = ast::dyn_cast<ast::ClassType>(paramTypes[i]);
+    return ct && params.count(ct->getName());
+  };
+  auto deferred = [&](size_t i) {
+    return bare(i) && argExprs && i < argExprs->size() &&
+           ast::isa<ast::AtomicType>(argTypes[i]) &&
+           isPlaceChain((*argExprs)[i]) && !movesPlace((*argExprs)[i]);
+  };
   // A cell of an array, typed as its handle for this (it is never read
   // whole), goes to a parameter that is a cell, which takes the handle as
   // it does once the instance is known (an `atomic T[2]` takes T from it,
   // unifyTypes); any other parameter would read it, which is refused before
-  // anything is made.
+  // anything is made.  (A bare `T` is either, as above.)
   bool cellsOk = true;
   for (size_t i = 0; argExprs && i < argTypes.size() && i < argExprs->size();
        ++i)
-    if (ast::AtomicArrayType *cell = arrayCellArg((*argExprs)[i], argTypes[i]))
+    if (ast::AtomicArrayType *cell = arrayCellArg((*argExprs)[i], argTypes[i]);
+        cell && !bare(i))
       cellsOk =
           checkArrayCellArg((*argExprs)[i], cell, paramTypes[i]) && cellsOk;
   if (!cellsOk)
     return false;
-  StringSet params;
-  for (auto *p : typeParams)
-    params.insert(*p);
 
   StringMap<ast::Type *> bindings;
   InferenceConflict conflict;
+  auto conflicts = [&] {
+    error(loc, "cannot infer type parameter '" + conflict.Param + "' of '" +
+                   shown + "': deduced as both '" + typeName(conflict.First) +
+                   "' and '" + typeName(conflict.Second) + "'");
+    note(loc, hint);
+    return false;
+  };
+  // The argument that bound each parameter first, so that a conflict names
+  // its two types in the order the arguments are written.
+  StringMap<size_t> boundBy;
+  auto bind = [&](ast::Type *pattern, ast::Type *actual, size_t i) {
+    if (!unifyTypes(pattern, actual, params, bindings, conflict))
+      return false;
+    for (const auto &binding : bindings)
+      boundBy.emplace(binding.first, i);
+    return true;
+  };
+  // The literals of numbers among the arguments, typed after the rest: an
+  // argument that is one, and one in a tuple literal (`(x, 5)`), the part of
+  // the parameter's pattern it stands at with it.
+  struct LiteralPart {
+    size_t Arg;
+    ast::Type *Pattern;
+    ast::Expr *Expr;
+  };
+  std::vector<LiteralPart> literalParts;
+  // A tuple literal holding one goes along a tuple pattern: its other parts
+  // bind now, as arguments do (`both((y, 9))` with `fn both<T>(p: (T, T))`
+  // binds T to y's type), and one the pattern names whole (`keep(p, (x,
+  // 5))` with `fn keep<T>(a: T, b: T)`) is typed whole after.  So does one
+  // of literals alone: `first((7, 9))` with `fn first<U>(p: (u8, U))` is
+  // `(u8, int)`.
+  std::function<bool(size_t, ast::Type *, ast::Expr *, ast::Type *)> split =
+      [&](size_t i, ast::Type *pattern, ast::Expr *e, ast::Type *ty) {
+        if (!holdsLiteralOfNumbers(e))
+          return bind(pattern, ty, i);
+        ast::Type *shape = pattern;
+        if (auto *ot =
+                shape ? ast::dyn_cast<ast::OptionalType>(shape) : nullptr)
+          shape = ot->getInnerType();
+        auto *lit = ast::dyn_cast<ast::TupleLiteralExpr>(e);
+        ast::TupleType *pt = tupleOfLiteral(lit, shape);
+        ast::TupleType *at = tupleOfLiteral(lit, ty);
+        if (!pt || !at) {
+          literalParts.push_back({i, pattern, e});
+          return true;
+        }
+        for (size_t j = 0; j < pt->getArity(); ++j)
+          if (!split(i, pt->getElementType(j), lit->getElements()[j],
+                     Ctx.getQualifiedType(at->getElemQual(j),
+                                          at->getElementType(j))))
+            return false;
+        return true;
+      };
   for (size_t i = 0; i < paramTypes.size(); ++i) {
+    if (argExprs && deferred(i)) {
+      cellArgs.emplace_back(i, (*argExprs)[i]);
+      continue;
+    }
+    // (A literal, or a tuple or an array literal: a new value, of no form.)
+    if (argExprs && i < argExprs->size() &&
+        holdsLiteralOfNumbers((*argExprs)[i])) {
+      if (!split(i, paramTypes[i], (*argExprs)[i], argTypes[i]))
+        return conflicts();
+      continue;
+    }
     // A by-value or `inout` `T` (or `T?`) parameter given a `shared`
     // reference binds T to its form (#368): `twice(s)` with `s: shared Node`
     // is `twice<shared Node>`, and `mem::replace(m, n)` with `m: shared mutable
@@ -4489,26 +4721,103 @@ bool Sema::inferTypeArgs(const std::string &templateName,
       if (auto *qt = p ? ast::dyn_cast<ast::QualifiedType>(p) : nullptr;
           qt && qt->getInnerType())
         p = qt->getInnerType();
+      // A result's form is its value's (#546): a `T ! E` given a `shared
+      // Node ! E` binds T to `shared Node`, as a `T` given a `shared Node`.
+      auto *pf = p ? ast::dyn_cast<ast::FallibleType>(p) : nullptr;
+      auto *af = pf ? ast::dyn_cast<ast::FallibleType>(actual) : nullptr;
+      if (af)
+        p = pf->getSuccessType();
       if (auto *ot = p ? ast::dyn_cast<ast::OptionalType>(p) : nullptr)
         p = ot->getInnerType();
       if (const auto *ct = p ? ast::dyn_cast<ast::ClassType>(p) : nullptr;
           ct && params.count(ct->getName()))
-        actual = Ctx.getQualifiedType(argForms[i], actual);
+        actual =
+            af ? Ctx.getFallibleType(
+                     Ctx.getQualifiedType(argForms[i], af->getSuccessType()),
+                     af->getErrorTypes())
+               : Ctx.getQualifiedType(argForms[i], actual);
     }
-    if (!unifyTypes(paramTypes[i], actual, params, bindings, conflict)) {
-      error(loc, "cannot infer type parameter '" + conflict.Param + "' of '" +
-                     shown + "': deduced as both '" + typeName(conflict.First) +
-                     "' and '" + typeName(conflict.Second) + "'");
-      note(loc, hint);
-      return false;
+    if (!bind(paramTypes[i], actual, i))
+      return conflicts();
+  }
+  // A literal of numbers takes the type the rest give its part of the
+  // parameter, as an operator's literal operand takes the other operand's:
+  // typed again against it, which it can be, as it reads and moves nothing
+  // (`mem::replace(xs[0], 5)` with `xs: u8[2]` is `mem::replace<u8>`), and
+  // taken into it as into any slot (its elements into a tuple's cells); a
+  // tuple literal holding one is then of the type its elements have.  Its
+  // own type binds what the rest leave open, before the slot does (an
+  // argument's binding stays its own), and one that does not go into its
+  // part is a conflict; so is one literal against another (`keep(5, 2.5)`,
+  // either way round).  A tuple or an array literal holding one among parts
+  // of other kinds, which the pattern names whole, goes before them, and
+  // binds what is left open as an argument does (`keep((x, 5), (1, 2))` is
+  // `keep<(i32, int)>`).
+  std::vector<bool> retyped(argTypes.size(), false);
+  for (const bool pure : {false, true}) {
+    StringSet fromOthers;
+    for (const auto &binding : bindings)
+      fromOthers.insert(binding.first);
+    for (const LiteralPart &part : literalParts) {
+      if (isLiteralOfNumbers(part.Expr) != pure)
+        continue;
+      const size_t i = part.Arg;
+      StringSet named;
+      inferableNames(part.Pattern, named);
+      Subst bound;
+      bool open = false;
+      for (const std::string &name : named) {
+        if (!params.count(name))
+          continue;
+        if (!fromOthers.count(name)) {
+          open = true;
+          break;
+        }
+        bound[name] = bindings.find(name)->second;
+      }
+      ast::Type *own = argExprs && part.Expr == (*argExprs)[i]
+                           ? argTypes[i]
+                           : part.Expr->getResolvedType();
+      // (One for a part that names no type parameter, `b: u8` of `fn k<T>(a:
+      // T, b: u8)`, takes that type, as any call's argument does.)
+      if (!open) {
+        // A literal for a cell (`atomic T`) is what the cell holds.
+        ast::Type *want =
+            literalSlot(ast::ASTCloner(Ctx, std::move(bound), nullptr, false)
+                            .cloneType(part.Pattern));
+        ast::Type *typed = typeLiteralParts(part.Expr, want);
+        if (!typed)
+          return false;
+        retyped[i] = true;
+        own = typed;
+        if (typed == want || checkAssignable(want, typed, part.Expr))
+          continue;
+      }
+      if (!bind(part.Pattern, own, i)) {
+        if (auto it = boundBy.find(conflict.Param);
+            it != boundBy.end() && it->second > i)
+          std::swap(conflict.First, conflict.Second);
+        return conflicts();
+      }
     }
   }
+  for (size_t i = 0; argExprs && i < retyped.size(); ++i)
+    if (retyped[i])
+      argTypes[i] = literalPartsRetyped((*argExprs)[i]);
   // The ones the arguments leave open, from the type the result flows into
   // (never against the arguments: a conflict there is the argument check's).
   if (resultPattern && expected) {
+    // A declared cell's initializer flows into what the cell holds
+    // (`s: atomic float = mkS()`), which gives T as the cell would; a
+    // number an argument gives binds nothing (unifyTypes).
+    ast::Type *pattern = resultPattern;
+    if (auto *q = ast::dyn_cast<ast::QualifiedType>(pattern);
+        q && q->getQualifier().Form == ast::QualForm::Atomic &&
+        !ast::isa<ast::AtomicType>(expected))
+      pattern = q->getInnerType();
     StringMap<ast::Type *> fromResult;
     InferenceConflict ignored;
-    if (unifyTypes(resultPattern, expected, params, fromResult, ignored))
+    if (unifyTypes(pattern, expected, params, fromResult, ignored))
       for (auto &[name, ty] : fromResult) {
         auto [it, fresh] = bindings.try_emplace(name, ty);
         // An argument's plain type takes the form the slot gives it
@@ -4521,6 +4830,19 @@ bool Sema::inferTypeArgs(const std::string &templateName,
             joinPartForms(it->second, ty) == ty)
           it->second = ty;
       }
+  }
+  for (const auto &[i, arg] : cellArgs) {
+    auto *cell = ast::cast<ast::AtomicType>(argTypes[i]);
+    const auto *t = ast::cast<ast::ClassType>(paramTypes[i]);
+    auto it = bindings.find(t->getName());
+    if (it != bindings.end() && it->second == cell)
+      continue;
+    // Read, which a cell of an array never is whole.
+    if (!checkAtomicReadable(cell, placeText(arg), arg->getLocation()))
+      return false;
+    if (!unifyTypes(paramTypes[i], cell->getInnerType(), params, bindings,
+                    conflict))
+      return conflicts();
   }
   out.clear();
   // A None among the arguments (#394) types nothing: a parameter it leaves
@@ -4624,7 +4946,7 @@ void Sema::defaultInitParams(const ast::ClassDecl *tmpl,
 }
 
 bool Sema::resolveGenericCall(ast::CallExpr *node,
-                              const std::vector<ast::Type *> &argTypes,
+                              std::vector<ast::Type *> &argTypes,
                               ast::Type *expected) {
   const std::string &callee = node->getCalleeName();
   const ast::SourceLocation loc = node->getLocation();

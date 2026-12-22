@@ -559,7 +559,8 @@ bool Sema::inMemoryModuleTake() const {
 }
 
 void Sema::noteExchange(ast::Expr *e, const std::vector<ast::Expr *> &args,
-                        const ast::ParamModes &modes) {
+                        const ast::ParamModes &modes,
+                        const std::vector<ast::Type *> &params) {
   const ast::Expr *borrowed = nullptr;
   const ast::Expr *owned = nullptr;
   for (size_t i = 0; i < args.size(); ++i) {
@@ -569,7 +570,17 @@ void Sema::noteExchange(ast::Expr *e, const std::vector<ast::Expr *> &args,
     ast::Type *ty = const_cast<ast::Expr *>(a)->getResolvedType();
     if (!ty)
       return; // an error in the call
-    if (!sharesStorage(ty) || isCopyablePart(ty, qualifierOf(a)))
+    // A `shared` reference is copied, unless the parameter is of the plain
+    // type: then what the call puts in another place of that type may be
+    // the object its other handles hold (`mem::swap<Node>(q, n)` with `q:
+    // shared mutable Node`, #547).
+    const ast::Qualifier q = qualifierOf(a);
+    const auto *pq = i < params.size() && params[i]
+                         ? ast::dyn_cast<ast::QualifiedType>(params[i])
+                         : nullptr;
+    const bool intoPlain =
+        q.isSharedForm() && !(pq && pq->getQualifier().isSharedForm());
+    if (!sharesStorage(ty) || (isCopyablePart(ty, q) && !intoPlain))
       continue;
     if (!onOwnedPath(a))
       borrowed = borrowed ? borrowed : a;
@@ -610,7 +621,7 @@ void Sema::noteMovedFrom(ast::Expr *e) {
   // arrives.
   if (call && !call->calleeIsValue() && !inMemoryModuleTake())
     if (const FunctionSig *sig = lookupFunction(call->getCalleeName()))
-      noteExchange(e, call->getArguments(), sig->Modes);
+      noteExchange(e, call->getArguments(), sig->Modes, sig->ParamTypes);
   // Only a move-only value needs its other holders looked for.
   ast::Type *ty = e->getResolvedType();
   if (!ty || !sharesStorage(ty) || e->isInoutResult() || borrowResultOf(e) ||

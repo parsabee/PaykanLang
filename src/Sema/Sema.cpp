@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <optional>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -35,14 +36,39 @@ ast::Type *Sema::Scope::lookup(std::string_view name) const {
   return Parent ? Parent->lookup(name) : nullptr;
 }
 
-bool Sema::Scope::declare(std::string_view name, ast::Type *ty) {
+// Whether @p q says more than a plain unique binding: a form, a read-only
+// unique one (a `view` lock binding), or a type argument's mark.
+static bool saysMore(const ast::Qualifier &q) {
+  return !q.isUnique() || !q.Mutable || q.FromArgument;
+}
+
+bool Sema::Scope::declare(std::string_view name, ast::Type *ty,
+                          ast::Qualifier q) {
   if (!Locals.try_emplace(std::string(name), ty).second)
     return false;
+  if (saysMore(q))
+    Quals[std::string(name)] = q;
   return true;
 }
 
-void Sema::Scope::set(std::string_view name, ast::Type *ty) {
+void Sema::Scope::set(std::string_view name, ast::Type *ty, ast::Qualifier q) {
   Locals[std::string(name)] = ty;
+  if (saysMore(q))
+    Quals[std::string(name)] = q;
+  else if (auto it = Quals.find(name); it != Quals.end())
+    Quals.erase(it);
+}
+
+void Sema::Scope::retype(std::string_view name, ast::Type *ty) {
+  Locals[std::string(name)] = ty;
+}
+
+const ast::Qualifier *Sema::Scope::formHere(std::string_view name) const {
+  if (!Locals.count(name))
+    return nullptr;
+  static const ast::Qualifier unique;
+  auto it = Quals.find(name);
+  return it == Quals.end() ? &unique : &it->second;
 }
 
 bool Sema::Scope::contains(std::string_view name) const {
@@ -959,12 +985,14 @@ int64_t Sema::fixedElementBytes(const ast::Type *ty) {
     int64_t elem = fixedElementBytes(ft->getElementType());
     return elem < 0 ? -1 : elem * ft->getLength();
   }
-  // A tuple: its elements at their alignments, like a C struct's fields.
+  // A tuple: its elements at their alignments, like a C struct's fields.  A
+  // cell element (a struct's cell field) is its handle, as a reference is,
+  // though no array's element is a cell.
   if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     auto alignUp = [](int64_t n, int64_t a) { return (n + a - 1) / a * a; };
     int64_t size = 0;
     for (const ast::Type *e : tt->getElementTypes()) {
-      int64_t bytes = fixedElementBytes(e);
+      int64_t bytes = ast::isa<ast::AtomicType>(e) ? 8 : fixedElementBytes(e);
       if (bytes < 0)
         return -1;
       size = alignUp(size, elementAlign(e)) + bytes;
@@ -1147,7 +1175,7 @@ ast::Type *Sema::resolveType(ast::Type *ty, ast::SourceLocation loc,
                         std::exchange(SliceAllowed, false),
                         std::exchange(NoArrayHolder, nullptr)};
   // Where this annotation's qualifier goes: a whole place's to its
-  // declaration (takeQualifier), a part's to the composite holding it
+  // declaration (resolveSlot), a part's to the composite holding it
   // (resolvePart).  Cleared first, so a qualifier no declaration took (an
   // error's, a cast's) is gone by the next annotation.
   typeSlot() = {};
@@ -1656,7 +1684,7 @@ ast::Type *Sema::resolveGenericAnnotation(ast::GenericType *gt,
   // qualifiers stand (`fn put(o: mutable Obj)` of a `Tag<int>` in a tuple),
   // and are theirs, not this annotation's.
   const size_t savedBase = std::exchange(PartBase, PartFrames.size());
-  const ast::Qualifier savedQual = LastQualifier;
+  const size_t savedSlotBase = std::exchange(SlotBase, SlotForms.size());
   ast::Type *inst = nullptr;
   if (StructTemplates.count(gt->getName()))
     inst = instantiateStruct(gt->getName(), args, loc, gt);
@@ -1665,7 +1693,7 @@ ast::Type *Sema::resolveGenericAnnotation(ast::GenericType *gt,
   else
     inst = instantiateClass(gt->getName(), args, loc, gt);
   PartBase = savedBase;
-  LastQualifier = savedQual;
+  SlotBase = savedSlotBase;
   return inst;
 }
 
@@ -1784,6 +1812,30 @@ bool Sema::checkNotVoidValue(ast::Type *ty, const std::string &name,
   return false;
 }
 
+Sema::SlotType Sema::resolveSlot(ast::Type *ty, ast::SourceLocation loc,
+                                 const TypeContext &context) {
+  // Its own frame, above any part being resolved: the place is whole.
+  const size_t savedPartBase = std::exchange(PartBase, PartFrames.size());
+  const size_t savedSlotBase = std::exchange(SlotBase, SlotForms.size());
+  SlotForms.emplace_back();
+  SlotType out;
+  out.Ty = resolveType(ty, loc, context);
+  out.Qual = SlotForms.back();
+  SlotForms.pop_back();
+  PartBase = savedPartBase;
+  SlotBase = savedSlotBase;
+  return out;
+}
+
+Sema::SlotType Sema::resolveValueSlot(ast::Type *ty, ast::SourceLocation loc,
+                                      const TypeContext &context) {
+  SlotType out = resolveSlot(ty, loc, context);
+  if (out.Ty != Ctx.getVoidTy())
+    return out;
+  error(loc, context.str() + " cannot have type 'void'");
+  return {};
+}
+
 ast::Type *Sema::resolveValueType(ast::Type *ty, ast::SourceLocation loc,
                                   const TypeContext &context) {
   ast::Type *resolved = resolveType(ty, loc, context);
@@ -1812,7 +1864,7 @@ ast::Type *Sema::checkIdentLive(std::string_view name,
 }
 
 void Sema::declarePoisoned(Scope *scope, std::string_view name) {
-  scope->set(name, Ctx.getPoisonTy());
+  scope->set(name, Ctx.getPoisonTy(), {});
   ++PoisonedBindings;
 }
 
@@ -1952,6 +2004,12 @@ bool Sema::readsStorage(const ast::Expr *e) const {
 bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
                        ast::Type *bindTy, ast::Qualifier written) {
   const std::string &name = arm->getBinding();
+  auto declare = [&](ast::Qualifier form) {
+    if (CurrentScope->declare(name, bindTy, form))
+      return true;
+    error(arm->getLocation(), "redeclaration of '" + name + "' in match arm");
+    return false;
+  };
   std::string msg;
   arm->setBindsUncounted(false);
   // The binding holds its subject's form (#368: on a `shared Obj`, `p:
@@ -2114,9 +2172,8 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
           letRoot.empty() ? VarKind::Inout : VarKind::Let;
       if (!letRoot.empty())
         CurrentScope->LetSubjects[name] = letRoot;
-      CurrentScope->Quals[name] =
-          form.Form == ast::QualForm::Unique ? ast::Qualifier{} : form;
-      return true;
+      return declare(form.Form == ast::QualForm::Unique ? ast::Qualifier{}
+                                                        : form);
     }
     if (!msg.empty())
       error(subject->getLocation(), msg);
@@ -2157,9 +2214,7 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
     // form (the prototype): a `mutable` subject's object stays writable.  A
     // borrow's keeps it too, for what it reads (a type argument's form, a
     // clone of which is its copy in a template's code).
-    if (!form.isUnique())
-      CurrentScope->Quals[name] = form;
-    return true;
+    return declare(form.isUnique() ? ast::Qualifier{} : form);
   }
   // Its uses in the arm's body are follow-ons of the reported error.
   declarePoisoned(CurrentScope, arm->getBinding());
@@ -2580,9 +2635,6 @@ ast::Type *Sema::ExprChecker::visitStringLiteral(ast::StringLiteral *) {
 }
 
 ast::Type *Sema::ExprChecker::visitIdentifier(ast::Identifier *node) {
-  // (WantArrayCellHandle is this name's: nothing checked on the way to its
-  // type, such as the body of a function whose result is inferred, sees it.)
-  const bool arrayCellHandle = std::exchange(S.WantArrayCellHandle, false);
   // Inside an instantiation body, a bare type parameter name is a type, not a
   // value (a local variable of the same name shadows it, as usual).
   if (S.CurrentTypeParams && S.CurrentTypeParams->count(node->getName()) &&
@@ -2635,8 +2687,7 @@ ast::Type *Sema::ExprChecker::visitIdentifier(ast::Identifier *node) {
                          node->getLocation()))
     return nullptr;
   if (auto *at = ast::dyn_cast<ast::AtomicType>(ty)) {
-    if (std::exchange(S.WantAtomicHandle, false) ||
-        (arrayCellHandle && ast::isa<ast::AtomicArrayType>(at))) {
+    if (std::exchange(S.WantAtomicHandle, false)) {
       node->setAtomicHandle(true);
       return at;
     }
@@ -2888,7 +2939,8 @@ ast::EnumType *Sema::ExprChecker::genericVariantEnum(
           tmplName, tmpl->getTypeParams(), paramTypes, tys, loc, typeArgs,
           code + "<...>" + names::kQualSep + variant + "(...)", nullptr,
           nullptr,
-          S.inferenceForms(args, [](size_t) { return ast::ParamMode::Value; })))
+          S.inferenceForms(args, [](size_t) { return ast::ParamMode::Value; }),
+          &args))
     return nullptr;
   return S.instantiateEnum(tmplName, typeArgs, loc);
 }
@@ -3152,7 +3204,6 @@ void Sema::ExprChecker::typeChainBelow(ast::Expr *e) {
     links.push_back(x);
   // What the caller wants is of the chain's top, typed after these.
   const bool wanted = S.WantAtomicHandle;
-  const bool wantedCell = std::exchange(S.WantArrayCellHandle, false);
   for (auto it = links.rbegin(); it != links.rend(); ++it) {
     // The link that takes this one: a method call on an `atomic` place
     // takes its handle (the prototype).
@@ -3164,29 +3215,26 @@ void Sema::ExprChecker::typeChainBelow(ast::Expr *e) {
     S.WantAtomicHandle = false;
   }
   S.WantAtomicHandle = wanted;
-  S.WantArrayCellHandle = wantedCell;
 }
 
-namespace {
-
-// Adds to @p out the names in @p t where inference can bind a type
-// parameter (Sema::unifyTypes): a named type, and the parts of a slice,
-// tuple, optional, function or generic type.  The element of an `atomic
-// T[2]`, which a cell of an array binds, is left out: a call whose T only
-// that gives is typed after the other operand of `==` or the other arm of
-// a conditional, as before cells gave it.  A conditional's arms see each
-// other's moves in the order they are typed (`if c then
-// Maybe::Just(peekC(a)) else firstM(move a)` typed the other way round
-// would check the first arm's `a` after the move in the other); the moves
-// in the operands of `==` are checked in the order the operands run,
-// whichever is typed first (MovesInRunOrder).
-void inferableNames(ast::Type *t, StringSet &out) {
+// A call whose T only an `atomic T[2]` gives is so typed before the other
+// operand of `==` or the other arm of a conditional, as `first<u8>(b)` is
+// (#436): the arms are checked from the moves after the condition,
+// whichever is typed first, and the moves in the operands of `==` in the
+// order the operands run (MovesInRunOrder).
+void Sema::inferableNames(ast::Type *t, StringSet &out) {
   if (!t)
     return;
   if (auto *ct = ast::dyn_cast<ast::ClassType>(t)) {
     out.insert(ct->getName());
   } else if (auto *at = ast::dyn_cast<ast::ArrayType>(t)) {
     inferableNames(at->getElementType(), out);
+  } else if (auto *fa = ast::dyn_cast<ast::FixedArrayType>(t)) {
+    inferableNames(fa->getElementType(), out);
+  } else if (auto *qt = ast::dyn_cast<ast::QualifiedType>(t)) {
+    inferableNames(qt->getInnerType(), out);
+  } else if (auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
+    inferableNames(rt->getSuccessType(), out);
   } else if (auto *tt = ast::dyn_cast<ast::TupleType>(t)) {
     for (ast::Type *el : tt->getElementTypes())
       inferableNames(el, out);
@@ -3202,9 +3250,8 @@ void inferableNames(ast::Type *t, StringSet &out) {
   }
 }
 
-// Whether @p types name every one of @p params where inference can bind it.
-bool inferableFrom(const std::vector<const std::string *> &params,
-                   const std::vector<ast::Type *> &types) {
+bool Sema::inferableFrom(const std::vector<const std::string *> &params,
+                         const std::vector<ast::Type *> &types) {
   StringSet named;
   for (ast::Type *t : types)
     inferableNames(t, named);
@@ -3212,16 +3259,16 @@ bool inferableFrom(const std::vector<const std::string *> &params,
                      [&](const std::string *p) { return named.count(*p); });
 }
 
-} // namespace
-
 Sema::ExprChecker::OtherSide
 Sema::ExprChecker::needsOtherSide(const ast::Expr *e) const {
   if (const auto *t = ast::dyn_cast<ast::TernaryExpr>(e))
     return std::min(needsOtherSide(t->getTrueExpr()),
                     needsOtherSide(t->getFalseExpr()));
   // A literal takes the other side's element types and forms (#368: `if c
-  // then (1, Node(3)) else (2, s)` holds a `shared` element).
-  if (ast::isa<ast::TupleLiteralExpr>(e) || ast::isa<ast::ArrayLiteralExpr>(e))
+  // then (1, Node(3)) else (2, s)` holds a `shared` element), and a number
+  // literal its sized type (`if c then 5 else x` with `x: u8`).
+  if (ast::isa<ast::TupleLiteralExpr>(e) ||
+      ast::isa<ast::ArrayLiteralExpr>(e) || isNumericLiteral(e))
     return OtherSide::Helps;
   if (const auto *ev = ast::dyn_cast<ast::EnumValueExpr>(e))
     return S.EnumTemplates.count(ev->getEnumName()) && !ev->hasTypeArgs()
@@ -3629,23 +3676,21 @@ ast::Type *Sema::ExprChecker::visitCallExpr(ast::CallExpr *node) {
     S.WantAtomicHandle = i < expectedArgs.size() &&
                          Sema::cellSlot(expectedArgs[i]) &&
                          Sema::isPlaceChain(node->getArguments()[i]);
-    // A generic call's parameters are not known here, so a cell says what it
-    // is by the argument: `move c` hands the cell over, the only thing a
-    // `move` of one can mean, and a type parameter it fills is the cell
-    // (`_set(b, i, move v)` of a `Buffer<atomic int>` is `_set<atomic int>`).
-    // A place that is not moved reads the number, as it does in any other
-    // value, and the instance's `atomic` parameter takes its handle once it
-    // is known (checkCallAfterArgs).
-    if (inferred && Sema::movesPlace(node->getArguments()[i]))
+    // A generic call's parameters are not known here, so a place gives its
+    // cell, once: inference takes what it holds, or the cell where the
+    // slot or another argument says so, and the instance's parameter then
+    // keeps the handle or reads the number (inferTypeArgs,
+    // checkCallAfterArgs, #435).  `move c` hands the cell over, the only
+    // thing a `move` of one can mean (`_set(b, i, move v)` of a
+    // `Buffer<atomic int>` is `_set<atomic int>`).  A conversion reads it.
+    if (inferred && (Sema::movesPlace(node->getArguments()[i]) ||
+                     (!S.isConversionTarget(node->getCalleeName()) &&
+                      Sema::isPlaceChain(node->getArguments()[i]))))
       S.WantAtomicHandle = true;
-    S.WantArrayCellHandle = inferred &&
-                            !S.isConversionTarget(node->getCalleeName()) &&
-                            Sema::isPlaceChain(node->getArguments()[i]);
     auto *ty =
         visitExpecting(node->getArguments()[i],
                        i < expectedArgs.size() ? expectedArgs[i] : nullptr);
     S.WantAtomicHandle = false;
-    S.WantArrayCellHandle = false;
     // `Str(x)` of a mutex is its contents' text.
     if (node->getCalleeName() == S.Ctx.getStrTy()->getName() &&
         !S.checkNotMutex(node->getArguments()[i], node->getLocation()))
@@ -3771,10 +3816,15 @@ Sema::ExprChecker::checkCallBeforeArgs(ast::CallExpr *node, ast::Type *expected,
        (genericStatic ? node->hasTypeArgs()
                       : (node->hasTypeArgs() || node->hasOwnerTypeArgs()) &&
                             S.isTemplateStatic(node->getCalleeName())));
-  if (explicitInstance && !S.resolveGenericCall(node, {}))
+  if (std::vector<ast::Type *> none;
+      explicitInstance && !S.resolveGenericCall(node, none))
     return nullptr;
+  // A conversion's argument flows into no one type (`Str(x)` takes any
+  // `Showable`), so it gives none to a generic call in it (#435): the `Str`
+  // constructor's parameter is no expected type.
   if (explicitInstance ||
-      (!node->hasTypeArgs() && !S.isTemplate(node->getCalleeName())))
+      (!node->hasTypeArgs() && !S.isTemplate(node->getCalleeName()) &&
+       !S.isConversionTarget(node->getCalleeName())))
     if (const auto *sig = S.lookupFunction(node->getCalleeName());
         sig && sig->ParamTypes.size() == node->getNumArguments())
       known = sig;
@@ -3805,9 +3855,8 @@ Sema::ExprChecker::checkCallBeforeArgs(ast::CallExpr *node, ast::Type *expected,
           init && init->getParamTypes().size() == node->getNumArguments())
         expectedArgs = init->getParamTypes();
   // A generic call whose type arguments are inferred (below) types its
-  // arguments before its instance, and so its parameters, are known: a cell
-  // of an array, which is never read whole, is its handle there, which the
-  // inference gives to a parameter that is a cell or refuses
+  // arguments before its instance, and so its parameters, are known: a
+  // place gives its cell there, which the inference reads or keeps
   // (inferTypeArgs).
   inferred = !explicitInstance &&
              (node->hasTypeArgs() || node->hasOwnerTypeArgs() ||
@@ -3927,10 +3976,9 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
         return nullptr; // argument errors already reported; cannot infer
     if (!S.resolveGenericCall(node, argTypes, expected))
       return nullptr;
-    // An `atomic` parameter of the instance takes a place's handle, which
-    // the arguments typed for the inference did not know to give.  A cell
-    // of an array gave it, to a parameter that is a cell (inferTypeArgs),
-    // as the instance's is.
+    // A place gave its cell for the inference: an `atomic` parameter of
+    // the instance keeps it, any other reads the number it holds (a cell
+    // of an array is read by element only).
     if (const FunctionSig *made = S.lookupFunction(node->getCalleeName()))
       for (size_t i = 0; i < argTypes.size() && i < made->ParamTypes.size();
            ++i) {
@@ -3938,17 +3986,12 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
         if (ast::AtomicArrayType *cell = Sema::arrayCellArg(arg, argTypes[i])) {
           if (!S.checkArrayCellArg(arg, cell, made->ParamTypes[i]))
             return nullptr;
-        } else if (Sema::cellSlot(made->ParamTypes[i]) &&
-                   Sema::isPlaceChain(arg) && !Sema::movesPlace(arg)) {
-          S.WantAtomicHandle = true;
-          argTypes[i] = visit(arg);
-          S.WantAtomicHandle = false;
         } else if (auto *at = ast::dyn_cast<ast::AtomicType>(argTypes[i]);
-                   at && !Sema::cellSlot(made->ParamTypes[i])) {
-          // A cell `move c` handed over for the inference, to a parameter
-          // that wants a value: the number it holds goes in, as in a call
-          // that is not generic.  (A move is typed once, so the place is
-          // read where it stands, not visited again.)
+                   at && !Sema::cellSlot(made->ParamTypes[i]) &&
+                   Sema::isPlaceChain(arg)) {
+          // A place's cell, given for the inference, to a parameter that
+          // wants a value: the number it holds goes in, as in a call that
+          // is not generic.  (It is typed once, and read where it stands.)
           argTypes[i] = S.readCellArg(arg, at);
           if (!argTypes[i])
             return nullptr;
@@ -4427,13 +4470,9 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
       if (!node->hasTypeArgs()) {
         bool argsOk = true;
         for (ast::Expr *arg : node->getArguments()) {
-          // (A cell of an array is its handle, WantArrayCellHandle; `move c`
-          // hands the cell over, which a type parameter takes as written,
-          // WantAtomicHandle in visitCallExpr.)
-          S.WantArrayCellHandle = Sema::isPlaceChain(arg);
-          S.WantAtomicHandle = Sema::movesPlace(arg);
+          // (A place gives its cell, once, as in visitCallExpr.)
+          S.WantAtomicHandle = Sema::isPlaceChain(arg);
           inferredFrom.push_back(visit(arg));
-          S.WantArrayCellHandle = false;
           S.WantAtomicHandle = false;
           argsOk = argsOk && inferredFrom.back();
         }
@@ -4583,32 +4622,27 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
     auto *argExpr = node->getArguments()[i];
     // An `atomic` parameter takes an `atomic` place's handle (the
     // prototype); any other value makes a new cell (checkAssignable).
-    S.WantAtomicHandle =
-        Sema::cellSlot(paramTys[i]) && Sema::isPlaceChain(argExpr);
-    // (A generic method's arguments were typed to infer its own; one that
-    // is to give its handle is typed again, now that its parameter is
-    // known.  A cell of an array gave it, to a parameter that is a cell,
-    // inferTypeArgs.)
-    if (genericCall && Sema::movesPlace(argExpr))
-      S.WantAtomicHandle = false; // typed once: what it moved, it moved
+    // (A generic method's arguments were typed, once, to infer its own: a
+    // place gave its cell, which an `atomic` parameter keeps.)
+    S.WantAtomicHandle = !genericCall && Sema::cellSlot(paramTys[i]) &&
+                         Sema::isPlaceChain(argExpr);
     if (ast::AtomicArrayType *cell =
             genericCall ? Sema::arrayCellArg(argExpr, inferredFrom[i])
                         : nullptr) {
-      S.WantAtomicHandle = false;
       if (!S.checkArrayCellArg(argExpr, cell, paramTys[i]))
         return nullptr;
     }
-    auto *argTy = genericCall && !S.WantAtomicHandle
-                      ? inferredFrom[i]
-                      : visitExpecting(argExpr, paramTys[i]);
+    auto *argTy =
+        genericCall ? inferredFrom[i] : visitExpecting(argExpr, paramTys[i]);
     S.WantAtomicHandle = false;
     if (!argTy)
       continue;
-    // A cell `move c` handed over for the inference, to a parameter that
-    // wants a value: the number it holds goes in (readCellArg, as a free
-    // function's call does).
+    // A cell given for the inference, to a parameter that wants a value:
+    // the number it holds goes in (readCellArg, as a free function's call
+    // does).
     if (auto *at = ast::dyn_cast<ast::AtomicType>(argTy);
-        at && genericCall && !Sema::cellSlot(paramTys[i])) {
+        at && genericCall && !Sema::cellSlot(paramTys[i]) &&
+        Sema::isPlaceChain(argExpr)) {
       argTy = S.readCellArg(argExpr, at);
       if (!argTy)
         return nullptr;
@@ -4682,11 +4716,9 @@ ast::ClassType *Sema::findLowestCommonAncestor(ast::ClassType *a,
   return nullptr;
 }
 
-ast::Type *Sema::ExprChecker::cellField(ast::MemberAccessExpr *node,
-                                        ast::AtomicType *at,
-                                        bool arrayCellHandle) {
-  if (std::exchange(S.WantAtomicHandle, false) ||
-      (arrayCellHandle && ast::isa<ast::AtomicArrayType>(at))) {
+template <typename Node>
+ast::Type *Sema::ExprChecker::cellField(Node *node, ast::AtomicType *at) {
+  if (std::exchange(S.WantAtomicHandle, false)) {
     node->setAtomicHandle(true);
     node->setResolvedType(at);
     return at;
@@ -4699,9 +4731,8 @@ ast::Type *Sema::ExprChecker::cellField(ast::MemberAccessExpr *node,
 
 ast::Type *
 Sema::ExprChecker::visitMemberAccessExpr(ast::MemberAccessExpr *node) {
-  // (WantAtomicHandle and WantArrayCellHandle are the field's: the
-  // receiver, typed first, is no cell, and a call there would take them.)
-  const bool arrayCellHandle = std::exchange(S.WantArrayCellHandle, false);
+  // (WantAtomicHandle is the field's: the receiver, typed first, is no
+  // cell, and a call there would take it.)
   const bool cellHandle = std::exchange(S.WantAtomicHandle, false);
   auto *recvTy = visit(node->getReceiver());
   S.WantAtomicHandle = cellHandle;
@@ -4724,7 +4755,7 @@ Sema::ExprChecker::visitMemberAccessExpr(ast::MemberAccessExpr *node) {
       // A cell field: the cell where one is wanted, otherwise its value,
       // read atomically (as a class's cell field below).
       if (auto *at = ast::dyn_cast<ast::AtomicType>(fty))
-        return cellField(node, at, arrayCellHandle);
+        return cellField(node, at);
       node->setResolvedType(fty);
       return fty;
     }
@@ -4752,7 +4783,7 @@ Sema::ExprChecker::visitMemberAccessExpr(ast::MemberAccessExpr *node) {
     // An `atomic` field: the cell where one is wanted, otherwise its value,
     // read atomically.
     if (auto *at = ast::dyn_cast<ast::AtomicType>(fty))
-      return cellField(node, at, arrayCellHandle);
+      return cellField(node, at);
     node->setResolvedType(fty);
     return fty;
   }
@@ -4784,21 +4815,79 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
                                       slice->getElemQual()));
 
   // Anywhere else, an array of its own length of its elements' common type.
-  std::vector<ast::Type *> elemTys;
-  elemTys.reserve(node->getNumElements());
+  const size_t count = node->getNumElements();
+  std::vector<ast::Type *> elemTys(count, nullptr);
   const MovedMap movedBefore =
       node->isRepeat() ? S.MovedVars : MovedMap{}; // checkRepeatValue's
-  for (ast::Expr *elem : node->getElements()) {
-    auto *ty = visit(elem);
+  auto visitElement = [&](size_t i, ast::Type *want) {
+    ast::Expr *elem = node->getElements()[i];
+    // A place's cell is the element, as it is an untyped variable's
+    // initializer (givesCell), and no element is a cell: `[c, d]` is no
+    // quiet snapshot of the numbers they hold.
+    S.WantAtomicHandle = Sema::givesCell(nullptr, elem);
+    auto *ty = want ? visitInto(elem, want) : visit(elem);
+    S.WantAtomicHandle = false;
     if (!ty)
-      return nullptr;
+      return false;
     if (ty == S.Ctx.getVoidTy()) {
       S.error(elem->getLocation(),
-              "array element " + std::to_string(elemTys.size()) +
+              "array element " + std::to_string(i) +
                   " has type 'void' (the expression produces no value)");
-      return nullptr;
+      return false;
     }
-    elemTys.push_back(ty);
+    if (auto *cell = ast::dyn_cast<ast::AtomicType>(ty)) {
+      // The place, named without its `move`.
+      const ast::Expr *place = elem;
+      if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(elem);
+          u && u->getOpcode() == ast::UnaryOpcode::Move)
+        place = u->getOperand();
+      const std::string text =
+          Sema::isPlaceChain(elem) ? S.placeText(place) : std::string();
+      S.error(elem->getLocation(),
+              (text.empty() ? "array element " + std::to_string(i)
+                            : "'" + text + "'") +
+                  " is an '" + typeName(cell) +
+                  "', a cell, and an array's element is no cell of its own: "
+                  "a struct's field holds one" +
+                  (ast::isa<ast::AtomicArrayType>(cell)
+                       ? std::string()
+                       : ", 'atomic " + typeName(cell->getInnerType()) +
+                             "[n]' is one cell of n numbers, and '" +
+                             typeName(cell->getInnerType()) + "(" +
+                             (text.empty() ? "..." : text) +
+                             ")' reads the number it holds"));
+      return false;
+    }
+    elemTys[i] = ty;
+    return true;
+  };
+  // A literal of numbers takes the type of the rest, as an operator's
+  // literal operand takes the other operand's (`[y, 5]` with `y: u8` is a
+  // `u8[2]`, as `y + 5` is a `u8`): typed after them, which it can be, as it
+  // reads and moves nothing; so do the literal parts of a tuple literal
+  // (`[p, (x, 5)]` with `p: (i32, u8)`).  The type is the first's of the
+  // rest that holds no literal (none is no type), else of the first of
+  // them.
+  const auto &elems = node->getElements();
+  for (size_t i = 0; i < count; ++i)
+    if (!Sema::isLiteralOfNumbers(elems[i]) && !visitElement(i, nullptr))
+      return nullptr;
+  ast::Type *rest = nullptr;
+  for (const bool holding : {false, true})
+    for (size_t i = 0; !rest && i < count; ++i)
+      if (elemTys[i] && elemTys[i] != S.Ctx.getNoneTy() &&
+          Sema::holdsLiteralOfNumbers(elems[i]) == holding)
+        rest = elemTys[i];
+  for (size_t i = 0; i < count; ++i) {
+    if (Sema::isLiteralOfNumbers(elems[i])) {
+      if (!visitElement(i, rest))
+        return nullptr;
+    } else if (rest && Sema::holdsLiteralOfNumbers(elems[i])) {
+      ast::Type *typed = S.typeLiteralParts(elems[i], rest);
+      if (!typed)
+        return nullptr;
+      elemTys[i] = typed;
+    }
   }
   // A None element is the absent value of the others' common type, as an
   // optional (#394): `[None, Node(1)]` is a `Node?[2]`.
@@ -5131,39 +5220,47 @@ ast::Type *Sema::ExprChecker::visitTernaryExpr(ast::TernaryExpr *node) {
   // Maybe::Just(1) else Maybe::Nothing`, `if c then Maybe::Nothing else
   // Maybe::Just(1)`, `if c then none() else Maybe::Just(1)`).
   ast::Type *expected = std::exchange(S.VariantExpectation, nullptr);
+  // Inside a `try`, the slot the conditional is passed to is each arm's:
+  // into a result-typed parameter its calls go as they are (`try keep(if c
+  // then parse(a) else parse(b))`), as a call alone does (coverResult).
+  std::optional<ast::Type *> cover;
+  if (auto x = S.CoverExpectations.find(node); x != S.CoverExpectations.end()) {
+    cover = x->second;
+    S.CoverExpectations.erase(x);
+  }
   auto visitArm = [&](ast::Expr *arm, ast::Type *want) {
     struct OnSomePaths {
       unsigned &Depth;
       explicit OnSomePaths(unsigned &d) : Depth(d) { ++Depth; }
       ~OnSomePaths() { --Depth; }
     } onSomePaths(S.ConditionalOperand);
-    // A literal arm's elements take the slot's (or the other arm's) types
-    // and forms (#368), as a literal does where it flows.
-    if (want && (ast::isa<ast::ArrayLiteralExpr>(arm) ||
-                 ast::isa<ast::TupleLiteralExpr>(arm)))
-      S.LiteralExpectation = want;
-    else if (want &&
-             (ast::isa<ast::EnumValueExpr>(arm) ||
-              ast::isa<ast::CallExpr>(arm) || ast::isa<ast::TernaryExpr>(arm)))
-      S.VariantExpectation = want;
-    else if (want && ast::isa<ast::MethodCallExpr>(arm))
-      S.MethodExpectations[arm] = want;
-    return visit(arm);
+    if (cover)
+      S.CoverExpectations[arm] = *cover;
+    // An arm takes the slot's (or the other arm's) type as a value flowing
+    // into it does: a literal's elements their types and forms (#368), a
+    // number literal its sized type (`if c then x else 5` with `x: i32`).
+    return visitInto(arm, want);
   };
   auto *condTy = visit(node->getCondition());
   ast::Type *trueTy = nullptr;
   ast::Type *falseTy = nullptr;
-  // (A method call in the first arm is typed in its place, whether or not
-  // it turns out to be a generic method's: what an arm moves is seen in the
-  // order the arms are written.)
+  // One arm runs, so each is checked from the moves after the condition,
+  // whichever is typed first, and what follows joins the two, as after an
+  // `if` statement (#436): a variable one arm moves may have been moved.
+  const MovedMap before = S.MovedVars;
+  std::vector<MovedMap> arms;
   if (!expected && needsOtherSide(node->getTrueExpr()) >
                        needsOtherSide(node->getFalseExpr())) {
     falseTy = visitArm(node->getFalseExpr(), nullptr);
+    arms.push_back(std::exchange(S.MovedVars, before));
     trueTy = visitArm(node->getTrueExpr(), falseTy);
   } else {
     trueTy = visitArm(node->getTrueExpr(), expected);
+    arms.push_back(std::exchange(S.MovedVars, before));
     falseTy = visitArm(node->getFalseExpr(), expected ? expected : trueTy);
   }
+  arms.push_back(std::move(S.MovedVars));
+  S.joinMoves(arms, "if", node->getLocation());
   if (!condTy || !trueTy || !falseTy)
     return nullptr;
 
@@ -5296,8 +5393,13 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
   bool ok = true;
   for (size_t i = 0; i < node->getNumElements(); ++i) {
     ast::Expr *elem = node->getElements()[i];
-    auto *ty = visitExpecting(elem, expectedTT ? expectedTT->getElementType(i)
-                                               : nullptr);
+    ast::Type *want = expectedTT ? expectedTT->getElementType(i) : nullptr;
+    // A place's cell is the element as it is a variable's initializer
+    // (givesCell): `(move c, 1)` holds `c`'s cell, and `(c, 1)` would copy
+    // it.
+    S.WantAtomicHandle = Sema::givesCell(want, elem);
+    auto *ty = visitExpecting(elem, want);
+    S.WantAtomicHandle = false;
     if (!ty) {
       ok = false;
       continue;
@@ -5330,7 +5432,10 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
                               elem->getLocation(), /*implicitMove=*/false,
                               /*materialize=*/true, /*stored=*/true))
       ok = false;
-    if (holdsFixedArray(ty)) {
+    // An array into a cell element is the contents of a new cell, which the
+    // tuple holds (adoptLiteralElements), as a struct's cell field does.
+    if (holdsFixedArray(ty) &&
+        !(expectedTT && S.cellSlot(expectedTT->getElementType(i)))) {
       S.errorFixedArrayHere(elem->getLocation(), ty,
                             "tuple element " + std::to_string(i));
       ok = false;
@@ -5393,17 +5498,8 @@ ast::Type *Sema::ExprChecker::visitTupleIndexExpr(ast::TupleIndexExpr *node) {
   ast::Type *elemTy = tt->getElementType(node->getIndex());
   // A cell element: the cell where one is wanted, otherwise its value, read
   // atomically (as a field's is).
-  if (auto *at = ast::dyn_cast<ast::AtomicType>(elemTy)) {
-    if (std::exchange(S.WantAtomicHandle, false)) {
-      node->setAtomicHandle(true);
-      node->setResolvedType(at);
-      return at;
-    }
-    if (!S.checkAtomicReadable(at, placeText(node), node->getLocation()))
-      return nullptr;
-    node->setResolvedType(at->getInnerType());
-    return at->getInnerType();
-  }
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(elemTy))
+    return cellField(node, at);
   node->setResolvedType(elemTy);
   return elemTy;
 }
@@ -5421,6 +5517,23 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
   // reported as undeclared: an annotated target whose type resolves takes that
   // type, any other new target is poisoned, and a visible variable keeps its
   // type.
+  // Whether @p target writes its type: `w: weak` names none, and takes its
+  // element's.
+  auto writesType = [](const ast::DestructureStmt::Target &target) {
+    const auto *qt = target.DeclType
+                         ? ast::dyn_cast<ast::QualifiedType>(target.DeclType)
+                         : nullptr;
+    return target.DeclType && (!qt || qt->getInnerType());
+  };
+  // @p target's annotation, resolved (an error of its own when it is not).
+  auto resolveTarget = [&](const ast::DestructureStmt::Target &target) {
+    TypeContext what("destructuring target '" + target.getName() + "'");
+    what.setFunction(enclosingFunction());
+    ResolvingWeakDecl = target.Weak;
+    const SlotType decl = resolveSlot(target.DeclType, target.Loc, what);
+    ResolvingWeakDecl = false;
+    return decl;
+  };
   auto bindTargetsAfterError = [&]() {
     StringSet seen;
     for (const auto &target : node->getTargets()) {
@@ -5439,16 +5552,20 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
         }
         continue;
       }
-      if (target.DeclType) {
+      if (target.DeclType || target.Weak) {
         if (CurrentScope->contains(name))
           continue; // a redeclaration: the existing binding stands
-        // An annotation that does not resolve is a separate error of its own.
-        TypeContext what("destructuring target '" + name + "'");
-        what.setFunction(enclosingFunction());
-        if (auto *declTy = resolveType(target.DeclType, target.Loc, what)) {
-          CurrentScope->declare(name, declTy);
-          if (const ast::Qualifier q = takeQualifier(); !q.isUnique())
-            CurrentScope->Quals[name] = q;
+        // A weak target whose type is the element's has none here.
+        if (target.Weak && !writesType(target)) {
+          declarePoisoned(CurrentScope, name);
+          continue;
+        }
+        if (const SlotType decl = resolveTarget(target); decl.Ty) {
+          CurrentScope->declare(name, decl.Ty,
+                                decl.Qual.isUnique() ? ast::Qualifier{}
+                                                     : decl.Qual);
+          if (target.Weak)
+            CurrentScope->Kinds[name] = VarKind::Weak;
         } else {
           declarePoisoned(CurrentScope, name);
         }
@@ -5529,6 +5646,73 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
                                      have.spelling() + "'"));
     return false;
   };
+  // Element @p i into a weak variable @p name of type @p varTy, which
+  // names a `shared` (`shared mutable`, @p want) object: an element held
+  // so (#368), or a literal's None; else the error, and false.
+  const auto *literal = ast::dyn_cast<ast::TupleLiteralExpr>(node->getValue());
+  auto weakElementFlows = [&](size_t i, ast::Qualifier want,
+                              const std::string &name, ast::Type *varTy,
+                              ast::SourceLocation loc) {
+    const ast::Expr *elem = literal && i < literal->getElements().size()
+                                ? literal->getElements()[i]
+                                : nullptr;
+    if ((elem && ast::isa<ast::NoneLiteral>(elem)) ||
+        tt->getElemQual(i) == want)
+      return true;
+    const char *form = want.Mutable ? "weak mutable" : "weak";
+    error(loc, "cannot store element " + std::to_string(i) +
+                   " of the tuple (a '" +
+                   qualifiedName(tt->getElemQual(i), tt->getElementType(i)) +
+                   "') in variable '" + name + "', a '" + form + " " +
+                   typeName(varTy) + "': a '" + form + "' reference names a '" +
+                   qualifiedName(want, nullptr) + "' object");
+    return false;
+  };
+  // `w: weak Node?` (or `w: weak`, the element's class): a new weak
+  // variable, as `w: weak Node? = e;` declares one (visitVarDecl), naming
+  // element @p i.  Declared in its form even when the element is refused.
+  auto declareWeakTarget = [&](size_t i,
+                               const ast::DestructureStmt::Target &target) {
+    const std::string &name = target.getName();
+    ast::Type *elemTy = tt->getElementType(i);
+    // Its type is the `shared` (`shared mutable`) form, as a weak
+    // VarDecl's: written, or, from another frontend, plain or absent.
+    const auto *qt = target.DeclType
+                         ? ast::dyn_cast<ast::QualifiedType>(target.DeclType)
+                         : nullptr;
+    ast::Qualifier want =
+        qt ? qt->getQualifier() : ast::Qualifier{ast::QualForm::Shared, false};
+    ast::Type *declTy = elemTy;
+    if (writesType(target)) {
+      const SlotType decl = resolveTarget(target);
+      if (!decl.Ty) {
+        declarePoisoned(CurrentScope, name);
+        return false;
+      }
+      declTy = decl.Ty;
+      if (qt)
+        want = decl.Qual.form();
+    } else if (ast::isa<ast::ClassType>(declTy)) {
+      declTy = Ctx.getOptionalType(declTy); // `w: weak` of a `Node`
+    }
+    if (!checkWeakType(declTy, target.Loc,
+                       "destructuring target '" + name + "'")) {
+      declarePoisoned(CurrentScope, name);
+      return false;
+    }
+    CurrentScope->declare(name, declTy, want);
+    CurrentScope->Kinds[name] = VarKind::Weak;
+    // A weak variable is optional: a `Node` element fills a `Node?` one.
+    if (!isAssignable(declTy, elemTy)) {
+      error(target.Loc, "element " + std::to_string(i) + " of type '" +
+                            typeName(elemTy) +
+                            "' does not match declared type '" +
+                            (want.Mutable ? "weak mutable " : "weak ") +
+                            typeName(declTy) + "' for target '" + name + "'");
+      return false;
+    }
+    return weakElementFlows(i, want, name, declTy, target.Loc);
+  };
   StringSet seen;
   for (size_t i = 0; i < node->getNumTargets(); ++i) {
     const auto &target = node->getTargets()[i];
@@ -5554,17 +5738,22 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
       continue;
     }
 
-    if (target.DeclType) {
+    if (target.DeclType || target.Weak) {
       // Annotated target: a fresh declaration in the current scope.
       if (CurrentScope->contains(name)) {
         error(target.Loc, "redeclaration of variable '" + name + "'");
         ok = false;
         continue;
       }
-      TypeContext what("destructuring target '" + name + "'");
-      what.setFunction(enclosingFunction());
-      auto *declTy = resolveType(target.DeclType, target.Loc, what);
-      const ast::Qualifier declQual = takeQualifier();
+      if (target.Weak) {
+        if (!declareWeakTarget(i, target))
+          ok = false;
+        continue;
+      }
+      const auto [declTy, written] = resolveTarget(target);
+      // (The form only: a type argument's mark is a declaration's.)
+      const ast::Qualifier declQual =
+          written.isUnique() ? ast::Qualifier{} : written;
       if (!declTy) {
         declarePoisoned(CurrentScope, name);
         ok = false;
@@ -5577,15 +5766,14 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
         error(target.Loc, "element " + std::to_string(i) + " of type '" +
                               typeName(elemTy) +
                               "' does not match declared type '" +
-                              typeName(declTy) + "' for target '" + name + "'");
-        // The annotation still types the variable.
-        CurrentScope->declare(name, declTy);
+                              qualifiedName(declQual, declTy) +
+                              "' for target '" + name + "'");
+        // The annotation still types the variable, in its form.
+        CurrentScope->declare(name, declTy, declQual);
         ok = false;
         continue;
       }
-      CurrentScope->declare(name, declTy);
-      if (!declQual.isUnique())
-        CurrentScope->Quals[name] = declQual;
+      CurrentScope->declare(name, declTy, declQual);
       if (!elementFlows(i, declQual, name, target.Loc))
         ok = false;
       continue;
@@ -5595,12 +5783,13 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
     // A new one is held as its element is (#368).
     auto *owner = CurrentScope->findOwner(name);
     if (!owner) {
-      CurrentScope->set(name, elemTy);
-      noteDestructured(name, node->getValue(), i);
-      if (ast::Qualifier q = tt->getElemQual(i); !q.isUnique()) {
+      ast::Qualifier q = tt->getElemQual(i);
+      if (q.isUnique())
+        q = {};
+      else
         q.FromArgument = isArgumentForm(q, elemTy); // a type argument's
-        CurrentScope->Quals[name] = q;
-      }
+      CurrentScope->set(name, elemTy, q);
+      noteDestructured(name, node->getValue(), i);
       continue;
     }
     if (!checkReassignable(name, target.Loc)) {
@@ -5617,7 +5806,7 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
     auto *varTy = owner->lookup(name);
     // A poisoned variable is re-declared with the element's type.
     if (ast::isa<ast::PoisonType>(varTy)) {
-      owner->set(name, elemTy);
+      owner->retype(name, elemTy);
       continue;
     }
     if (!isAssignable(varTy, elemTy) || ast::wrapsInOptional(varTy, elemTy)) {
@@ -5633,20 +5822,7 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
     const ast::Qualifier want = qualifierOfVar(name);
     if (const VarKind k = varKind(name);
         k == VarKind::Weak || k == VarKind::WeakView) {
-      const auto *lit = ast::dyn_cast<ast::TupleLiteralExpr>(node->getValue());
-      const ast::Expr *elem = lit && i < lit->getElements().size()
-                                  ? lit->getElements()[i]
-                                  : nullptr;
-      if ((!elem || !ast::isa<ast::NoneLiteral>(elem)) &&
-          !(tt->getElemQual(i) == want)) {
-        const char *form = want.Mutable ? "weak mutable" : "weak";
-        error(target.Loc, "cannot store element " + std::to_string(i) +
-                              " of the tuple (a '" +
-                              qualifiedName(tt->getElemQual(i), elemTy) +
-                              "') in variable '" + name + "', a '" + form +
-                              " " + typeName(varTy) + "': a '" + form +
-                              "' reference names a '" +
-                              qualifiedName(want, nullptr) + "' object");
+      if (!weakElementFlows(i, want, name, varTy, target.Loc)) {
         ok = false;
         continue;
       }
@@ -6688,15 +6864,14 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
       declarePoisoned(CurrentScope, varName);
       return false;
     }
-    CurrentScope->set(varName, valTy);
+    // The prototype: the new variable adopts the value's qualifier.
+    const ast::Qualifier q =
+        sharesStorage(valTy) ? qualifierOf(node->getValue()) : ast::Qualifier{};
+    CurrentScope->set(varName, valTy, q);
     noteWritten(varName, nullptr, node->getValue());
     DeclLoopDepth[varKey(CurrentScope, varName)] = LoopDepth;
     if (ast::isa<ast::TaskType>(valTy))
       TaskLocals[varKey(CurrentScope, varName)] = node->getLocation();
-    // The prototype: the new variable adopts the value's qualifier.
-    const ast::Qualifier q =
-        sharesStorage(valTy) ? qualifierOf(node->getValue()) : ast::Qualifier{};
-    CurrentScope->Quals[varName] = q;
     if (!checkQualifiedFlow(q, node->getValue(), "variable '" + varName + "'",
                             node->getLocation(), /*implicitMove=*/false,
                             /*materialize=*/true, /*stored=*/true))
@@ -6725,7 +6900,7 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
   // A poisoned variable (its declaration failed) is re-declared by a valid
   // assignment, with the value's type, in the scope that owns it.
   if (ast::isa<ast::PoisonType>(varTy)) {
-    owner->set(varName, valTy);
+    owner->retype(varName, valTy);
     return viewOk;
   }
 
@@ -7066,7 +7241,7 @@ bool Sema::visitForStmt(ast::ForStmt *node) {
   if (discard) {
     // Nothing to bind.
   } else if (loopTy) {
-    CurrentScope->set(name, loopTy);
+    CurrentScope->set(name, loopTy, {});
   } else {
     declarePoisoned(CurrentScope, name);
   }
@@ -7131,15 +7306,24 @@ bool Sema::visitLockStmt(ast::LockStmt *node) {
               "' may be None: 'match' it, and lock the cell its arm binds");
     return false;
   }
+  // A result's form is its value's (#549): its cell is there once a
+  // `match` has taken the value out.
+  if (ast::isa<ast::FallibleType>(cellTy)) {
+    error(node->getCell()->getLocation(),
+          "'" + placeText(node->getCell()) +
+              "' may hold an error: 'match' it, and lock the cell its "
+              "success arm binds");
+    return false;
+  }
   ast::VarDecl *b = node->getBinding();
   if (!checkBinderName(b->getName(), b->getLocation()) ||
       !checkNotSelf(b->getName(), b->getLocation()))
     return false;
   b->setType(cellTy);
   ScopeGuard guard(*this);
-  CurrentScope->declare(b->getName(), cellTy);
-  CurrentScope->Quals[b->getName()] = ast::Qualifier{
-      ast::QualForm::Unique, b->getMode() == ast::ParamMode::Inout};
+  CurrentScope->declare(b->getName(), cellTy,
+                        ast::Qualifier{ast::QualForm::Unique,
+                                       b->getMode() == ast::ParamMode::Inout});
   CurrentScope->Kinds[b->getName()] = b->getMode() == ast::ParamMode::View
                                           ? VarKind::ViewLocal
                                           : VarKind::Inout;
@@ -7388,14 +7572,16 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
     FixedArrayAllowed = true; // a result may be a fixed-size array
     TypeContext what("function '" + node->getName() + "' return type");
     what.setFunction(node);
-    retTy = resolveType(node->getReturnType(), node->getLocation(), what);
+    const SlotType ret =
+        resolveSlot(node->getReturnType(), node->getLocation(), what);
+    retTy = ret.Ty;
     if (!retTy ||
         !checkFixedResult(retTy, node->getResultMode(), node->getLocation())) {
       // Calls by its name are follow-ons of the reported error (#89).
       ErroneousNames.insert(node->getName());
       return false;
     }
-    if (ast::Qualifier q = takeQualifier(); !q.isUnique()) {
+    if (ast::Qualifier q = ret.Qual; !q.isUnique()) {
       if (!checkBorrowQualifier(q, node->getResultMode(),
                                 "the result of '" + node->getName() + "'",
                                 node->getLocation())) {
@@ -7430,12 +7616,12 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
     SliceAllowed = p.Mode != ast::ParamMode::Value; // or a slice
     TypeContext what("parameter '" + p.getName() + "'");
     what.setFunction(node);
-    auto *ty = resolveValueType(p.ParamType, p.Loc, what);
+    const auto [ty, q] = resolveValueSlot(p.ParamType, p.Loc, what);
     if (!ty) {
       ErroneousNames.insert(node->getName()); // as for the return type
       return false;
     }
-    if (ast::Qualifier q = takeQualifier(); !q.isUnique()) {
+    if (!q.isUnique()) {
       if (!checkBorrowQualifier(q, p.Mode, "parameter '" + p.getName() + "'",
                                 p.Loc)) {
         ErroneousNames.insert(node->getName());
@@ -7706,13 +7892,7 @@ bool Sema::visitFuncDecl(ast::FuncDecl *node) {
   CurrentReturnType = retTy;
   {
     ScopeGuard guard(*this);
-    for (size_t i = 0; i < node->getParams().size(); ++i) {
-      const ast::Param &p = node->getParams()[i];
-      CurrentScope->declare(p.getName(), paramTypes[i]);
-      declareParamWritten(p);
-      CurrentScope->Quals[p.getName()] = p.Qual;
-    }
-    declareParamKinds(node);
+    declareParams(node, paramTypes);
     // The concurrency prototype: the function's own moves, task handles,
     // loop depths and result qualifier.
     Scope *savedFunctionScope = std::exchange(FunctionScope, CurrentScope);
@@ -8008,14 +8188,16 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     ResolvingWeakDecl = node->isWeak();
     TypeContext what("variable '" + node->getName() + "'");
     what.setFunction(enclosingFunction());
-    declTy = resolveValueType(node->getType(), node->getLocation(), what);
+    const SlotType decl =
+        resolveValueSlot(node->getType(), node->getLocation(), what);
+    declTy = decl.Ty;
     ResolvingWeakDecl = false;
     if (!declTy) {
       declarePoisoned(CurrentScope, node->getName());
       return false;
     }
     node->setType(declTy); // canonical write-back (see VarDecl::setType)
-    qual = takeQualifier();
+    qual = decl.Qual;
     qualified = true;
     if (!checkBorrowQualifier(qual, node->getMode(),
                               "local '" + node->getName() + "'",
@@ -8033,18 +8215,15 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     // An `atomic` variable (the prototype) starts as a new cell holding
     // the value, or as another handle to an `atomic` variable's cell.
     ast::Type *expectedInit = declTy;
-    if (!declTy || ast::isa<ast::AtomicType>(declTy)) {
-      // An `atomic` variable, field or parameter named as the initializer
-      // (`j = k`, `n: atomic int = st.hits`, `let j = k`): its handle.  A
-      // cell copies as another handle to it however the declaration is
-      // spelled, `let` or not -- `let` fixes the storage, and the storage
-      // of a handle is which cell it names.  A value makes a new cell; a
-      // snapshot of one is taken by naming the number's type (`let v: int =
-      // k`), which is a different declaration, not a quieter spelling.
-      WantAtomicHandle = isPlaceChain(node->getInitExpr());
-      if (auto *at = ast::dyn_cast<ast::AtomicType>(declTy))
-        expectedInit = at->getInnerType();
-    }
+    // An `atomic` variable, field or parameter named as the initializer
+    // (`j = k`, `n: atomic int = st.hits`, `o: atomic int? = move k`): its
+    // cell (givesCell), however the declaration is spelled, `let` or not.  A
+    // value makes a new cell; a snapshot of one is taken by naming the
+    // number's type (`let v: int = k`), which is a different declaration,
+    // not a quieter spelling.
+    WantAtomicHandle = givesCell(declTy, node->getInitExpr());
+    if (auto *at = declTy ? ast::dyn_cast<ast::AtomicType>(declTy) : nullptr)
+      expectedInit = at->getInnerType();
     // A lambda stored as a function type is that type (rule 1's reason).
     noteLambdaStored(node, expectedInit);
     auto *initTy = resolveExprType(node->getInitExpr(), expectedInit);
@@ -8059,9 +8238,10 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
         error(node->getLocation(),
               "cannot determine type of initializer for variable '" +
                   node->getName() + "'");
-      // A resolved annotation still types the variable; otherwise poison it.
+      // A resolved annotation still types the variable, in its form;
+      // otherwise poison it.
       if (declTy && !inferred)
-        CurrentScope->set(node->getName(), declTy);
+        CurrentScope->set(node->getName(), declTy, qual);
       else
         declarePoisoned(CurrentScope, node->getName());
       return false;
@@ -8115,9 +8295,10 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
         if (!diagnoseOptionalNarrowing(node->getLocation(), declTy, initTy))
           error(node->getLocation(),
                 "initializer of type '" + typeName(initTy) +
-                    "' does not match declared type '" + typeName(declTy) +
-                    "' for variable '" + node->getName() + "'");
-        CurrentScope->set(node->getName(), declTy);
+                    "' does not match declared type '" +
+                    qualifiedName(qual, declTy) + "' for variable '" +
+                    node->getName() + "'");
+        CurrentScope->set(node->getName(), declTy, qual);
         return false;
       }
       if (node->getMode() == ast::ParamMode::View &&
@@ -8270,10 +8451,9 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
   // e;`) is written back like an annotation's, for the lowering.
   if (!node->getType())
     node->setType(declTy);
-  CurrentScope->declare(node->getName(), declTy);
+  CurrentScope->declare(node->getName(), declTy, qual);
   noteWritten(node->getName(), annotation, node->getInitExpr(),
               annotation ? writtenDecl(node) : nullptr);
-  CurrentScope->Quals[node->getName()] = qual;
   if (ast::isa<ast::TaskType>(declTy))
     TaskLocals[varKey(CurrentScope, node->getName())] = node->getLocation();
   return checkLocalBorrow(node) && viewOk;
@@ -8734,15 +8914,10 @@ bool Sema::checkEnumMatch(ast::MatchStmt *node, ast::EnumType *subjectTy) {
           error(arm->getLocation(), msg);
           ok = false;
         }
-        if (!payload || ErroneousClasses.count(payload->getName())) {
+        if (!payload || ErroneousClasses.count(payload->getName()))
           declarePoisoned(CurrentScope, arm->getBinding());
-        } else if (!bindArmName(arm, node->getSubject(), payload)) {
+        else if (!bindArmName(arm, node->getSubject(), payload))
           ok = false;
-        } else if (!CurrentScope->declare(arm->getBinding(), payload)) {
-          error(arm->getLocation(),
-                "redeclaration of '" + arm->getBinding() + "' in match arm");
-          ok = false;
-        }
       }
     }
 
@@ -8886,11 +9061,10 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
       what.setFunction(enclosingFunction());
       // The arm's type as its template writes it, the binding's annotation.
       const ast::Type *annotation = arm->getArmType();
-      auto *resolvedArmTy =
-          resolveType(arm->getArmType(), arm->getLocation(), what);
       // A qualifier written on the arm's type is the binding's, which must
       // be the subject's form (bindArmName).
-      const ast::Qualifier written = takeQualifier();
+      const auto [resolvedArmTy, written] =
+          resolveSlot(arm->getArmType(), arm->getLocation(), what);
       arm->setArmType(resolvedArmTy); // write canonical pointer back
       auto *armCt = resolvedArmTy ? ast::dyn_cast<ast::ClassType>(resolvedArmTy)
                                   : nullptr;
@@ -8958,18 +9132,12 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
         if (!armCt) {
           if (arm->hasBinding())
             declarePoisoned(CurrentScope, arm->getBinding());
-        } else if (arm->hasBinding() &&
-                   !bindArmName(arm, node->getSubject(), armCt, written)) {
-          ok = false;
         } else if (arm->hasBinding()) {
-          if (!CurrentScope->declare(arm->getBinding(), armCt)) {
-            error(arm->getLocation(),
-                  "redeclaration of '" + arm->getBinding() + "' in match arm");
-            ok = false;
-          } else {
+          if (bindArmName(arm, node->getSubject(), armCt, written))
             noteWritten(arm->getBinding(), annotation, nullptr,
                         writtenDecl(arm));
-          }
+          else
+            ok = false;
         }
       }
     }
@@ -9039,11 +9207,10 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
       what.setFunction(enclosingFunction());
       // The binding's type as its template writes it, its annotation.
       const ast::Type *annotation = arm->getBindType();
-      auto *resolvedArmTy =
-          resolveType(arm->getArmType(), arm->getLocation(), what);
       // A qualifier written on the arm's type is the binding's, which must
       // be the subject's form (bindArmName).
-      const ast::Qualifier written = takeQualifier();
+      const auto [resolvedArmTy, written] =
+          resolveSlot(arm->getArmType(), arm->getLocation(), what);
       arm->setArmType(resolvedArmTy); // write canonical pointer back
       ast::Type *bindTy = nullptr;
       if (!resolvedArmTy) {
@@ -9132,17 +9299,11 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
           !checkArmForm(node->getSubject(), bindTy, written, "the arm matches",
                         arm->getLocation()))
         ok = false;
-      if (arm->hasBinding() && bindTy &&
-          !bindArmName(arm, node->getSubject(), bindTy, written)) {
-        ok = false;
-      } else if (arm->hasBinding() && bindTy) {
-        if (!CurrentScope->declare(arm->getBinding(), bindTy)) {
-          error(arm->getLocation(),
-                "redeclaration of '" + arm->getBinding() + "' in match arm");
-          ok = false;
-        } else {
+      if (arm->hasBinding() && bindTy) {
+        if (bindArmName(arm, node->getSubject(), bindTy, written))
           noteWritten(arm->getBinding(), annotation, nullptr, writtenDecl(arm));
-        }
+        else
+          ok = false;
       }
     }
 

@@ -1092,6 +1092,161 @@ TEST(Generics, InferenceAmbiguous) {
   EXPECT_TRUE(r2.Ok) << r2.Diagnostics;
 }
 
+// A literal of numbers takes the type the other arguments give its
+// parameter, as an operator's literal operand does, whichever side it is on,
+// a tuple's or an array's elements included, and a cell's (`k(5, x)` gives
+// the `atomic T` a `u8`); a tuple with any other element is typed once, as
+// any argument is (`(move node, 5)` moves `node` once).  Two literals still
+// conflict, either way round, a literal that does not fit is the literal's
+// error, and a type that is no number's keeps the literal's, which conflicts in
+// argument order.
+TEST(Generics, ALiteralArgumentTakesTheOtherArgumentsType) {
+  const std::string decls =
+      "import ::memory as mem;\n"
+      "fn keep<T>(a: T, b: T) -> T { return b; }\n"
+      "fn both<T>(a: view T[2], b: view T[2]) -> int { return 1; }\n"
+      "fn k<T>(c: atomic T, t: T) -> T { return t; }\n"
+      "class Node { v: int; }\n";
+  auto r = semaCheck(withMain(decls, R"(
+    xs: u8[2] = [1, 2];
+    let old: u8 = mem::replace(xs[0], 255);
+    ps: (u8, i16)[1] = [(1, 2)];
+    let op: (u8, i16) = mem::replace(ps[0], (7, -8));
+    x: u8 = 1;
+    let a: u8 = keep(x, 200);
+    let b: u8 = keep(5, x);
+    p: (i8, f32) = (1, 2.5);
+    let q: (i8, f32) = keep(p, (7, 8));
+    f: float = 1.5;
+    let s: float = keep(5, f);
+    ar: i16[2] = [1, 2];
+    let n = both([3, 4], ar);
+    let kk: u8 = k(5, x);
+    pair: (Node, int) = (Node(1), 2);
+    node = Node(3);
+    let r = keep(move pair, (move node, 5));
+  )"));
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  auto bad = semaCheck(withMain(decls, R"(
+    x: u8 = 1;
+    let a = keep(x, 300);
+    let b = keep(5, 2.5);
+    let c = keep(2.5, 5);
+    let d = keep(1, "a");
+    let e = keep("a", 1);
+    let f = keep(x, -1);
+  )"));
+  EXPECT_EQ(bad.ErrorCount, 6u) << bad.Diagnostics;
+  for (const char *want :
+       {"error: the literal 300 does not fit in 'u8' (0 to 255)",
+        "error: cannot infer type parameter 'T' of 'keep': deduced as both "
+        "'int' and 'float'",
+        "error: cannot infer type parameter 'T' of 'keep': deduced as both "
+        "'float' and 'int'",
+        "error: cannot infer type parameter 'T' of 'keep': deduced as both "
+        "'int' and 'Str'",
+        "error: cannot infer type parameter 'T' of 'keep': deduced as both "
+        "'Str' and 'int'",
+        "error: the literal -1 does not fit in 'u8' (0 to 255)"})
+    EXPECT_TRUE(has(bad.Diagnostics, want)) << want << "\n" << bad.Diagnostics;
+}
+
+// A literal of numbers in a tuple beside other elements takes the type the
+// rest gives its part: the other arguments where the parameter names the
+// tuple whole (`keep(p, (x, 5))`, either way round, nested), the tuple's own
+// elements along a tuple pattern (`both((y, 9))`, an optional's too), and
+// the type of a part that names no type parameter (`k(1, 7)` for a `u8`,
+// and a tuple's or an array's of literals alone, `first((7, 9))`, `put([1,
+// 200], 3)` for a `u8[]`); an array literal of such tuples goes the same
+// way, and one whose other
+// elements typed its literals (`[p, (x, 6)]`) binds as any argument.  The
+// rest of the tuple is typed once (`next()` runs once).  A tuple whose
+// literal part is left open binds as its own type, before the literal
+// arguments (`keep((x, 5), (1, 2))`); a literal that does not fit is the
+// literal's error, and one of another kind a conflict.
+TEST(Generics, ALiteralInATupleArgumentTakesTheRestsType) {
+  const std::string decls =
+      "fn keep<T>(a: T, b: T) -> T { return b; }\n"
+      "fn both<T is Copyable>(p: (T, T)) -> T { return p.1; }\n"
+      "fn opt<T is Copyable>(p: (T, T)?) -> int { return 1; }\n"
+      "fn second<T, U>(p: (T, U), u: U) -> U { return u; }\n"
+      "fn last<T is Copyable>(xs: view T[], y: T) -> T { return y; }\n"
+      "fn g<T>(a: T, b: (i32, u8)) -> u8 { return b.1; }\n"
+      "fn h<T>(p: (T, u8)) -> u8 { return p.1; }\n"
+      "fn k<T>(a: T, b: u8) -> u8 { return b; }\n"
+      "fn ko<T>(a: T, b: T?) -> int { return 1; }\n"
+      "fn two<T is Copyable>(xs: view T[2], y: T) -> T { return y; }\n"
+      "fn put<U>(xs: view u8[], u: U) -> U { return u; }\n"
+      "fn first<U is Copyable>(p: (u8, U)) -> U { return p.1; }\n"
+      "fn nest<U>(p: (U, (i16, u8))) -> int { return 1; }\n"
+      "fn next() -> i32 { return 4; }\n";
+  auto r = semaCheck(withMain(decls, R"(
+    x: i32 = 3;
+    y: u8 = 7;
+    p: (i32, u8) = (1, 2);
+    let a: (i32, u8) = keep(p, (x, 5));
+    let b: (i32, u8) = keep((x, 6), p);
+    q: (i32, (u8, i16)) = (1, (2, 3));
+    let c: (i32, (u8, i16)) = keep(q, (x, (7, -8)));
+    let d: (i32, (u8, i16)) = keep(q, (x, (y, 9)));
+    let e: (i32, u8) = keep(p, (next(), 11));
+    let f: u8 = both((y, 9));
+    let f2: u8 = both((9, y));
+    let o = opt((y, 4));
+    let s: u8 = second((x, 5), y);
+    let t: (i32, u8) = last([(x, 5), (x, 6)], p);
+    let t2: (i32, u8) = last([p, (x, 6)], (x, 8));
+    let u: (i32, int) = keep((x, 5), (1, 2));
+    let v: u8 = g(1, (x, 5)) + h((x, 6)) + k(1, 7);
+    ct: (atomic u8, u8) = (1, 2);
+    let w = keep(move ct, (250, y));
+    c8: atomic u8 = 1;
+    let w8 = keep(move c8, 255);
+    ca: atomic u8[2] = [1, 2];
+    let wa = keep(move ca, [255, 254]);
+    let ok = ko(p, (x, 5));
+    let z: (i32, u8) = two([(x, 5), (x, 6)], p);
+    let pa: int = put([1, 200], 3) + put([0; 2], 4);
+    let fi: int = first((7, 9));
+    let ne = nest((1, (-300, 255)));
+  )"));
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  auto bad = semaCheck(withMain(decls, R"(
+    x: i32 = 3;
+    y: u8 = 7;
+    s = "s";
+    p: (i32, u8) = (1, 2);
+    let a = keep(p, (x, 300));
+    let b = keep(p, (move s, 5));
+    let c = second((x, 5), 2.5);
+    let d = both((y, 2.5));
+    let e = both((y, -1));
+    let f = keep((x, 256), p);
+    let g2 = k(1, 999);
+    let fh = first((260, 9));
+    let i = put([1, 257], 3);
+    let j = put([-2; 2], 3);
+    let l = nest((1, (-40000, 1)));
+  )"));
+  EXPECT_EQ(bad.ErrorCount, 11u) << bad.Diagnostics;
+  for (const char *want :
+       {"error: the literal 260 does not fit in 'u8' (0 to 255)",
+        "error: the literal 257 does not fit in 'u8' (0 to 255)",
+        "error: the literal -2 does not fit in 'u8' (0 to 255)",
+        "error: the literal -40000 does not fit in 'i16' (-32768 to 32767)",
+        "error: the literal 300 does not fit in 'u8' (0 to 255)",
+        "error: cannot infer type parameter 'T' of 'keep': deduced as both "
+        "'(i32, u8)' and '(Str, u8)'",
+        "error: cannot infer type parameter 'U' of 'second': deduced as both "
+        "'int' and 'float'",
+        "error: cannot infer type parameter 'T' of 'both': deduced as both "
+        "'u8' and 'float'",
+        "error: the literal -1 does not fit in 'u8' (0 to 255)",
+        "error: the literal 256 does not fit in 'u8' (0 to 255)",
+        "error: the literal 999 does not fit in 'u8' (0 to 255)"})
+    EXPECT_TRUE(has(bad.Diagnostics, want)) << want << "\n" << bad.Diagnostics;
+}
+
 TEST(Generics, ConstructorArgumentInference) {
   auto r = semaCheck(withMain(kBox, "b = Box(5); n: int = b.get(); "
                                     "c: Box<Str> = Box(\"s\");"));

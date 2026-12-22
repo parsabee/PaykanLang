@@ -2541,15 +2541,17 @@ Val ModuleLowering::visitDestructureStmt(ast::DestructureStmt *node) {
   assert(tt && tt->getArity() == node->getNumTargets() &&
          "Sema must resolve the destructured value to a matching TupleType");
 
-  // An element of a tuple literal whose target is a `weak` variable makes
-  // its weak reference where it is evaluated, as `w = e;` does (#423).
+  // An element of a tuple literal whose target is a `weak` variable, or a
+  // new one, makes its weak reference where it is evaluated, as `w = e;`
+  // does (#423).
   std::unordered_map<size_t, pir::LocalId> weakAt;
   auto *literal = ast::dyn_cast<ast::TupleLiteralExpr>(node->getValue());
   for (size_t i = 0; literal && i < node->getNumTargets(); ++i) {
     const auto &target = node->getTargets()[i];
-    if (target.isSkip() || target.DeclType ||
-        !CurrentScope->findOwner(target.getName()) ||
-        !CurrentScope->isWeak(target.getName()))
+    if (target.isSkip() ||
+        (!target.Weak &&
+         (target.DeclType || !CurrentScope->findOwner(target.getName()) ||
+          !CurrentScope->isWeak(target.getName()))))
       continue;
     weakAt[i] = B.addLocal(target.getName() + ".weak", Type::Weak);
     WeakElements[literal->getElements()[i]] = weakAt[i];
@@ -2575,6 +2577,26 @@ Val ModuleLowering::visitDestructureStmt(ast::DestructureStmt *node) {
     ast::Type *bindTy =
         target.DeclType ? canonicalizeDeclType(target.DeclType) : elemTy;
     Scope *owner = target.DeclType ? nullptr : CurrentScope->findOwner(name);
+
+    // A new weak variable (`w: weak Node?`, or `w: weak` of a `Node`
+    // element): a weak reference to the element, which the tuple still
+    // holds until every element is copied out.
+    if (target.Weak) {
+      // (Its type is the element's when none is written.)
+      if (!bindTy || !target.DeclType)
+        bindTy = ast::isa<ast::ClassType>(elemTy)
+                     ? ASTCtx.getOptionalType(elemTy)
+                     : elemTy;
+      Val weak;
+      if (auto it = weakAt.find(i); it != weakAt.end())
+        weak = B.load(it->second, name + ".weak");
+      else
+        weak = B.weakNew(emitElementLoad(at, elemTy), name + ".weak");
+      pir::LocalId local = B.addLocal(name, Type::Weak);
+      B.store(local, weak);
+      CurrentScope->declareWeak(name, local, bindTy);
+      continue;
+    }
 
     // An element held in memory: a new variable's copy, or the variable's
     // bytes replaced.

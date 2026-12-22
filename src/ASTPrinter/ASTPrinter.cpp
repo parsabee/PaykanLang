@@ -674,7 +674,9 @@ void ASTPrinter::visitDestructureStmt(DestructureStmt *node) {
     if (!first)
       OS << ", ";
     OS << (t.isSkip() ? "_" : t.getName());
-    if (t.DeclType)
+    if (t.Weak)
+      OS << ": weak type";
+    else if (t.DeclType)
       OS << ": type";
     first = false;
   }

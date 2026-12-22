@@ -1656,6 +1656,130 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   an `e: _` arm holds (`copyOf<A | B>`) too (docs/design/pkm.md; src/Sema/SemaImport.cpp;
   tests/Driver/PkmTests.cpp, `AGenericNativesInstancesAreEachModulesOwnOnEveryPath` and
   `AGenericNativesInstancesOfSeveralErrorsAreEachModulesOwn`).
+- A variable whose initializer was refused kept its declared type but lost its form, so
+  every later use of a `shared` or `mutex` variable got a second, false error (`cannot copy
+  'm' (a unique 'Base')`). A variable is declared with its type and its form together and
+  keeps both on every path, and the mismatch messages name the declared type with its form
+  (#543). A destructuring target may declare a weak variable (`w: weak Node?, k = (a, 1);`),
+  checked and lowered as a weak declaration is.
+- An override and a trait's implementation could take or give another form than the method
+  they stand for (`fn put(n: shared Node)` overriding `fn put(n: Node)`), though a call
+  through the base class or the bound hands over the base's forms; the override message
+  showed the base method without them (`'Base.get() -> Node'` for `-> shared Node`). A
+  signature is spelled in its forms, and an override or an implementation takes and gives
+  those of the method it stands for; a plain `view` parameter still takes any form but
+  `mutex` (#552, #560).
+- A module file's types were not held to the qualifier rule the source is, so `shared i16`
+  or `(shared int, int)` in an IFACE section was read as written. Each type of an
+  interface is checked with the source's rule, whole and part by part, and one that breaks
+  it makes the section bad, with the source's reason (part of #419).
+- An array of qualified results was shown as `shared (Node ! Status)[]`, a spelling that
+  does not compile; it is `(shared Node ! Status)[]`, which module files also read back
+  (#519). A `T ! E` parameter given a `shared Node ! E` bound `T` to the plain `Node`, so a
+  generic call gave back a `shared` object as a unique one; it binds `shared Node`, as a `T`
+  given a `shared Node` does (#546). A `lock` of a `mutex Node ! E` result was accepted and
+  the compiler then failed PIR verification, and a reach into one advised that `lock`; both
+  are refused with advice to `match` the result first and lock the cell its success arm
+  binds (#549, #550). A `parallel for` body could read an `atomic` or `mutex` result whose
+  error holds a `shared` field, and the iterations raced on its count; such a result is
+  read there only when its errors are plain values (#554).
+- A cell field reached through a tuple's or an array's element (`bump(t.0.n)`,
+  `bump(gs[1].n)`) was given as a new cell, so the callee's change never reached it; it is
+  lent where it is, as a variable's is, and a literal given for a cell takes the type of
+  what the cell holds (`[0; 4]` for an `atomic u8[4]`) (#434).
+- An inferred generic call did not do what the same call with its type arguments written
+  does when a cell or a fixed array was among its arguments (#435). A moved cell became a
+  new cell, so the callee's change never reached it, and the call made one more allocation;
+  a fixed array (`T[2]`), a cell and an array value given to `atomic T[2]` gave no `T`; a
+  declared cell gave no `T` to an `atomic` result; a bare `T` never became the cell type;
+  and inside `Str(...)` a call was made with `T = Str`, its errors reported inside the
+  template. A place's cell is now typed once, for the inference: given to a bare `T`, it
+  gives `T` only where nothing else does, as what it holds (an array's cell is then refused
+  as read whole), and where the slot or another argument makes `T` the cell's type the
+  instance takes the cell. A number gives an `atomic T` nothing, so `k(5, 2.5)` with `fn
+  k<T>(c: atomic T, t: T)` stays `k<float>`. A conversion's argument flows into no one type,
+  so `Str(none())` with `fn none<T>() -> T?`, which was `none<Str>`, is now `cannot infer
+  type parameter 'T'`, as `x = none()` is.
+- A move in one arm of a conditional expression ended the variable for the other arm, and
+  which of two mirrored programs was refused depended on the order the arms were typed in
+  (#436). Each arm is checked from the moves after the condition, and the arms' moves are
+  joined as an `if` statement's are, so a use after the conditional of a variable one arm
+  moved is `may have been moved`. A call whose `T` only an `atomic T[2]` gives is typed
+  before the other operand of `==` or `!=` or the other arm, as its written form is, so
+  `first(b) == 3` with `b: atomic u8[2]` compiles.
+- A swap through an `inout` parameter of the plain type with a `shared mutable` place
+  (`mem::swap<Node>(q, n)`, or a function of one's own doing it) was never checked, so the
+  unique `n` could get an object other handles still held, and a `mutex` made of it was
+  written outside a `lock`. It is checked where the value arrives, as `mem::replace` is:
+  the program stops with `a value moved out of 'q' is still borrowed` while another handle
+  holds the object (#547).
+- A number literal in an arm of a conditional expression took neither the other arm's type
+  nor the type of the slot the conditional flows into, so `if c then x else 5` with `x: i32`
+  was `ternary branches have incompatible types 'i32' and 'int'`, and `d: u8 = if c then 1
+  else 2` and `f: i32? = if c then 9 else None` were refused. An arm takes the type as a
+  value flowing into any slot does: the literal is of the other arm's or the slot's type
+  (a cell's contents for an `atomic` one) and is checked against it (`the literal 300 does
+  not fit in 'u8' (0 to 255)`).
+- A fixed array of a struct with a cell field or of a tuple holding a cell was refused (`an
+  array of 'Counter' is not supported yet`, `a fixed-size array of '(atomic int, int)' is
+  not supported yet`). Such an array is moved, lent, cloned, returned and nested as any
+  array of values, and each element's cells are its own, lent where they stand
+  (`bump(cs[1].hits)`); an element is taken out by `mem::replace`. A tuple literal read a
+  moved cell's number, so `(move c, 1)` was an `(int, int)`, and an array for a cell element
+  (`t: (atomic int[2], int) = ([1, 2], 3)`) was refused as a fixed array in a tuple. An
+  element takes a place's cell as a variable does, so `(move c, 1)` holds `c`'s cell, `(c,
+  1)` is refused as a copy of it, and into a tuple of numbers the element reads the number;
+  an array for a cell element is the new cell's contents, as for a struct's field. An
+  array literal of cells read their numbers (`[c, d]` was an `int[2]`, unlike `x = c`, and
+  `[move c, move d]` too); an element is no cell of its own, so it is refused with the
+  ways to write it (`'atomic int[n]' is one cell of n numbers, and 'int(c)' reads the
+  number it holds`), and the advice
+  to move a tuple's element out names every element (`a, b, c = move t3;`), or
+  `mem::replace` when the tuple is an array's element.
+- A literal argument of a generic call kept its own type against the other arguments, so
+  `mem::replace(xs[0], 5)` with `xs: u8[2]` was `deduced as both 'u8' and 'int'`, as was
+  `keep(f, 5)` with `f: float`. A literal of numbers, a tuple's or an array's included,
+  takes the type the other arguments give its parameter, as an operator's literal operand
+  does, and is checked against it (`the literal 300 does not fit in 'u8' (0 to 255)`); two
+  literals of different types still conflict, and a conflict names its two types in the
+  order the arguments are written. So does a literal in a tuple beside other elements
+  (`keep(p, (x, 5))` with `p: (i32, u8)`, which was `deduced as both '(i32, u8)' and '(i32,
+  int)'`, and `both((y, 9))` with `fn both<T>(p: (T, T))`, `y: u8`), in an array literal of
+  such tuples, and a literal for a parameter that names no type parameter, which kept
+  `int` (`k(1, 7)` with `fn k<T>(a: T, b: u8)` was `argument 2 of 'k<int>' has type 'int',
+  expected 'u8'`). So did the literals of a tuple or an array of literals alone where
+  their part names none: `first((7, 9))` with `fn first<U>(p: (u8, U))` was `has type
+  '(int, int)', expected '(u8, int)'`, and `put([1, 2], 3)` with `fn put<U>(xs: view u8[],
+  u: U)` was `has type 'int[2]', expected 'u8[]'`. A literal where another argument's cell
+  gives the type is what the cell holds: `keep(move c8, 255)` with `c8: atomic u8` was
+  `deduced as both 'atomic u8' and 'int'`.
+- A number literal in an array literal kept its own type against the other elements, so
+  `[y, 5]` with `y: u8` was `array literal has inconsistent element types: 'u8' and 'int'`,
+  as were `[f, 1]` with `f: f32` and `[p, (x, 5)]` with `p: (i32, u8)`. It takes the type
+  of the other elements, as an operator's literal operand does, and is checked against it;
+  `int` and `float` still give `float`.
+- A `parallel for` body could not use a struct or a tuple holding a cell, or an array of
+  them (`'cs' (a 'Counter[3]') cannot be used in a 'parallel for' body`), nor a
+  `mem::Buffer` of cells. It reaches their cells where they stand by their atomic
+  operations, as it does an `atomic` variable, and reads their plain parts; a part of
+  another kind (a `Str`) is still refused. A cell reached at the loop's variable (`xs[i] +=
+  1`, `cs[i].hits += 1`) is each iteration's own, so it is no longer reported as changed on
+  every iteration.
+- `t.0 += e` on a tuple's cell element, or on a cell field of a struct in a tuple, read the
+  cell, added and stored it in separate operations, so threads changing it at once lost
+  counts, and `t.0 = t.0 * 2` was taken as a store. It is one atomic add, as for a
+  variable's cell, and `t.0 = t.0 * 2` is `'t.0' is 'atomic': this operator reads and
+  writes it separately`, as is a store that reads the cell through a tuple's element (`d =
+  ps[d].1`, which read `d` and stored it separately). A struct's cell field was taken for
+  an `int` variable, so `set(s.hits)` with `fn set(n: inout int)` overwrote the slot
+  holding the cell (the program then crashed), and so did `d.compareExchange(s.hits, 5)`;
+  both are refused (`'s.hits' is 'atomic': it has no address and cannot be passed to
+  'inout' parameter 'n'`), as for a class's cell field.
+- Inside a `try`, the calls in a conditional's arms passed to a parameter that is a result
+  were covered, though a call passed there alone goes as it is: `try keep(if c then
+  parse(a) else parse(b))` with `keep(r: int ! E)` left the function when the arm failed
+  instead of handing the result to `keep`. The arms take the slot the conditional is
+  passed to, as one call does, through a nested conditional too.
 
 ### Removed
 

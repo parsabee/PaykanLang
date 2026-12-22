@@ -26,30 +26,6 @@ namespace {
 
 /// `view fn name(int, view Str) -> T`, as a requirement or a method reads;
 /// `shared fn ...` for a `shared fn`.
-std::string fnSignature(bool async, bool shared, bool view,
-                        const std::string &name,
-                        const std::vector<ast::Type *> &params,
-                        const ast::ParamModes &modes, ast::Type *ret) {
-  std::string s = async ? "async " : "";
-  s += shared ? "shared " : "";
-  s += view ? "view fn " : "fn ";
-  // An `async fn` is written with its task's result.
-  if (const auto *task = ast::dyn_cast<ast::TaskType>(ret); async && task)
-    ret = task->getInnerType();
-  s += name + "(";
-  for (size_t i = 0; i < params.size(); ++i) {
-    if (i)
-      s += ", ";
-    if (modes.mode(i) != ast::ParamMode::Value)
-      s += std::string(ast::paramModeName(modes.mode(i))) + " ";
-    s += typeName(params[i]);
-  }
-  s += ") -> ";
-  if (modes.Result != ast::ParamMode::Value)
-    s += std::string(ast::paramModeName(modes.Result)) + " ";
-  return s + typeName(ret);
-}
-
 /// Why a unique reference is not Copyable (isCopyable names no part of it).
 constexpr const char *kUniqueMoveOnly =
     "a unique reference, a 'Str' or a task is move-only";
@@ -340,11 +316,13 @@ bool Sema::resolveRequirement(const ast::FuncDecl *fn, const Subst &subst,
     here.Part = "the result of " + what;
     here.PartLoc =
         ret->getLocation().isValid() ? ret->getLocation() : fn->getLocation();
-    out.Ret = resolveType(cloner.cloneType(ret),
-                          block.isValid() ? block : fn->getLocation(), what);
+    const SlotType slot =
+        resolveSlot(cloner.cloneType(ret),
+                    block.isValid() ? block : fn->getLocation(), what);
+    out.Ret = slot.Ty;
     if (!out.Ret)
       return false;
-    out.RetQual = takeQualifier();
+    out.RetQual = slot.Qual;
   }
   // What a method of its colour returns: a task of the result in its form,
   // as declareMethod makes an implementing method's.
@@ -358,11 +336,13 @@ bool Sema::resolveRequirement(const ast::FuncDecl *fn, const Subst &subst,
     }
     here.Part = "parameter '" + p.getName() + "' of " + what;
     here.PartLoc = p.Loc;
-    auto *t = resolveValueType(cloner.cloneType(p.ParamType),
-                               block.isValid() ? block : p.Loc, here.Part);
-    if (!t)
+    const SlotType slot =
+        resolveValueSlot(cloner.cloneType(p.ParamType),
+                         block.isValid() ? block : p.Loc, here.Part);
+    if (!slot.Ty)
       return false;
-    out.Params.push_back(t);
+    out.Params.push_back(slot.Ty);
+    out.ParamQuals.push_back(slot.Qual);
   }
   out.Modes = ast::paramModes(fn->getParams());
   out.Modes.Result = fn->getResultMode();
@@ -1541,9 +1521,9 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
       ok = false;
       continue;
     }
-    const std::string want =
-        fnSignature(req->isAsync(), req->isShared(), req->isView(),
-                    req->getName(), sig.Params, sig.Modes, sig.Ret);
+    const std::string want = spellSignature(
+        req->isAsync(), req->isShared(), req->isView(), req->getName(),
+        sig.Params, sig.ParamQuals, sig.Modes, sig.Ret, sig.RetQual);
     ast::MethodDecl *m = methodOf(ty, req->getName());
     // No requirement is generic, so a generic method (#353) meets none.
     if (FoundMethodTemplate generic;
@@ -1582,9 +1562,10 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
     }
     if (!sameSignature(m, req, sig)) {
       std::string msg = "'";
-      msg += fnSignature(m->isAsync(), m->isShared(), m->isView(), m->getName(),
-                         m->getParamTypes(), m->getParamModes(),
-                         m->getReturnType());
+      msg += spellSignature(m->isAsync(), m->isShared(), m->isView(),
+                            m->getName(), m->getParamTypes(),
+                            m->getParamQuals(), m->getParamModes(),
+                            m->getReturnType(), m->getResultQual());
       msg += "' of " + kind + " '";
       msg += name;
       msg += "' does not match '";
@@ -1617,6 +1598,45 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
   return ok;
 }
 
+std::string Sema::spellSignature(bool async, bool shared, bool view,
+                                 const std::string &name,
+                                 const std::vector<ast::Type *> &params,
+                                 const std::vector<ast::Qualifier> &quals,
+                                 const ast::ParamModes &modes, ast::Type *ret,
+                                 ast::Qualifier retQual) {
+  std::string s = async ? "async " : "";
+  s += shared ? "shared " : "";
+  s += view ? "view fn " : "fn ";
+  // An `async fn` is written with its task's result, which holds its form.
+  if (const auto *task = ast::dyn_cast<ast::TaskType>(ret); async && task) {
+    ret = task->getInnerType();
+    retQual = {};
+  }
+  s += name + "(";
+  for (size_t i = 0; i < params.size(); ++i) {
+    if (i)
+      s += ", ";
+    if (modes.mode(i) != ast::ParamMode::Value)
+      s += std::string(ast::paramModeName(modes.mode(i))) + " ";
+    s += qualifiedName(i < quals.size() ? quals[i] : ast::Qualifier{},
+                       params[i]);
+  }
+  s += ") -> ";
+  if (modes.Result != ast::ParamMode::Value)
+    s += std::string(ast::paramModeName(modes.Result)) + " ";
+  return s + qualifiedName(retQual, ret);
+}
+
+bool Sema::formMeets(ast::Qualifier want, ast::Qualifier have,
+                     ast::ParamMode mode, bool param) {
+  // A value's form is the one it is held in; a borrow's is a type
+  // argument's (a written one is refused), what is lent.
+  if (want.form() == have.form())
+    return true;
+  return param && mode == ast::ParamMode::View &&
+         have.form() == ast::Qualifier{} && want.Form != ast::QualForm::Mutex;
+}
+
 bool Sema::sameSignature(const ast::MethodDecl *m, const ast::FuncDecl *req,
                          const RequiredSig &sig) {
   // An implementation's result may leave errors out of the requirement's
@@ -1634,14 +1654,20 @@ bool Sema::sameSignature(const ast::MethodDecl *m, const ast::FuncDecl *req,
     return hf && hf->getSuccessType() == wf->getSuccessType() &&
            unfitMembers(hf->getErrorTypes(), wf->getErrorTypes()).empty();
   };
-  bool same = m->isView() == req->isView() &&
-              m->isShared() == req->isShared() &&
-              resultMeets(m->getReturnType(), sig.Ret) &&
-              m->getParamTypes().size() == sig.Params.size() &&
-              m->getParamModes().Result == sig.Modes.Result;
+  // (An `async fn`'s result form is its task's, which the types compare.)
+  bool same =
+      m->isView() == req->isView() && m->isShared() == req->isShared() &&
+      resultMeets(m->getReturnType(), sig.Ret) &&
+      (req->isAsync() ||
+       formMeets(sig.RetQual, m->getResultQual(), sig.Modes.Result, false)) &&
+      m->getParamTypes().size() == sig.Params.size() &&
+      m->getParamModes().Result == sig.Modes.Result;
   for (size_t i = 0; same && i < sig.Params.size(); ++i)
     same = typesEqual(m->getParamTypes()[i], sig.Params[i]) &&
-           m->getParamModes().mode(i) == sig.Modes.mode(i);
+           m->getParamModes().mode(i) == sig.Modes.mode(i) &&
+           formMeets(i < sig.ParamQuals.size() ? sig.ParamQuals[i]
+                                               : ast::Qualifier{},
+                     m->getParamQual(i), sig.Modes.mode(i), true);
   return same;
 }
 
@@ -1655,9 +1681,9 @@ std::string Sema::unmetRequirement(ast::Type *ty, const TraitRef &tr) {
     RequiredSig sig;
     if (!resolveRequirement(req, subst, trait, sig))
       return "a requirement of '" + trait + "' does not resolve";
-    const std::string want =
-        fnSignature(req->isAsync(), req->isShared(), req->isView(),
-                    req->getName(), sig.Params, sig.Modes, sig.Ret);
+    const std::string want = spellSignature(
+        req->isAsync(), req->isShared(), req->isView(), req->getName(),
+        sig.Params, sig.ParamQuals, sig.Modes, sig.Ret, sig.RetQual);
     const ast::MethodDecl *m = methodOf(ty, req->getName());
     if (FoundMethodTemplate generic;
         !m && findMethodTemplate(ast::dyn_cast<ast::ClassType>(ty),
@@ -1668,9 +1694,10 @@ std::string Sema::unmetRequirement(ast::Type *ty, const TraitRef &tr) {
       return "it has no method '" + want + "'";
     if (!sameSignature(m, req, sig))
       return "its '" +
-             fnSignature(m->isAsync(), m->isShared(), m->isView(), m->getName(),
-                         m->getParamTypes(), m->getParamModes(),
-                         m->getReturnType()) +
+             spellSignature(m->isAsync(), m->isShared(), m->isView(),
+                            m->getName(), m->getParamTypes(),
+                            m->getParamQuals(), m->getParamModes(),
+                            m->getReturnType(), m->getResultQual()) +
              "' does not match '" + want + "'";
   }
   return "";

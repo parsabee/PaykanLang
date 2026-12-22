@@ -3342,6 +3342,10 @@ public:
     const std::string *Name; // interned; empty string == `_` (skip)
     Type *DeclType;          // explicit annotation, or nullptr
     SourceLocation Loc;
+    /// `w: weak Node?` (or `w: weak`): a new weak variable, whose DeclType
+    /// is the `shared` (`shared mutable`) form of its type, as a weak
+    /// VarDecl's is.
+    bool Weak = false;
 
     bool isSkip() const { return Name->empty(); }
     const std::string &getName() const { return *Name; }

@@ -41,6 +41,44 @@ TEST(SizedTypes, IntegerArithmeticWrapsToTheWidth) {
   g.expectNoLeaks("SizedTypes.IntegerArithmeticWrapsToTheWidth");
 }
 
+TEST(SizedTypes, AConditionalsLiteralArmIsOfTheOtherArmsType) {
+  // The literal arm is a value of the sized type, so what is computed from
+  // the conditional wraps at that width.
+  LeakGuard g;
+  auto r = compileAndRun(wrapMain(R"(
+    t = True;  f = False;
+    x: u8 = 250;
+    a = if f then x else 255;     io::println(Str(a + 1));   // 0
+    b = if t then 255 else x;     io::println(Str(b + 2));   // 1
+    c: i8 = if f then 1 else -128; io::println(Str(c - 1)); // 127
+    o: u8? = if t then 7 else None; io::println(o);          // 7
+    m: atomic u8 = if t then 255 else 0;
+    m += 1;                       io::println(Str(m));       // 0
+  )"));
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "0\n1\n127\n7\n0\n");
+  g.expectNoLeaks("SizedTypes.AConditionalsLiteralArmIsOfTheOtherArmsType");
+}
+
+TEST(SizedTypes, AnArrayLiteralsNumberLiteralIsOfTheOtherElementsType) {
+  // The literal elements are values of the sized type, so what is computed
+  // from them wraps at that width, a tuple's literal parts too.
+  LeakGuard g;
+  auto r = compileAndRun(wrapMain(R"(
+    x: u8 = 250;
+    a = [x, 255];             io::println(Str(a[1] + 1));     // 0
+    b = [127, i8(1)];         io::println(Str(b[0] + 1));     // -128
+    p: (i16, u8) = (1, 2);
+    c = [p, (32767, 255)];
+    io::println(Str(c[1].0 + 1) + " " + Str(c[1].1 + 1));      // -32768 0
+    d = [[x, 255], [1, 2]];   io::println(Str(d[0][1] + d[1][1])); // 1
+  )"));
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "0\n-128\n-32768 0\n1\n");
+  g.expectNoLeaks(
+      "SizedTypes.AnArrayLiteralsNumberLiteralIsOfTheOtherElementsType");
+}
+
 TEST(SizedTypes, UnsignedIsReadUnsigned) {
   LeakGuard g;
   auto r = compileAndRun(wrapMain(R"(

@@ -80,7 +80,10 @@ A binary operation on two numeric operands requires one type for both, with
 the existing exception that `int` with `float` is computed in `float`.  An
 integer literal (and `-literal`) is typed by its context: the other operand
 of a binary operation, the declared type of a variable, a parameter, a field,
-an element or a result, the subject of a `match`.  When the context's type is
+an element or a result, the subject of a `match`, the slot of a conditional
+expression or its other arm, the other elements of an array literal, a generic
+function's parameter (or the part of it a tuple's element stands at) whose
+type the rest of the arguments give.  When the context's type is
 an integer type and the literal fits it, the literal has that type; when it
 does not fit, the literal is an error; when the context is not an integer
 type, the literal is `int` and the usual checks apply.  A float literal is

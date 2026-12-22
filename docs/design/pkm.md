@@ -401,7 +401,11 @@ or `void`, and as the qualifier of a frozen object otherwise (`atomic Str`,
 importer rebuilds the cell's type from the spelling
 (`Sema::injectModule`), and a file that spells anything else after `atomic`
 (`atomic void`; a length of zero, a missing length, a second length;
-another word after the type) names an unknown type.
+another word after the type) names an unknown type.  A qualifier stands
+only where the source lets one stand, on the whole type and on each of
+its parts (`Sema::checkInterfaceTypes`): `shared i16`, `mutex int` or
+`(shared int, int)` is a bad IFACE section, reported with the reason the
+source would give (`'shared' qualifies a reference; 'i16' is a value`).
 
 Parameter modes (`view`, `inout`) are appended to the string-typed records
 written today (`include/paykan/pkm/Interface.h`): `uleb n, (u8 mode, Str

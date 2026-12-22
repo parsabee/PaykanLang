@@ -2281,13 +2281,8 @@ bool Parser::parseTypedDecl(Stmt *&out) {
   VarDecl *decl = parseVarDecl();
   if (!decl)
     return false;
-  if (decl->isWeak()) {
+  if (decl->isWeak() && !at(Tok::Comma)) {
     // `y: weak T? = x;`, `y: weak = x;`, or `y: weak T?;` (None).
-    if (at(Tok::Comma)) {
-      error(cur().Loc, "'weak' declares one variable; destructuring with "
-                       "'weak' is not supported");
-      return false;
-    }
     Expr *init = nullptr;
     if (accept(Tok::Assign)) {
       init = parseExpression();
@@ -2314,7 +2309,8 @@ bool Parser::parseTypedDecl(Stmt *&out) {
   if (at(Tok::Comma)) {
     std::vector<DestructureStmt::Target> targets;
     targets.push_back(DestructureStmt::Target{&decl->getName(), decl->getType(),
-                                              decl->getLocation()});
+                                              decl->getLocation(),
+                                              decl->isWeak()});
     return parseDestructureStatement(start, std::move(targets), out);
   }
   if (!expect(Tok::Assign, "(a variable declaration needs an initial "
@@ -2652,12 +2648,20 @@ bool Parser::parseDestructureTarget(DestructureStmt::Target &out) {
   }
   const std::string &name = intern(consume().Text);
   Type *ty = nullptr;
+  bool weak = false;
   if (accept(Tok::Colon)) {
-    ty = parseTypeAnnotation();
-    if (!ty)
-      return false;
+    // `w: weak Node?` (or `w: weak`, its type the element's).
+    weak = at(Tok::KwWeak);
+    if (weak) {
+      if (!parseWeakAnnotation(ty))
+        return false;
+    } else {
+      ty = parseTypeAnnotation();
+      if (!ty)
+        return false;
+    }
   }
-  out = DestructureStmt::Target{&name, ty, span(start)};
+  out = DestructureStmt::Target{&name, ty, span(start), weak};
   return true;
 }
 

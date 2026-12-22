@@ -403,7 +403,12 @@ Output:
   its slot's forms, or with none their own `shared` one: `("a", s)` is a `(Str, shared mutable
   Node)`, and an array literal's elements agree on it. An inferred result is held as its
   value is (`fn(n: shared Node) => n` gives a `shared Node`), and a constructor's type
-  arguments also come from the slot's type (`h: Box<shared Node> = Box(Node(1))`).
+  arguments also come from the slot's type (`h: Box<shared Node> = Box(Node(1))`). A cell
+  gives `T` as its written instance takes it: `atomic T` and `atomic T[2]` bind what the cell
+  holds, `atomic T[2]` an array value's elements too, and a declared cell's slot gives an
+  `atomic` result's (`s: atomic float = mkS()`). A cell a place names, given to a bare `T`,
+  is its contents unless the slot or another argument makes `T` the cell's type
+  ([Inference](13-generics.md#inference)).
 - **A borrow of a type argument's form** (`view T`, `inout T` with T = `shared Node`) reads as
   that form, so the template's code may keep a copy of it or trade it for another
   (`mem::replace`). Under `T is Copyable` the copy is the reference itself: a `view fn`'s
@@ -431,7 +436,10 @@ Output:
 - **An override** takes and gives the forms its base does, its borrows' included: a call
   through the base hands its arguments and holds its result as the base declares them (`fn
   make() -> shared mutable Node` cannot override `fn make() -> Node`, nor `view T` with T =
-  `shared mutable Node` a `view Node`).
+  `shared mutable Node` a `view Node`). A plain `view` parameter takes what any `view`
+  parameter takes, and keeps no copy, so `view Node` overrides `view T` with T = `shared
+  Node` or `shared mutable Node`, but not with T = `mutex Node`, whose contents only a `lock`
+  reaches. A method that meets a trait's requirement takes and gives its forms the same way.
 - **An element declared `shared`** is its object's own form through any root, as a `shared`
   field is: an element of a `shared Node[2]` is read-only, one of a `shared mutable Node[2]` is
   written through, and what a call gives held `shared` is read-only too. Changing what an
@@ -1009,8 +1017,14 @@ ys[7] = 15
 
 A body may read values of the enclosing function (numbers, `bool`, `char`, enums, results
 whose success and errors are such values ([Errors](20-errors.md#results-are-values)), and
-arrays of them, `view` or `inout`), its cells and frozen objects (`atomic`, `mutex` and
-`atomic` variables); a reference, a `Str` or a function value of the enclosing function
+arrays of them, `view` or `inout`), its cells, the cells a struct or a tuple of such values
+holds (`cs[i].hits += 1` with `cs` an array of structs with a `hits: atomic int` field,
+`t.0 += 1` with `t` an `(atomic int, int)`), each reached where it stands by its atomic
+operations as a cell variable is, and frozen objects (`atomic`, `mutex` and
+`atomic` variables; a `mutex Node ! E` or an `atomic Node ! E` result when its errors are
+such values too, since each iteration copies its error: `'z' (an 'atomic Node ! E') cannot be
+used in a 'parallel for' body: its error 'E' is no value of plain parts: its field 's' is a
+'shared Node'`); a reference, a `Str` or a function value of the enclosing function
 cannot be used, since reading one would count its object from several threads. A reduction
 variable is only accumulated: an iteration sees just its own part of it, so reading it in the
 body is an error (`'s' is a reduction of this 'parallel for' and cannot be read in its body`),
@@ -1087,7 +1101,8 @@ hits = 1000
 ```
 
 An atomic add costs far more than a reduction, because every add moves the cell's cache line
-between cores, so a cell changed on *every* iteration is reported:
+between cores, so a cell changed on *every* iteration is reported (one reached at the loop's
+variable, `xs[i] += 1` or `cs[i].hits += 1`, is each iteration's own, and is not):
 
 ```text
 warning: 'hits' changes on every iteration of the 'parallel for': each atomic operation moves its cache line between cores, at many times a reduction's cost; count in a reduction (a plain variable of the enclosing function, '+='), or change it less often
@@ -1718,6 +1733,49 @@ A container holds cells too: the slots of a `mem::Buffer<atomic int>`, a
 value moves into a slot, `at` borrows the cell where it stands (`view atomic int`), and
 `get`, which clones, hands out a new cell of its own.
 
+A [fixed array](09-arrays.md) holds such values: `Counter[2]` for a struct with a cell field,
+`(atomic int, Str)[2]` or `(atomic int[2], int)[2]` is moved, borrowed and cloned whole, and
+each element's cells are its own, reached where they stand (`cs[1].hits += 10`,
+`bump(ts[0].0)`); an element is taken out by `mem::replace`. A cell is no element of its own,
+so `[c, d]` with `c` and `d` cells is refused (`'c' is an 'atomic int', a cell, and an array's
+element is no cell of its own: a struct's field holds one, 'atomic int[n]' is one cell of n
+numbers, and 'int(c)' reads the number it holds`). A tuple literal's element takes a place's
+cell as a variable does: `(move c, "t")` holds `c`'s cell, `(c, "t")` is refused as a copy of
+it, and into a tuple of numbers (`t: (int, Str) = (c, "t")`) the element reads the number.
+
+```pkn
+import ::io;
+import ::memory as mem;
+
+struct Counter {
+  hits: atomic int;
+  name: Str;
+}
+
+fn bump(c: view atomic int) { c += 1; }
+
+fn main() -> int {
+  cs = [Counter(0, "a"), Counter(5, "b")];
+  cs[1].hits += 10;
+  bump(cs[0].hits);
+  let old = mem::replace(cs[0], Counter(7, "c"));
+  io::println(Str(old.hits) + old.name + " " + Str(cs[0].hits) + cs[0].name + " " + Str(cs[1].hits));
+
+  let c: atomic int = 3;
+  let t = (move c, "t");
+  bump(t.0);
+  io::println(Str(t.0) + t.1);
+  return 0;
+}
+```
+
+Output:
+
+```
+1a 7c 15
+4t
+```
+
 An enum holding a cell is not Cloneable yet, as no enum whose payloads are not Copyable is
 (`'Work' is not Cloneable: an enum whose payloads are not Copyable is not Cloneable yet`),
 and an optional of an atomic array is held back by the rule on
@@ -2330,7 +2388,8 @@ one.
   statement. `..=` and `step` are allowed; the range is evaluated once, as for `for`.
 - A body uses, of the enclosing function: values (numbers, `bool`, `char`, enums, and arrays
   of them, a `view` or `inout` slice too), read only unless a reduction; `atomic`, `mutex`
-  and `atomic` variables and parameters. A
+  and `atomic` variables and parameters; and the cells of structs and tuples of such values,
+  arrays of them too, by their atomic operations (`cs[i].hits += 1`). A
   reference, a `Str`, a function value or an array of references is an error (`'nodes' (a
   'Node[2]') cannot be used in a 'parallel for' body: an iteration uses only values, arrays
   of values and 'atomic' variables of the enclosing function`).
@@ -2386,8 +2445,12 @@ one.
   as c: inout { }` and `lock x as c: view { }` take the mutex for the block, where `x` is a
   `mutex` variable, field or parameter (`'n' is not a 'mutex': a 'lock' block takes a
   'mutex' variable, field or parameter`). Outside a block the contents cannot be reached
-  (`'counts' is a 'mutex Counts': reach its contents in 'lock counts as c: view { }' (or 'inout')`),
-  and inside one `await` (`'await' cannot be used in a 'lock' block: the task would wait while it holds the lock`), another `lock` (`a 'lock' block cannot hold another 'lock'`), a `parallel for`,
+  (`'counts' is a 'mutex Counts': reach its contents in 'lock counts as c: view { }' (or 'inout')`).
+  A `mutex Node?` or a `mutex Node ! E` holds a cell only once a `match` has taken it out:
+  its arm binds the cell, which the block then locks (`'m' may hold an error: 'match' it,
+  and lock the cell its success arm binds`; reaching into it, `'m' is a 'mutex Node ! Status':
+  'match' it, and reach the contents in 'lock v as c: view { }' on the cell its success arm
+  binds`). Inside a block, `await` (`'await' cannot be used in a 'lock' block: the task would wait while it holds the lock`), another `lock` (`a 'lock' block cannot hold another 'lock'`), a `parallel for`,
   `return`, `break` and `continue` are errors, and so is a call of what may wait or of what
   the compiler cannot resolve ([What a `lock` block calls](#what-a-lock-block-calls)).
 - **`atomic T`, the cell.** Over a value, `T` is a number type, `bool`, `char` or a fixed

@@ -219,9 +219,6 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// own value stays frozen; this is the name to blame for it, the binding
     /// being no `let` anyone wrote.
     StringMap<std::string> LetSubjects;
-    /// The qualifier of each reference bound here (the prototype); absent
-    /// for unique.
-    StringMap<ast::Qualifier> Quals;
     /// The scope's number, unique in the program (ScopeGuard): with a name,
     /// the key of a variable's state (varKey).
     unsigned Id = 0;
@@ -231,18 +228,30 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// Look up a name, walking the scope chain.
     ast::Type *lookup(std::string_view name) const;
 
-    /// Declare a name in *this* scope (does not check parent scopes).
-    /// Returns false if the name already exists in this scope.
-    bool declare(std::string_view name, ast::Type *ty);
+    /// Declare a name in *this* scope (does not check parent scopes), with
+    /// its type and the form its place holds it in (#368; unique for a
+    /// value).  Returns false if the name already exists in this scope.
+    bool declare(std::string_view name, ast::Type *ty, ast::Qualifier q);
 
-    /// Insert or update a binding in this scope.
-    void set(std::string_view name, ast::Type *ty);
+    /// Bind @p name in this scope, anew or again, to @p ty in form @p q.
+    void set(std::string_view name, ast::Type *ty, ast::Qualifier q);
+
+    /// Give @p name, bound in this scope, the type @p ty; its form stays.
+    void retype(std::string_view name, ast::Type *ty);
+
+    /// The form @p name is bound in here; nullptr when it is not bound here.
+    const ast::Qualifier *formHere(std::string_view name) const;
 
     /// Returns true if the name exists in *this* scope (not parents).
     bool contains(std::string_view name) const;
 
     /// Find the innermost scope that contains this name, or nullptr.
     Scope *findOwner(std::string_view name);
+
+  private:
+    /// The form of each name bound here that is not unique: set with its
+    /// type, so no binding has one without the other.
+    StringMap<ast::Qualifier> Quals;
   };
 
   Scope *CurrentScope = nullptr;
@@ -350,16 +359,21 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
 
   /// Whether the function being checked is an `async fn`.
   bool InAsyncFn = false;
-  /// The qualifier of the annotation resolveType last resolved (a
-  /// QualifiedType's; unique for any other), taken by the declaration that
-  /// records it on its place.
-  /// The qualifier of the annotation resolveType resolved last, for its
-  /// declaration to take; one a template's type argument gave is marked so
-  /// (ast::Qualifier::FromArgument, #368).
-  ast::Qualifier LastQualifier;
-  ast::Qualifier takeQualifier() {
-    return std::exchange(LastQualifier, ast::Qualifier{});
-  }
+  /// An annotation of a whole place resolved: its type, and the form
+  /// written on it (#368), which the place's declaration records with it.
+  /// A form a template's type argument gave is marked so
+  /// (ast::Qualifier::FromArgument).
+  struct SlotType {
+    ast::Type *Ty = nullptr;
+    ast::Qualifier Qual;
+  };
+  /// The forms of the whole places whose annotations are being resolved,
+  /// innermost last (resolveSlot).  A deque: resolveType holds a reference
+  /// to the innermost while it resolves parts of its own.
+  std::deque<ast::Qualifier> SlotForms;
+  /// Where the form of an annotation resolved for no place goes (a cast's,
+  /// an error member's): nowhere anyone reads.
+  ast::Qualifier UnclaimedForm;
   /// The result qualifier of the function being checked.
   ast::Qualifier CurrentResultQual;
   /// The result's qualifier of each call through a function value whose
@@ -385,6 +399,12 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// a requirement (checkBoundArgument).
   bool checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
                              ast::SourceLocation loc, bool isValue = false);
+  /// Why @p q may not qualify a value of type @p inner (checkQualifierApplies,
+  /// and an imported module's types); empty when it may.  @p weakDecl says
+  /// a weak declaration's `shared` is read, which checkWeakType judges.
+  static std::string qualifierRefusal(ast::Qualifier q, ast::Type *inner,
+                                      bool isValue = false,
+                                      bool weakDecl = false);
   /// A reference @p src stored into an owning slot of qualifier @p dst (a
   /// variable, field, element, by-value parameter or result): the
   /// conversion rules, what a unique value becomes there (Materialize),
@@ -569,6 +589,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// A message shows it (error()): a callee in it keeps its hidden
   /// qualifiers (`pick<$lib::C>(...)`), which displayName shows.
   static std::string placeText(const ast::Expr *e);
+  /// How element @p ti leaves its tuple, which it leaves only with the
+  /// others: destructured from the tuple, a binding for each element
+  /// (`a, b, c = move t;`), or, for a tuple that is an array's element, the
+  /// tuple taken out of its array by `mem::replace`.
+  std::string tupleLeavesAdvice(const ast::TupleIndexExpr *ti) const;
   /// The variables a `move` has ended, by varKey: a forward "maybe moved"
   /// set over the body (the design's SemaMoves).
   MovedMap MovedVars;
@@ -712,12 +737,6 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// its value) is checked: an argument to an `atomic` parameter, the
   /// initializer of an `atomic` variable.
   bool WantAtomicHandle = false;
-  /// Set while a place is typed as the argument of a call whose type
-  /// arguments are inferred, before the instance, and so its parameters,
-  /// are known: a cell of an array, which is never read whole, is its
-  /// handle there, and a cell of one value its value, as ever
-  /// (arrayCellArg).
-  bool WantArrayCellHandle = false;
   /// The `parallel for` loops being checked, innermost last: the loop and
   /// the scope its variable is bound in (names bound there or inside its
   /// body are an iteration's own).
@@ -832,7 +851,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// A warning when the atomic @p place of the enclosing function changes
   /// on every iteration of a `parallel for` (the statement at @p loc is
   /// the body's own, under no condition): each operation moves the cell's
-  /// cache line between cores (benchmarks/README.md).  @p counts: the
+  /// cache line between cores (benchmarks/README.md).  One reached at the
+  /// loop's variable (`cs[i].hits`) is each iteration's own.  @p counts: the
   /// change is an add (`+=`, `-=`), which a reduction may stand in for.
   void warnAtomicEveryIteration(const ast::Expr *place, ast::SourceLocation loc,
                                 bool counts);
@@ -849,8 +869,48 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// of an optional of one (`T?` of a generic's `atomic int`), which takes
   /// the cell as the bare type does.  nullptr for anything else.
   static ast::AtomicType *cellSlot(ast::Type *want);
-  /// A variable, or a field reached through variables and fields only.
+  /// What a literal flowing into @p want is: a cell's contents for a cell
+  /// or an optional cell, which a new cell then holds; @p want itself for
+  /// any other slot.
+  ast::Type *cellContents(ast::Type *want);
+  /// A variable, or a field or tuple element reached through variables,
+  /// fields, tuple elements and elements of those (`gs[1].n`, #434).
   static bool isPlaceChain(const ast::Expr *e);
+  /// Whether @p e, flowing into a slot of type @p slot (null where no type
+  /// is written), is typed as the cell it names (WantAtomicHandle): a place
+  /// given to a cell slot, an optional one too, or to no written type gives
+  /// its cell, which then moves (`move c`) or is refused as a copy; to any
+  /// other slot it gives the number it holds (`let v: int = c`).
+  static bool givesCell(ast::Type *slot, const ast::Expr *e);
+  /// Whether @p e is a literal of literals holding a number (`5`, `(7,
+  /// 8)`, `[1, 2]`, `(1, "a")`): it reads and moves nothing, so an inferred
+  /// call types it again after the other arguments, against the type they
+  /// give its parameter (`mem::replace(xs[0], 5)` with `xs: u8[2]`), as an
+  /// operator's literal operand takes the other operand's.
+  static bool isLiteralOfNumbers(const ast::Expr *e);
+  /// Whether @p e holds a literal of numbers nothing else in it gives a
+  /// type: it is one, a tuple literal with one among its elements (`(x,
+  /// 5)`), or an array literal whose elements all hold one (`[(x, 5), (x,
+  /// 6)]`, where `[y, 5]` takes y's type).  An inferred call types those
+  /// parts after the rest, as it does a literal argument.
+  static bool holdsLiteralOfNumbers(const ast::Expr *e);
+  /// Types the literals of numbers in @p e (holdsLiteralOfNumbers) as the
+  /// parts of @p want they stand at, and the tuple and array literals
+  /// around them as what they then hold; every other part keeps its type.
+  /// The new type of @p e, or nullptr on an error (reported).
+  ast::Type *typeLiteralParts(ast::Expr *e, ast::Type *want);
+  /// @p e's type with its tuple and array literals' types rebuilt around the
+  /// literal parts typed since (typeLiteralParts).
+  ast::Type *literalPartsRetyped(ast::Expr *e);
+  /// Adds to @p out the names in @p t where inference can bind a type
+  /// parameter (unifyTypes): a named type, and the parts of a slice, fixed
+  /// array, qualified type (`atomic T[2]` among them), result's value,
+  /// tuple, optional, function or generic type.
+  static void inferableNames(ast::Type *t, StringSet &out);
+  /// Whether @p types name every one of @p params where inference can bind
+  /// it (inferableNames).
+  static bool inferableFrom(const std::vector<const std::string *> &params,
+                            const std::vector<ast::Type *> &types);
   /// Whether @p e, a method call's receiver, is taken as the cell it names
   /// where it names one: a place, an element of one, or a field or tuple
   /// element of any value.
@@ -862,7 +922,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   static bool isElementOfPlace(const ast::Expr *e);
   /// Whether two index expressions are written the same.
   static bool sameIndex(const ast::Expr *a, const ast::Expr *b);
-  /// Whether @p e names an `atomic` variable, field or element.
+  /// Whether @p e names an `atomic` variable, field (a class's or a
+  /// struct's) or element (an array's or a tuple's).
   bool isAtomicPlace(const ast::Expr *e);
   /// `move` of a variable a live plain `match` binding reads is refused.
   bool checkNotReadByArm(const std::string &name, ast::SourceLocation loc);
@@ -1234,11 +1295,16 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   void warning(ast::SourceLocation loc, const std::string &msg);
   void note(ast::SourceLocation loc, const std::string &msg);
 
-  // Render a method signature for diagnostics, e.g. "Animal.describe() -> int".
+  // Render a method signature for diagnostics, e.g. "Animal.describe() ->
+  // int", each part in its form (#552: "Base.put(shared Node) -> void").
   static std::string signatureString(const ast::ClassType *owner,
                                      const std::string &methodName,
-                                     ast::Type *retTy,
-                                     const std::vector<ast::Type *> &paramTys);
+                                     ast::Type *retTy, ast::Qualifier retQual,
+                                     const std::vector<ast::Type *> &paramTys,
+                                     const std::vector<ast::Qualifier> &quals);
+  // The signature of @p method, of @p owner, as signatureString renders it.
+  static std::string signatureString(const ast::ClassType *owner,
+                                     const ast::MethodDecl *method);
 
   // Type equality.  Resolved types are canonical (ASTContext interns them),
   // so this is pointer identity with a structural fallback.
@@ -1471,9 +1537,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     const char *NoArray;
   };
   /// Where the annotation being resolved leaves its qualifier: the part's
-  /// frame, or LastQualifier for a whole place's.
+  /// frame, or the whole place's (SlotForms).
   ast::Qualifier &typeSlot() {
-    return inTypePart() ? PartFrames.back().Qual : LastQualifier;
+    if (inTypePart())
+      return PartFrames.back().Qual;
+    return SlotForms.size() > SlotBase ? SlotForms.back() : UnclaimedForm;
   }
   ast::Type *checkedType(ast::Type *canonical);
   ast::Type *resolveQualifiedAnnotation(ast::QualifiedType *qt,
@@ -1518,10 +1586,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// The parts being resolved, innermost last.  Those below PartBase are an
   /// annotation's that a template's instantiation interrupted: at PartBase,
   /// an annotation is a whole place's, whose qualifier is the place's
-  /// (LastQualifier).  A deque: resolveType holds a reference to the
-  /// innermost frame while it resolves parts of its own.
+  /// (SlotForms, above SlotBase).  A deque: resolveType holds a reference to
+  /// the innermost frame while it resolves parts of its own.
   std::deque<PartFrame> PartFrames;
   size_t PartBase = 0;
+  size_t SlotBase = 0;
   bool inTypePart() const { return PartFrames.size() > PartBase; }
   /// `shared X[n]` (or `shared X[]`, through optionals) as the array of
   /// `shared X` it is (#368): resolved @p ty with @p q on its innermost
@@ -1533,6 +1602,9 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// reports why at @p loc.
   bool checkPartQualifier(ast::Qualifier q, PartKind kind,
                           ast::SourceLocation loc);
+  /// Why qualifier @p q may not be written on a part of @p kind; empty when
+  /// it may (checkPartQualifier, and an imported module's types).
+  static std::string partQualifierRefusal(ast::Qualifier q, PartKind kind);
   /// The qualifier a template's written @p outer (on `T`) and @p inner (T's
   /// argument's) join to (#368, docs/design/concurrency.md "Generics and
   /// Copyable"), into @p out; false when they join to none.
@@ -1543,6 +1615,13 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   // 'void'`) and nullptr returned.
   ast::Type *resolveValueType(ast::Type *ty, ast::SourceLocation loc,
                               const TypeContext &context);
+  /// resolveType of a whole place's annotation: a variable's, a field's, a
+  /// parameter's, a result's or a match arm's.
+  SlotType resolveSlot(ast::Type *ty, ast::SourceLocation loc,
+                       const TypeContext &context);
+  /// resolveValueType of a whole place's annotation, as resolveSlot.
+  SlotType resolveValueSlot(ast::Type *ty, ast::SourceLocation loc,
+                            const TypeContext &context);
   /// The tuple, optional and function types resolveType has made, each
   /// checked whole, whatever the context: given again (a type argument put
   /// into a template, a signature written back), one is itself at once,
@@ -1740,11 +1819,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// duplicate in @p what ("function 'f'") at it, and returns false.
   bool checkDistinctParams(const ast::FuncDecl *fn, const std::string &what);
 
-  /// checkBinderName for a match arm's binding (of type @p bindTy), and its
-  /// kind: `n: view T` is a `view` local, `n: inout T` the storage of
-  /// @p subject, which must be a place.  The binding holds the subject's
-  /// form (#368), which a qualifier @p written on the arm must be.  A
-  /// rejected binding is bound poisoned in the arm's scope.
+  /// Declares a match arm's binding, of type @p bindTy, in the arm's scope:
+  /// checkBinderName, and its kind: `n: view T` is a `view` local, `n:
+  /// inout T` the storage of @p subject, which must be a place.  The
+  /// binding holds the subject's form (#368), which a qualifier @p written
+  /// on the arm must be.  A rejected binding is bound poisoned.
   bool bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
                    ast::Type *bindTy, ast::Qualifier written = {});
   /// Whether a qualifier @p written on a type arm of type @p bindTy is the
@@ -1831,6 +1910,18 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
       // A `try` passes a call into a result-typed slot as it is.
       if (expected || !S.TryStack.empty())
         S.noteExpectation(e, expected);
+      return visitInto(e, expected);
+    }
+    /// visitExpecting's typing of @p e by @p expected, without the note a
+    /// `try` or a lambda takes of the slot: a conditional expression's arm,
+    /// which a `try` around the conditional covers, takes the slot's type,
+    /// or the other arm's, this way.
+    ast::Type *visitInto(ast::Expr *e, ast::Type *expected) {
+      // A literal flowing into a cell makes a new one holding it, so it
+      // takes the contents' type (#434), as a declaration's initializer
+      // does: `[0; 4]` into an `atomic u8[4]` is a `u8[4]`.
+      if (ast::isa<ast::ArrayLiteralExpr>(e) || isNumericLiteral(e))
+        expected = S.cellContents(expected);
       if (expected && (ast::isa<ast::ArrayLiteralExpr>(e) ||
                        ast::isa<ast::TupleLiteralExpr>(e)))
         S.LiteralExpectation = expected;
@@ -1905,10 +1996,12 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// How much an operand of `==` or `!=`, or an arm of a conditional
     /// expression, needs the type of the other operand or arm: a generic
     /// enum's variant, or a call of a generic function, written without
-    /// type arguments takes them from it.
+    /// type arguments takes them from it, and a literal its element types
+    /// or its sized number type.
     enum class OtherSide {
       NotNeeded, ///< typed on its own
-      Helps,     ///< `Maybe::Just(n)`: may infer them from its fields
+      Helps,     ///< `Maybe::Just(n)`: may infer them from its fields; a
+                 ///< literal: has a type of its own (`5`, `(1, s)`)
       Needed,    ///< `Maybe::Nothing`, `Result::Ok(1)`, `none()`: cannot
                  ///< infer them all from its fields or arguments
     };
@@ -1943,12 +2036,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
         const std::string &variant, const std::vector<ast::Type *> &typeArgAnns,
         ast::Type *expected, std::optional<std::vector<ast::Type *>> *argTypes);
     /// The type of @p node, a read of a cell field of type @p at (a class's
-    /// or a struct's): @p at itself where the cell is wanted -- which the
-    /// node is marked for -- and otherwise the number in it, read
-    /// atomically.  @p arrayCellHandle: the caller wants the cell of an
-    /// array (WantArrayCellHandle, taken before the receiver was typed).
-    ast::Type *cellField(ast::MemberAccessExpr *node, ast::AtomicType *at,
-                         bool arrayCellHandle);
+    /// or a struct's) or of a tuple's cell element: @p at itself where the
+    /// cell is wanted -- which the node is marked for -- and otherwise the
+    /// number in it, read atomically.  (Sema.cpp's own.)
+    template <typename Node>
+    ast::Type *cellField(Node *node, ast::AtomicType *at);
 #define EXPR_VISIT(Kind, Name, Cast) ast::Type *visit##Name(ast::Cast *node);
     PAYKAN_EXPR_NODES(EXPR_VISIT)
 #undef EXPR_VISIT
@@ -2452,9 +2544,11 @@ private:
 
   // -- `view` and `inout` parameters (SemaParamModes.cpp)
 
-  /// Record the kinds of @p fn's `view` / `inout` parameters, just declared
-  /// in the current scope, and how it returns its result (CurrentResult).
-  void declareParamKinds(const ast::FuncDecl *fn);
+  /// Declare @p fn's parameters in the current scope, of @p types and in
+  /// their forms, with the kinds of its `view` / `inout` ones, and how it
+  /// returns its result (CurrentResult).
+  void declareParams(const ast::FuncDecl *fn,
+                     const std::vector<ast::Type *> &types);
   /// False (after reporting @p what at @p loc) when a parameter of mode
   /// @p mode and type @p ty is an `inout` cell, which is never lent by
   /// address: a function's, a lambda's or a function type's.
@@ -2623,9 +2717,12 @@ private:
   /// In the body of `mem::replace` or `mem::take`.
   bool inMemoryModuleTake() const;
   /// The call @p e has a borrowed and an owned `inout` place of one
-  /// move-only type: what it exchanges is checked in the owned one.
+  /// move-only type: what it exchanges is checked in the owned one.  A
+  /// `shared` place given to a parameter of the plain type @p params names
+  /// is borrowed too.
   void noteExchange(ast::Expr *e, const std::vector<ast::Expr *> &args,
-                    const ast::ParamModes &modes);
+                    const ast::ParamModes &modes,
+                    const std::vector<ast::Type *> &params);
   /// Whether evaluating the place @p e again gives the same place and runs
   /// nothing.
   static bool isPurePlace(const ast::Expr *e);
@@ -3285,6 +3382,8 @@ private:
     /// The result's qualifier, written or its type argument's.
     ast::Qualifier RetQual;
     std::vector<ast::Type *> Params;
+    /// Each parameter's qualifier, written or its type argument's (#560).
+    std::vector<ast::Qualifier> ParamQuals;
     ast::ParamModes Modes;
   };
   using Subst = std::unordered_map<std::string, ast::Type *>;
@@ -4003,9 +4102,28 @@ private:
   /// Record `impl Trait for A` (@p ty, a class or a struct) and check that
   /// A has every method the trait requires, with its signature.
   bool checkTraitImpl(ast::ImplDecl *im, ast::Type *ty);
-  /// Whether method @p m has the signature @p sig of requirement @p req.
+  /// Whether method @p m has the signature @p sig of requirement @p req:
+  /// its types, modes and forms (formMeets).
   static bool sameSignature(const ast::MethodDecl *m, const ast::FuncDecl *req,
                             const RequiredSig &sig);
+  /// Whether a method that takes or gives a part in form @p have meets one
+  /// declared to take or give it in @p want (an override its base, an
+  /// implementation its trait's requirement), the part a parameter (@p
+  /// param) or the result, passed by @p mode: a call through the base or
+  /// the bound hands and holds it as @p want says (#368, #560), so the
+  /// forms are the same.  But a plain `view` parameter takes any form a
+  /// cell's contents are not reached through, as every `view` parameter
+  /// does, and keeps no copy of it.
+  static bool formMeets(ast::Qualifier want, ast::Qualifier have,
+                        ast::ParamMode mode, bool param);
+  /// A method's signature for a message: "shared view fn get(view Node,
+  /// shared Node) -> shared Node", each part in its form.
+  static std::string spellSignature(bool async, bool shared, bool view,
+                                    const std::string &name,
+                                    const std::vector<ast::Type *> &params,
+                                    const std::vector<ast::Qualifier> &quals,
+                                    const ast::ParamModes &modes,
+                                    ast::Type *ret, ast::Qualifier retQual);
   /// "" when @p ty has every method @p tr requires, with its signature;
   /// otherwise why not: "it has no method 'view fn hash() -> int'", "its
   /// 'view fn hash() -> Str' does not match 'view fn hash() -> int'".
@@ -4573,7 +4691,7 @@ private:
   /// from the arguments, the result and the type the call flows into.
   bool inferMemberTypeArgs(const FoundMethodTemplate &found,
                            const std::vector<ast::Expr *> &argExprs,
-                           const std::vector<ast::Type *> &argTypes,
+                           std::vector<ast::Type *> &argTypes,
                            ast::Type *expected, ast::SourceLocation loc,
                            std::vector<ast::Type *> &out);
   /// A call of a generic `static fn` (#353), @p typeArgs its own written
@@ -4582,18 +4700,18 @@ private:
   bool resolveGenericStatic(ast::CallExpr *node,
                             const FoundMethodTemplate &found,
                             std::vector<ast::Type *> typeArgs,
-                            const std::vector<ast::Type *> &argTypes,
+                            std::vector<ast::Type *> &argTypes,
                             ast::Type *expected);
   /// A call of a generic method (#353): resolves the written type arguments
   /// of @p node, or infers them from @p argTypes and @p expected, makes the
   /// instantiation and rebinds the call to it.  Null when the receiver has
   /// no generic method of that name (@p failed false) or the call is in
   /// error (@p failed true, reported).
-  ast::MethodDecl *
-  resolveGenericMethodCall(ast::MethodCallExpr *node, ast::ClassType *ct,
-                           ast::Type *value,
-                           const std::vector<ast::Type *> &argTypes,
-                           ast::Type *expected, bool &failed);
+  ast::MethodDecl *resolveGenericMethodCall(ast::MethodCallExpr *node,
+                                            ast::ClassType *ct,
+                                            ast::Type *value,
+                                            std::vector<ast::Type *> &argTypes,
+                                            ast::Type *expected, bool &failed);
 
   /// A template one of whose instantiations is in progress, and that
   /// instantiation's name (interned, as its copy of the template has it).
@@ -5262,6 +5380,11 @@ private:
                   const StringSet &typeParams, StringMap<ast::Type *> &bindings,
                   InferenceConflict &conflict);
 
+  /// @p a and @p b, types that differ in their parts' forms only (#368), as
+  /// the one whose parts are the stronger of each pair (a unique part and a
+  /// `shared` one join to the `shared` one); nullptr when they differ
+  /// otherwise.
+  ast::Type *joinPartForms(ast::Type *a, ast::Type *b);
   /// Infer the type arguments of a generic call from its argument types.
   /// @p paramTypes are the template's declared parameter types; on success
   /// @p out holds one canonical type per type parameter, in order.  The
@@ -5272,16 +5395,14 @@ private:
   /// (`p: (int, Str?) = paired(1)` gives `paired`'s `U`).  The arguments
   /// @p argExprs, when given, are those the types are of: a cell of an
   /// array one gives as its handle goes to a parameter that is a cell
-  /// (checkArrayCellArg).
-  /// @p a and @p b, types that differ in their parts' forms only (#368), as
-  /// the one whose parts are the stronger of each pair (a unique part and a
-  /// `shared` one join to the `shared` one); nullptr when they differ
-  /// otherwise.
-  ast::Type *joinPartForms(ast::Type *a, ast::Type *b);
+  /// (checkArrayCellArg), and a literal of numbers, an argument or a part
+  /// of a tuple literal one (holdsLiteralOfNumbers), is typed again against
+  /// the type the rest give its part of the parameter, its argument's entry
+  /// of @p argTypes with it.
   bool inferTypeArgs(const std::string &templateName,
                      const std::vector<const std::string *> &typeParams,
                      const std::vector<ast::Type *> &paramTypes,
-                     const std::vector<ast::Type *> &argTypes,
+                     std::vector<ast::Type *> &argTypes,
                      ast::SourceLocation loc, std::vector<ast::Type *> &out,
                      const std::string &spelling = "",
                      ast::Type *resultPattern = nullptr,
@@ -5302,7 +5423,7 @@ private:
   /// @p expected, the type its value flows into.  Returns false after
   /// reporting an error.
   bool resolveGenericCall(ast::CallExpr *node,
-                          const std::vector<ast::Type *> &argTypes,
+                          std::vector<ast::Type *> &argTypes,
                           ast::Type *expected = nullptr);
 
   /// True when @p name is a conversion target (`Str`, `int`, `float`,

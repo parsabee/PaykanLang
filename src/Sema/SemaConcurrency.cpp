@@ -11,6 +11,7 @@
 #include "SemaInternal.h"
 
 #include <algorithm>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -26,17 +27,23 @@ std::string at(ast::SourceLocation loc) {
 
 /// A value of plain parts: a number, bool, char, a result or an enum whose
 /// variants' fields are plain (a payload's reference would be counted from
-/// every iteration's thread, `E<shared mutable Node>`).
-bool isPlainValue(ast::Type *ty) {
+/// every iteration's thread, `E<shared mutable Node>`).  With @p cells, a
+/// part may be a cell too (`Counter[4]` with a `hits: atomic int` field):
+/// the iterations reach it where it stands, by its atomic operations, as
+/// they do an `atomic` variable; one an iteration would copy is no part of
+/// it.
+bool isPlainValue(ast::Type *ty, bool cells = false) {
   if (auto *bt = ast::dyn_cast<ast::BuiltinType>(ty))
     return bt->getTypeKind() != ast::BuiltinType::Void;
+  if (cells && ast::isa<ast::AtomicType>(ty))
+    return true;
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
-    return isPlainValue(ot->getInnerType());
+    return isPlainValue(ot->getInnerType(), cells);
   if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty))
-    return isPlainValue(ft->getElementType());
+    return isPlainValue(ft->getElementType(), cells);
   if (auto *tt = ast::dyn_cast<ast::TupleType>(ty)) { // a struct too
     for (ast::Type *e : tt->getElementTypes())
-      if (!isPlainValue(e))
+      if (!isPlainValue(e, cells))
         return false;
     return true;
   }
@@ -46,16 +53,16 @@ bool isPlainValue(ast::Type *ty) {
     ast::Type *success = ft->getSuccessType();
     auto *bt = ast::dyn_cast<ast::BuiltinType>(success);
     if (!(bt && bt->getTypeKind() == ast::BuiltinType::Void) &&
-        !isPlainValue(success))
+        !isPlainValue(success, cells))
       return false;
     for (ast::Type *m : ft->getErrorTypes())
-      if (!isPlainValue(m))
+      if (!isPlainValue(m, cells))
         return false;
     return true;
   }
   if (auto *st = ast::dyn_cast<ast::ErrorSetType>(ty)) {
     for (ast::Type *m : st->getMembers())
-      if (!isPlainValue(m))
+      if (!isPlainValue(m, cells))
         return false;
     return true;
   }
@@ -64,7 +71,7 @@ bool isPlainValue(ast::Type *ty) {
     return false;
   for (size_t i = 0; i < et->getNumVariants(); ++i)
     if (ast::StructType *p = et->getPayload(i))
-      if (!isPlainValue(p))
+      if (!isPlainValue(p, cells))
         return false;
   return true;
 }
@@ -143,8 +150,10 @@ bool Sema::checkParallelRead(const ast::Expr *node, const std::string &name,
   // A plain value its module keeps on the thread that made it (`impl
   // !Sendable`) is not the pool's threads' to read.
   ast::Type *pinned = nullptr;
-  auto value = [&](ast::Type *t) {
-    if (!isPlainValue(t))
+  // What the iterations reach where it stands may hold cells; an error each
+  // copies may not.
+  auto value = [&](ast::Type *t, bool cells = true) {
+    if (!isPlainValue(t, cells))
       return false;
     if (isSendable(t))
       return true;
@@ -153,15 +162,42 @@ bool Sema::checkParallelRead(const ast::Expr *node, const std::string &name,
   };
   if (ast::isa<ast::AtomicType>(ty) || value(ty))
     return true;
+  auto refuse = [&](const std::string &shown, const std::string &why) {
+    error(loc, "'" + name + "' (a '" + shown +
+                   "') cannot be used in a 'parallel for' body: " + why);
+    return false;
+  };
   // A `mem::Buffer<T>` of plain values: read at any index, written at the
   // loop's variable only (checkParallelBufferCall), its object never
   // counted by the body.
   if (ast::Type *elem = bufferElementType(ty); elem && value(elem))
     return true;
-  // A handle: a `mutex` cell or an `atomic` object.
+  // A handle: a `mutex` cell or an `atomic` object.  A result's form is
+  // its value's (#554): its errors are values each iteration copies, and
+  // must be plain ones, as they must be held anywhere else.
   if (const ast::Qualifier q = qualifierOfVar(name);
-      q.Form == ast::QualForm::Mutex || q.Form == ast::QualForm::Atomic)
+      q.Form == ast::QualForm::Mutex || q.Form == ast::QualForm::Atomic) {
+    const auto *ft = ast::dyn_cast<ast::FallibleType>(ty);
+    for (ast::Type *e : ft ? ft->getErrorTypes() : std::vector<ast::Type *>{}) {
+      pinned = nullptr;
+      if (value(e, /*cells=*/false))
+        continue;
+      std::string why = "its error '" + typeName(e) + "' ";
+      why += "is no value of plain parts";
+      const auto *st = ast::dyn_cast<ast::StructType>(e);
+      for (size_t i = 0; st && i < st->getNumFields(); ++i)
+        if (!isPlainValue(st->getElementType(i))) {
+          why += ": its field '" + st->getFieldName(i) + "' is a '";
+          why += qualifiedName(st->findFieldQualifier(st->getFieldName(i)),
+                               st->getElementType(i));
+          why += "'";
+          break;
+        }
+      return refuse(qualifiedName(q.form(), ty),
+                    pinned ? notSendableReason(pinned) : why);
+    }
     return true;
+  }
   ast::Type *elem = nullptr;
   if (auto *a = ast::dyn_cast<ast::ArrayType>(ty))
     elem = a->getElementType();
@@ -171,17 +207,11 @@ bool Sema::checkParallelRead(const ast::Expr *node, const std::string &name,
     elem = s->getElementType();
   if (elem && value(elem))
     return true;
-  if (pinned) {
-    error(loc, "'" + name + "' (a '" + typeName(ty) +
-                   "') cannot be used in a 'parallel for' body: " +
-                   notSendableReason(pinned));
-    return false;
-  }
-  error(loc, "'" + name + "' (a '" + typeName(ty) +
-                 "') cannot be used in a 'parallel for' body: an iteration "
-                 "uses only values, arrays of values and 'atomic' variables "
-                 "of the enclosing function");
-  return false;
+  if (pinned)
+    return refuse(typeName(ty), notSendableReason(pinned));
+  return refuse(typeName(ty), "an iteration uses only values, arrays of values "
+                              "and 'atomic' variables of the enclosing "
+                              "function");
 }
 
 bool Sema::checkParallelAssign(ast::AssignStmt *node, ast::Type *varTy) {
@@ -397,19 +427,30 @@ ast::AtomicType *Sema::cellSlot(ast::Type *want) {
   return nullptr;
 }
 
+ast::Type *Sema::cellContents(ast::Type *want) {
+  ast::AtomicType *cell = cellSlot(want);
+  return cell ? cell->getInnerType() : want;
+}
+
 bool Sema::isPlaceChain(const ast::Expr *e) {
   if (ast::isa<ast::Identifier>(e))
     return true;
   if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
       u && u->getOpcode() == ast::UnaryOpcode::Move)
     return ast::isa<ast::Identifier>(u->getOperand());
+  // A field, of a place or of an element of one (`gs[1].n`, #434): a cell
+  // held there is reached where it stands.
   if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(e))
-    return isPlaceChain(ma->getReceiver());
-  // A tuple's element is a place of the tuple's storage: a cell held there
-  // is reached where it stands, as a field's is.
+    return isPlaceChain(ma->getReceiver()) ||
+           isElementOfPlace(ma->getReceiver());
+  // A tuple's element is a place of the tuple's storage, as a field is.
   if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(e))
-    return isPlaceChain(ti->getTuple());
+    return isPlaceChain(ti->getTuple()) || isElementOfPlace(ti->getTuple());
   return false;
+}
+
+bool Sema::givesCell(ast::Type *slot, const ast::Expr *e) {
+  return (!slot || cellSlot(slot)) && isPlaceChain(e);
 }
 
 bool Sema::receiverTakesCell(const ast::Expr *e) {
@@ -515,7 +556,7 @@ bool Sema::checkAtomicElementAssign(ast::SubscriptAssignStmt *node,
       !resolveExprType(ast::cast<ast::BinaryExpr>(node->getValue())->getLHS()))
     return false;
   node->setAtomicKind(*kind);
-  warnAtomicEveryIteration(node->getArray(), node->getLocation(),
+  warnAtomicEveryIteration(&place, node->getLocation(),
                            *kind != ast::AssignStmt::AtomicKind::Store);
   return true;
 }
@@ -648,10 +689,18 @@ bool Sema::isAtomicPlace(const ast::Expr *e) {
   if (const auto *id = ast::dyn_cast<ast::Identifier>(e)) {
     ty = CurrentScope ? CurrentScope->lookup(id->getName()) : nullptr;
   } else if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(e)) {
+    // A class's field, or a struct's, whose slot holds the cell.
     ast::Type *rt = ast::stripOptional(
         const_cast<ast::Expr *>(ma->getReceiver())->getResolvedType());
     if (const auto *ct = rt ? ast::dyn_cast<ast::ClassType>(rt) : nullptr)
       ty = ct->findField(ma->getFieldName());
+    else if (const auto *st = rt ? ast::dyn_cast<ast::StructType>(rt) : nullptr)
+      ty = st->findField(ma->getFieldName());
+  } else if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(e)) {
+    ast::Type *rt = const_cast<ast::Expr *>(ti->getTuple())->getResolvedType();
+    if (const auto *tt = rt ? ast::dyn_cast<ast::TupleType>(rt) : nullptr;
+        tt && ti->getIndex() < tt->getArity())
+      ty = tt->getElementType(ti->getIndex());
   }
   return ty && ast::isa<ast::AtomicType>(ty);
 }
@@ -667,6 +716,12 @@ bool Sema::samePlace(const ast::Expr *a, const ast::Expr *b) {
   const auto *ib = ast::dyn_cast<ast::Identifier>(b);
   if (ia || ib)
     return ia && ib && ia->getName() == ib->getName();
+  // A tuple's element (`t.0`, `ts[i].0`), a place of the tuple's storage.
+  const auto *ta = ast::dyn_cast<ast::TupleIndexExpr>(a);
+  const auto *tb = ast::dyn_cast<ast::TupleIndexExpr>(b);
+  if (ta || tb)
+    return ta && tb && ta->getIndex() == tb->getIndex() &&
+           samePlace(ta->getTuple(), tb->getTuple());
   const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(a);
   const auto *mb = ast::dyn_cast<ast::MemberAccessExpr>(b);
   return ma && mb && ma->getFieldName() == mb->getFieldName() &&
@@ -693,6 +748,8 @@ bool Sema::readsPlace(const ast::Expr *e, const ast::Expr *place) {
            readsPlace(te->getFalseExpr(), place);
   if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(e))
     return readsPlace(ma->getReceiver(), place);
+  if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(e))
+    return readsPlace(ti->getTuple(), place);
   if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(e))
     return readsPlace(se->getArray(), place) ||
            readsPlace(se->getIndex(), place);
@@ -822,6 +879,15 @@ void Sema::warnAtomicEveryIteration(const ast::Expr *place,
   const ast::Identifier *root = placeRoot(place);
   if (!root || !isOuterScope(CurrentScope->findOwner(root->getName())))
     return;
+  // A cell at the loop's variable (`cs[i].hits += 1`, `xs[i] += 1`) is each
+  // iteration's own.
+  const ParallelContext &loop = ParallelStack.back();
+  const ParallelContext::ElementPath path = elementPath(place);
+  for (size_t i = 0; i < path.Indices.size(); ++i)
+    if (const auto *id = ast::dyn_cast<ast::Identifier>(path.Indices[i]);
+        id && id->getName() == loop.Loop->getVar()->getName() &&
+        path.Owners[i] == loop.Boundary)
+      return;
   // A reduction stands in for an add; a store has none to offer.
   warning(loc, "'" + placeText(place) +
                    "' changes on every iteration of the 'parallel for': "
@@ -861,9 +927,17 @@ bool Sema::checkAtomicMemberAssign(ast::MemberAssignStmt *node,
       return true;
     }
   }
-  // Synthetic member access of the field: the place the value goes to.
-  ast::MemberAccessExpr place(node->getLocation(), node->getReceiver(),
+  // Synthetic member access of the field, or index of a tuple's element (as
+  // `t.0 += 1` spells its copy of the target): the place the value goes to.
+  ast::MemberAccessExpr field(node->getLocation(), node->getReceiver(),
                               node->getFieldName());
+  std::optional<ast::TupleIndexExpr> element;
+  if (ast::Type *rt = node->getReceiver()->getResolvedType();
+      rt && ast::isa<ast::TupleType>(rt) && !ast::isa<ast::StructType>(rt))
+    element.emplace(node->getLocation(), node->getReceiver(),
+                    std::stoul(node->getFieldName()));
+  const ast::Expr &place =
+      element ? static_cast<const ast::Expr &>(*element) : field;
   if (ast::isa<ast::AtomicArrayType>(at) && !inInit) {
     error(node->getLocation(), "'" + placeText(&place) + "' is an '" +
                                    typeName(at) +
@@ -2656,6 +2730,36 @@ bool Sema::checkMovable(const std::string &name, ast::SourceLocation loc,
   return true;
 }
 
+std::string Sema::tupleLeavesAdvice(const ast::TupleIndexExpr *ti) const {
+  const ast::Expr *tuple = ti->getTuple();
+  // A tuple reached through an array's element is no variable to move.
+  for (const ast::Expr *e = tuple; e;) {
+    if (ast::isa<ast::SubscriptExpr>(e))
+      return "take the tuple out of its array by 'mem::replace'";
+    if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(e))
+      e = ma->getReceiver();
+    else if (const auto *in = ast::dyn_cast<ast::TupleIndexExpr>(e))
+      e = in->getTuple();
+    else
+      break;
+  }
+  // (A `move`'s operand is checked before it is typed: a variable's tuple
+  // is its declared one.)
+  size_t arity = 2;
+  const ast::Type *ty = const_cast<ast::Expr *>(tuple)->getResolvedType();
+  if (const auto *id = ast::dyn_cast<ast::Identifier>(tuple);
+      !ty && id && CurrentScope)
+    ty = CurrentScope->lookup(id->getName());
+  if (const auto *tt = ty ? ast::dyn_cast<ast::TupleType>(ty) : nullptr)
+    arity = tt->getArity();
+  std::string names;
+  for (size_t i = 0; i < arity; ++i)
+    names += (i ? ", " : "") + (arity <= 26
+                                    ? std::string(1, static_cast<char>('a' + i))
+                                    : "e" + std::to_string(i));
+  return "destructure it ('" + names + " = move " + placeText(tuple) + ";')";
+}
+
 ast::Type *Sema::checkMove(ast::UnaryExpr *node) {
   // `move` leaves zeros behind: it writes what it moves from.
   if (!checkParallelWrite(node->getOperand(), nullptr, "moved",
@@ -2680,9 +2784,8 @@ ast::Type *Sema::checkMove(ast::UnaryExpr *node) {
     if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(operand)) {
       error(node->getLocation(),
             "cannot move '" + placeText(operand) +
-                "': an element leaves its tuple only with the others; "
-                "destructure it ('a, b = move " +
-                placeText(ti->getTuple()) + ";')");
+                "': an element leaves its tuple only with the others; " +
+                tupleLeavesAdvice(ti));
       return nullptr;
     }
     // A conditional moves a branch: write `move` in each (#368: as a whole
@@ -2913,12 +3016,9 @@ bool Sema::tasksPendingUpTo(const Scope *stop) {
 // -- Qualifiers on places (docs/design/concurrency.md, "The qualifiers")
 
 ast::Qualifier Sema::qualifierOfVar(std::string_view name) const {
-  for (const Scope *s = CurrentScope; s; s = s->Parent) {
-    if (!s->contains(name))
-      continue;
-    auto it = s->Quals.find(name);
-    return it == s->Quals.end() ? ast::Qualifier{} : it->second;
-  }
+  for (const Scope *s = CurrentScope; s; s = s->Parent)
+    if (const ast::Qualifier *q = s->formHere(name))
+      return *q;
   return {};
 }
 
@@ -3079,15 +3179,27 @@ std::string Sema::functionValueQualifierError(ast::Qualifier q,
 
 bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
                                  ast::SourceLocation loc, bool isValue) {
-  if (q.isUnique() || !inner)
+  const std::string why =
+      qualifierRefusal(q, inner, isValue, ResolvingWeakDecl);
+  if (why.empty())
     return true;
+  error(loc, why);
+  return false;
+}
+
+std::string Sema::qualifierRefusal(ast::Qualifier q, ast::Type *inner,
+                                   bool isValue, bool weakDecl) {
+  if (q.isUnique() || !inner)
+    return {};
   // A result's qualifier is its value's: `shared Node ! E` keeps `shared` in
   // the slot and the result holds `Node` (resolveFallibleAnnotation).  So a
   // qualifier over a result, as a type argument gives it (`T` with T =
   // `shared Node ! E`), applies where it applies to the value.
-  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(inner);
-      ft && ft->getSuccessType() != Ctx.getVoidTy())
-    return checkQualifierApplies(q, ft->getSuccessType(), loc);
+  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(inner)) {
+    const auto *bt = ast::dyn_cast<ast::BuiltinType>(ft->getSuccessType());
+    if (!bt || bt->getTypeKind() != ast::BuiltinType::Void)
+      return qualifierRefusal(q, ft->getSuccessType(), false, weakDecl);
+  }
   // A struct, a tuple or an array is a value wherever it is, whatever it
   // holds: it takes no qualifier.  One to share, or to freeze for every
   // thread, goes in a `mem::Box<T>`, an object (`atomic
@@ -3096,14 +3208,12 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
       !isValue && (ast::isRefType(inner) || ast::isa<ast::AtomicType>(inner));
   // A weak declaration's form is its parser's: what it may name is
   // checkWeakType's to say.
-  if (ResolvingWeakDecl && q.Form == ast::QualForm::Shared && !ref)
-    return true;
+  if (weakDecl && q.Form == ast::QualForm::Shared && !ref)
+    return {};
   // A function value is one kind of value: its closure, when it has one,
   // is shared by its copies, and nothing changes it.
-  if (ast::isFunctionValue(inner)) {
-    error(loc, functionValueQualifierError(q, typeName(inner)));
-    return false;
-  }
+  if (ast::isFunctionValue(inner))
+    return functionValueQualifierError(q, typeName(inner));
   // (No box holds a fixed-size array or a task yet.)
   const std::string value =
       "'" + typeName(inner) + "' is a value" +
@@ -3123,46 +3233,39 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
     if (const auto *et = ast::dyn_cast<ast::EnumType>(element);
         et && et->hasPayloads())
       for (size_t i = 0; i < et->getNumVariants(); ++i)
-        if (et->getPayload(i)) {
-          error(loc, notAtomicContentsError(typeName(contents), false) +
-                         ": its variant '" + *et->getVariants()[i] +
-                         "' has fields");
-          return false;
-        }
+        if (et->getPayload(i))
+          return notAtomicContentsError(typeName(contents), false) +
+                 ": its variant '" + *et->getVariants()[i] + "' has fields";
   }
   switch (q.Form) {
   case ast::QualForm::Unique: // the bare type, reported above
-    return true;
+    return {};
   // `atomic` over a number is the cell, and never reaches here
   // (resolveAtomicAnnotation); over anything else it names a reference, as
   // `shared` does.
   case ast::QualForm::Shared:
   case ast::QualForm::Atomic:
-    if (!ref) {
-      error(loc, std::string("'") + q.spelling() + "' qualifies a reference; " +
-                     value);
-      return false;
-    }
-    return true;
+    if (!ref)
+      return std::string("'") + q.spelling() + "' qualifies a reference; " +
+             value;
+    return {};
   case ast::QualForm::Mutex:
     // A lock guards an object.  A number is shared as a cell, which its
     // atomic operations change; any other value is locked in a box (a
     // fixed-size array or a task, which no box holds, in a class).
     if (isValue || !ast::isRefType(inner)) {
       const std::string name = typeName(inner);
-      error(loc,
-            std::string("'") + q.spelling() + "' holds an object, not '" +
-                name + "': " +
-                (isAtomicContents(inner) ? "share it as 'atomic " + name + "'"
-                 : ast::isa<ast::FixedArrayType>(inner) ||
-                         ast::isa<ast::TaskType>(inner)
-                     ? std::string("hold it in a class, and lock that")
-                     : "lock a 'mem::Box<" + name + ">'"));
-      return false;
+      return std::string("'") + q.spelling() + "' holds an object, not '" +
+             name + "': " +
+             (isAtomicContents(inner) ? "share it as 'atomic " + name + "'"
+              : ast::isa<ast::FixedArrayType>(inner) ||
+                      ast::isa<ast::TaskType>(inner)
+                  ? std::string("hold it in a class, and lock that")
+                  : "lock a 'mem::Box<" + name + ">'");
     }
-    return true;
+    return {};
   }
-  return true;
+  return {};
 }
 
 bool Sema::isArgumentForm(ast::Qualifier q, ast::Type *ty) const {
@@ -3195,42 +3298,41 @@ bool Sema::joinQualifiers(ast::Qualifier outer, ast::Qualifier inner,
 
 bool Sema::checkPartQualifier(ast::Qualifier q, PartKind kind,
                               ast::SourceLocation loc) {
-  if (q.isUnique())
+  const std::string why = partQualifierRefusal(q, kind);
+  if (why.empty())
     return true;
+  error(loc, why);
+  return false;
+}
+
+std::string Sema::partQualifierRefusal(ast::Qualifier q, PartKind kind) {
+  if (q.isUnique())
+    return {};
   const std::string spelled = std::string("'") + q.spelling() + "'";
   switch (kind) {
   case PartKind::TypeArgument:
     // A template's code reaches its `T` as it is: a cell's contents are
     // reached in a `lock` block, which it does not know.
-    if (q.Form == ast::QualForm::Mutex) {
-      error(loc, spelled +
-                     " cannot qualify a type argument yet: a cell's contents "
-                     "are reached in a 'lock' block, which a template's code "
-                     "does not write");
-      return false;
-    }
-    return true;
+    if (q.Form == ast::QualForm::Mutex)
+      return spelled + " cannot qualify a type argument yet: a cell's contents "
+                       "are reached in a 'lock' block, which a template's code "
+                       "does not write";
+    return {};
   case PartKind::Element:
-    if (q.Form != ast::QualForm::Shared) {
-      error(loc, spelled +
-                     " cannot qualify an element yet: a tuple's or an array's "
-                     "element is 'shared' or 'shared mutable' (a frozen object "
-                     "or a cell goes in a struct's field)");
-      return false;
-    }
-    return true;
+    if (q.Form != ast::QualForm::Shared)
+      return spelled + " cannot qualify an element yet: a tuple's or an "
+                       "array's element is 'shared' or 'shared mutable' (a "
+                       "frozen object or a cell goes in a struct's field)";
+    return {};
   case PartKind::FunctionPart:
-    if (q.Form == ast::QualForm::Atomic || q.Form == ast::QualForm::Mutex) {
-      error(loc, spelled +
-                     " cannot qualify a function type's parameter or result "
-                     "yet: it takes 'shared' or 'shared mutable'");
-      return false;
-    }
-    return true;
+    if (q.Form == ast::QualForm::Atomic || q.Form == ast::QualForm::Mutex)
+      return spelled + " cannot qualify a function type's parameter or result "
+                       "yet: it takes 'shared' or 'shared mutable'";
+    return {};
   case PartKind::Whole:
-    return true; // the declaration's (checkQualifierApplies)
+    return {}; // the declaration's (qualifierRefusal)
   }
-  return true;
+  return {};
 }
 
 ast::Type *Sema::qualifyElements(ast::Qualifier q, ast::Type *ty,
@@ -3668,8 +3770,7 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
     if (ti) {
       // A tuple's element is no `inout` place: it leaves with the others.
       msg += ": an element leaves its tuple only with the others";
-      ways.push_back("destructure it ('a, b = move " +
-                     placeText(ti->getTuple()) + ";')");
+      ways.push_back(tupleLeavesAdvice(ti));
     } else {
       // A field of a variable that owns its object alone leaves by `move`,
       // which ends the variable; a field of what can be written through,
@@ -3946,9 +4047,20 @@ bool Sema::checkNotMutex(const ast::Expr *place, ast::SourceLocation loc) {
   if (q.Form != ast::QualForm::Mutex)
     return true;
   const std::string text = placeText(place);
-  error(loc, "'" + text + "' is a '" +
-                 qualifiedName(q.form(), place->getResolvedType()) +
-                 "': reach its contents in 'lock " + text +
+  ast::Type *ty = place->getResolvedType();
+  const std::string shown =
+      "'" + text + "' is a '" + qualifiedName(q.form(), ty) + "': ";
+  // A result's form is its value's, and an optional's its object's: the
+  // cell is what a `match` arm binds (#550).
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::OptionalType>(ty)) {
+    error(loc, shown +
+                   "'match' it, and reach the contents in 'lock v as c: view "
+                   "{ }' on the cell its " +
+                   (ast::isa<ast::FallibleType>(ty) ? "success arm" : "arm") +
+                   " binds");
+    return false;
+  }
+  error(loc, shown + "reach its contents in 'lock " + text +
                  " as c: view { }' (or 'inout')");
   return false;
 }
