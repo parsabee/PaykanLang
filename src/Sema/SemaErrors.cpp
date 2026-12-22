@@ -2991,12 +2991,7 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           // Only errors are left: the binding holds an error (bindArmName
           // reads the side).
           arm->setTakesError(!successLeft);
-          if (ast::Qualifier form;
-              !bindArmName(arm, subject, bindTy, ast::Qualifier{}, form)) {
-            ok = false;
-          } else if (!CurrentScope->declare(arm->getBinding(), bindTy, form)) {
-            error(arm->getLocation(),
-                  "redeclaration of '" + arm->getBinding() + "' in match arm");
+          if (!bindArmName(arm, subject, bindTy)) {
             ok = false;
           } else {
             arm->setBindType(bindTy);
@@ -3035,10 +3030,8 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       what.setFunction(enclosingFunction());
       // The arm's type as its template writes it, the binding's annotation.
       const ast::Type *annotation = arm->getArmType();
-      const SlotType arms =
+      const auto [armTy, written] =
           resolveSlot(arm->getArmType(), arm->getLocation(), what);
-      ast::Type *armTy = arms.Ty;
-      const ast::Qualifier written = arms.Qual;
       arm->setArmType(armTy);
       ast::Type *bindTy = nullptr;
       // `! e: E`: the arm takes an error, never the value.
@@ -3236,21 +3229,16 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       // An arm whose side is already wrong (an error arm without its `!`) is
       // not told how it binds on top of that.
       bool bound = false;
-      ast::Qualifier form;
       if (arm->hasBinding() && bindTy) {
         const bool savedSide =
             std::exchange(ArmSideUnmarked, !unmarkedAdvice.empty());
-        bound = bindArmName(arm, subject, bindTy, written, form);
+        bound = bindArmName(arm, subject, bindTy, written);
         ArmSideUnmarked = savedSide;
       }
       if (arm->hasBinding()) {
         if (!bindTy) {
           declarePoisoned(CurrentScope, arm->getBinding());
         } else if (!bound) {
-          ok = false;
-        } else if (!CurrentScope->declare(arm->getBinding(), bindTy, form)) {
-          error(arm->getLocation(),
-                "redeclaration of '" + arm->getBinding() + "' in match arm");
           ok = false;
         } else {
           arm->setBindType(bindTy);

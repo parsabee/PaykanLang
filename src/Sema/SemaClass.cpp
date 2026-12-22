@@ -782,17 +782,15 @@ bool Sema::populateClassType(ast::ClassDecl *cd, ast::ClassType *ct) {
     }
     FixedArrayAllowed = true; // a field may be a fixed-size array
     ResolvingWeakDecl = field->isWeak();
-    const SlotType slot =
+    const auto [fty, fieldQual] = // the prototype's
         resolveValueSlot(field->getType(), field->getLocation(),
                          TypeContext({"field '", field->getName(),
                                       "' in class '", cd->getName(), "'"}));
-    auto *fty = slot.Ty;
     ResolvingWeakDecl = false;
     if (!fty) {
       ok = false;
       continue;
     }
-    const ast::Qualifier fieldQual = slot.Qual; // the prototype
     field->setQualifier(fieldQual);
     field->setType(fty); // canonical write-back for the lowering
     if (field->isWeak() &&
@@ -1130,11 +1128,10 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
     TypeContext what({"parameter '", p.getName(), "' of method '",
                       method->getName(), "' in '", className, "'"});
     what.setFunction(method);
-    const SlotType slot = resolveValueSlot(p.ParamType, p.Loc, what);
-    auto *pty = slot.Ty;
+    const auto [pty, q] = resolveValueSlot(p.ParamType, p.Loc, what);
     if (!pty)
       return nullptr;
-    if (ast::Qualifier q = slot.Qual; !q.isUnique()) {
+    if (!q.isUnique()) {
       if (!checkBorrowQualifier(q, p.Mode, "parameter '" + p.getName() + "'",
                                 p.Loc))
         return nullptr;
@@ -2213,12 +2210,7 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
               : ast::Qualifier{method->isShared() ? ast::QualForm::Shared
                                                   : ast::QualForm::Unique,
                                !method->isView()});
-      for (size_t i = 0; i < method->getParams().size(); ++i) {
-        const ast::Param &p = method->getParams()[i];
-        CurrentScope->declare(p.getName(), paramTys[i], p.Qual);
-        declareParamWritten(p);
-      }
-      declareParamKinds(method);
+      declareParams(method, paramTys);
       CurrentResultQual = method->getResultQual(); // the prototype
 
       // What the body does to `self`, for warnMissingViewFns.
@@ -4801,14 +4793,12 @@ bool Sema::inferTypeArgs(const std::string &templateName,
         if (typed == want || checkAssignable(want, typed, part.Expr))
           continue;
       }
-      if (!unifyTypes(part.Pattern, own, params, bindings, conflict)) {
+      if (!bind(part.Pattern, own, i)) {
         if (auto it = boundBy.find(conflict.Param);
             it != boundBy.end() && it->second > i)
           std::swap(conflict.First, conflict.Second);
         return conflicts();
       }
-      for (const auto &binding : bindings)
-        boundBy.emplace(binding.first, i);
     }
   }
   for (size_t i = 0; argExprs && i < retyped.size(); ++i)
