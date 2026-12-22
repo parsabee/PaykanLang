@@ -1820,15 +1820,13 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// duplicate in @p what ("function 'f'") at it, and returns false.
   bool checkDistinctParams(const ast::FuncDecl *fn, const std::string &what);
 
-  /// checkBinderName for a match arm's binding (of type @p bindTy), and its
-  /// kind: `n: view T` is a `view` local, `n: inout T` the storage of
-  /// @p subject, which must be a place.  The binding holds the subject's
-  /// form (#368), which a qualifier @p written on the arm must be; that
-  /// form goes into @p form, for the binding's declaration.  A rejected
-  /// binding is bound poisoned in the arm's scope.
+  /// Declares a match arm's binding, of type @p bindTy, in the arm's scope:
+  /// checkBinderName, and its kind: `n: view T` is a `view` local, `n:
+  /// inout T` the storage of @p subject, which must be a place.  The
+  /// binding holds the subject's form (#368), which a qualifier @p written
+  /// on the arm must be.  A rejected binding is bound poisoned.
   bool bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
-                   ast::Type *bindTy, ast::Qualifier written,
-                   ast::Qualifier &form);
+                   ast::Type *bindTy, ast::Qualifier written = {});
   /// Whether a qualifier @p written on a type arm of type @p bindTy is the
   /// form of @p subject (#368), `mutable` included, else an error at @p loc
   /// that @p who ("'n' binds", "the arm matches") part of the subject.
@@ -2039,10 +2037,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
         const std::string &variant, const std::vector<ast::Type *> &typeArgAnns,
         ast::Type *expected, std::optional<std::vector<ast::Type *>> *argTypes);
     /// The type of @p node, a read of a cell field of type @p at (a class's
-    /// or a struct's): @p at itself where the cell is wanted -- which the
-    /// node is marked for -- and otherwise the number in it, read
-    /// atomically.
-    ast::Type *cellField(ast::MemberAccessExpr *node, ast::AtomicType *at);
+    /// or a struct's) or of a tuple's cell element: @p at itself where the
+    /// cell is wanted -- which the node is marked for -- and otherwise the
+    /// number in it, read atomically.  (Sema.cpp's own.)
+    template <typename Node>
+    ast::Type *cellField(Node *node, ast::AtomicType *at);
 #define EXPR_VISIT(Kind, Name, Cast) ast::Type *visit##Name(ast::Cast *node);
     PAYKAN_EXPR_NODES(EXPR_VISIT)
 #undef EXPR_VISIT
@@ -2554,9 +2553,11 @@ private:
 
   // -- `view` and `inout` parameters (SemaParamModes.cpp)
 
-  /// Record the kinds of @p fn's `view` / `inout` parameters, just declared
-  /// in the current scope, and how it returns its result (CurrentResult).
-  void declareParamKinds(const ast::FuncDecl *fn);
+  /// Declare @p fn's parameters in the current scope, of @p types and in
+  /// their forms, with the kinds of its `view` / `inout` ones, and how it
+  /// returns its result (CurrentResult).
+  void declareParams(const ast::FuncDecl *fn,
+                     const std::vector<ast::Type *> &types);
   /// False (after reporting @p what at @p loc) when a parameter of mode
   /// @p mode and type @p ty is an `inout` cell, which is never lent by
   /// address: a function's, a lambda's or a function type's.

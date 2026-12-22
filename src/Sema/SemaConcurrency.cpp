@@ -162,6 +162,11 @@ bool Sema::checkParallelRead(const ast::Expr *node, const std::string &name,
   };
   if (ast::isa<ast::AtomicType>(ty) || value(ty))
     return true;
+  auto refuse = [&](const std::string &shown, const std::string &why) {
+    error(loc, "'" + name + "' (a '" + shown +
+                   "') cannot be used in a 'parallel for' body: " + why);
+    return false;
+  };
   // A `mem::Buffer<T>` of plain values: read at any index, written at the
   // loop's variable only (checkParallelBufferCall), its object never
   // counted by the body.
@@ -178,27 +183,18 @@ bool Sema::checkParallelRead(const ast::Expr *node, const std::string &name,
       if (value(e, /*cells=*/false))
         continue;
       std::string why = "its error '" + typeName(e) + "' ";
-      if (pinned) {
-        why = notSendableReason(pinned);
-      } else if (const auto *st = ast::dyn_cast<ast::StructType>(e)) {
-        why += "is no value of plain parts";
-        for (size_t i = 0; i < st->getNumFields(); ++i)
-          if (!isPlainValue(st->getElementType(i))) {
-            why += ": its field '" + st->getFieldName(i) + "' is a '" +
-                   qualifiedName(st->findFieldQualifier(st->getFieldName(i)),
-                                 st->getElementType(i)) +
-                   "'";
-            break;
-          }
-      } else {
-        why += "is no value of plain parts";
-      }
-      std::string msg = "'" + name + "' (a '";
-      msg += qualifiedName(q.form(), ty);
-      msg += "') cannot be used in a 'parallel for' body: ";
-      msg += why;
-      error(loc, msg);
-      return false;
+      why += "is no value of plain parts";
+      const auto *st = ast::dyn_cast<ast::StructType>(e);
+      for (size_t i = 0; st && i < st->getNumFields(); ++i)
+        if (!isPlainValue(st->getElementType(i))) {
+          why += ": its field '" + st->getFieldName(i) + "' is a '";
+          why += qualifiedName(st->findFieldQualifier(st->getFieldName(i)),
+                               st->getElementType(i));
+          why += "'";
+          break;
+        }
+      return refuse(qualifiedName(q.form(), ty),
+                    pinned ? notSendableReason(pinned) : why);
     }
     return true;
   }
@@ -211,17 +207,11 @@ bool Sema::checkParallelRead(const ast::Expr *node, const std::string &name,
     elem = s->getElementType();
   if (elem && value(elem))
     return true;
-  if (pinned) {
-    error(loc, "'" + name + "' (a '" + typeName(ty) +
-                   "') cannot be used in a 'parallel for' body: " +
-                   notSendableReason(pinned));
-    return false;
-  }
-  error(loc, "'" + name + "' (a '" + typeName(ty) +
-                 "') cannot be used in a 'parallel for' body: an iteration "
-                 "uses only values, arrays of values and 'atomic' variables "
-                 "of the enclosing function");
-  return false;
+  if (pinned)
+    return refuse(typeName(ty), notSendableReason(pinned));
+  return refuse(typeName(ty), "an iteration uses only values, arrays of values "
+                              "and 'atomic' variables of the enclosing "
+                              "function");
 }
 
 bool Sema::checkParallelAssign(ast::AssignStmt *node, ast::Type *varTy) {

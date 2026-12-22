@@ -1989,10 +1989,14 @@ bool Sema::readsStorage(const ast::Expr *e) const {
 }
 
 bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
-                       ast::Type *bindTy, ast::Qualifier written,
-                       ast::Qualifier &bound) {
+                       ast::Type *bindTy, ast::Qualifier written) {
   const std::string &name = arm->getBinding();
-  bound = {};
+  auto declare = [&](ast::Qualifier form) {
+    if (CurrentScope->declare(name, bindTy, form))
+      return true;
+    error(arm->getLocation(), "redeclaration of '" + name + "' in match arm");
+    return false;
+  };
   std::string msg;
   arm->setBindsUncounted(false);
   // The binding holds its subject's form (#368: on a `shared Obj`, `p:
@@ -2155,8 +2159,8 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
           letRoot.empty() ? VarKind::Inout : VarKind::Let;
       if (!letRoot.empty())
         CurrentScope->LetSubjects[name] = letRoot;
-      bound = form.Form == ast::QualForm::Unique ? ast::Qualifier{} : form;
-      return true;
+      return declare(form.Form == ast::QualForm::Unique ? ast::Qualifier{}
+                                                        : form);
     }
     if (!msg.empty())
       error(subject->getLocation(), msg);
@@ -2197,9 +2201,7 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
     // form (the prototype): a `mutable` subject's object stays writable.  A
     // borrow's keeps it too, for what it reads (a type argument's form, a
     // clone of which is its copy in a template's code).
-    if (!form.isUnique())
-      bound = form;
-    return true;
+    return declare(form.isUnique() ? ast::Qualifier{} : form);
   }
   // Its uses in the arm's body are follow-ons of the reported error.
   declarePoisoned(CurrentScope, arm->getBinding());
@@ -4701,8 +4703,8 @@ ast::ClassType *Sema::findLowestCommonAncestor(ast::ClassType *a,
   return nullptr;
 }
 
-ast::Type *Sema::ExprChecker::cellField(ast::MemberAccessExpr *node,
-                                        ast::AtomicType *at) {
+template <typename Node>
+ast::Type *Sema::ExprChecker::cellField(Node *node, ast::AtomicType *at) {
   if (std::exchange(S.WantAtomicHandle, false)) {
     node->setAtomicHandle(true);
     node->setResolvedType(at);
@@ -5483,17 +5485,8 @@ ast::Type *Sema::ExprChecker::visitTupleIndexExpr(ast::TupleIndexExpr *node) {
   ast::Type *elemTy = tt->getElementType(node->getIndex());
   // A cell element: the cell where one is wanted, otherwise its value, read
   // atomically (as a field's is).
-  if (auto *at = ast::dyn_cast<ast::AtomicType>(elemTy)) {
-    if (std::exchange(S.WantAtomicHandle, false)) {
-      node->setAtomicHandle(true);
-      node->setResolvedType(at);
-      return at;
-    }
-    if (!S.checkAtomicReadable(at, placeText(node), node->getLocation()))
-      return nullptr;
-    node->setResolvedType(at->getInnerType());
-    return at->getInnerType();
-  }
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(elemTy))
+    return cellField(node, at);
   node->setResolvedType(elemTy);
   return elemTy;
 }
@@ -5511,6 +5504,23 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
   // reported as undeclared: an annotated target whose type resolves takes that
   // type, any other new target is poisoned, and a visible variable keeps its
   // type.
+  // Whether @p target writes its type: `w: weak` names none, and takes its
+  // element's.
+  auto writesType = [](const ast::DestructureStmt::Target &target) {
+    const auto *qt = target.DeclType
+                         ? ast::dyn_cast<ast::QualifiedType>(target.DeclType)
+                         : nullptr;
+    return target.DeclType && (!qt || qt->getInnerType());
+  };
+  // @p target's annotation, resolved (an error of its own when it is not).
+  auto resolveTarget = [&](const ast::DestructureStmt::Target &target) {
+    TypeContext what("destructuring target '" + target.getName() + "'");
+    what.setFunction(enclosingFunction());
+    ResolvingWeakDecl = target.Weak;
+    const SlotType decl = resolveSlot(target.DeclType, target.Loc, what);
+    ResolvingWeakDecl = false;
+    return decl;
+  };
   auto bindTargetsAfterError = [&]() {
     StringSet seen;
     for (const auto &target : node->getTargets()) {
@@ -5533,21 +5543,11 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
         if (CurrentScope->contains(name))
           continue; // a redeclaration: the existing binding stands
         // A weak target whose type is the element's has none here.
-        const auto *weakTy =
-            target.DeclType ? ast::dyn_cast<ast::QualifiedType>(target.DeclType)
-                            : nullptr;
-        if (target.Weak &&
-            (!target.DeclType || (weakTy && !weakTy->getInnerType()))) {
+        if (target.Weak && !writesType(target)) {
           declarePoisoned(CurrentScope, name);
           continue;
         }
-        // An annotation that does not resolve is a separate error of its own.
-        TypeContext what("destructuring target '" + name + "'");
-        what.setFunction(enclosingFunction());
-        ResolvingWeakDecl = target.Weak;
-        const SlotType decl = resolveSlot(target.DeclType, target.Loc, what);
-        ResolvingWeakDecl = false;
-        if (decl.Ty) {
+        if (const SlotType decl = resolveTarget(target); decl.Ty) {
           CurrentScope->declare(name, decl.Ty,
                                 decl.Qual.isUnique() ? ast::Qualifier{}
                                                      : decl.Qual);
@@ -5670,12 +5670,8 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
     ast::Qualifier want =
         qt ? qt->getQualifier() : ast::Qualifier{ast::QualForm::Shared, false};
     ast::Type *declTy = elemTy;
-    if (target.DeclType && (!qt || qt->getInnerType())) {
-      TypeContext what("destructuring target '" + name + "'");
-      what.setFunction(enclosingFunction());
-      ResolvingWeakDecl = true;
-      const SlotType decl = resolveSlot(target.DeclType, target.Loc, what);
-      ResolvingWeakDecl = false;
+    if (writesType(target)) {
+      const SlotType decl = resolveTarget(target);
       if (!decl.Ty) {
         declarePoisoned(CurrentScope, name);
         return false;
@@ -5741,13 +5737,10 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
           ok = false;
         continue;
       }
-      TypeContext what("destructuring target '" + name + "'");
-      what.setFunction(enclosingFunction());
-      const SlotType decl = resolveSlot(target.DeclType, target.Loc, what);
-      ast::Type *declTy = decl.Ty;
+      const auto [declTy, written] = resolveTarget(target);
       // (The form only: a type argument's mark is a declaration's.)
       const ast::Qualifier declQual =
-          decl.Qual.isUnique() ? ast::Qualifier{} : decl.Qual;
+          written.isUnique() ? ast::Qualifier{} : written;
       if (!declTy) {
         declarePoisoned(CurrentScope, name);
         ok = false;
@@ -7612,13 +7605,12 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
     SliceAllowed = p.Mode != ast::ParamMode::Value; // or a slice
     TypeContext what("parameter '" + p.getName() + "'");
     what.setFunction(node);
-    const SlotType slot = resolveValueSlot(p.ParamType, p.Loc, what);
-    ast::Type *ty = slot.Ty;
+    const auto [ty, q] = resolveValueSlot(p.ParamType, p.Loc, what);
     if (!ty) {
       ErroneousNames.insert(node->getName()); // as for the return type
       return false;
     }
-    if (ast::Qualifier q = slot.Qual; !q.isUnique()) {
+    if (!q.isUnique()) {
       if (!checkBorrowQualifier(q, p.Mode, "parameter '" + p.getName() + "'",
                                 p.Loc)) {
         ErroneousNames.insert(node->getName());
@@ -7889,12 +7881,7 @@ bool Sema::visitFuncDecl(ast::FuncDecl *node) {
   CurrentReturnType = retTy;
   {
     ScopeGuard guard(*this);
-    for (size_t i = 0; i < node->getParams().size(); ++i) {
-      const ast::Param &p = node->getParams()[i];
-      CurrentScope->declare(p.getName(), paramTypes[i], p.Qual);
-      declareParamWritten(p);
-    }
-    declareParamKinds(node);
+    declareParams(node, paramTypes);
     // The concurrency prototype: the function's own moves, task handles,
     // loop depths and result qualifier.
     Scope *savedFunctionScope = std::exchange(FunctionScope, CurrentScope);
@@ -8934,16 +8921,10 @@ bool Sema::checkEnumMatch(ast::MatchStmt *node, ast::EnumType *subjectTy) {
           error(arm->getLocation(), msg);
           ok = false;
         }
-        if (!payload || ErroneousClasses.count(payload->getName())) {
+        if (!payload || ErroneousClasses.count(payload->getName()))
           declarePoisoned(CurrentScope, arm->getBinding());
-        } else if (ast::Qualifier form;
-                   !bindArmName(arm, node->getSubject(), payload, {}, form)) {
+        else if (!bindArmName(arm, node->getSubject(), payload))
           ok = false;
-        } else if (!CurrentScope->declare(arm->getBinding(), payload, form)) {
-          error(arm->getLocation(),
-                "redeclaration of '" + arm->getBinding() + "' in match arm");
-          ok = false;
-        }
       }
     }
 
@@ -9089,10 +9070,8 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
       const ast::Type *annotation = arm->getArmType();
       // A qualifier written on the arm's type is the binding's, which must
       // be the subject's form (bindArmName).
-      const SlotType arms =
+      const auto [resolvedArmTy, written] =
           resolveSlot(arm->getArmType(), arm->getLocation(), what);
-      auto *resolvedArmTy = arms.Ty;
-      const ast::Qualifier written = arms.Qual;
       arm->setArmType(resolvedArmTy); // write canonical pointer back
       auto *armCt = resolvedArmTy ? ast::dyn_cast<ast::ClassType>(resolvedArmTy)
                                   : nullptr;
@@ -9160,19 +9139,12 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
         if (!armCt) {
           if (arm->hasBinding())
             declarePoisoned(CurrentScope, arm->getBinding());
-        } else if (ast::Qualifier form;
-                   arm->hasBinding() && !bindArmName(arm, node->getSubject(),
-                                                     armCt, written, form)) {
-          ok = false;
         } else if (arm->hasBinding()) {
-          if (!CurrentScope->declare(arm->getBinding(), armCt, form)) {
-            error(arm->getLocation(),
-                  "redeclaration of '" + arm->getBinding() + "' in match arm");
-            ok = false;
-          } else {
+          if (bindArmName(arm, node->getSubject(), armCt, written))
             noteWritten(arm->getBinding(), annotation, nullptr,
                         writtenDecl(arm));
-          }
+          else
+            ok = false;
         }
       }
     }
@@ -9244,10 +9216,8 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
       const ast::Type *annotation = arm->getBindType();
       // A qualifier written on the arm's type is the binding's, which must
       // be the subject's form (bindArmName).
-      const SlotType arms =
+      const auto [resolvedArmTy, written] =
           resolveSlot(arm->getArmType(), arm->getLocation(), what);
-      auto *resolvedArmTy = arms.Ty;
-      const ast::Qualifier written = arms.Qual;
       arm->setArmType(resolvedArmTy); // write canonical pointer back
       ast::Type *bindTy = nullptr;
       if (!resolvedArmTy) {
@@ -9336,18 +9306,11 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
           !checkArmForm(node->getSubject(), bindTy, written, "the arm matches",
                         arm->getLocation()))
         ok = false;
-      ast::Qualifier form;
-      if (arm->hasBinding() && bindTy &&
-          !bindArmName(arm, node->getSubject(), bindTy, written, form)) {
-        ok = false;
-      } else if (arm->hasBinding() && bindTy) {
-        if (!CurrentScope->declare(arm->getBinding(), bindTy, form)) {
-          error(arm->getLocation(),
-                "redeclaration of '" + arm->getBinding() + "' in match arm");
-          ok = false;
-        } else {
+      if (arm->hasBinding() && bindTy) {
+        if (bindArmName(arm, node->getSubject(), bindTy, written))
           noteWritten(arm->getBinding(), annotation, nullptr, writtenDecl(arm));
-        }
+        else
+          ok = false;
       }
     }
 

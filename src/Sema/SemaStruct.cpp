@@ -309,14 +309,12 @@ bool Sema::populateStructType(ast::StructDecl *sd, ast::StructType *st) {
     FixedArrayAllowed = true;
     NoArrayHolder =
         st->getVariantEnum() ? "a variant's field" : "a struct field";
-    const SlotType slot =
+    const auto [fty, fieldQual] = // the prototype's
         resolveValueSlot(field->getType(), field->getLocation(), context);
-    auto *fty = slot.Ty;
     if (!fty) {
       ok = false;
       continue;
     }
-    const ast::Qualifier fieldQual = slot.Qual; // the prototype
     // (A cell field is allowed: the cell is move-only, so the struct holding
     // it is too, and no copy of the struct shares it.)
     if (holdsFixedArray(fty)) {
@@ -982,12 +980,7 @@ bool Sema::checkValueBodies(ast::Type *owner, const std::string &name,
       // (frozenPlace), the caller's variable, field or element to change
       // in any other method, as an `inout` parameter is.
       CurrentScope->declare(names::kSelf, owner, {});
-      for (size_t i = 0; i < method->getParams().size(); ++i) {
-        const ast::Param &p = method->getParams()[i];
-        CurrentScope->declare(p.getName(), paramTys[i], p.Qual);
-        declareParamWritten(p);
-      }
-      declareParamKinds(method);
+      declareParams(method, paramTys);
 
       if (method->getName() != names::kMethodInit) {
         CurrentMethodUse = &MethodUses.emplace_back();

@@ -285,7 +285,13 @@ bool Sema::checkNoInoutCell(ast::ParamMode mode, ast::Type *ty,
   return false;
 }
 
-void Sema::declareParamKinds(const ast::FuncDecl *fn) {
+void Sema::declareParams(const ast::FuncDecl *fn,
+                         const std::vector<ast::Type *> &types) {
+  for (size_t i = 0; i < fn->getParams().size(); ++i) {
+    const ast::Param &p = fn->getParams()[i];
+    CurrentScope->declare(p.getName(), types[i], p.Qual);
+    declareParamWritten(p);
+  }
   CurrentResult = {fn->getResultMode(), fn, CurrentScope};
   for (const ast::Param &p : fn->getParams())
     checkNoInoutCell(p.Mode, p.ParamType, "parameter '" + p.getName() + "'",

@@ -261,13 +261,12 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
     SliceAllowed = p.Mode != ast::ParamMode::Value;
     TypeContext what("parameter '" + p.getName() + "'");
     what.setFunction(enclosingFunction());
-    const SlotType slot = resolveValueSlot(p.ParamType, p.Loc, what);
-    auto *pty = slot.Ty;
+    const auto [pty, q] = resolveValueSlot(p.ParamType, p.Loc, what);
     // The prototype's qualifiers: taken here too, as a function's are.  A
     // borrow's form a type argument gave (`view T` in a template's lambda,
     // #368) is dropped: the lambda's function type carries none, so its
     // callers may lend any form, which its body must not keep a copy of.
-    if (ast::Qualifier q = slot.Qual; !q.isUnique()) {
+    if (!q.isUnique()) {
       if (!checkBorrowQualifier(q, p.Mode, "parameter '" + p.getName() + "'",
                                 p.Loc))
         ok = false;
