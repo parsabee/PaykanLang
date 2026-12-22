@@ -4466,6 +4466,132 @@ bool Sema::isLiteralOfNumbers(const ast::Expr *e) {
   return number;
 }
 
+bool Sema::holdsLiteralOfNumbers(const ast::Expr *e) {
+  if (isLiteralOfNumbers(e))
+    return true;
+  auto holds = [](const ast::Expr *x) { return holdsLiteralOfNumbers(x); };
+  if (const auto *tl = ast::dyn_cast<ast::TupleLiteralExpr>(e))
+    return std::any_of(tl->getElements().begin(), tl->getElements().end(),
+                       holds);
+  // An array literal's elements that hold none give the others their type
+  // (visitArrayLiteralExpr).
+  const auto *al = ast::dyn_cast<ast::ArrayLiteralExpr>(e);
+  return al &&
+         std::all_of(al->getElements().begin(), al->getElements().end(), holds);
+}
+
+namespace {
+
+/// What a literal flowing into @p want is typed as: what a cell holds, of
+/// either spelling (`atomic T` written, `atomic int` resolved).
+ast::Type *literalSlot(ast::Type *want) {
+  if (!want)
+    return want;
+  if (auto *q = ast::dyn_cast<ast::QualifiedType>(want);
+      q && q->getQualifier().Form == ast::QualForm::Atomic)
+    return q->getInnerType();
+  // (A cell's optional, as Sema::cellContents.)
+  ast::Type *slot = want;
+  if (auto *ot = ast::dyn_cast<ast::OptionalType>(want))
+    slot = ot->getInnerType();
+  auto *at = ast::dyn_cast<ast::AtomicType>(slot);
+  return at ? at->getInnerType() : want;
+}
+
+/// @p e's tuple type, when @p e is a tuple literal of its arity: what
+/// typeLiteralParts and literalPartsRetyped go into.
+ast::TupleType *tupleOfLiteral(const ast::TupleLiteralExpr *lit,
+                               ast::Type *ty) {
+  auto *tt = ty ? ast::dyn_cast<ast::TupleType>(ty) : nullptr;
+  if (!lit || !tt || ast::isa<ast::StructType>(tt) ||
+      tt->getArity() != lit->getNumElements())
+    return nullptr;
+  return tt;
+}
+
+} // namespace
+
+ast::Type *Sema::literalPartsRetyped(ast::Expr *e) {
+  // An array literal is of the type its elements now agree on; where they
+  // do not (an `int` promoted, an optional's None), of the one it was.
+  if (auto *al = ast::dyn_cast<ast::ArrayLiteralExpr>(e)) {
+    ast::Type *had = e->getResolvedType();
+    auto *ft = had ? ast::dyn_cast<ast::FixedArrayType>(had) : nullptr;
+    if (!ft)
+      return e->getResolvedType();
+    ast::Type *common = nullptr;
+    bool changed = false;
+    for (ast::Expr *x : al->getElements()) {
+      ast::Type *t = holdsLiteralOfNumbers(x) ? literalPartsRetyped(x)
+                                              : x->getResolvedType();
+      changed = changed || t != ft->getElementType();
+      if (!t || (common && !typesEqual(common, t)))
+        return ft;
+      common = t;
+    }
+    if (!changed)
+      return ft;
+    ast::FixedArrayType *retyped =
+        Ctx.getFixedArrayType(common, ft->getLength(), ft->getElemQual());
+    e->setResolvedType(retyped);
+    return retyped;
+  }
+  auto *lit = ast::dyn_cast<ast::TupleLiteralExpr>(e);
+  ast::TupleType *tt = tupleOfLiteral(lit, e->getResolvedType());
+  if (!tt)
+    return e->getResolvedType();
+  // Only the parts typed since change: an element of another kind keeps the
+  // type the tuple took it as (a place's cell, `(move c, 5)`).
+  std::vector<ast::Type *> elems = tt->getElementTypes();
+  for (size_t j = 0; j < elems.size(); ++j)
+    if (ast::Expr *x = lit->getElements()[j]; holdsLiteralOfNumbers(x))
+      if (ast::Type *t = literalPartsRetyped(x))
+        elems[j] = t;
+  if (elems == tt->getElementTypes())
+    return tt;
+  ast::TupleType *retyped =
+      Ctx.getTupleType(std::move(elems), tt->getElemQuals());
+  e->setResolvedType(retyped);
+  return retyped;
+}
+
+ast::Type *Sema::typeLiteralParts(ast::Expr *e, ast::Type *want) {
+  want = literalSlot(want);
+  // A tuple or an array literal, of literals alone too, goes by its parts:
+  // @p want may be as written (`u8[]` of `fn put<U>(xs: view u8[], u: U)`),
+  // which the literal's own check does not take for a slice.
+  auto *al = ast::dyn_cast<ast::ArrayLiteralExpr>(e);
+  auto *lit = ast::dyn_cast<ast::TupleLiteralExpr>(e);
+  if (!al && !lit) // (anything else that holds one is a literal)
+    return resolveExprType(e, want);
+  // An array literal's elements are of the type of an element of @p want.
+  if (al) {
+    ast::Type *slot = want ? ast::stripOptional(want) : nullptr;
+    ast::Type *elem = nullptr;
+    // (A slice is as written here, `T[]`: a resolved one is no array's
+    // element, and no parameter's pattern.)
+    if (auto *ft = slot ? ast::dyn_cast<ast::FixedArrayType>(slot) : nullptr)
+      elem = ft->getElementType();
+    else if (auto *at = slot ? ast::dyn_cast<ast::ArrayType>(slot) : nullptr)
+      elem = at->getElementType();
+    if (!elem)
+      return e->getResolvedType();
+    for (ast::Expr *x : al->getElements())
+      if (holdsLiteralOfNumbers(x) && !typeLiteralParts(x, elem))
+        return nullptr;
+    return literalPartsRetyped(e);
+  }
+  ast::TupleType *wt =
+      tupleOfLiteral(lit, want ? ast::stripOptional(want) : nullptr);
+  if (!wt)
+    return e->getResolvedType();
+  for (size_t j = 0; j < lit->getNumElements(); ++j)
+    if (ast::Expr *x = lit->getElements()[j];
+        holdsLiteralOfNumbers(x) && !typeLiteralParts(x, wt->getElementType(j)))
+      return nullptr;
+  return literalPartsRetyped(e);
+}
+
 bool Sema::inferTypeArgs(const std::string &templateName,
                          const std::vector<const std::string *> &typeParams,
                          const std::vector<ast::Type *> &paramTypes,
@@ -4530,18 +4656,63 @@ bool Sema::inferTypeArgs(const std::string &templateName,
     note(loc, hint);
     return false;
   };
-  std::vector<std::pair<size_t, ast::Expr *>> literalArgs;
   // The argument that bound each parameter first, so that a conflict names
   // its two types in the order the arguments are written.
   StringMap<size_t> boundBy;
+  auto bind = [&](ast::Type *pattern, ast::Type *actual, size_t i) {
+    if (!unifyTypes(pattern, actual, params, bindings, conflict))
+      return false;
+    for (const auto &binding : bindings)
+      boundBy.emplace(binding.first, i);
+    return true;
+  };
+  // The literals of numbers among the arguments, typed after the rest: an
+  // argument that is one, and one in a tuple literal (`(x, 5)`), the part of
+  // the parameter's pattern it stands at with it.
+  struct LiteralPart {
+    size_t Arg;
+    ast::Type *Pattern;
+    ast::Expr *Expr;
+  };
+  std::vector<LiteralPart> literalParts;
+  // A tuple literal holding one goes along a tuple pattern: its other parts
+  // bind now, as arguments do (`both((y, 9))` with `fn both<T>(p: (T, T))`
+  // binds T to y's type), and one the pattern names whole (`keep(p, (x,
+  // 5))` with `fn keep<T>(a: T, b: T)`) is typed whole after.  So does one
+  // of literals alone: `first((7, 9))` with `fn first<U>(p: (u8, U))` is
+  // `(u8, int)`.
+  std::function<bool(size_t, ast::Type *, ast::Expr *, ast::Type *)> split =
+      [&](size_t i, ast::Type *pattern, ast::Expr *e, ast::Type *ty) {
+        if (!holdsLiteralOfNumbers(e))
+          return bind(pattern, ty, i);
+        ast::Type *shape = pattern;
+        if (auto *ot =
+                shape ? ast::dyn_cast<ast::OptionalType>(shape) : nullptr)
+          shape = ot->getInnerType();
+        auto *lit = ast::dyn_cast<ast::TupleLiteralExpr>(e);
+        ast::TupleType *pt = tupleOfLiteral(lit, shape);
+        ast::TupleType *at = tupleOfLiteral(lit, ty);
+        if (!pt || !at) {
+          literalParts.push_back({i, pattern, e});
+          return true;
+        }
+        for (size_t j = 0; j < pt->getArity(); ++j)
+          if (!split(i, pt->getElementType(j), lit->getElements()[j],
+                     Ctx.getQualifiedType(at->getElemQual(j),
+                                          at->getElementType(j))))
+            return false;
+        return true;
+      };
   for (size_t i = 0; i < paramTypes.size(); ++i) {
     if (argExprs && deferred(i)) {
       cellArgs.emplace_back(i, (*argExprs)[i]);
       continue;
     }
+    // (A literal, or a tuple or an array literal: a new value, of no form.)
     if (argExprs && i < argExprs->size() &&
-        isLiteralOfNumbers((*argExprs)[i])) {
-      literalArgs.emplace_back(i, (*argExprs)[i]);
+        holdsLiteralOfNumbers((*argExprs)[i])) {
+      if (!split(i, paramTypes[i], (*argExprs)[i], argTypes[i]))
+        return conflicts();
       continue;
     }
     // A by-value or `inout` `T` (or `T?`) parameter given a `shared`
@@ -4574,60 +4745,75 @@ bool Sema::inferTypeArgs(const std::string &templateName,
                      af->getErrorTypes())
                : Ctx.getQualifiedType(argForms[i], actual);
     }
-    if (!unifyTypes(paramTypes[i], actual, params, bindings, conflict))
+    if (!bind(paramTypes[i], actual, i))
       return conflicts();
-    for (const auto &binding : bindings)
-      boundBy.emplace(binding.first, i);
   }
-  // A literal of numbers takes the type the other arguments give its
+  // A literal of numbers takes the type the rest give its part of the
   // parameter, as an operator's literal operand takes the other operand's:
   // typed again against it, which it can be, as it reads and moves nothing
   // (`mem::replace(xs[0], 5)` with `xs: u8[2]` is `mem::replace<u8>`), and
-  // taken into it as into any slot (its elements into a tuple's cells).
-  // Its own type binds what they leave open, before the slot does (an
+  // taken into it as into any slot (its elements into a tuple's cells); a
+  // tuple literal holding one is then of the type its elements have.  Its
+  // own type binds what the rest leave open, before the slot does (an
   // argument's binding stays its own), and one that does not go into its
-  // parameter is a conflict; so is one literal against another
-  // (`keep(5, 2.5)`, either way round).
-  StringSet fromOthers;
-  for (const auto &binding : bindings)
-    fromOthers.insert(binding.first);
-  for (const auto &[i, arg] : literalArgs) {
-    StringSet named;
-    inferableNames(paramTypes[i], named);
-    Subst bound;
-    bool open = false;
-    for (const std::string &name : named) {
-      if (!params.count(name))
-        continue;
-      if (!fromOthers.count(name)) {
-        open = true;
-        break;
-      }
-      bound[name] = bindings.find(name)->second;
-    }
-    if (!open && !bound.empty()) {
-      ast::Type *want = ast::ASTCloner(Ctx, std::move(bound), nullptr, false)
-                            .cloneType(paramTypes[i]);
-      // A literal for a cell (`atomic T`) is what the cell holds.
-      if (auto *q = ast::dyn_cast<ast::QualifiedType>(want);
-          q && q->getQualifier().Form == ast::QualForm::Atomic)
-        want = q->getInnerType();
-      ast::Type *typed = resolveExprType(arg, want);
-      if (!typed)
-        return false;
-      argTypes[i] = typed;
-      if (typed == want || checkAssignable(want, typed, arg))
-        continue;
-    }
-    if (!unifyTypes(paramTypes[i], argTypes[i], params, bindings, conflict)) {
-      if (auto it = boundBy.find(conflict.Param);
-          it != boundBy.end() && it->second > i)
-        std::swap(conflict.First, conflict.Second);
-      return conflicts();
-    }
+  // part is a conflict; so is one literal against another (`keep(5, 2.5)`,
+  // either way round).  A tuple or an array literal holding one among parts
+  // of other kinds, which the pattern names whole, goes before them, and
+  // binds what is left open as an argument does (`keep((x, 5), (1, 2))` is
+  // `keep<(i32, int)>`).
+  std::vector<bool> retyped(argTypes.size(), false);
+  for (const bool pure : {false, true}) {
+    StringSet fromOthers;
     for (const auto &binding : bindings)
-      boundBy.emplace(binding.first, i);
+      fromOthers.insert(binding.first);
+    for (const LiteralPart &part : literalParts) {
+      if (isLiteralOfNumbers(part.Expr) != pure)
+        continue;
+      const size_t i = part.Arg;
+      StringSet named;
+      inferableNames(part.Pattern, named);
+      Subst bound;
+      bool open = false;
+      for (const std::string &name : named) {
+        if (!params.count(name))
+          continue;
+        if (!fromOthers.count(name)) {
+          open = true;
+          break;
+        }
+        bound[name] = bindings.find(name)->second;
+      }
+      ast::Type *own = argExprs && part.Expr == (*argExprs)[i]
+                           ? argTypes[i]
+                           : part.Expr->getResolvedType();
+      // (One for a part that names no type parameter, `b: u8` of `fn k<T>(a:
+      // T, b: u8)`, takes that type, as any call's argument does.)
+      if (!open) {
+        // A literal for a cell (`atomic T`) is what the cell holds.
+        ast::Type *want =
+            literalSlot(ast::ASTCloner(Ctx, std::move(bound), nullptr, false)
+                            .cloneType(part.Pattern));
+        ast::Type *typed = typeLiteralParts(part.Expr, want);
+        if (!typed)
+          return false;
+        retyped[i] = true;
+        own = typed;
+        if (typed == want || checkAssignable(want, typed, part.Expr))
+          continue;
+      }
+      if (!unifyTypes(part.Pattern, own, params, bindings, conflict)) {
+        if (auto it = boundBy.find(conflict.Param);
+            it != boundBy.end() && it->second > i)
+          std::swap(conflict.First, conflict.Second);
+        return conflicts();
+      }
+      for (const auto &binding : bindings)
+        boundBy.emplace(binding.first, i);
+    }
   }
+  for (size_t i = 0; argExprs && i < retyped.size(); ++i)
+    if (retyped[i])
+      argTypes[i] = literalPartsRetyped((*argExprs)[i]);
   // The ones the arguments leave open, from the type the result flows into
   // (never against the arguments: a conflict there is the argument check's).
   if (resultPattern && expected) {

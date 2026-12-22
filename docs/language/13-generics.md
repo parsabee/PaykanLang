@@ -818,7 +818,14 @@ second argument, but `wrap(None)` alone cannot be inferred and needs
 `wrap<Node>(None)`. A literal of numbers (`5`, `2.5`, `(7, 8)`, `[3, 4]`) takes the
 type the other arguments give its parameter, as an operator's literal operand takes the
 other operand's: `mem::replace(xs[0], 5)` with `xs: u8[2]` is `mem::replace<u8>`, and
-`keep(p, (7, 8))` with `p: (i8, f32)` is `keep<(i8, f32)>`. Otherwise it is exact: a
+`keep(p, (7, 8))` with `p: (i8, f32)` is `keep<(i8, f32)>`. So does one in a tuple beside
+other elements, which the rest of the arguments or the tuple's own elements give a type:
+`keep(p, (x, 5))` with `p: (i32, u8)` is `keep<(i32, u8)>`, and `both((y, 9))` with `fn
+both<T>(p: (T, T))` and `y: u8` is `both<u8>`. Where the parameter's type names no type
+parameter (`b: u8` of `fn k<T>(a: T, b: u8)`), the literal is of that type, as any call's
+argument is; so are the literals of a tuple or an array where their part names none
+(`first((7, 9))` with `fn first<U>(p: (u8, U))` gives a `(u8, int)`, and `[1, 2]` for an
+`xs: view u8[]` is a `u8[2]`). Otherwise it is exact: a
 parameter that appears twice must be deduced as the same type, and no promotion or
 subtyping is applied: two literals of different types are a conflict (`same(1, 2.0)`
 below), and a literal that does not fit the type the others give is an error (`keep(x,

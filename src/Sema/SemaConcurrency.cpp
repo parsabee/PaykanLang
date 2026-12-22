@@ -11,6 +11,7 @@
 #include "SemaInternal.h"
 
 #include <algorithm>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -26,17 +27,23 @@ std::string at(ast::SourceLocation loc) {
 
 /// A value of plain parts: a number, bool, char, a result or an enum whose
 /// variants' fields are plain (a payload's reference would be counted from
-/// every iteration's thread, `E<shared mutable Node>`).
-bool isPlainValue(ast::Type *ty) {
+/// every iteration's thread, `E<shared mutable Node>`).  With @p cells, a
+/// part may be a cell too (`Counter[4]` with a `hits: atomic int` field):
+/// the iterations reach it where it stands, by its atomic operations, as
+/// they do an `atomic` variable; one an iteration would copy is no part of
+/// it.
+bool isPlainValue(ast::Type *ty, bool cells = false) {
   if (auto *bt = ast::dyn_cast<ast::BuiltinType>(ty))
     return bt->getTypeKind() != ast::BuiltinType::Void;
+  if (cells && ast::isa<ast::AtomicType>(ty))
+    return true;
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
-    return isPlainValue(ot->getInnerType());
+    return isPlainValue(ot->getInnerType(), cells);
   if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty))
-    return isPlainValue(ft->getElementType());
+    return isPlainValue(ft->getElementType(), cells);
   if (auto *tt = ast::dyn_cast<ast::TupleType>(ty)) { // a struct too
     for (ast::Type *e : tt->getElementTypes())
-      if (!isPlainValue(e))
+      if (!isPlainValue(e, cells))
         return false;
     return true;
   }
@@ -46,16 +53,16 @@ bool isPlainValue(ast::Type *ty) {
     ast::Type *success = ft->getSuccessType();
     auto *bt = ast::dyn_cast<ast::BuiltinType>(success);
     if (!(bt && bt->getTypeKind() == ast::BuiltinType::Void) &&
-        !isPlainValue(success))
+        !isPlainValue(success, cells))
       return false;
     for (ast::Type *m : ft->getErrorTypes())
-      if (!isPlainValue(m))
+      if (!isPlainValue(m, cells))
         return false;
     return true;
   }
   if (auto *st = ast::dyn_cast<ast::ErrorSetType>(ty)) {
     for (ast::Type *m : st->getMembers())
-      if (!isPlainValue(m))
+      if (!isPlainValue(m, cells))
         return false;
     return true;
   }
@@ -64,7 +71,7 @@ bool isPlainValue(ast::Type *ty) {
     return false;
   for (size_t i = 0; i < et->getNumVariants(); ++i)
     if (ast::StructType *p = et->getPayload(i))
-      if (!isPlainValue(p))
+      if (!isPlainValue(p, cells))
         return false;
   return true;
 }
@@ -143,8 +150,10 @@ bool Sema::checkParallelRead(const ast::Expr *node, const std::string &name,
   // A plain value its module keeps on the thread that made it (`impl
   // !Sendable`) is not the pool's threads' to read.
   ast::Type *pinned = nullptr;
-  auto value = [&](ast::Type *t) {
-    if (!isPlainValue(t))
+  // What the iterations reach where it stands may hold cells; an error each
+  // copies may not.
+  auto value = [&](ast::Type *t, bool cells = true) {
+    if (!isPlainValue(t, cells))
       return false;
     if (isSendable(t))
       return true;
@@ -166,7 +175,7 @@ bool Sema::checkParallelRead(const ast::Expr *node, const std::string &name,
     const auto *ft = ast::dyn_cast<ast::FallibleType>(ty);
     for (ast::Type *e : ft ? ft->getErrorTypes() : std::vector<ast::Type *>{}) {
       pinned = nullptr;
-      if (value(e))
+      if (value(e, /*cells=*/false))
         continue;
       std::string why = "its error '" + typeName(e) + "' ";
       if (pinned) {
@@ -557,7 +566,7 @@ bool Sema::checkAtomicElementAssign(ast::SubscriptAssignStmt *node,
       !resolveExprType(ast::cast<ast::BinaryExpr>(node->getValue())->getLHS()))
     return false;
   node->setAtomicKind(*kind);
-  warnAtomicEveryIteration(node->getArray(), node->getLocation(),
+  warnAtomicEveryIteration(&place, node->getLocation(),
                            *kind != ast::AssignStmt::AtomicKind::Store);
   return true;
 }
@@ -690,10 +699,18 @@ bool Sema::isAtomicPlace(const ast::Expr *e) {
   if (const auto *id = ast::dyn_cast<ast::Identifier>(e)) {
     ty = CurrentScope ? CurrentScope->lookup(id->getName()) : nullptr;
   } else if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(e)) {
+    // A class's field, or a struct's, whose slot holds the cell.
     ast::Type *rt = ast::stripOptional(
         const_cast<ast::Expr *>(ma->getReceiver())->getResolvedType());
     if (const auto *ct = rt ? ast::dyn_cast<ast::ClassType>(rt) : nullptr)
       ty = ct->findField(ma->getFieldName());
+    else if (const auto *st = rt ? ast::dyn_cast<ast::StructType>(rt) : nullptr)
+      ty = st->findField(ma->getFieldName());
+  } else if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(e)) {
+    ast::Type *rt = const_cast<ast::Expr *>(ti->getTuple())->getResolvedType();
+    if (const auto *tt = rt ? ast::dyn_cast<ast::TupleType>(rt) : nullptr;
+        tt && ti->getIndex() < tt->getArity())
+      ty = tt->getElementType(ti->getIndex());
   }
   return ty && ast::isa<ast::AtomicType>(ty);
 }
@@ -709,6 +726,12 @@ bool Sema::samePlace(const ast::Expr *a, const ast::Expr *b) {
   const auto *ib = ast::dyn_cast<ast::Identifier>(b);
   if (ia || ib)
     return ia && ib && ia->getName() == ib->getName();
+  // A tuple's element (`t.0`, `ts[i].0`), a place of the tuple's storage.
+  const auto *ta = ast::dyn_cast<ast::TupleIndexExpr>(a);
+  const auto *tb = ast::dyn_cast<ast::TupleIndexExpr>(b);
+  if (ta || tb)
+    return ta && tb && ta->getIndex() == tb->getIndex() &&
+           samePlace(ta->getTuple(), tb->getTuple());
   const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(a);
   const auto *mb = ast::dyn_cast<ast::MemberAccessExpr>(b);
   return ma && mb && ma->getFieldName() == mb->getFieldName() &&
@@ -735,6 +758,8 @@ bool Sema::readsPlace(const ast::Expr *e, const ast::Expr *place) {
            readsPlace(te->getFalseExpr(), place);
   if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(e))
     return readsPlace(ma->getReceiver(), place);
+  if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(e))
+    return readsPlace(ti->getTuple(), place);
   if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(e))
     return readsPlace(se->getArray(), place) ||
            readsPlace(se->getIndex(), place);
@@ -864,6 +889,15 @@ void Sema::warnAtomicEveryIteration(const ast::Expr *place,
   const ast::Identifier *root = placeRoot(place);
   if (!root || !isOuterScope(CurrentScope->findOwner(root->getName())))
     return;
+  // A cell at the loop's variable (`cs[i].hits += 1`, `xs[i] += 1`) is each
+  // iteration's own.
+  const ParallelContext &loop = ParallelStack.back();
+  const ParallelContext::ElementPath path = elementPath(place);
+  for (size_t i = 0; i < path.Indices.size(); ++i)
+    if (const auto *id = ast::dyn_cast<ast::Identifier>(path.Indices[i]);
+        id && id->getName() == loop.Loop->getVar()->getName() &&
+        path.Owners[i] == loop.Boundary)
+      return;
   // A reduction stands in for an add; a store has none to offer.
   warning(loc, "'" + placeText(place) +
                    "' changes on every iteration of the 'parallel for': "
@@ -903,9 +937,17 @@ bool Sema::checkAtomicMemberAssign(ast::MemberAssignStmt *node,
       return true;
     }
   }
-  // Synthetic member access of the field: the place the value goes to.
-  ast::MemberAccessExpr place(node->getLocation(), node->getReceiver(),
+  // Synthetic member access of the field, or index of a tuple's element (as
+  // `t.0 += 1` spells its copy of the target): the place the value goes to.
+  ast::MemberAccessExpr field(node->getLocation(), node->getReceiver(),
                               node->getFieldName());
+  std::optional<ast::TupleIndexExpr> element;
+  if (ast::Type *rt = node->getReceiver()->getResolvedType();
+      rt && ast::isa<ast::TupleType>(rt) && !ast::isa<ast::StructType>(rt))
+    element.emplace(node->getLocation(), node->getReceiver(),
+                    std::stoul(node->getFieldName()));
+  const ast::Expr &place =
+      element ? static_cast<const ast::Expr &>(*element) : field;
   if (ast::isa<ast::AtomicArrayType>(at) && !inInit) {
     error(node->getLocation(), "'" + placeText(&place) + "' is an '" +
                                    typeName(at) +

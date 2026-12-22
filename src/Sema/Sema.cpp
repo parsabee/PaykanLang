@@ -4813,24 +4813,25 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
                                       slice->getElemQual()));
 
   // Anywhere else, an array of its own length of its elements' common type.
-  std::vector<ast::Type *> elemTys;
-  elemTys.reserve(node->getNumElements());
+  const size_t count = node->getNumElements();
+  std::vector<ast::Type *> elemTys(count, nullptr);
   const MovedMap movedBefore =
       node->isRepeat() ? S.MovedVars : MovedMap{}; // checkRepeatValue's
-  for (ast::Expr *elem : node->getElements()) {
+  auto visitElement = [&](size_t i, ast::Type *want) {
+    ast::Expr *elem = node->getElements()[i];
     // A place's cell is the element, as it is an untyped variable's
     // initializer (givesCell), and no element is a cell: `[c, d]` is no
     // quiet snapshot of the numbers they hold.
     S.WantAtomicHandle = Sema::givesCell(nullptr, elem);
-    auto *ty = visit(elem);
+    auto *ty = want ? visitInto(elem, want) : visit(elem);
     S.WantAtomicHandle = false;
     if (!ty)
-      return nullptr;
+      return false;
     if (ty == S.Ctx.getVoidTy()) {
       S.error(elem->getLocation(),
-              "array element " + std::to_string(elemTys.size()) +
+              "array element " + std::to_string(i) +
                   " has type 'void' (the expression produces no value)");
-      return nullptr;
+      return false;
     }
     if (auto *cell = ast::dyn_cast<ast::AtomicType>(ty)) {
       // The place, named without its `move`.
@@ -4841,7 +4842,7 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
       const std::string text =
           Sema::isPlaceChain(elem) ? S.placeText(place) : std::string();
       S.error(elem->getLocation(),
-              (text.empty() ? "array element " + std::to_string(elemTys.size())
+              (text.empty() ? "array element " + std::to_string(i)
                             : "'" + text + "'") +
                   " is an '" + typeName(cell) +
                   "', a cell, and an array's element is no cell of its own: "
@@ -4853,9 +4854,38 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
                              typeName(cell->getInnerType()) + "(" +
                              (text.empty() ? "..." : text) +
                              ")' reads the number it holds"));
-      return nullptr;
+      return false;
     }
-    elemTys.push_back(ty);
+    elemTys[i] = ty;
+    return true;
+  };
+  // A literal of numbers takes the type of the rest, as an operator's
+  // literal operand takes the other operand's (`[y, 5]` with `y: u8` is a
+  // `u8[2]`, as `y + 5` is a `u8`): typed after them, which it can be, as it
+  // reads and moves nothing; so do the literal parts of a tuple literal
+  // (`[p, (x, 5)]` with `p: (i32, u8)`).  The type is the first's of the
+  // rest that holds no literal (none is no type), else of the first of
+  // them.
+  const auto &elems = node->getElements();
+  for (size_t i = 0; i < count; ++i)
+    if (!Sema::isLiteralOfNumbers(elems[i]) && !visitElement(i, nullptr))
+      return nullptr;
+  ast::Type *rest = nullptr;
+  for (const bool holding : {false, true})
+    for (size_t i = 0; !rest && i < count; ++i)
+      if (elemTys[i] && elemTys[i] != S.Ctx.getNoneTy() &&
+          Sema::holdsLiteralOfNumbers(elems[i]) == holding)
+        rest = elemTys[i];
+  for (size_t i = 0; i < count; ++i) {
+    if (Sema::isLiteralOfNumbers(elems[i])) {
+      if (!visitElement(i, rest))
+        return nullptr;
+    } else if (rest && Sema::holdsLiteralOfNumbers(elems[i])) {
+      ast::Type *typed = S.typeLiteralParts(elems[i], rest);
+      if (!typed)
+        return nullptr;
+      elemTys[i] = typed;
+    }
   }
   // A None element is the absent value of the others' common type, as an
   // optional (#394): `[None, Node(1)]` is a `Node?[2]`.

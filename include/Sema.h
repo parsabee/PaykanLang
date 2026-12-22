@@ -851,7 +851,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// A warning when the atomic @p place of the enclosing function changes
   /// on every iteration of a `parallel for` (the statement at @p loc is
   /// the body's own, under no condition): each operation moves the cell's
-  /// cache line between cores (benchmarks/README.md).  @p counts: the
+  /// cache line between cores (benchmarks/README.md).  One reached at the
+  /// loop's variable (`cs[i].hits`) is each iteration's own.  @p counts: the
   /// change is an add (`+=`, `-=`), which a reduction may stand in for.
   void warnAtomicEveryIteration(const ast::Expr *place, ast::SourceLocation loc,
                                 bool counts);
@@ -887,6 +888,20 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// give its parameter (`mem::replace(xs[0], 5)` with `xs: u8[2]`), as an
   /// operator's literal operand takes the other operand's.
   static bool isLiteralOfNumbers(const ast::Expr *e);
+  /// Whether @p e holds a literal of numbers nothing else in it gives a
+  /// type: it is one, a tuple literal with one among its elements (`(x,
+  /// 5)`), or an array literal whose elements all hold one (`[(x, 5), (x,
+  /// 6)]`, where `[y, 5]` takes y's type).  An inferred call types those
+  /// parts after the rest, as it does a literal argument.
+  static bool holdsLiteralOfNumbers(const ast::Expr *e);
+  /// Types the literals of numbers in @p e (holdsLiteralOfNumbers) as the
+  /// parts of @p want they stand at, and the tuple and array literals
+  /// around them as what they then hold; every other part keeps its type.
+  /// The new type of @p e, or nullptr on an error (reported).
+  ast::Type *typeLiteralParts(ast::Expr *e, ast::Type *want);
+  /// @p e's type with its tuple and array literals' types rebuilt around the
+  /// literal parts typed since (typeLiteralParts).
+  ast::Type *literalPartsRetyped(ast::Expr *e);
   /// Adds to @p out the names in @p t where inference can bind a type
   /// parameter (unifyTypes): a named type, and the parts of a slice, fixed
   /// array, qualified type (`atomic T[2]` among them), result's value,
@@ -907,7 +922,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   static bool isElementOfPlace(const ast::Expr *e);
   /// Whether two index expressions are written the same.
   static bool sameIndex(const ast::Expr *a, const ast::Expr *b);
-  /// Whether @p e names an `atomic` variable, field or element.
+  /// Whether @p e names an `atomic` variable, field (a class's or a
+  /// struct's) or element (an array's or a tuple's).
   bool isAtomicPlace(const ast::Expr *e);
   /// `move` of a variable a live plain `match` binding reads is refused.
   bool checkNotReadByArm(const std::string &name, ast::SourceLocation loc);
@@ -5363,6 +5379,11 @@ private:
                   const StringSet &typeParams, StringMap<ast::Type *> &bindings,
                   InferenceConflict &conflict);
 
+  /// @p a and @p b, types that differ in their parts' forms only (#368), as
+  /// the one whose parts are the stronger of each pair (a unique part and a
+  /// `shared` one join to the `shared` one); nullptr when they differ
+  /// otherwise.
+  ast::Type *joinPartForms(ast::Type *a, ast::Type *b);
   /// Infer the type arguments of a generic call from its argument types.
   /// @p paramTypes are the template's declared parameter types; on success
   /// @p out holds one canonical type per type parameter, in order.  The
@@ -5373,14 +5394,10 @@ private:
   /// (`p: (int, Str?) = paired(1)` gives `paired`'s `U`).  The arguments
   /// @p argExprs, when given, are those the types are of: a cell of an
   /// array one gives as its handle goes to a parameter that is a cell
-  /// (checkArrayCellArg), and a literal of numbers is typed again against
-  /// the type the others give its parameter (isLiteralOfNumbers), its entry
+  /// (checkArrayCellArg), and a literal of numbers, an argument or a part
+  /// of a tuple literal one (holdsLiteralOfNumbers), is typed again against
+  /// the type the rest give its part of the parameter, its argument's entry
   /// of @p argTypes with it.
-  /// @p a and @p b, types that differ in their parts' forms only (#368), as
-  /// the one whose parts are the stronger of each pair (a unique part and a
-  /// `shared` one join to the `shared` one); nullptr when they differ
-  /// otherwise.
-  ast::Type *joinPartForms(ast::Type *a, ast::Type *b);
   bool inferTypeArgs(const std::string &templateName,
                      const std::vector<const std::string *> &typeParams,
                      const std::vector<ast::Type *> &paramTypes,

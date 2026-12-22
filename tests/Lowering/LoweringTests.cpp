@@ -6409,3 +6409,76 @@ fn main() -> int {
                                     << firstDifference(li.Text, lw.Text);
   }
 }
+
+// A literal in a tuple beside other elements, in an array literal beside
+// other elements, or for a parameter that names no type parameter (a
+// tuple's or an array's of literals alone too, `u8[]` as written), is
+// lowered as the type the call's written form gives it.
+TEST(Lowering, ALiteralInATupleArgumentIsLoweredAsItsWrittenForm) {
+  const std::string decls = R"(fn keep<T>(a: T, b: T) -> T { return b; }
+fn both<T is Copyable>(p: (T, T)) -> T { return p.1; }
+fn last<T is Copyable>(xs: view T[], y: T) -> T { return y; }
+fn k<T>(a: T, b: u8) -> u8 { return b; }
+fn put<U>(xs: view u8[], u: U) -> U { return u; }
+fn first<U is Copyable>(p: (u8, U)) -> U { return p.1; }
+fn main() -> int {
+  x: i32 = 3;
+  y: u8 = 7;
+  p: (i32, u8) = (1, 2);
+  q: (i32, (u8, i16)) = (1, (2, 3));
+)";
+  const std::vector<std::pair<std::string, std::string>> calls = {
+      {"let a = keep(p, (x, 5));", "let a = keep<(i32, u8)>(p, (x, 5));"},
+      {"let a = keep((x, 5), p);", "let a = keep<(i32, u8)>((x, 5), p);"},
+      {"let a = keep(q, (x, (y, -0)));",
+       "let a = keep<(i32, (u8, i16))>(q, (x, (y, -0)));"},
+      {"let a = both((y, 9));", "let a = both<u8>((y, 9));"},
+      {"let a = last([(x, 5), (x, 6)], p);",
+       "let a = last<(i32, u8)>([(x, 5), (x, 6)], p);"},
+      {"let a = k(1, 7);", "let a = k<int>(1, 7);"},
+      {"let a = keep((x, 5), (1, 2));",
+       "let a = keep<(i32, int)>((x, 5), (1, 2));"},
+      {"let a = put([1, 200], 3);", "let a = put<int>([1, 200], 3);"},
+      {"let a = put([7; 3], 3);", "let a = put<int>([7; 3], 3);"},
+      {"let a = first((7, 9));", "let a = first<int>((7, 9));"},
+  };
+  auto program = [&](const std::string &call) {
+    return decls + "  " + call + "\n  return 0;\n}\n";
+  };
+  for (const auto &[inferred, written] : calls) {
+    Lowered li = lower(program(inferred));
+    Lowered lw = lower(program(written));
+    ASSERT_TRUE(li.Ok) << inferred << "\n" << li.Error;
+    ASSERT_TRUE(lw.Ok) << written << "\n" << lw.Error;
+    EXPECT_TRUE(li.Text == lw.Text) << inferred << "\n"
+                                    << firstDifference(li.Text, lw.Text);
+  }
+}
+
+// A cell a tuple's element holds, or a struct's field in a tuple's element,
+// changes by `+=` and `-=` in one atomic add, as a variable's does: never a
+// load, an add and a store, of which threads changing it at once would lose
+// counts.  One set from the tuple's other cell is a load and a store.
+TEST(Lowering, ATuplesCellChangesByOneAtomicAdd) {
+  Lowered l = lower(R"(struct Counter { hits: atomic int; id: int; }
+fn bump(t: inout (atomic int, int), ts: inout (atomic int, int)[2],
+        p: inout (Counter, int)) {
+  t.0 += t.1;
+  ts[1].0 -= 2;
+  p.0.hits += 3;
+}
+fn copy(t: inout (atomic int, atomic int)) {
+  t.0 = t.1 + 1;
+}
+fn main() -> int { return 0; }
+)");
+  ASSERT_TRUE(l.Ok) << l.Error;
+  const std::string f = function(l.Text, "bump");
+  EXPECT_EQ(count(f, "PaykanAtomic_add"), 3u) << f;
+  EXPECT_EQ(count(f, "PaykanAtomic_store"), 0u) << f;
+  EXPECT_EQ(count(f, "PaykanAtomic_load"), 0u) << f;
+  const std::string c = function(l.Text, "copy");
+  EXPECT_EQ(count(c, "PaykanAtomic_add"), 0u) << c;
+  EXPECT_EQ(count(c, "PaykanAtomic_store"), 1u) << c;
+  EXPECT_EQ(count(c, "PaykanAtomic_load"), 1u) << c;
+}

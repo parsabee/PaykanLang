@@ -408,7 +408,10 @@ Output:
 30 world 1
 ```
 
-On its own, a literal is an array of its elements' common type: `int` and `float` give
+On its own, a literal is an array of its elements' common type: a number literal among
+other elements takes their type, as an operator's literal operand takes the other
+operand's (`[y, 5]` with `y: u8` is a `u8[2]`, and `[p, (x, 5)]` with `p: (i32, u8)` a
+`(i32, u8)[2]`), `int` and `float` give
 `float`, objects of different classes give their nearest common ancestor
 (`[Dog(), Cat()]` is an `Animal[2]`), and results give the one the others convert into
 (`[h(), g()]` of an `int ! Base` and an `int ! Sub` is an `(int ! Base)[2]`, see

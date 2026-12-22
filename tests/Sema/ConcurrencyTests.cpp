@@ -2057,6 +2057,182 @@ fn main() -> int {
   EXPECT_EQ(countWarnings(r), 3u) << r.Diagnostics;
 }
 
+// A `parallel for` body reaches the cells of the enclosing function's
+// values where they stand, as it does an `atomic` variable: a struct's, a
+// tuple's, an optional's and those of an array of them, beside their plain
+// parts, which it reads, and those of a buffer of cells.  A cell at the
+// loop's variable is each iteration's own, so only one changed on every
+// iteration at another index, or none, is reported.  A value with a part of
+// another kind (a `Str`) is still refused, and so are copying an element,
+// writing one at another index, reading one another iteration writes, and
+// writing or moving the tuple.
+TEST(Concurrency, AParallelForReachesTheCellsOfValues) {
+  auto r = semaCheck(R"(import ::memory as mem;
+struct Counter { hits: atomic int; id: int; }
+struct Grid { cells: atomic int[4]; scale: int; }
+fn bump(c: view atomic int) { c += 1; }
+fn sumIds(cs: view Counter[]) -> int {
+  s = 0;
+  parallel for i in 0..cs.len() { cs[i].hits += 1; s += cs[i].id; }
+  return s;
+}
+fn main() -> int {
+  cs = [Counter(0, 10), Counter(5, 20), Counter(9, 30)];
+  c: atomic int = 3;
+  t = (move c, 4);
+  ts: (atomic int, int)[2] = [(1, 2), (3, 4)];
+  g = Grid([0, 0, 0, 0], 2);
+  o: Counter? = Counter(1, 2);
+  xs = mem::Buffer<atomic int>();
+  total = 0;
+  parallel for i in 0..3 {
+    cs[i].id = cs[i].id + i;
+    cs[i].hits += cs[i].id;
+    bump(cs[i].hits);
+    g.cells[i] += g.scale;
+    t.0 += t.1;
+    total += ts[1].1;
+  }
+  parallel for i in 0..3 {
+    cs[0].hits += 1;
+    ts[i % 2].0 += ts[1 - i % 2].1;
+    if i == 0 { t.0 += 1; }
+    match o { v: view Counter { v.hits += 1; } None { } }
+    bump(xs.at(unsigned(i)));
+  }
+  parallel for i in 0..3 {
+    let old = mem::replace(cs[i], Counter(7, 7));
+  }
+  gs = [[Counter(0, 1), Counter(0, 2)], [Counter(0, 3), Counter(0, 4)]];
+  parallel for i in 0..3 {
+    bump(gs[i % 2][1].hits);
+    let i = 1;
+    cs[i].hits += 1;
+  }
+  return total + cs[0].hits + ts[0].0 + g.cells[1];
+})");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  const std::string every =
+      "' changes on every iteration of the 'parallel for': each atomic "
+      "operation moves its cache line between cores, at many times a "
+      "reduction's cost; ";
+  // The last is at a local named like the loop's variable, the same cell
+  // on every iteration.
+  for (const std::string &diag :
+       {":24:5: warning: 't.0" + every + "count in a reduction",
+        ":28:5: warning: 'cs[0].hits" + every + "count in a reduction",
+        ":29:5: warning: 'ts[...].0" + every + "count in a reduction",
+        ":41:5: warning: 'cs[i].hits" + every + "count in a reduction"})
+    EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
+                                                           << r.Diagnostics;
+  EXPECT_EQ(countWarnings(r), 4u) << r.Diagnostics;
+
+  auto bad = semaCheck(R"(struct Named { hits: atomic int; name: Str; }
+struct Counter { hits: atomic int; id: int; }
+fn main() -> int {
+  ns = [Named(0, "a"), Named(1, "b")];
+  cs = [Counter(0, 1), Counter(1, 2)];
+  nt = (Named(0, "a"), 1);
+  c: atomic int = 3;
+  t = (move c, 4);
+  parallel for i in 0..2 {
+    ns[i].hits += 1;
+    nt.1 += 0;
+  }
+  parallel for i in 0..2 {
+    let k = cs[i];
+  }
+  parallel for i in 0..2 {
+    cs[1 - i].id = 5;
+  }
+  parallel for i in 0..2 {
+    cs[i].id = 5;
+    if i == 0 { cs[0].hits += 1; }
+  }
+  parallel for i in 0..2 {
+    t.1 = 5;
+    let u = move t;
+  }
+  return 0;
+})");
+  EXPECT_EQ(bad.ErrorCount, 7u) << bad.Diagnostics;
+  expectErrors(
+      bad,
+      {":10:5: error: 'ns' (a 'Named[2]') cannot be used in a 'parallel for' "
+       "body: an iteration uses only values, arrays of values and 'atomic' "
+       "variables of the enclosing function",
+       ":11:5: error: 'nt' (a '(Named, int)') cannot be used in a 'parallel "
+       "for' body",
+       ":14:5: error: cannot copy 'cs[i]': 'Counter' holds move-only field "
+       "'hits' ('atomic int')",
+       ":17:8: error: 'cs' is written in a 'parallel for' body at an index "
+       "other than the loop's variable 'i': two iterations could write one "
+       "element",
+       ":21:17: error: 'cs' is written in a 'parallel for' body and cannot be "
+       "read there except at the place written",
+       ":24:5: error: cannot assign to element '.1' of type '(atomic int, "
+       "int)': tuples are immutable",
+       ":25:13: error: 't' is moved in a 'parallel for' body: what the "
+       "enclosing function holds changes only by a reduction of a variable, "
+       "or at the loop's variable in an array"});
+}
+
+// A cell a tuple's element or a struct's field holds is reached by its
+// operations, as a variable's or a class field's is: `t.0 += e` is its add,
+// so `t.0 = t.0 * 2` reads and writes it separately, and it is no variable
+// to write (`inout`, `compareExchange`'s first argument), its slot holding
+// the cell, not the number; a `view` of the number reads it.  A store reads
+// a cell through a tuple's element too (`d = ps[d].1`).
+TEST(Concurrency, ACellOfATupleOrAStructIsReachedByItsOperations) {
+  auto r = semaCheck(R"(struct Counter { hits: atomic int; id: int; }
+fn see(n: view int) -> int { return n; }
+fn main() -> int {
+  c: atomic int = 0;
+  t = (move c, 2);
+  s = Counter(1, 2);
+  p = (Counter(3, 4), 5);
+  t.0 += t.1;
+  t.0 -= 1;
+  s.hits += s.id;
+  p.0.hits += p.1;
+  return see(s.hits) + see(t.0) + see(p.0.hits);
+})");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  auto bad = semaCheck(R"(struct Counter { hits: atomic int; id: int; }
+fn set(n: inout int) { n = 9; }
+fn main() -> int {
+  c: atomic int = 0;
+  t = (move c, 2);
+  s = Counter(1, 2);
+  p = (Counter(3, 4), 5);
+  d: atomic int = 0;
+  t.0 = t.0 * 2;
+  p.0.hits = p.0.hits + 1 + 1;
+  set(s.hits);
+  set(p.0.hits);
+  let a = d.compareExchange(s.hits, 5);
+  let b = d.compareExchange(t.0, 5);
+  ps: (int, int)[2] = [(1, 2), (3, 4)];
+  d = ps[d].1;
+  return 0;
+})");
+  EXPECT_EQ(bad.ErrorCount, 7u) << bad.Diagnostics;
+  expectErrors(
+      bad,
+      {":9:3: error: 't.0' is 'atomic': this operator reads and writes it "
+       "separately",
+       ":10:3: error: 'p.0.hits' is 'atomic': 'p.0.hits = ...' reads and "
+       "writes it separately",
+       ":11:7: error: 's.hits' is 'atomic': it has no address and cannot be "
+       "passed to 'inout' parameter 'n'",
+       ":12:7: error: 'p.0.hits' is 'atomic': it has no address",
+       ":13:29: error: 'compareExchange' writes the value it found into its "
+       "first argument: it is a variable of type 'int', not a value",
+       ":14:29: error: 'compareExchange' writes the value it found",
+       ":16:3: error: 'd' is 'atomic': 'd = ...' reads and writes it "
+       "separately"});
+}
+
 // -- `atomic`
 
 // An `atomic` place holds any number type, `bool` or `char`, as a variable
@@ -4835,6 +5011,9 @@ impl D { view fn message() -> Str => "D"; }
 fn fail(s: shared Node) -> Node ! E { raise E(s); }
 fn both(s: shared Node) -> Node ! E | D { raise D(3); }
 fn plain() -> Node ! D { raise D(7); }
+struct C is Raisable { hits: atomic int; }
+impl C { view fn message() -> Str => "C"; }
+fn cell() -> Node ! C { raise C(0); }
 fn main() -> int {
   let s: shared Node = Node(1);
   let z: atomic Node ! E = fail(s);
@@ -4842,6 +5021,7 @@ fn main() -> int {
   let y: atomic Node ! E | D = both(s);
   let d: atomic Node ! D = plain();
   let c: mutex Node ! D = plain();
+  let k: atomic Node ! C = cell();
   total: atomic int = 0;
   parallel for i in 0..4 {
     match z { n: view Node { } ! e: view E { total += e.s.id; } }
@@ -4849,6 +5029,7 @@ fn main() -> int {
     match y { n: view Node { } ! e: view E { } ! e: view D { } }
     match d { n: view Node { } ! e: view D { total += e.code; } }
     match c { n: view Node { } ! e: view D { total += e.code; } }
+    match k { n: view Node { } ! e: view C { total += e.hits; } }
   }
   return total;
 }
@@ -4856,9 +5037,14 @@ fn main() -> int {
   const std::string why = " cannot be used in a 'parallel for' body: its "
                           "error 'E' is no value of plain parts: its field "
                           "'s' is a 'shared Node'";
+  // An error holding a cell is copied too, though a value's cells are
+  // reached where they stand.
   expectErrors(
-      r, {(":19:11: error: 'z' (an 'atomic Node ! E')" + why).c_str(),
-          (":20:11: error: 'm' (a 'mutex Node ! E')" + why).c_str(),
-          (":21:11: error: 'y' (an 'atomic Node ! D | E')" + why).c_str()});
-  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+      r, {(":23:11: error: 'z' (an 'atomic Node ! E')" + why).c_str(),
+          (":24:11: error: 'm' (a 'mutex Node ! E')" + why).c_str(),
+          (":25:11: error: 'y' (an 'atomic Node ! D | E')" + why).c_str(),
+          ":28:11: error: 'k' (an 'atomic Node ! C') cannot be used in a "
+          "'parallel for' body: its error 'C' is no value of plain parts: its "
+          "field 'hits' is an 'atomic int'"});
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
 }

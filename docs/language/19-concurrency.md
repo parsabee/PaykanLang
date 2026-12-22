@@ -1017,7 +1017,10 @@ ys[7] = 15
 
 A body may read values of the enclosing function (numbers, `bool`, `char`, enums, results
 whose success and errors are such values ([Errors](20-errors.md#results-are-values)), and
-arrays of them, `view` or `inout`), its cells and frozen objects (`atomic`, `mutex` and
+arrays of them, `view` or `inout`), its cells, the cells a struct or a tuple of such values
+holds (`cs[i].hits += 1` with `cs` an array of structs with a `hits: atomic int` field,
+`t.0 += 1` with `t` an `(atomic int, int)`), each reached where it stands by its atomic
+operations as a cell variable is, and frozen objects (`atomic`, `mutex` and
 `atomic` variables; a `mutex Node ! E` or an `atomic Node ! E` result when its errors are
 such values too, since each iteration copies its error: `'z' (an 'atomic Node ! E') cannot be
 used in a 'parallel for' body: its error 'E' is no value of plain parts: its field 's' is a
@@ -1098,7 +1101,8 @@ hits = 1000
 ```
 
 An atomic add costs far more than a reduction, because every add moves the cell's cache line
-between cores, so a cell changed on *every* iteration is reported:
+between cores, so a cell changed on *every* iteration is reported (one reached at the loop's
+variable, `xs[i] += 1` or `cs[i].hits += 1`, is each iteration's own, and is not):
 
 ```text
 warning: 'hits' changes on every iteration of the 'parallel for': each atomic operation moves its cache line between cores, at many times a reduction's cost; count in a reduction (a plain variable of the enclosing function, '+='), or change it less often
@@ -2384,7 +2388,8 @@ one.
   statement. `..=` and `step` are allowed; the range is evaluated once, as for `for`.
 - A body uses, of the enclosing function: values (numbers, `bool`, `char`, enums, and arrays
   of them, a `view` or `inout` slice too), read only unless a reduction; `atomic`, `mutex`
-  and `atomic` variables and parameters. A
+  and `atomic` variables and parameters; and the cells of structs and tuples of such values,
+  arrays of them too, by their atomic operations (`cs[i].hits += 1`). A
   reference, a `Str`, a function value or an array of references is an error (`'nodes' (a
   'Node[2]') cannot be used in a 'parallel for' body: an iteration uses only values, arrays
   of values and 'atomic' variables of the enclosing function`).

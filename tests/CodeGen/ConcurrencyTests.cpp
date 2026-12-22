@@ -1565,6 +1565,73 @@ TEST(Concurrency, ACellInAnElementOrATupleLiteralIsTheCellItself) {
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
+// A `parallel for` body on the pool (a call in it, and 10000 iterations)
+// changes the cells of the enclosing function's values where they stand,
+// from every thread at once: a struct's in an array, a tuple's, a struct's
+// array cell, a tuple's in an array and a buffer's, so every operation
+// counts.  A body that writes a plain field at the loop's variable reads its
+// element's cell beside it.  With and without the passes the driver runs.
+TEST(Concurrency, AParallelForReachesTheCellsOfValues) {
+  const std::string source = R"(import ::io;
+    import ::error as err;
+    import ::memory as mem;
+    struct Counter { hits: atomic int; id: int; }
+    struct Grid { cells: atomic int[4]; scale: int; }
+    fn bump(c: view atomic int) { c += 1; }
+    fn fill(xs: inout mem::Buffer<atomic int>) -> ! err::Status {
+      try xs.grow(3);
+      for i in 0..3 { try xs.set(unsigned(i), 0); }
+    }
+    fn main() -> int {
+      cs = [Counter(0, 1), Counter(0, 2), Counter(0, 3), Counter(0, 4)];
+      c: atomic int = 0;
+      t = (move c, 2);
+      g = Grid([0, 0, 0, 0], 3);
+      ts: (atomic int, int)[2] = [(0, 5), (0, 7)];
+      xs = mem::Buffer<atomic int>();
+      match fill(xs) { void { } e: _ { return 1; } }
+      parallel for i in 0..10000 {
+        cs[i % 4].hits += cs[i % 4].id;
+        bump(cs[0].hits);
+        if i % 2 == 0 { t.0 += t.1; }
+        g.cells[i % 4] += g.scale;
+        ts[i % 2].0 += ts[1 - i % 2].1;
+        bump(xs.at(unsigned(i % 3)));
+      }
+      io::println(Str(cs[0].hits) + " " + Str(cs[1].hits) + " " +
+                  Str(cs[2].hits) + " " + Str(cs[3].hits));
+      io::println(Str(t.0) + " " + Str(g.cells[0] + g.cells[3]) + " " +
+                  Str(ts[0].0) + " " + Str(ts[1].0));
+      io::println(Str(xs.at(0)) + " " + Str(xs.at(1)) + " " + Str(xs.at(2)));
+      parallel for i in 0..4 {
+        cs[i].id = i * 10;
+        bump(cs[i].hits);
+      }
+      io::println(Str(cs[0].id) + " " + Str(cs[3].id) + " " +
+                  Str(cs[0].hits) + " " + Str(cs[3].hits));
+      gs = [[Counter(0, 0), Counter(0, 0)], [Counter(0, 0), Counter(0, 0)]];
+      parallel for i in 0..10000 {
+        gs[i % 2][i % 3 % 2].hits += 1;
+      }
+      io::println(Str(gs[0][0].hits) + " " + Str(gs[0][1].hits) + " " +
+                  Str(gs[1][0].hits) + " " + Str(gs[1][1].hits));
+      return 0;
+    }
+  )";
+  for (bool passes : {false, true}) {
+    LeakGuard g;
+    paykan::pir::Statistics stats;
+    auto r =
+        passes ? compilePassesAndRun(source, stats) : compileAndRun(source);
+    ASSERT_TRUE(r.CompileOk) << r.StdErr;
+    EXPECT_EQ(r.StdOut, "12500 5000 7500 10000\n10000 15000 35000 25000\n"
+                        "3334 3333 3333\n0 30 12501 10001\n"
+                        "3334 1666 3333 1667\n")
+        << passes;
+    EXPECT_EQ(liveBlocksAfterRun(), 0) << passes;
+  }
+}
+
 TEST(Concurrency, APlainArrayFlowsIntoAnAtomicSlotAsANewCell) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;

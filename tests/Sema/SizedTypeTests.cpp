@@ -218,6 +218,42 @@ TEST(SizedTypes, AConditionalsLiteralArmTakesTheSlotsOrTheOtherArmsType) {
               "ternary branches have incompatible types 'u8' and 'float'");
 }
 
+TEST(SizedTypes, AnArrayLiteralsNumberLiteralTakesTheOtherElementsType) {
+  // As an operator's literal operand does: the first element of the rest,
+  // on either side, gives its type to the literals, a tuple literal's
+  // literal parts and a nested array literal's included, and to a call
+  // (`fill`) as an array of it.  `int` and `float` still promote.
+  expectOk(R"(
+    fn fill<T>(xs: view T[], v: T) -> int { return 1; }
+    fn main() -> int {
+      x: i32 = 7;  y: u8 = 1;  f: f32 = 0.5;  n = 4;
+      a = [x, 5];  a2: i32[2] = a;
+      b = [5, y, -0];  b2: u8[3] = b;
+      c = [f, 1, 2.5];  c2: f32[3] = c;
+      p: (i32, u8) = (1, 2);
+      d = [(x, 5), p];  d2: (i32, u8)[2] = d;
+      e = [p, (3, 4)];  e2: (i32, u8)[2] = e;
+      g = [[y, 1], [2, 3]];  g2: u8[2][2] = g;
+      h = [n, 2.5];  h2: float[2] = h;
+      k = [(x, 5), (x, 6)];  k2: (i32, int)[2] = k;
+      m = [None, y, 9];  m2: u8?[3] = m;
+      return fill([y, 1], 2);
+    }
+  )");
+  // The literal is checked against that type, and only a literal adapts.
+  expectError(inMain("y: u8 = 1; a = [y, 300];"),
+              "the literal 300 does not fit in 'u8' (0 to 255)");
+  expectError(inMain("p: (i32, u8) = (1, 2); x: i32 = 1; a = [p, (x, 256)];"),
+              "the literal 256 does not fit in 'u8' (0 to 255)");
+  expectError(inMain("y: u8 = 1; a = [y, 1.5];"),
+              "array literal has inconsistent element types: 'u8' and 'float'");
+  expectError(inMain("y: u8 = 1; n = 5; a = [y, n];"),
+              "array literal has inconsistent element types: 'u8' and 'int'");
+  expectError(inMain("a = [5, 6]; b: u8[2] = a;"),
+              "initializer of type 'int[2]' does not match declared type "
+              "'u8[2]' for variable 'b'");
+}
+
 TEST(SizedTypes, ArithmeticHasTheOperandsTypeAndComparisonsAreBool) {
   expectOk(inMain(R"(
     a: u8 = 1;  b: u8 = a + a;  c: u8 = a * a - a;  d: u8 = a / a;  e: u8 = a % a;

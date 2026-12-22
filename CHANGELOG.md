@@ -1742,7 +1742,39 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   takes the type the other arguments give its parameter, as an operator's literal operand
   does, and is checked against it (`the literal 300 does not fit in 'u8' (0 to 255)`); two
   literals of different types still conflict, and a conflict names its two types in the
-  order the arguments are written.
+  order the arguments are written. So does a literal in a tuple beside other elements
+  (`keep(p, (x, 5))` with `p: (i32, u8)`, which was `deduced as both '(i32, u8)' and '(i32,
+  int)'`, and `both((y, 9))` with `fn both<T>(p: (T, T))`, `y: u8`), in an array literal of
+  such tuples, and a literal for a parameter that names no type parameter, which kept
+  `int` (`k(1, 7)` with `fn k<T>(a: T, b: u8)` was `argument 2 of 'k<int>' has type 'int',
+  expected 'u8'`). So did the literals of a tuple or an array of literals alone where
+  their part names none: `first((7, 9))` with `fn first<U>(p: (u8, U))` was `has type
+  '(int, int)', expected '(u8, int)'`, and `put([1, 2], 3)` with `fn put<U>(xs: view u8[],
+  u: U)` was `has type 'int[2]', expected 'u8[]'`. A literal where another argument's cell
+  gives the type is what the cell holds: `keep(move c8, 255)` with `c8: atomic u8` was
+  `deduced as both 'atomic u8' and 'int'`.
+- A number literal in an array literal kept its own type against the other elements, so
+  `[y, 5]` with `y: u8` was `array literal has inconsistent element types: 'u8' and 'int'`,
+  as were `[f, 1]` with `f: f32` and `[p, (x, 5)]` with `p: (i32, u8)`. It takes the type
+  of the other elements, as an operator's literal operand does, and is checked against it;
+  `int` and `float` still give `float`.
+- A `parallel for` body could not use a struct or a tuple holding a cell, or an array of
+  them (`'cs' (a 'Counter[3]') cannot be used in a 'parallel for' body`), nor a
+  `mem::Buffer` of cells. It reaches their cells where they stand by their atomic
+  operations, as it does an `atomic` variable, and reads their plain parts; a part of
+  another kind (a `Str`) is still refused. A cell reached at the loop's variable (`xs[i] +=
+  1`, `cs[i].hits += 1`) is each iteration's own, so it is no longer reported as changed on
+  every iteration.
+- `t.0 += e` on a tuple's cell element, or on a cell field of a struct in a tuple, read the
+  cell, added and stored it in separate operations, so threads changing it at once lost
+  counts, and `t.0 = t.0 * 2` was taken as a store. It is one atomic add, as for a
+  variable's cell, and `t.0 = t.0 * 2` is `'t.0' is 'atomic': this operator reads and
+  writes it separately`, as is a store that reads the cell through a tuple's element (`d =
+  ps[d].1`, which read `d` and stored it separately). A struct's cell field was taken for
+  an `int` variable, so `set(s.hits)` with `fn set(n: inout int)` overwrote the slot
+  holding the cell (the program then crashed), and so did `d.compareExchange(s.hits, 5)`;
+  both are refused (`'s.hits' is 'atomic': it has no address and cannot be passed to
+  'inout' parameter 'n'`), as for a class's cell field.
 - Inside a `try`, the calls in a conditional's arms passed to a parameter that is a result
   were covered, though a call passed there alone goes as it is: `try keep(if c then
   parse(a) else parse(b))` with `keep(r: int ! E)` left the function when the arm failed
