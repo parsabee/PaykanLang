@@ -1998,12 +1998,8 @@ Sema::cloneImplFor(ast::ImplDecl *im, const std::string &instName,
                    const std::vector<const std::string *> &typeParams,
                    bool foreign) {
   // By the block's own names for the type parameters.
-  Subst s;
-  for (size_t i = 0; i < args.size(); ++i)
-    s[*im->getTypeParams()[i]] = args[i];
-  ast::ASTCloner c(Ctx, std::move(s), nullptr, foreign);
-  c.recordTypeArgs(WrittenTypeArgs, im->getTypeParams(), instName);
-  c.recordWrittenDecls(WrittenDecls);
+  ast::ASTCloner c =
+      instanceCloner(im->getTypeParams(), args, instName, foreign);
   c.writeParamsAs(im->getTypeParams(), typeParams);
   ast::ImplDecl *copy = c.cloneImplDecl(im, instName);
   ImplCopyOf[copy] = im;
@@ -3029,39 +3025,24 @@ Sema::instantiateMember(const FoundMethodTemplate &found,
   };
   ast::Type *ownerTy =
       found.Class ? static_cast<ast::Type *>(found.Class) : found.value();
-  if (templateStopped(tmpl))
-    return nullptr;
-  if (instantiationDepth() >= kMaxInstantiationDepth) {
-    error(loc, "instantiating '" + instName +
-                   "' exceeds the maximum instantiation depth (" +
-                   std::to_string(kMaxInstantiationDepth) + ")");
-    stopTemplate(tmpl);
-    return failed();
-  }
   const std::vector<uint64_t> *argParams = writtenArgParams(written);
   bool grows = false;
-  if (!checkGrowingInstantiation(tmpl, instName, argParams, loc, grows))
-    return failed();
+  if (!mayInstantiate(tmpl, instName, argParams, loc, grows, failed))
+    return nullptr;
 
   // One copy, with the owner's arguments (by the block's names for them)
-  // and the member's own put in together.
+  // and the member's own put in together.  (Its written type arguments are
+  // followed by its own parameters, which are what its name is measured
+  // by: argumentNestings.)
   const ModuleTemplates *origin = foreignOrigin(tmpl);
-  std::unordered_map<std::string, ast::Type *> subst;
-  for (size_t i = 0; i < names.Params.size() && i < allArgs.size(); ++i)
-    subst[*names.Params[i]] = allArgs[i];
-  ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, origin != nullptr);
-  // (Its written type arguments are followed by its own parameters, which
-  // are what its name is measured by: argumentNestings.)
-  cloner.recordTypeArgs(WrittenTypeArgs, tmpl->getTypeParams(), instName);
-  cloner.recordWrittenDecls(WrittenDecls);
   ast::FuncDecl *clone =
-      cloner.cloneFuncDecl(tmpl, isStatic ? instName : memberName);
+      instanceCloner(names.Params, allArgs, instName, origin != nullptr,
+                     &tmpl->getTypeParams())
+          .cloneFuncDecl(tmpl, isStatic ? instName : memberName);
   MemberInstanceOf[clone] = found.T;
 
-  const InstantiationFrame request = frameAt(instName, loc);
-  InstantiationStack.push_back(request);
-  const InstantiatingTemplate self{tmpl, &Ctx.intern(instName), argParams};
-  InstantiatingTemplates.push_back(self);
+  InstantiationStack.push_back(frameAt(instName, loc));
+  InstantiatingTemplates.push_back({tmpl, &Ctx.intern(instName), argParams});
   bool ok = true;
   ast::MethodDecl *md = nullptr;
   {
@@ -3073,25 +3054,13 @@ Sema::instantiateMember(const FoundMethodTemplate &found,
     else
       md = declareMethod(clone, ownerTy, nullptr, ast::MethodDecl::Impl, ok);
   }
+  PendingInstantiation pending =
+      pendingInstance(instName, loc, origin, names.Params, allArgs, grows);
   InstantiatingTemplates.pop_back();
   InstantiationStack.pop_back();
   if (!ok || (!isStatic && !md))
     return failed();
 
-  PendingInstantiation pending;
-  pending.Name = instName;
-  pending.Depth = instantiationDepth() + 1;
-  pending.RequestLoc = loc;
-  pending.Origin = origin;
-  pending.RequestFile = request.File;
-  pending.RequestLines = request.Lines;
-  for (const std::string *p : names.Params)
-    pending.TypeParams.insert(*p);
-  pending.Args = std::move(allArgs);
-  pending.Templates = InstantiatingTemplates;
-  pending.Templates.push_back(self);
-  pending.Frames = InstantiationStack;
-  pending.Grows = grows;
   if (isStatic) {
     // Another module's template's: the instantiation's, not this module's
     // to export (declareInstantiationStatics).
@@ -3497,35 +3466,62 @@ bool Sema::checkGrowingInstantiation(const ast::Decl *tmpl,
   while ((static_cast<unsigned char>(shown[cut]) & 0xC0) == 0x80)
     --cut;
   const auto *fn = ast::dyn_cast<ast::FuncDecl>(tmpl);
-  const bool method = fn && !fn->isStatic() && MethodTemplateParams.count(fn);
-  const char *kind = method                            ? "method"
-                     : fn                              ? "function"
-                     : ast::isa<ast::ClassDecl>(tmpl)  ? "class"
-                     : ast::isa<ast::StructDecl>(tmpl) ? "struct"
-                                                       : "enum";
   error(loc, "instantiating '" + shown.substr(0, cut) +
                  "...' inside an instantiation of '" +
                  (fn ? fn->getName() : templateDeclName(tmpl)) +
                  "' exceeds the maximum instantiation name length (" +
                  std::to_string(kMaxGrowingInstantiationName) +
                  " characters; this one has " + std::to_string(shown.size()) +
-                 "); a generic " + kind +
+                 "); a generic " + templateKind(tmpl) +
                  " may not instantiate itself with an ever-growing type "
                  "argument");
-  stopTemplate(tmpl);
   return false;
 }
 
-std::string Sema::selfGrowthAdvice(const ast::Decl *tmpl,
-                                   const char *kind) const {
-  // Only a template instantiated inside an instance of its own grows: a
-  // chain of distinct templates is as deep as it is written.
-  if (std::none_of(
-          InstantiatingTemplates.begin(), InstantiatingTemplates.end(),
-          [&](const InstantiatingTemplate &t) { return t.Template == tmpl; }))
-    return "";
-  return std::string("; a generic ") + kind +
-         " may not instantiate itself with an ever-growing type argument";
+const char *Sema::templateKind(const ast::Decl *tmpl) const {
+  if (const auto *fn = ast::dyn_cast<ast::FuncDecl>(tmpl))
+    return !fn->isStatic() && MethodTemplateParams.count(fn) ? "method"
+                                                             : "function";
+  return ast::isa<ast::ClassDecl>(tmpl)    ? "class"
+         : ast::isa<ast::StructDecl>(tmpl) ? "struct"
+                                           : "enum";
+}
+
+bool Sema::mayInstantiate(const ast::Decl *tmpl, const std::string &instName,
+                          const std::vector<uint64_t> *argParams,
+                          ast::SourceLocation loc, bool &grows,
+                          const std::function<void()> &refused) {
+  const InstantiationFrame *first =
+      InstantiationStack.empty() ? nullptr : &InstantiationStack.front();
+  if (auto it = StoppedTemplates.find(tmpl);
+      first && it != StoppedTemplates.end())
+    for (const InstantiationFrame &f : it->second)
+      if (f.Name == first->Name && f.RequestLoc == first->RequestLoc &&
+          f.File == first->File) {
+        ++SuppressedFollowOns;
+        return false;
+      }
+  if (instantiationDepth() >= kMaxInstantiationDepth) {
+    // A type's template instantiated inside an instance of its own grows; a
+    // chain of distinct templates is as deep as it is written.
+    std::string advice;
+    if (!ast::isa<ast::FuncDecl>(tmpl) &&
+        std::any_of(
+            InstantiatingTemplates.begin(), InstantiatingTemplates.end(),
+            [&](const InstantiatingTemplate &t) { return t.Template == tmpl; }))
+      advice = std::string("; a generic ") + templateKind(tmpl) +
+               " may not instantiate itself with an ever-growing type "
+               "argument";
+    error(loc, "instantiating '" + instName +
+                   "' exceeds the maximum instantiation depth (" +
+                   std::to_string(kMaxInstantiationDepth) + ")" + advice);
+  } else if (checkGrowingInstantiation(tmpl, instName, argParams, loc, grows)) {
+    return true;
+  }
+  if (first)
+    StoppedTemplates[tmpl].push_back(*first);
+  refused();
+  return false;
 }
 
 void Sema::reportInstantiationClash(const ast::Decl *tmpl,
@@ -3750,57 +3746,24 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
     ClassInstantiations[instName] = nullptr;
     return nullptr;
   }
-  if (templateStopped(tmpl))
-    return nullptr;
-  if (instantiationDepth() >= kMaxInstantiationDepth) {
-    error(loc, "instantiating '" + instName +
-                   "' exceeds the maximum instantiation depth (" +
-                   std::to_string(kMaxInstantiationDepth) + ")" +
-                   selfGrowthAdvice(tmpl, "class"));
-    stopTemplate(tmpl);
-    ClassInstantiations[instName] = nullptr;
-    return nullptr;
-  }
   const std::vector<uint64_t> *argParams = writtenArgParams(written);
   bool grows = false;
-  if (!checkGrowingInstantiation(tmpl, instName, argParams, loc, grows)) {
-    ClassInstantiations[instName] = nullptr;
+  if (!mayInstantiate(tmpl, instName, argParams, loc, grows,
+                      [&] { ClassInstantiations[instName] = nullptr; }))
     return nullptr;
-  }
 
-  // Clone the template with the type parameters substituted.
-  std::unordered_map<std::string, ast::Type *> subst;
-  for (size_t i = 0; i < args.size(); ++i)
-    subst[*tmpl->getTypeParams()[i]] = args[i];
-  ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, origin != nullptr);
-  cloner.recordTypeArgs(WrittenTypeArgs, tmpl->getTypeParams(), instName);
-  cloner.recordWrittenDecls(WrittenDecls);
-  ast::ClassDecl *clone = cloner.cloneClassDecl(tmpl, instName);
-  // And its `impl` blocks, each by its own names for the type parameters.
+  // Clone the template with the type parameters substituted, and its
+  // `impl` blocks.
+  ast::ClassDecl *clone =
+      instanceCloner(tmpl->getTypeParams(), args, instName, origin != nullptr)
+          .cloneClassDecl(tmpl, instName);
   const InstantiationFrame request = frameAt(instName, loc);
-  const size_t late = LateImpls.size();
-  if (auto it = TemplateImpls.find(tmpl); it != TemplateImpls.end())
-    for (auto *im : it->second) {
-      // A block bounded on its parameters (`impl List<T is Cloneable>`) joins
-      // only the instances whose arguments meet the bounds (#369): now, or
-      // once what the bounds ask can be told (joinLateImpls).  One that
-      // lays the type out joins now if they hold already.
-      const bool later = joinsLater(im, args);
-      if ((!later || laysOut(im, /*ofClass=*/true)) &&
-          implBoundsHold(im, args)) {
-        cloneImplFor(im, instName, args, tmpl->getTypeParams(),
-                     origin != nullptr);
-      } else if (later) {
-        LateImpls.push_back(
-            {tmpl, im, instName, args, origin, InstantiationStack, {}});
-        LateImpls.back().Frames.push_back(request);
-      }
-    }
+  const size_t late = joinTemplateImpls(tmpl, tmpl->getTypeParams(), instName,
+                                        args, origin, request);
 
   recordInstantiationSite(tmpl, request);
   InstantiationStack.push_back(request);
-  const InstantiatingTemplate self{tmpl, &clone->getName(), argParams};
-  InstantiatingTemplates.push_back(self);
+  InstantiatingTemplates.push_back({tmpl, &clone->getName(), argParams});
   std::optional<MakingInstance> making(std::in_place, *this, tmpl, args);
   OriginSource inOrigin(*this, origin);
   bool ok = true;
@@ -3875,41 +3838,13 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
     if (ok)
       declareConstructor(clone, ct);
   }
-  // A copy: checking one may ask for an instance, whose blocks join the
-  // table this list is in.
-  const std::vector<ast::ImplDecl *> traitImpls = ImplsByClass[instName];
-  for (auto *im : traitImpls) {
-    if (!ok || !im->getTrait())
-      continue;
-    if (!ImplsChecked)
-      PendingTraitImpls.push_back(
-          {im, ct, InstantiationStack, origin, CurrentInstantiationDepth});
-    else if (!checkTraitImpl(im, ct))
-      ok = false;
-  }
+  ok = ok && checkInstanceTraitImpls(instName, ct, origin);
 
-  PendingInstantiation pending;
+  PendingInstantiation pending = pendingInstance(
+      instName, loc, origin, tmpl->getTypeParams(), args, grows);
   pending.Class = clone;
-  pending.Name = instName;
-  pending.Depth = instantiationDepth();
-  pending.RequestLoc = loc;
-  pending.Origin = origin;
-  pending.RequestFile = request.File;
-  pending.RequestLines = request.Lines;
-  for (auto *p : tmpl->getTypeParams())
-    pending.TypeParams.insert(*p);
-  pending.Args = args;
-  pending.Templates = InstantiatingTemplates;
-  // (Its own request is on the stack still.)
-  pending.Frames.assign(InstantiationStack.begin(),
-                        InstantiationStack.end() - 1);
-  pending.Grows = grows;
-  // Its blocks that wait are its own from here: before the outermost
-  // instance is whole (making), which joins them.
   if (ok)
-    for (size_t i = late; i < LateImpls.size(); ++i)
-      if (LateImpls[i].Inst == instName)
-        LateImpls[i].Base = pending;
+    adoptLateImpls(late, pending);
   HalfMade.erase(ct);
   making.reset();
   InstantiatingTemplates.pop_back();
@@ -4074,30 +4009,15 @@ std::string Sema::instantiateFunction(const std::string &name,
     FuncInstantiations[instName] = true;
     return instName;
   }
-  if (templateStopped(tmpl))
-    return "";
-  if (instantiationDepth() >= kMaxInstantiationDepth) {
-    error(loc, "instantiating '" + instName +
-                   "' exceeds the maximum instantiation depth (" +
-                   std::to_string(kMaxInstantiationDepth) + ")");
-    stopTemplate(tmpl);
-    FuncInstantiations[instName] = false;
-    return "";
-  }
   const std::vector<uint64_t> *argParams = writtenArgParams(written);
   bool grows = false;
-  if (!checkGrowingInstantiation(tmpl, instName, argParams, loc, grows)) {
-    FuncInstantiations[instName] = false;
+  if (!mayInstantiate(tmpl, instName, argParams, loc, grows,
+                      [&] { FuncInstantiations[instName] = false; }))
     return "";
-  }
 
-  std::unordered_map<std::string, ast::Type *> subst;
-  for (size_t i = 0; i < args.size(); ++i)
-    subst[*tmpl->getTypeParams()[i]] = args[i];
-  ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, origin != nullptr);
-  cloner.recordTypeArgs(WrittenTypeArgs, tmpl->getTypeParams(), instName);
-  cloner.recordWrittenDecls(WrittenDecls);
-  ast::FuncDecl *clone = cloner.cloneFuncDecl(tmpl, instName);
+  ast::FuncDecl *clone =
+      instanceCloner(tmpl->getTypeParams(), args, instName, origin != nullptr)
+          .cloneFuncDecl(tmpl, instName);
   clone->setTypeArgs(args);
   if (tmpl->isNative()) {
     // What the template typed by a bare type parameter crosses by address.
@@ -4114,10 +4034,8 @@ std::string Sema::instantiateFunction(const std::string &name,
     clone->setByAddress(std::move(params), bare(tmpl->getReturnType()));
   }
 
-  const InstantiationFrame request = frameAt(instName, loc);
-  InstantiationStack.push_back(request);
-  const InstantiatingTemplate self{tmpl, &clone->getName(), argParams};
-  InstantiatingTemplates.push_back(self);
+  InstantiationStack.push_back(frameAt(instName, loc));
+  InstantiatingTemplates.push_back({tmpl, &clone->getName(), argParams});
   bool ok;
   {
     OriginSource inOrigin(*this, origin);
@@ -4125,27 +4043,14 @@ std::string Sema::instantiateFunction(const std::string &name,
     MakingInstance making(*this, tmpl, args);
     ok = declareFunctionSignature(clone);
   }
+  PendingInstantiation pending = pendingInstance(
+      instName, loc, origin, tmpl->getTypeParams(), args, grows);
+  pending.Func = clone;
   InstantiatingTemplates.pop_back();
   InstantiationStack.pop_back();
   FuncInstantiations[instName] = ok;
   if (!ok)
     return "";
-
-  PendingInstantiation pending;
-  pending.Func = clone;
-  pending.Name = instName;
-  pending.Depth = instantiationDepth() + 1;
-  pending.RequestLoc = loc;
-  pending.Origin = origin;
-  pending.RequestFile = request.File;
-  pending.RequestLines = request.Lines;
-  for (auto *p : tmpl->getTypeParams())
-    pending.TypeParams.insert(*p);
-  pending.Args = args;
-  pending.Templates = InstantiatingTemplates;
-  pending.Templates.push_back(self);
-  pending.Frames = InstantiationStack;
-  pending.Grows = grows;
   queueInstantiation(std::move(pending));
   (origin ? ForeignInstantiatedFuncDecls : InstantiatedFuncDecls)
       .push_back(clone);
@@ -4167,23 +4072,86 @@ void Sema::queueInstantiation(PendingInstantiation p) {
     PendingInstantiations.push_back(std::move(p));
 }
 
-void Sema::stopTemplate(const ast::Decl *tmpl) {
-  if (!InstantiationStack.empty())
-    StoppedTemplates[tmpl].push_back(InstantiationStack.front());
+ast::ASTCloner
+Sema::instanceCloner(const std::vector<const std::string *> &params,
+                     const std::vector<ast::Type *> &args,
+                     const std::string &instName, bool foreign,
+                     const std::vector<const std::string *> *written) {
+  Subst subst;
+  for (size_t i = 0; i < params.size() && i < args.size(); ++i)
+    subst[*params[i]] = args[i];
+  ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, foreign);
+  cloner.recordTypeArgs(WrittenTypeArgs, written ? *written : params, instName);
+  cloner.recordWrittenDecls(WrittenDecls);
+  return cloner;
 }
 
-bool Sema::templateStopped(const ast::Decl *tmpl) {
-  auto it = StoppedTemplates.find(tmpl);
-  if (it == StoppedTemplates.end() || InstantiationStack.empty())
-    return false;
-  const InstantiationFrame &first = InstantiationStack.front();
-  for (const InstantiationFrame &f : it->second)
-    if (f.Name == first.Name && f.RequestLoc == first.RequestLoc &&
-        f.File == first.File) {
-      ++SuppressedFollowOns;
-      return true;
+size_t Sema::joinTemplateImpls(
+    const ast::Decl *tmpl, const std::vector<const std::string *> &typeParams,
+    const std::string &instName, const std::vector<ast::Type *> &args,
+    const ModuleTemplates *origin, const InstantiationFrame &request) {
+  const size_t late = LateImpls.size();
+  auto it = TemplateImpls.find(tmpl);
+  if (it == TemplateImpls.end())
+    return late;
+  const bool layout = !ast::isa<ast::EnumDecl>(tmpl);
+  for (ast::ImplDecl *im : it->second) {
+    const bool later = joinsLater(im, args);
+    if ((!later || (layout && laysOut(im, ast::isa<ast::ClassDecl>(tmpl)))) &&
+        implBoundsHold(im, args)) {
+      cloneImplFor(im, instName, args, typeParams, origin != nullptr);
+    } else if (later) {
+      LateImpls.push_back(
+          {tmpl, im, instName, args, origin, InstantiationStack, {}});
+      LateImpls.back().Frames.push_back(request);
     }
-  return false;
+  }
+  return late;
+}
+
+bool Sema::checkInstanceTraitImpls(const std::string &instName, ast::Type *ty,
+                                   const ModuleTemplates *origin) {
+  // A copy: checking one may ask for an instance, whose blocks join the
+  // table this list is in.
+  const std::vector<ast::ImplDecl *> impls = ImplsByClass[instName];
+  bool ok = true;
+  for (ast::ImplDecl *im : impls) {
+    if (!ok || !im->getTrait())
+      continue;
+    if (!ImplsChecked)
+      PendingTraitImpls.push_back(
+          {im, ty, InstantiationStack, origin, CurrentInstantiationDepth});
+    else
+      ok = checkTraitImpl(im, ty);
+  }
+  return ok;
+}
+
+Sema::PendingInstantiation
+Sema::pendingInstance(const std::string &name, ast::SourceLocation loc,
+                      const ModuleTemplates *origin,
+                      const std::vector<const std::string *> &typeParams,
+                      std::vector<ast::Type *> args, bool grows) {
+  PendingInstantiation p;
+  p.Name = name;
+  p.Depth = instantiationDepth(); // its request's counted
+  p.RequestLoc = loc;
+  p.Origin = origin;
+  p.RequestFile = InstantiationStack.back().File;
+  p.RequestLines = InstantiationStack.back().Lines;
+  for (const std::string *t : typeParams)
+    p.TypeParams.insert(*t);
+  p.Args = std::move(args);
+  p.Templates = InstantiatingTemplates;
+  p.Frames.assign(InstantiationStack.begin(), InstantiationStack.end() - 1);
+  p.Grows = grows;
+  return p;
+}
+
+void Sema::adoptLateImpls(size_t late, const PendingInstantiation &base) {
+  for (size_t i = late; i < LateImpls.size(); ++i)
+    if (LateImpls[i].Inst == base.Name)
+      LateImpls[i].Base = base;
 }
 
 bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,

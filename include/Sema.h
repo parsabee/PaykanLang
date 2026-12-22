@@ -3055,11 +3055,6 @@ private:
   /// superclass constructor's arguments and then one per field of the class,
   /// passes the former to `__super__` and stores each of the latter.
   bool declareDefaultInit(ast::ClassDecl *cd, ast::ClassType *ct);
-  /// The advice the depth error of an instantiation of @p tmpl, a generic
-  /// @p kind, ends with when @p tmpl is being instantiated already, inside
-  /// whose instance it grows its arguments; "" for a chain of distinct
-  /// templates.
-  std::string selfGrowthAdvice(const ast::Decl *tmpl, const char *kind) const;
   /// That default `__init__` of @p ct, at @p loc, not declared yet.
   ast::FuncDecl *defaultInit(ast::ClassType *ct, ast::SourceLocation loc);
 
@@ -5063,6 +5058,47 @@ private:
     std::optional<PendingInstantiation> Base;
   };
   std::vector<LateImpl> LateImpls;
+
+  // The steps every instantiation of a template takes (a class's, a
+  // struct's, an enum's, a function's and a generic method's).
+
+  /// A copy of @p tmpl's code for its instance @p instName, in which
+  /// @p params stand for @p args; what the copy writes with the parameters
+  /// @p written (@p params when null) is recorded.
+  ast::ASTCloner
+  instanceCloner(const std::vector<const std::string *> &params,
+                 const std::vector<ast::Type *> &args,
+                 const std::string &instName, bool foreign,
+                 const std::vector<const std::string *> *written = nullptr);
+  /// Joins @p tmpl's `impl` blocks to its instance @p instName, of
+  /// @p args, by their own names for its type parameters @p typeParams.  A
+  /// block bounded on its parameters (`impl List<T is Cloneable>`) joins
+  /// only the instances whose arguments meet the bounds (#369): now, or
+  /// once what the bounds ask can be told (LateImpls, asked for by
+  /// @p request, joinLateImpls).  One that lays a class or a struct out
+  /// joins now if they hold already.  Returns where its LateImpls start.
+  size_t joinTemplateImpls(const ast::Decl *tmpl,
+                           const std::vector<const std::string *> &typeParams,
+                           const std::string &instName,
+                           const std::vector<ast::Type *> &args,
+                           const ModuleTemplates *origin,
+                           const InstantiationFrame &request);
+  /// The `impl Trait for` blocks of the instance @p instName, of type
+  /// @p ty: checked, or queued until the module's are (PendingTraitImpls).
+  bool checkInstanceTraitImpls(const std::string &instName, ast::Type *ty,
+                               const ModuleTemplates *origin);
+  /// The entry of the instance @p name of a template of @p typeParams, of
+  /// @p args, whose body waits (PendingInstantiations); made while its
+  /// request and its template are the innermost on the stacks.
+  PendingInstantiation
+  pendingInstance(const std::string &name, ast::SourceLocation loc,
+                  const ModuleTemplates *origin,
+                  const std::vector<const std::string *> &typeParams,
+                  std::vector<ast::Type *> args, bool grows);
+  /// The blocks from LateImpls[@p late] on that wait for @p base's instance
+  /// are its own from here: before the outermost instance is whole, which
+  /// joins them.
+  void adoptLateImpls(size_t late, const PendingInstantiation &base);
   /// Set once the module's `impl` blocks, and the `impl ... for` copies of
   /// the instances made before them, are recorded (checkImplDecls): what a
   /// type implements can be told from then on.
@@ -5188,11 +5224,19 @@ private:
   /// stops at its first path to the limit, not after each of its 2^16.
   std::unordered_map<const ast::Decl *, std::vector<InstantiationFrame>>
       StoppedTemplates;
-  /// Stop @p tmpl inside the first instance in progress (StoppedTemplates).
-  void stopTemplate(const ast::Decl *tmpl);
-  /// Whether @p tmpl stopped inside the first instance in progress; a
-  /// request of it is then a follow-on (SuppressedFollowOns).
-  bool templateStopped(const ast::Decl *tmpl);
+  /// Whether the instance @p instName of @p tmpl may be made, requested at
+  /// @p loc with @p argParams: @p tmpl did not stop inside the first
+  /// instance in progress (that is a follow-on, SuppressedFollowOns), and
+  /// it is within the depth limit and the name length of a growing one
+  /// (checkGrowingInstantiation, which says whether it @p grows).  Over a
+  /// limit, the error is reported, @p tmpl stops there, and @p refused
+  /// records the instance as failed.
+  bool mayInstantiate(const ast::Decl *tmpl, const std::string &instName,
+                      const std::vector<uint64_t> *argParams,
+                      ast::SourceLocation loc, bool &grows,
+                      const std::function<void()> &refused);
+  /// What @p tmpl is a template of: "class", "function", "method", ...
+  const char *templateKind(const ast::Decl *tmpl) const;
 
   /// Type parameter names of the instantiation whose body or declarations
   /// are being checked (nullptr outside one).  Used to diagnose a type
