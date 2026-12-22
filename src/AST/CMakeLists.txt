@@ -3,6 +3,7 @@
 add_library(paykan_ast STATIC
     AST.cpp
     ASTContext.cpp
+    TypeQueries.cpp
 )
 
 target_include_directories(paykan_ast

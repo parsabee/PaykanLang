@@ -23,6 +23,7 @@
 
 #include "LoweringInternal.h"
 #include "Names.h"
+#include "TypeQueries.h"
 
 #include <cmath>
 
@@ -47,41 +48,28 @@ std::pair<ast::Type *, int64_t> innermostElements(ast::FixedArrayType *ft) {
 }
 
 /// Whether a value of @p ty holds a reference: is one, or holds one (a
-/// function value holds its closure's).
+/// function value holds its closure's): in an optional of a tuple, a
+/// fixed-size array, a tuple or a struct, a result, a set value or a tagged
+/// union.
 bool holdsRef(const ast::Type *ty) {
-  if (ast::isCountedRef(ty) || ast::isFunctionValue(ty))
-    return true;
-  if (ast::isMemOptional(ty))
-    return holdsRef(ast::cast<ast::OptionalType>(ty)->getInnerType());
-  if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty))
-    return holdsRef(ft->getElementType());
-  if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty))
-    for (const ast::Type *e : tt->getElementTypes())
-      if (holdsRef(e))
-        return true;
-  // A result or a set value holds its success and its errors (its
-  // carrier's variants).
-  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
-    if (holdsRef(ft->getSuccessType()))
-      return true;
-    for (const ast::Type *m : ft->getErrorTypes())
-      if (holdsRef(m))
-        return true;
-    return false;
-  }
-  if (const auto *st = ast::dyn_cast<ast::ErrorSetType>(ty)) {
-    for (const ast::Type *m : st->getMembers())
-      if (holdsRef(m))
-        return true;
-    return false;
-  }
-  // A tagged union holds each variant's fields.
-  if (const auto *et = ast::dyn_cast<ast::EnumType>(ty))
-    for (size_t i = 0; i < et->getNumVariants(); ++i)
-      if (const ast::StructType *payload = et->getPayload(i);
-          payload && holdsRef(payload))
-        return true;
-  return false;
+  static const char tag = 0;
+  ast::TypeAnswers local;
+  return ast::anyPart(
+      ty,
+      [](const ast::Type *t, std::vector<const ast::Type *> &parts) {
+        if (!t)
+          return ast::PartVerdict::No;
+        if (ast::isCountedRef(t) || ast::isFunctionValue(t))
+          return ast::PartVerdict::Yes;
+        if (ast::isMemOptional(t) || ast::isa<ast::FixedArrayType>(t) ||
+            ast::isa<ast::TupleType>(t) || ast::isa<ast::FallibleType>(t) ||
+            ast::isa<ast::ErrorSetType>(t) || ast::isa<ast::EnumType>(t)) {
+          ast::partsHeld(t, parts);
+          return ast::PartVerdict::Parts;
+        }
+        return ast::PartVerdict::No;
+      },
+      ast::TypeQueryScope::answers(&tag, local));
 }
 
 /// Whether letting go of a value of @p ty does something: it holds a

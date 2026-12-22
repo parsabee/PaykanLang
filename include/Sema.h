@@ -1263,8 +1263,9 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// uses are not reported again).
   bool rejectInferredMethods(ast::TranslationUnit *tu);
   void reportInferredMethod(const ast::FuncDecl *fn);
-  /// Queue the instantiation @p p for its body to be checked, and record
-  /// how, for one whose result is inferred.
+  /// Queue the instantiation @p p for its body to be checked (last, or next
+  /// when it grows: PendingNext), and record how, for one whose result is
+  /// inferred.
   void queueInstantiation(PendingInstantiation p);
 
   /// The kind of top-level entity being declared, for checkDeclNameAvailable.
@@ -1658,8 +1659,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// The bytes @p ty takes inline in a fixed-size array; -1 when it cannot
   /// be an element (yet) or holds over kMaxFixedArrayElements elements.
   static int64_t fixedElementBytes(const ast::Type *ty);
-  /// True when @p ty is, or holds, a fixed-size array.
-  static bool holdsFixedArray(const ast::Type *ty);
+  /// True when @p ty is, or holds, a fixed-size array (or a slice).
+  bool holdsFixedArray(const ast::Type *ty);
   /// True when a length of the fixed-size array @p ty is `_`.
   static bool hasInferredLength(const ast::Type *ty);
   /// @p ty with each `_` length replaced by @p from's at the same depth;
@@ -2195,6 +2196,14 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   std::shared_ptr<modules::ModuleResolver> OwnedResolver;
 
 public:
+  /// What a struct holds in place, found once its fields are all resolved
+  /// (settleStruct): they never change after.
+  struct StructFacts {
+    /// Every struct it holds in place is settled and closed too, so nothing
+    /// it holds can change; the other facts are final only then.
+    bool Closed = false;
+    bool HoldsFixedArray = false;
+  };
   struct ModuleTemplates;
 
   /// Info about an already-analyzed module.  Public (with ModuleCache) so
@@ -3052,8 +3061,12 @@ private:
 
   /// The constructor of @p ct does nothing: it is the default `__init__` of
   /// a class with no fields, and so are its superclasses'.  An `__init__` of
-  /// a subclass need not call it.
+  /// a subclass need not call it.  Remembered for each class while no type
+  /// changes (ast::typeChanges: a late `__init__` replaces a default one),
+  /// so a chain of n classes costs no walk up the chain each.
   bool doesNothing(const ast::ClassType *ct) const;
+  mutable std::unordered_map<const ast::ClassType *, bool> DoNothing;
+  mutable uint64_t DoNothingChanges = ~uint64_t{0};
 
   /// Report that @p cls's superclass @p super, which names no class, is not
   /// defined, or what it is instead: a struct, a trait, a builtin type, a
@@ -3240,14 +3253,15 @@ private:
                                      ast::SourceLocation loc,
                                      const ast::ASTNode *written = nullptr);
   /// Whether a value of @p ty holds a @p target in place: it is one, or a
-  /// tuple or a struct holding one.
-  static bool holdsStruct(const ast::Type *ty, const ast::StructType *target);
-  /// holdsStruct, but not looking into the aggregates in @p seen, which
-  /// hold no @p target, and adding those it looks into: one reached by
-  /// many paths (each variant of an enum holding the same enum) is looked
-  /// into once, where the paths to the innermost of n such enums are 3^n.
-  static bool holdsStruct(const ast::Type *ty, const ast::StructType *target,
-                          std::unordered_set<const ast::Type *> &seen);
+  /// tuple, a struct, an enum, a result or a set value holding one.
+  /// @p target is a struct being populated, which no settled and closed
+  /// struct holds.
+  bool holdsStruct(const ast::Type *ty, const ast::StructType *target);
+  /// Records the facts of @p st, whose fields are all resolved
+  /// (SettledStructs).
+  void settleStruct(const ast::StructType *st);
+  /// The facts of the structs whose fields are all resolved, by struct.
+  std::unordered_map<const ast::StructType *, StructFacts> SettledStructs;
   /// Instantiated structs in creation order (injectInstantiations).
   std::vector<ast::StructDecl *> InstantiatedStructDecls;
   std::vector<ast::StructDecl *> ForeignInstantiatedStructDecls;
@@ -4747,9 +4761,12 @@ private:
     /// A generic method's instance, which Class or Struct holds alone: what
     /// is reported of its body later is found under it (InstanceFrames).
     ast::FuncDecl *Member = nullptr;
-    /// How many instantiations deep the request was made (instantiationDepth
-    /// there), so that a body instantiating a template with an ever-growing
-    /// argument (`Deep<Deep<T>>`) is stopped as a field doing it is.
+    /// How many instantiations deep its body is: one more than its request
+    /// (instantiationDepth there), so that a body instantiating a template
+    /// with an ever-growing argument (`Deep<Deep<T>>`) is stopped as a field
+    /// doing it is, and a chain of 16 generic functions, each calling the
+    /// next, is as deep as a chain of 16 generic classes, each holding the
+    /// next.
     size_t Depth = 0;
     std::string Name;               // canonical instantiation name
     ast::SourceLocation RequestLoc; // where the instantiation was requested
@@ -4768,14 +4785,24 @@ private:
     /// without its own request): its body's errors name them after it, as
     /// its signature's do (enterPendingBody).
     std::vector<InstantiationFrame> Frames;
+    /// Requested inside an instance of its own template, with type
+    /// arguments grown from that one's (checkGrowingInstantiation): its body
+    /// is checked next, so that a template growing in its bodies reaches the
+    /// depth limit after as many bodies as the limit is deep, not after all
+    /// the bodies of every level before it.
+    bool Grows = false;
   };
   std::vector<PendingInstantiation> PendingInstantiations;
-  /// Push the frames @p p's body is checked under onto InstantiationStack:
-  /// those it was requested in that the stack does not hold already, for
-  /// the notes alone, then its own request.  The stack is empty where
-  /// checkPendingInstantiations checks a body, and the use's where an
-  /// inferred result's is checked, at its first use (inferResultOf).
-  /// Returns the stack's size before, to cut it back to after.
+  /// Where in PendingInstantiations the next growing instance goes (one
+  /// past the body being checked, and past those it asked for already); 0
+  /// outside checkPendingInstantiationBodies, where each goes last.
+  size_t PendingNext = 0;
+  /// Push the frames @p p's body is checked under onto InstantiationStack,
+  /// for the notes alone (its Depth counts them): those it was requested in
+  /// that the stack does not hold already, then its own request.  The stack is
+  /// empty where checkPendingInstantiations checks a body, and the use's where
+  /// an inferred result's is checked, at its first use (inferResultOf). Returns
+  /// the stack's size before, to cut it back to after.
   size_t enterPendingBody(const PendingInstantiation &p);
   /// Declare the `static fn`s of the `impl` blocks of the instantiation
   /// @p instName of @p type (ImplsByClass) as the functions `Inst::name`,
@@ -4966,9 +4993,12 @@ private:
     ast::ImplDecl *Impl;
     ast::Type *Type; // the class (or struct) implementing the trait
     /// The instantiations in progress where the instance was made, its own
-    /// request last: the ones before it are for the notes alone.
+    /// request last, and the depth of the body it was made in
+    /// (CurrentInstantiationDepth there): the block is checked as deep as
+    /// it would be where the instance was made.
     std::vector<InstantiationFrame> Frames;
     const ModuleTemplates *Origin;
+    size_t Depth = 0;
   };
   std::vector<PendingTraitImpl> PendingTraitImpls;
   /// The block of an `is` entry whose claim waited (claimsWait), checked
@@ -5029,6 +5059,47 @@ private:
     std::optional<PendingInstantiation> Base;
   };
   std::vector<LateImpl> LateImpls;
+
+  // The steps every instantiation of a template takes (a class's, a
+  // struct's, an enum's, a function's and a generic method's).
+
+  /// A copy of @p tmpl's code for its instance @p instName, in which
+  /// @p params stand for @p args; what the copy writes with the parameters
+  /// @p written (@p params when null) is recorded.
+  ast::ASTCloner
+  instanceCloner(const std::vector<const std::string *> &params,
+                 const std::vector<ast::Type *> &args,
+                 const std::string &instName, bool foreign,
+                 const std::vector<const std::string *> *written = nullptr);
+  /// Joins @p tmpl's `impl` blocks to its instance @p instName, of
+  /// @p args, by their own names for its type parameters @p typeParams.  A
+  /// block bounded on its parameters (`impl List<T is Cloneable>`) joins
+  /// only the instances whose arguments meet the bounds (#369): now, or
+  /// once what the bounds ask can be told (LateImpls, asked for by
+  /// @p request, joinLateImpls).  One that lays a class or a struct out
+  /// joins now if they hold already.  Returns where its LateImpls start.
+  size_t joinTemplateImpls(const ast::Decl *tmpl,
+                           const std::vector<const std::string *> &typeParams,
+                           const std::string &instName,
+                           const std::vector<ast::Type *> &args,
+                           const ModuleTemplates *origin,
+                           const InstantiationFrame &request);
+  /// The `impl Trait for` blocks of the instance @p instName, of type
+  /// @p ty: checked, or queued until the module's are (PendingTraitImpls).
+  bool checkInstanceTraitImpls(const std::string &instName, ast::Type *ty,
+                               const ModuleTemplates *origin);
+  /// The entry of the instance @p name of a template of @p typeParams, of
+  /// @p args, whose body waits (PendingInstantiations); made while its
+  /// request and its template are the innermost on the stacks.
+  PendingInstantiation
+  pendingInstance(const std::string &name, ast::SourceLocation loc,
+                  const ModuleTemplates *origin,
+                  const std::vector<const std::string *> &typeParams,
+                  std::vector<ast::Type *> args, bool grows);
+  /// The blocks from LateImpls[@p late] on that wait for @p base's instance
+  /// are its own from here: before the outermost instance is whole, which
+  /// joins them.
+  void adoptLateImpls(size_t late, const PendingInstantiation &base);
   /// Set once the module's `impl` blocks, and the `impl ... for` copies of
   /// the instances made before them, are recorded (checkImplDecls): what a
   /// type implements can be told from then on.
@@ -5141,10 +5212,32 @@ private:
   /// instantiation of @p tmpl (InstantiatingTemplates, the innermost one),
   /// grows its type arguments from that one's (argumentsGrow) and has a
   /// name over kMaxGrowingInstantiationName characters.
+  /// @p grows: whether it grows from that one's, at any length.
   bool checkGrowingInstantiation(const ast::Decl *tmpl,
                                  const std::string &instName,
                                  const std::vector<uint64_t> *argParams,
-                                 ast::SourceLocation loc);
+                                 ast::SourceLocation loc, bool &grows);
+  /// The templates stopped at a limit (the depth limit, or the name length
+  /// of checkGrowingInstantiation), each with the first instances in
+  /// progress where they were (InstantiationStack's first frame).  Any other
+  /// instance of one requested inside one of those stops at once, with
+  /// nothing reported, so that a template growing two ways at each level
+  /// stops at its first path to the limit, not after each of its 2^16.
+  std::unordered_map<const ast::Decl *, std::vector<InstantiationFrame>>
+      StoppedTemplates;
+  /// Whether the instance @p instName of @p tmpl may be made, requested at
+  /// @p loc with @p argParams: @p tmpl did not stop inside the first
+  /// instance in progress (that is a follow-on, SuppressedFollowOns), and
+  /// it is within the depth limit and the name length of a growing one
+  /// (checkGrowingInstantiation, which says whether it @p grows).  Over a
+  /// limit, the error is reported, @p tmpl stops there, and @p refused
+  /// records the instance as failed.
+  bool mayInstantiate(const ast::Decl *tmpl, const std::string &instName,
+                      const std::vector<uint64_t> *argParams,
+                      ast::SourceLocation loc, bool &grows,
+                      const std::function<void()> &refused);
+  /// What @p tmpl is a template of: "class", "function", "method", ...
+  const char *templateKind(const ast::Decl *tmpl) const;
 
   /// Type parameter names of the instantiation whose body or declarations
   /// are being checked (nullptr outside one).  Used to diagnose a type

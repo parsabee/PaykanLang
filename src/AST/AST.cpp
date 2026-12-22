@@ -340,6 +340,7 @@ void BuiltinType::initOps() {
 // -- MethodTable
 
 void MethodTable::add(MethodDecl *m) {
+  noteTypeChange();
   // __init__ is a static constructor helper, and __deinit__ is called by the
   // generated `destroy`: neither is reached by its name.
   if (m->getName() == names::kMethodInit)
@@ -364,6 +365,7 @@ MethodDecl *MethodTable::find(const std::string &name) const {
 // -- ClassType
 
 void ClassType::addMethod(MethodDecl *m) {
+  noteTypeChange();
   // Everything but a virtual method goes in the table: the `__init__` and
   // the `__deinit__`, which have no vtable slot, and an `impl` block's
   // method, which is called directly and never overridden.
@@ -415,14 +417,14 @@ MethodDecl *ClassType::findMethod(const std::string &name) const {
   // where it declares none.
   if (name == names::kMethodInit || name == names::kMethodDeinit)
     return Methods.find(name);
-  auto it = VTableIndex.find(name);
-  if (it != VTableIndex.end())
-    return VTable[it->second];
-  if (MethodDecl *m = Methods.find(name))
-    return m;
-  // Walk up the inheritance chain.
-  if (SuperClass)
-    return SuperClass->findMethod(name);
+  // Up the inheritance chain, by a loop: a chain as long as a program
+  // writes is no native stack's depth.
+  for (const ClassType *c = this; c; c = c->SuperClass) {
+    if (auto it = c->VTableIndex.find(name); it != c->VTableIndex.end())
+      return c->VTable[it->second];
+    if (MethodDecl *m = c->Methods.find(name))
+      return m;
+  }
   return nullptr;
 }
 
@@ -435,9 +437,10 @@ ClassType *ClassType::implOwner(const std::string &name) {
 }
 
 bool ClassType::isSubtypeOf(const ClassType *other) const {
-  if (this == other)
-    return true;
-  return SuperClass ? SuperClass->isSubtypeOf(other) : false;
+  for (const ClassType *c = this; c; c = c->SuperClass)
+    if (c == other)
+      return true;
+  return false;
 }
 
 // -- ASTCloner

@@ -11,7 +11,9 @@
 #include "LoweringInternal.h"
 #include "Names.h"
 #include "Sema.h"
+#include "TypeQueries.h"
 
+#include <algorithm>
 #include <functional>
 
 namespace paykan::lowering {
@@ -193,74 +195,84 @@ void ModuleLowering::emitSwapCheck(ast::Expr *e) {
                                          : B.ptrLoad(at, Type::Box, "moved"));
 }
 
-bool ModuleLowering::holdsUnique(const ast::Type *ty) {
-  if (!ty || ast::isFunctionValue(ty) || ast::isa<ast::AtomicType>(ty))
-    return false; // a function value's closure and a cell's handle copy
-  if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(ty))
-    return holdsUnique(qt->getInnerType(), qt->getQualifier());
-  if (const auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
-    return holdsUnique(ot->getInnerType());
-  if (ast::isCountedRef(ty))
-    return true;
-  if (const auto *et = ast::dyn_cast<ast::EnumType>(ty)) {
-    for (size_t i = 0; i < et->getNumVariants(); ++i)
-      if (const ast::StructType *p = et->getPayload(i); p && holdsUnique(p))
-        return true;
-    return false;
-  }
-  // A result or a set value holds its success or one of its errors in
-  // place, as a tagged union does its variants' fields.
-  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
-    if (holdsUnique(ft->getSuccessType()))
-      return true;
-    for (const ast::Type *m : ft->getErrorTypes())
-      if (holdsUnique(m))
-        return true;
-    return false;
-  }
-  if (const auto *es = ast::dyn_cast<ast::ErrorSetType>(ty)) {
-    for (const ast::Type *m : es->getMembers())
-      if (holdsUnique(m))
-        return true;
-    return false;
-  }
-  if (const auto *st = ast::dyn_cast<ast::StructType>(ty)) {
-    // A struct with a `__deinit__` is one value, wherever its bytes go
-    // (#378): it moves as what holds a unique reference does.
-    if (st->getDeinitMethod())
-      return true;
-    for (size_t i = 0; i < st->getArity(); ++i)
-      if (holdsUnique(st->getElementType(i),
-                      st->findFieldQualifier(st->getFieldName(i))))
-        return true;
-    return false;
-  }
-  if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
-    for (size_t i = 0; i < tt->getArity(); ++i)
-      if (holdsUnique(tt->getElementType(i), tt->getElemQual(i)))
-        return true;
-    return false;
-  }
-  if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty))
-    return holdsUnique(ft->getElementType(), ft->getElemQual());
-  return false;
-}
+namespace {
 
-bool ModuleLowering::holdsUnique(const ast::Type *ty, ast::Qualifier q) {
-  // A result's success is in its place's form (Sema keeps `shared` of
-  // `shared Node ! E` on the place), and each of its errors is unique:
-  // through an optional of it too.
+/// Adds to @p parts what a part of type @p ty, in a slot of qualifier @p q,
+/// holds unique values as: @p ty itself when the slot is unique; for a
+/// result (or the optional of one), its success in the slot's form (Sema
+/// keeps `shared` of `shared Node ! E` on the place) and its errors, each
+/// unique whatever the form.
+void uniqueParts(const ast::Type *ty, ast::Qualifier q,
+                 std::vector<const ast::Type *> &parts) {
   const auto *ot = ty ? ast::dyn_cast<ast::OptionalType>(ty) : nullptr;
   if (const ast::Type *t = ot ? ot->getInnerType() : ty;
       const auto *ft = t ? ast::dyn_cast<ast::FallibleType>(t) : nullptr) {
-    if (holdsUnique(ft->getSuccessType(), q))
-      return true;
-    for (const ast::Type *m : ft->getErrorTypes())
-      if (holdsUnique(m))
-        return true;
-    return false;
+    uniqueParts(ft->getSuccessType(), q, parts);
+    parts.insert(parts.end(), ft->getErrorTypes().begin(),
+                 ft->getErrorTypes().end());
+    return;
   }
-  return q.Form == ast::QualForm::Unique && holdsUnique(ty);
+  if (q.Form == ast::QualForm::Unique)
+    parts.push_back(ty);
+}
+
+} // namespace
+
+bool ModuleLowering::holdsUnique(const ast::Type *ty) {
+  static const char tag = 0;
+  ast::TypeAnswers local;
+  return ast::anyPart(
+      ty,
+      [](const ast::Type *t, std::vector<const ast::Type *> &parts) {
+        // A function value's closure and a cell's handle copy.
+        if (!t || ast::isFunctionValue(t) || ast::isa<ast::AtomicType>(t))
+          return ast::PartVerdict::No;
+        if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(t)) {
+          uniqueParts(qt->getInnerType(), qt->getQualifier(), parts);
+          return ast::PartVerdict::Parts;
+        }
+        if (const auto *ot = ast::dyn_cast<ast::OptionalType>(t)) {
+          parts.push_back(ot->getInnerType());
+          return ast::PartVerdict::Parts;
+        }
+        if (ast::isCountedRef(t))
+          return ast::PartVerdict::Yes;
+        // A tagged union holds its variants' fields in place, and a result
+        // or a set value its success or one of its errors.
+        if (ast::isa<ast::EnumType>(t) || ast::isa<ast::FallibleType>(t) ||
+            ast::isa<ast::ErrorSetType>(t)) {
+          ast::partsHeld(t, parts);
+          return ast::PartVerdict::Parts;
+        }
+        if (const auto *st = ast::dyn_cast<ast::StructType>(t)) {
+          // A struct with a `__deinit__` is one value, wherever its bytes
+          // go (#378): it moves as what holds a unique reference does.
+          if (st->getDeinitMethod())
+            return ast::PartVerdict::Yes;
+          for (size_t i = 0; i < st->getArity(); ++i)
+            uniqueParts(st->getElementType(i),
+                        st->findFieldQualifier(st->getFieldName(i)), parts);
+          return ast::PartVerdict::Parts;
+        }
+        if (const auto *tt = ast::dyn_cast<ast::TupleType>(t)) {
+          for (size_t i = 0; i < tt->getArity(); ++i)
+            uniqueParts(tt->getElementType(i), tt->getElemQual(i), parts);
+          return ast::PartVerdict::Parts;
+        }
+        if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
+          uniqueParts(ft->getElementType(), ft->getElemQual(), parts);
+          return ast::PartVerdict::Parts;
+        }
+        return ast::PartVerdict::No;
+      },
+      ast::TypeQueryScope::answers(&tag, local));
+}
+
+bool ModuleLowering::holdsUnique(const ast::Type *ty, ast::Qualifier q) {
+  std::vector<const ast::Type *> parts;
+  uniqueParts(ty, q, parts);
+  return std::any_of(parts.begin(), parts.end(),
+                     [](const ast::Type *t) { return holdsUnique(t); });
 }
 
 bool ModuleLowering::movesBytes(const ast::UnaryExpr *u) {
