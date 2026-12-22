@@ -303,12 +303,13 @@ struct Sema::ParSafety {
   /// indexed: a class's inherited slot is its superclass's answer, so the
   /// slots of a chain of n classes cost no walk up the chain each (#553).
   CodeOf codeOf(ast::ClassType *ct, const std::string &name) const;
-  mutable std::unordered_map<const ast::ClassType *, StringMap<CodeOf>> CodeOfs;
-  /// Whether the code of @p name that an object of class @p ct has is
-  /// par-safe, once the verdicts are in.
-  bool runsSafely(ast::ClassType *ct, const std::string &name) const;
-  /// Whether it may wait.
-  bool runsWaiting(ast::ClassType *ct, const std::string &name) const;
+  mutable std::unordered_map<const ast::ClassType *,
+                             std::unordered_map<std::string, CodeOf>>
+      CodeOfs;
+  /// Records on @p md whether the code of @p name that an object of class
+  /// @p ct has is par-safe and whether it may wait, once the verdicts are in.
+  void recordSlot(ast::ClassType *ct, ast::MethodDecl *md,
+                  const std::string &name) const;
   void runsMethodOf(ast::ClassType *ct, const std::string &name,
                     const std::string &shown, ast::SourceLocation loc);
   void classMethod(ast::ClassType *ct, const std::string &name,
@@ -603,20 +604,24 @@ void Sema::ParSafety::recordVerdicts() {
   // What an object of an exported class runs for each of its methods: an
   // importer has no bodies to look through, and the slots of its vtable a
   // class inherits are listed with it.
+  // A slot a class inherits as it is holds its superclass's method, which
+  // the superclass records when it is one of these: a chain of n classes
+  // records each method once, not once per class below it (#553).
+  const std::unordered_set<const ast::ClassType *> own(OwnClasses.begin(),
+                                                       OwnClasses.end());
   for (ast::ClassType *ct : OwnClasses) {
-    for (ast::MethodDecl *md : ct->getVTable()) {
-      md->setParSafe(runsSafely(ct, md->getName()));
-      md->setWaits(runsWaiting(ct, md->getName()));
-    }
-    for (ast::MethodDecl *md : ct->getImplMethods()) {
-      md->setParSafe(runsSafely(ct, md->getName()));
-      md->setWaits(runsWaiting(ct, md->getName()));
-    }
+    const ast::ClassType *base = ct->getSuperClass();
+    const std::vector<ast::MethodDecl *> &slots = ct->getVTable();
+    const size_t inherited =
+        base && own.count(base) ? base->getVTable().size() : 0;
+    for (size_t i = 0; i < slots.size(); ++i)
+      if (i >= inherited || slots[i] != base->getVTable()[i])
+        recordSlot(ct, slots[i], slots[i]->getName());
+    for (ast::MethodDecl *md : ct->getImplMethods())
+      recordSlot(ct, md, md->getName());
     // A class without an `__init__` of its own has the compiler's.
-    if (ast::MethodDecl *init = ct->findMethod(names::kMethodInit)) {
-      init->setParSafe(runsSafely(ct, names::kMethodInit));
-      init->setWaits(runsWaiting(ct, names::kMethodInit));
-    }
+    if (ast::MethodDecl *init = ct->findMethod(names::kMethodInit))
+      recordSlot(ct, init, names::kMethodInit);
     // Its own `__deinit__`: an importer's object of a class derived from
     // it runs it too.
     if (ast::MethodDecl *deinit = ct->getDeinitMethod()) {
@@ -656,31 +661,21 @@ Sema::ParSafety::CodeOf Sema::ParSafety::codeOf(ast::ClassType *ct,
   return code;
 }
 
-bool Sema::ParSafety::runsWaiting(ast::ClassType *ct,
-                                  const std::string &name) const {
-  // (An async method's is its task's body's.)
-  const CodeOf code = codeOf(ct, name);
-  if (code.Fn)
-    return Waiting.count(code.Fn) != 0;
-  if (code.Foreign) {
-    const ast::MethodDecl *md = code.Foreign->findMethod(name);
-    return md && md->waits();
-  }
-  return false; // the runtime's, or a pure slot
-}
-
-bool Sema::ParSafety::runsSafely(ast::ClassType *ct,
+void Sema::ParSafety::recordSlot(ast::ClassType *ct, ast::MethodDecl *md,
                                  const std::string &name) const {
-  if (const ast::MethodDecl *md = ct->findMethod(name); md && md->isAsync())
-    return false; // it starts a task
+  // (An async method starts a task, and waits as its task's body does.)
   const CodeOf code = codeOf(ct, name);
-  if (code.Fn)
-    return !Bad.count(code.Fn);
-  if (code.Foreign) {
-    const ast::MethodDecl *md = code.Foreign->findMethod(name);
-    return !md || md->isParSafe();
+  bool safe = true, waits = false; // the runtime's, or a pure slot
+  if (code.Fn) {
+    safe = !Bad.count(code.Fn);
+    waits = Waiting.count(code.Fn) != 0;
+  } else if (code.Foreign) {
+    const ast::MethodDecl *theirs = code.Foreign->findMethod(name);
+    safe = !theirs || theirs->isParSafe();
+    waits = theirs && theirs->waits();
   }
-  return true; // the runtime's, or a pure slot
+  md->setParSafe(safe && !md->isAsync());
+  md->setWaits(waits);
 }
 
 std::string Sema::ParSafety::describe(const Use &u, unsigned depth) const {
