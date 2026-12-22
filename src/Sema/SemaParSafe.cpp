@@ -142,9 +142,21 @@ struct Sema::ParSafety {
   std::unordered_set<const ast::Type *> Local;
   /// The module's own classes, whose verdicts its interface carries.
   std::vector<ast::ClassType *> OwnClasses;
-  /// In a closed world, the classes this module derives from each class.
+  /// In a closed world, the classes this module has the code of (Local),
+  /// in the order addClass met them, each with its place in it.
+  std::vector<ast::ClassType *> Derived;
+  std::unordered_map<const ast::ClassType *, size_t> DerivedAt;
+  /// Under each class, the classes of Derived whose superclass it is, or
+  /// whose chain up to it passes through no class of Derived: walking down
+  /// from a class through these reaches each class derived from it.
   std::unordered_map<const ast::ClassType *, std::vector<ast::ClassType *>>
-      Subclasses;
+      DerivedBelow;
+  /// Fills DerivedBelow, once Derived is complete.
+  void linkDerived();
+  /// The classes of Derived derived from @p ct, in Derived's order.
+  /// (Listed when asked: a list kept for each class would hold each of a
+  /// chain's n classes n times.)
+  std::vector<ast::ClassType *> subclassesOf(const ast::ClassType *ct) const;
   std::unordered_map<const ast::FuncDecl *, std::vector<Use>> Calls;
   std::deque<ParallelBody> ParallelBodies;
   /// The not par-safe functions, each with the call that makes it so.
@@ -278,6 +290,20 @@ struct Sema::ParSafety {
       u.InLock = Use::Lock::Waits;
     add(std::move(u));
   }
+  /// Where the code of @p name that an object of class @p ct runs is: the
+  /// closest class's from @p ct up that has a body for it here, one another
+  /// module compiled (whose interface says what it does), or the runtime's;
+  /// none of them for a pure slot, which no object of the class fills.
+  struct CodeOf {
+    const ast::FuncDecl *Fn = nullptr;
+    const ast::ClassType *Foreign = nullptr;
+    bool Runtime = false;
+  };
+  /// CodeOf, found once for each class and name, once the bodies are
+  /// indexed: a class's inherited slot is its superclass's answer, so the
+  /// slots of a chain of n classes cost no walk up the chain each (#553).
+  CodeOf codeOf(ast::ClassType *ct, const std::string &name) const;
+  mutable std::unordered_map<const ast::ClassType *, StringMap<CodeOf>> CodeOfs;
   /// Whether the code of @p name that an object of class @p ct has is
   /// par-safe, once the verdicts are in.
   bool runsSafely(ast::ClassType *ct, const std::string &name) const;
@@ -371,9 +397,43 @@ void Sema::ParSafety::addClass(const ast::ClassDecl *cd, bool report) {
     OwnClasses.push_back(ct);
   for (const ast::FuncDecl *fn : cd->getMethods())
     index(fn, ct, cd->getName() + names::kNameSep + fn->getName(), cd, report);
-  if (Closed)
-    for (ast::ClassType *c = ct->getSuperClass(); c; c = c->getSuperClass())
-      Subclasses[c].push_back(ct);
+  if (Closed && DerivedAt.try_emplace(ct, Derived.size()).second)
+    Derived.push_back(ct);
+}
+
+void Sema::ParSafety::linkDerived() {
+  for (ast::ClassType *ct : Derived)
+    for (ast::ClassType *c = ct->getSuperClass(); c; c = c->getSuperClass()) {
+      DerivedBelow[c].push_back(ct);
+      if (DerivedAt.count(c))
+        break; // what is below it is reached through it
+    }
+}
+
+std::vector<ast::ClassType *>
+Sema::ParSafety::subclassesOf(const ast::ClassType *ct) const {
+  // Their places in Derived, put in its order.
+  std::vector<size_t> at;
+  std::unordered_set<const ast::ClassType *> seen;
+  std::vector<const ast::ClassType *> work = {ct};
+  while (!work.empty()) {
+    const ast::ClassType *c = work.back();
+    work.pop_back();
+    auto below = DerivedBelow.find(c);
+    if (below == DerivedBelow.end())
+      continue;
+    for (ast::ClassType *d : below->second)
+      if (seen.insert(d).second) {
+        at.push_back(DerivedAt.at(d));
+        work.push_back(d);
+      }
+  }
+  std::sort(at.begin(), at.end());
+  std::vector<ast::ClassType *> found;
+  found.reserve(at.size());
+  for (size_t i : at)
+    found.push_back(Derived[i]);
+  return found;
 }
 
 void Sema::ParSafety::addStruct(const ast::StructDecl *sd, bool report) {
@@ -440,6 +500,7 @@ bool Sema::ParSafety::run(ast::TranslationUnit *tu) {
     addStruct(sd, false);
   for (const ast::ClassDecl *cd : S.ImportedInstanceClassDecls)
     addClass(cd, false);
+  linkDerived();
 
   for (const Function &f : Functions) {
     Current = &f;
@@ -565,37 +626,61 @@ void Sema::ParSafety::recordVerdicts() {
   }
 }
 
+Sema::ParSafety::CodeOf Sema::ParSafety::codeOf(ast::ClassType *ct,
+                                                const std::string &name) const {
+  // The classes from @p ct up to the one that says, whose answer this is.
+  std::vector<const ast::ClassType *> path;
+  CodeOf code;
+  for (ast::ClassType *c = ct; c; c = c->getSuperClass()) {
+    if (auto known = CodeOfs.find(c); known != CodeOfs.end())
+      if (auto it = known->second.find(name); it != known->second.end()) {
+        code = it->second;
+        break;
+      }
+    path.push_back(c);
+    if (c->isBuiltin()) {
+      code.Runtime = true;
+      break;
+    }
+    if (const ast::FuncDecl *fn = bodyOf(c->getName(), name)) {
+      code.Fn = fn;
+      break;
+    }
+    if (!Local.count(c)) {
+      code.Foreign = c;
+      break;
+    }
+  }
+  for (const ast::ClassType *c : path)
+    CodeOfs[c][name] = code;
+  return code;
+}
+
 bool Sema::ParSafety::runsWaiting(ast::ClassType *ct,
                                   const std::string &name) const {
   // (An async method's is its task's body's.)
-  for (ast::ClassType *c = ct; c; c = c->getSuperClass()) {
-    if (c->isBuiltin())
-      return false; // the runtime's
-    if (const ast::FuncDecl *fn = bodyOf(c->getName(), name))
-      return Waiting.count(fn) != 0;
-    if (!Local.count(c)) {
-      const ast::MethodDecl *md = c->findMethod(name);
-      return md && md->waits();
-    }
+  const CodeOf code = codeOf(ct, name);
+  if (code.Fn)
+    return Waiting.count(code.Fn) != 0;
+  if (code.Foreign) {
+    const ast::MethodDecl *md = code.Foreign->findMethod(name);
+    return md && md->waits();
   }
-  return false; // a pure slot, which no object of the class fills
+  return false; // the runtime's, or a pure slot
 }
 
 bool Sema::ParSafety::runsSafely(ast::ClassType *ct,
                                  const std::string &name) const {
   if (const ast::MethodDecl *md = ct->findMethod(name); md && md->isAsync())
     return false; // it starts a task
-  for (ast::ClassType *c = ct; c; c = c->getSuperClass()) {
-    if (c->isBuiltin())
-      return true; // the runtime's
-    if (const ast::FuncDecl *fn = bodyOf(c->getName(), name))
-      return !Bad.count(fn);
-    if (!Local.count(c)) {
-      const ast::MethodDecl *md = c->findMethod(name);
-      return !md || md->isParSafe();
-    }
+  const CodeOf code = codeOf(ct, name);
+  if (code.Fn)
+    return !Bad.count(code.Fn);
+  if (code.Foreign) {
+    const ast::MethodDecl *md = code.Foreign->findMethod(name);
+    return !md || md->isParSafe();
   }
-  return true; // a pure slot, which no object of the class fills
+  return true; // the runtime's, or a pure slot
 }
 
 std::string Sema::ParSafety::describe(const Use &u, unsigned depth) const {
@@ -1005,19 +1090,13 @@ void Sema::ParSafety::call(ast::CallExpr *ce) {
 void Sema::ParSafety::runsMethodOf(ast::ClassType *ct, const std::string &name,
                                    const std::string &shown,
                                    ast::SourceLocation loc) {
-  for (ast::ClassType *c = ct; c; c = c->getSuperClass()) {
-    if (c->isBuiltin())
-      return; // the runtime's
-    if (const ast::FuncDecl *fn = bodyOf(c->getName(), name)) {
-      add({loc, shown, fn, ""});
-      return;
-    }
-    if (!Local.count(c)) {
-      // Compiled by another module, whose interface says.
-      if (const ast::MethodDecl *md = c->findMethod(name))
-        imported(loc, shown, md->isParSafe(), md->waits());
-      return;
-    }
+  const CodeOf code = codeOf(ct, name);
+  if (code.Fn) {
+    add({loc, shown, code.Fn, ""});
+  } else if (code.Foreign) {
+    // Compiled by another module, whose interface says.
+    if (const ast::MethodDecl *md = code.Foreign->findMethod(name))
+      imported(loc, shown, md->isParSafe(), md->waits());
   }
 }
 
@@ -1037,8 +1116,8 @@ void Sema::ParSafety::classMethod(ast::ClassType *ct, const std::string &name,
   }
   if (md && !md->isVirtual())
     return runsMethodOf(ct, name, shown, loc);
-  // An exact class has no subclass; a closed one has only those Subclasses
-  // lists.  Any other's override is not known here.
+  // An exact class has no subclass; a closed one has only those
+  // subclassesOf lists.  Any other's override is not known here.
   if (!isExact(ct) && !(Closed && Local.count(ct))) {
     Use u{loc, shown, nullptr,
           "a class derived from '" + ct->getName() + "' may override"};
@@ -1047,10 +1126,9 @@ void Sema::ParSafety::classMethod(ast::ClassType *ct, const std::string &name,
     return add(std::move(u));
   }
   runsMethodOf(ct, name, shown, loc);
-  if (auto sub = Subclasses.find(ct); sub != Subclasses.end())
-    for (ast::ClassType *c : sub->second)
-      if (const ast::FuncDecl *fn = bodyOf(c->getName(), name))
-        add({loc, c->getName() + names::kNameSep + name, fn, ""});
+  for (ast::ClassType *c : subclassesOf(ct))
+    if (const ast::FuncDecl *fn = bodyOf(c->getName(), name))
+      add({loc, c->getName() + names::kNameSep + name, fn, ""});
 }
 
 void Sema::ParSafety::methodCall(ast::MethodCallExpr *mc) {
@@ -1212,9 +1290,8 @@ void Sema::ParSafety::drops(ast::Type *ty, ast::SourceLocation loc) {
                "a class derived from '" + ct->getName() + "' may declare"});
           continue;
         }
-        if (auto sub = Subclasses.find(ct); sub != Subclasses.end())
-          for (ast::ClassType *c : sub->second)
-            work.push_back({c, true});
+        for (ast::ClassType *c : subclassesOf(ct))
+          work.push_back({c, true});
       }
       for (ast::ClassType *c = ct; c && !c->isBuiltin();
            c = c->getSuperClass()) {

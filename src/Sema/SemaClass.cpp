@@ -905,10 +905,27 @@ std::string Sema::paramList(const ast::FuncDecl *fn) {
 }
 
 bool Sema::doesNothing(const ast::ClassType *ct) const {
-  for (; ct && ct != Ctx.getObjTy(); ct = ct->getSuperClass())
-    if (!DefaultInits.count(ct->getName()) || ct->getNumFields())
-      return false;
-  return true;
+  if (DoNothingChanges != ast::typeChanges()) {
+    DoNothing.clear();
+    DoNothingChanges = ast::typeChanges();
+  }
+  // The classes from @p ct up to the one that says, whose answer this is.
+  std::vector<const ast::ClassType *> path;
+  bool nothing = true;
+  for (; ct && ct != Ctx.getObjTy(); ct = ct->getSuperClass()) {
+    if (auto it = DoNothing.find(ct); it != DoNothing.end()) {
+      nothing = it->second;
+      break;
+    }
+    path.push_back(ct);
+    if (!DefaultInits.count(ct->getName()) || ct->getNumFields()) {
+      nothing = false;
+      break;
+    }
+  }
+  for (const ast::ClassType *c : path)
+    DoNothing[c] = nothing;
+  return nothing;
 }
 
 void Sema::reportUndefinedSuperclass(const std::string &super,
@@ -1748,15 +1765,16 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
   }
   ImplsChecked = true;
   for (const auto &p : PendingTraitImpls) {
-    // Its errors note the instantiations the instance was made in, which
-    // the depth counted there: here it counts the instance's own request.
+    // Under the instantiations the instance was made in, which its errors
+    // note, as deep as an instance made now is checked: an instance a
+    // field makes is as deep as one a body makes.
     std::vector<InstantiationFrame> saved =
         std::exchange(InstantiationStack, p.Frames);
-    for (size_t i = 0; i + 1 < InstantiationStack.size(); ++i)
-      InstantiationStack[i].NotesOnly = true;
+    const size_t savedDepth = std::exchange(CurrentInstantiationDepth, p.Depth);
     OriginSource inOrigin(*this, p.Origin);
     if (!checkTraitImpl(p.Impl, p.Type))
       ok = false;
+    CurrentInstantiationDepth = savedDepth;
     InstantiationStack = std::move(saved);
   }
   PendingTraitImpls.clear();
@@ -3011,14 +3029,18 @@ Sema::instantiateMember(const FoundMethodTemplate &found,
   };
   ast::Type *ownerTy =
       found.Class ? static_cast<ast::Type *>(found.Class) : found.value();
+  if (templateStopped(tmpl))
+    return nullptr;
   if (instantiationDepth() >= kMaxInstantiationDepth) {
     error(loc, "instantiating '" + instName +
                    "' exceeds the maximum instantiation depth (" +
                    std::to_string(kMaxInstantiationDepth) + ")");
+    stopTemplate(tmpl);
     return failed();
   }
   const std::vector<uint64_t> *argParams = writtenArgParams(written);
-  if (!checkGrowingInstantiation(tmpl, instName, argParams, loc))
+  bool grows = false;
+  if (!checkGrowingInstantiation(tmpl, instName, argParams, loc, grows))
     return failed();
 
   // One copy, with the owner's arguments (by the block's names for them)
@@ -3069,6 +3091,7 @@ Sema::instantiateMember(const FoundMethodTemplate &found,
   pending.Templates = InstantiatingTemplates;
   pending.Templates.push_back(self);
   pending.Frames = InstantiationStack;
+  pending.Grows = grows;
   if (isStatic) {
     // Another module's template's: the instantiation's, not this module's
     // to export (declareInstantiationStatics).
@@ -3453,9 +3476,7 @@ bool Sema::argumentsGrow(size_t anchor, const std::string &instName,
 bool Sema::checkGrowingInstantiation(const ast::Decl *tmpl,
                                      const std::string &instName,
                                      const std::vector<uint64_t> *argParams,
-                                     ast::SourceLocation loc) {
-  if (instName.size() <= kMaxGrowingInstantiationName)
-    return true;
+                                     ast::SourceLocation loc, bool &grows) {
   auto inner = std::find_if(
       InstantiatingTemplates.rbegin(), InstantiatingTemplates.rend(),
       [&](const InstantiatingTemplate &t) { return t.Template == tmpl; });
@@ -3463,9 +3484,10 @@ bool Sema::checkGrowingInstantiation(const ast::Decl *tmpl,
   // rearranged (`Pair<B, A>` inside `Pair<A, B>`, whose own `Pair<B, A>`
   // is the first again), or made of none of its (an `X<…>` reached from
   // `X<int>` through `L0<int>`).
-  if (inner == InstantiatingTemplates.rend() ||
-      !argumentsGrow(InstantiatingTemplates.rend() - inner - 1, instName,
-                     argParams))
+  grows = inner != InstantiatingTemplates.rend() &&
+          argumentsGrow(InstantiatingTemplates.rend() - inner - 1, instName,
+                        argParams);
+  if (!grows || instName.size() <= kMaxGrowingInstantiationName)
     return true;
   const std::string shown = displayName(instName);
   if (shown.size() <= kMaxGrowingInstantiationName)
@@ -3490,7 +3512,20 @@ bool Sema::checkGrowingInstantiation(const ast::Decl *tmpl,
                  "); a generic " + kind +
                  " may not instantiate itself with an ever-growing type "
                  "argument");
+  stopTemplate(tmpl);
   return false;
+}
+
+std::string Sema::selfGrowthAdvice(const ast::Decl *tmpl,
+                                   const char *kind) const {
+  // Only a template instantiated inside an instance of its own grows: a
+  // chain of distinct templates is as deep as it is written.
+  if (std::none_of(
+          InstantiatingTemplates.begin(), InstantiatingTemplates.end(),
+          [&](const InstantiatingTemplate &t) { return t.Template == tmpl; }))
+    return "";
+  return std::string("; a generic ") + kind +
+         " may not instantiate itself with an ever-growing type argument";
 }
 
 void Sema::reportInstantiationClash(const ast::Decl *tmpl,
@@ -3715,17 +3750,20 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
     ClassInstantiations[instName] = nullptr;
     return nullptr;
   }
+  if (templateStopped(tmpl))
+    return nullptr;
   if (instantiationDepth() >= kMaxInstantiationDepth) {
     error(loc, "instantiating '" + instName +
                    "' exceeds the maximum instantiation depth (" +
-                   std::to_string(kMaxInstantiationDepth) +
-                   "); a generic class may not instantiate itself with an "
-                   "ever-growing type argument");
+                   std::to_string(kMaxInstantiationDepth) + ")" +
+                   selfGrowthAdvice(tmpl, "class"));
+    stopTemplate(tmpl);
     ClassInstantiations[instName] = nullptr;
     return nullptr;
   }
   const std::vector<uint64_t> *argParams = writtenArgParams(written);
-  if (!checkGrowingInstantiation(tmpl, instName, argParams, loc)) {
+  bool grows = false;
+  if (!checkGrowingInstantiation(tmpl, instName, argParams, loc, grows)) {
     ClassInstantiations[instName] = nullptr;
     return nullptr;
   }
@@ -3844,7 +3882,8 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
     if (!ok || !im->getTrait())
       continue;
     if (!ImplsChecked)
-      PendingTraitImpls.push_back({im, ct, InstantiationStack, origin});
+      PendingTraitImpls.push_back(
+          {im, ct, InstantiationStack, origin, CurrentInstantiationDepth});
     else if (!checkTraitImpl(im, ct))
       ok = false;
   }
@@ -3864,6 +3903,7 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
   // (Its own request is on the stack still.)
   pending.Frames.assign(InstantiationStack.begin(),
                         InstantiationStack.end() - 1);
+  pending.Grows = grows;
   // Its blocks that wait are its own from here: before the outermost
   // instance is whole (making), which joins them.
   if (ok)
@@ -3880,7 +3920,7 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
     return nullptr;
   }
 
-  PendingInstantiations.push_back(pending);
+  queueInstantiation(pending);
   (origin ? ForeignInstantiatedClassDecls : InstantiatedClassDecls)
       .push_back(clone);
   if (origin)
@@ -4034,15 +4074,19 @@ std::string Sema::instantiateFunction(const std::string &name,
     FuncInstantiations[instName] = true;
     return instName;
   }
+  if (templateStopped(tmpl))
+    return "";
   if (instantiationDepth() >= kMaxInstantiationDepth) {
     error(loc, "instantiating '" + instName +
                    "' exceeds the maximum instantiation depth (" +
                    std::to_string(kMaxInstantiationDepth) + ")");
+    stopTemplate(tmpl);
     FuncInstantiations[instName] = false;
     return "";
   }
   const std::vector<uint64_t> *argParams = writtenArgParams(written);
-  if (!checkGrowingInstantiation(tmpl, instName, argParams, loc)) {
+  bool grows = false;
+  if (!checkGrowingInstantiation(tmpl, instName, argParams, loc, grows)) {
     FuncInstantiations[instName] = false;
     return "";
   }
@@ -4101,6 +4145,7 @@ std::string Sema::instantiateFunction(const std::string &name,
   pending.Templates = InstantiatingTemplates;
   pending.Templates.push_back(self);
   pending.Frames = InstantiationStack;
+  pending.Grows = grows;
   queueInstantiation(std::move(pending));
   (origin ? ForeignInstantiatedFuncDecls : InstantiatedFuncDecls)
       .push_back(clone);
@@ -4114,7 +4159,31 @@ void Sema::queueInstantiation(PendingInstantiation p) {
     if (auto it = InferredFunctions.find(p.Func->getName());
         it != InferredFunctions.end())
       it->second.Instance = std::make_shared<PendingInstantiation>(p);
-  PendingInstantiations.push_back(std::move(p));
+  if (p.Grows && PendingNext && PendingNext <= PendingInstantiations.size())
+    PendingInstantiations.insert(PendingInstantiations.begin() +
+                                     static_cast<std::ptrdiff_t>(PendingNext++),
+                                 std::move(p));
+  else
+    PendingInstantiations.push_back(std::move(p));
+}
+
+void Sema::stopTemplate(const ast::Decl *tmpl) {
+  if (!InstantiationStack.empty())
+    StoppedTemplates[tmpl].push_back(InstantiationStack.front());
+}
+
+bool Sema::templateStopped(const ast::Decl *tmpl) {
+  auto it = StoppedTemplates.find(tmpl);
+  if (it == StoppedTemplates.end() || InstantiationStack.empty())
+    return false;
+  const InstantiationFrame &first = InstantiationStack.front();
+  for (const InstantiationFrame &f : it->second)
+    if (f.Name == first.Name && f.RequestLoc == first.RequestLoc &&
+        f.File == first.File) {
+      ++SuppressedFollowOns;
+      return true;
+    }
+  return false;
 }
 
 bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
@@ -5307,6 +5376,16 @@ bool Sema::checkPendingInstantiationBodies(
       held.push_back(std::move(p));
       continue;
     }
+    if (p.Func && p.Func->hasInferredResult()) {
+      // Checked where it was first used (inferResultOf), under that use's
+      // frames, which its errors note (InstanceFrames), or now.
+      const size_t savedNext = std::exchange(PendingNext, i + 1);
+      if (!inferResultOf(p.Func->getName(), p.RequestLoc) ||
+          InferredFunctions[p.Func->getName()].State != Inference::Done)
+        ok = false;
+      PendingNext = savedNext;
+      continue;
+    }
     const size_t outer = enterPendingBody(p);
     if (const ast::Decl *d = p.Class    ? static_cast<ast::Decl *>(p.Class)
                              : p.Struct ? static_cast<ast::Decl *>(p.Struct)
@@ -5321,18 +5400,8 @@ bool Sema::checkPendingInstantiationBodies(
     CurrentInstantiationDepth = p.Depth;
     std::vector<InstantiatingTemplate> savedTemplates =
         std::exchange(InstantiatingTemplates, p.Templates);
+    const size_t savedNext = std::exchange(PendingNext, i + 1);
     bool r;
-    if (p.Func && p.Func->hasInferredResult()) {
-      // Checked where it was first used (inferResultOf), or now.
-      InstantiationStack.resize(outer);
-      CurrentInstantiationDepth = savedDepth;
-      CurrentTypeParams = savedParams;
-      InstantiatingTemplates = std::move(savedTemplates);
-      if (!inferResultOf(p.Func->getName(), p.RequestLoc) ||
-          InferredFunctions[p.Func->getName()].State != Inference::Done)
-        ok = false;
-      continue;
-    }
     {
       OriginSource inOrigin(*this, p.Origin);
       InstanceCode instance(*this, &p.Args);
@@ -5341,6 +5410,7 @@ bool Sema::checkPendingInstantiationBodies(
           : p.Enum   ? checkEnumMethodBodies(p.Enum)
                      : visitFuncDecl(p.Func);
     }
+    PendingNext = savedNext;
     CurrentInstantiationDepth = savedDepth;
     CurrentTypeParams = savedParams;
     InstantiatingTemplates = std::move(savedTemplates);
@@ -5354,11 +5424,11 @@ bool Sema::checkPendingInstantiationBodies(
 
 size_t Sema::enterPendingBody(const PendingInstantiation &p) {
   const size_t outer = InstantiationStack.size();
-  // The frames it was requested in, for the notes alone: its Depth counts
-  // them.  Where an inferred result's instance is used away from its
-  // request (one made for a field before the bodies are checked, called in
-  // a body), they go above the use's frames, which the stack holds; a frame
-  // both hold is there once.
+  // The frames it was requested in, and its own request, for the notes
+  // alone: its Depth counts them.  Where an inferred result's instance is used
+  // away from its request (one made for a field before the bodies are checked,
+  // called in a body), they go above the use's frames, which the stack holds; a
+  // frame both hold is there once.
   for (const InstantiationFrame &f : p.Frames) {
     if (std::any_of(InstantiationStack.begin(), InstantiationStack.end(),
                     [&](const InstantiationFrame &held) {
@@ -5372,6 +5442,7 @@ size_t Sema::enterPendingBody(const PendingInstantiation &p) {
   }
   InstantiationStack.push_back(
       {p.Name, p.RequestLoc, p.RequestFile, p.RequestLines});
+  InstantiationStack.back().NotesOnly = true;
   return outer;
 }
 

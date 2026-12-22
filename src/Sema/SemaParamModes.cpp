@@ -14,8 +14,11 @@
 #include "SemaInternal.h"
 
 #include <algorithm>
+#include <deque>
 #include <functional>
 #include <optional>
+#include <string_view>
+#include <unordered_map>
 
 namespace paykan {
 namespace sema {
@@ -137,17 +140,39 @@ std::string callConflict(const CallUse &earlier, const CallUse &use) {
          use.What;
 }
 
-/// The first reason any of @p mine, one argument's places, cannot share
-/// storage with the earlier arguments' and the receiver's @p uses.
-std::string conflictWith(const std::vector<std::vector<CallUse>> &uses,
-                         const std::vector<CallUse> &mine) {
-  for (const CallUse &use : mine)
-    for (const std::vector<CallUse> &earlier : uses)
-      for (const CallUse &e : earlier)
-        if (std::string why = callConflict(e, use); !why.empty())
-          return why;
-  return "";
-}
+/// The places a call's receiver and earlier arguments borrow, in the order
+/// they came, by the variable each starts at: only places that start at the
+/// same variable can overlap (`b` and `b.n`, `xs` and `xs[1].n`), so an
+/// argument is compared with those alone, and a call of n arguments costs
+/// no n^2 comparisons (#515).
+class CallUses {
+  std::deque<CallUse> Uses;
+  std::unordered_map<std::string_view, std::vector<const CallUse *>> ByRoot;
+
+  /// The variable @p path starts at.
+  static std::string_view root(const std::string &path) {
+    return std::string_view(path).substr(0, path.find_first_of(".["));
+  }
+
+public:
+  /// The first reason any of @p mine, one argument's places, cannot share
+  /// storage with the places added before.
+  std::string conflictWith(const std::vector<CallUse> &mine) const {
+    for (const CallUse &use : mine)
+      if (auto it = ByRoot.find(root(use.Path)); it != ByRoot.end())
+        for (const CallUse *e : it->second)
+          if (std::string why = callConflict(*e, use); !why.empty())
+            return why;
+    return "";
+  }
+  /// Adds @p mine, one argument's (or the receiver's) places.
+  void add(std::vector<CallUse> mine) {
+    for (CallUse &use : mine) {
+      const CallUse &kept = Uses.emplace_back(std::move(use));
+      ByRoot[root(kept.Path)].push_back(&kept);
+    }
+  }
+};
 
 /// A place a call borrows until it runs: what it passes as argument @c Arg
 /// to a `view` parameter, or (no @c Arg) its receiver, a struct, for a
@@ -503,7 +528,7 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
   // change it, or of a `view fn`.  Places are compared as written, so
   // different chains that might reach the same object at run time (`a.n`
   // and `b.n`) are not checked, and a plain parameter is a copy.
-  std::vector<std::vector<CallUse>> uses;
+  CallUses uses;
   // What the call writes, for the calls it is an argument of; what it
   // borrows until it runs, which no call in a later argument may write; and
   // the arguments whose own conflict or type error was reported.
@@ -547,7 +572,7 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
         lent.push_back({path, std::nullopt});
       recv.push_back({std::move(path), what, "", !method->isView()});
     }
-    uses.push_back(std::move(recv));
+    uses.add(std::move(recv));
   }
   for (size_t i = 0; i < args.size() && i < paramTys.size(); ++i) {
     ast::Expr *arg = args[i];
@@ -574,8 +599,8 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
       for (std::string &path : paths)
         mine.push_back({std::move(path), "moved into parameter " + pname,
                         modes.name(i), true});
-      std::string msg = conflictWith(uses, mine);
-      uses.push_back(std::move(mine));
+      std::string msg = uses.conflictWith(mine);
+      uses.add(std::move(mine));
       if (!msg.empty()) {
         error(arg->getLocation(), msg);
         reported.push_back(i);
@@ -601,8 +626,8 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
                           "moved in argument " + std::to_string(i + 1),
                           modes.name(i), true});
       }
-      std::string msg = conflictWith(uses, mine);
-      uses.push_back(std::move(mine));
+      std::string msg = uses.conflictWith(mine);
+      uses.add(std::move(mine));
       if (!msg.empty()) {
         error(arg->getLocation(), msg);
         reported.push_back(i);
@@ -639,8 +664,8 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
                         "passed to 'view' parameter '" + modes.name(i) + "'",
                         modes.name(i), false});
       }
-      std::string msg = conflictWith(uses, mine);
-      uses.push_back(std::move(mine));
+      std::string msg = uses.conflictWith(mine);
+      uses.add(std::move(mine));
       if (!msg.empty()) {
         error(arg->getLocation(), msg);
         reported.push_back(i);
@@ -694,7 +719,7 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
       for (std::string &path : paths)
         mine.push_back(
             {std::move(path), "passed to " + param, modes.name(i), true});
-      msg = conflictWith(uses, mine);
+      msg = uses.conflictWith(mine);
       // A write for the calls it is nested in to check, unless its conflict
       // is reported here, or it is an `inout` result's, which the call
       // returning it writes already: through an `inout` parameter, or as
@@ -702,7 +727,7 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
       if (msg.empty() && !borrowResultOf(arg))
         for (const CallUse &use : mine)
           writes.push_back({use.Path, callee, modes.name(i), arg, false});
-      uses.push_back(std::move(mine));
+      uses.add(std::move(mine));
     }
     if (!msg.empty()) {
       error(arg->getLocation(), msg);

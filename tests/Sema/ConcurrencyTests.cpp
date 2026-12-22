@@ -4997,6 +4997,59 @@ fn main() -> int { return 0; }
       << early.Diagnostics;
 }
 
+// The lock and `parallel for` rules' errors in a body whose result is
+// inferred note the instantiations it was first used in, as its other
+// errors do: `S<int>`, which a field asks for before the bodies are
+// checked, has an inferred `static fn go` that `u1<int>` and `u0<int>`
+// call first.  (They noted `S<int>` alone: the instance's entry for them
+// was written again from its request's frames after its first use had
+// written it.)
+TEST(Concurrency, ARulesErrorInAnInferredBodyNotesItsUses) {
+  auto summary = [](const std::string &diags) {
+    std::istringstream in(diags);
+    std::string out;
+    for (std::string line; std::getline(in, line);)
+      if (line.find(": error: ") != std::string::npos ||
+          line.find(": note: ") != std::string::npos)
+        out += line.substr(line.find(".pkn:") + 4) + "\n";
+    return out;
+  };
+  auto program = [](const std::string &inLambda) {
+    return "import ::io;\n"
+           "class Counts { total: int; }\n"
+           "fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }\n"
+           "fn log(i: int) { io::println(i); }\n"
+           "struct S<T> { v: int; }\n"
+           "impl S<T> { static fn go(c: mutex Counts) => (fn() -> int { " +
+           inLambda +
+           " return 1; })(); }\n"
+           "class Holder { s: S<int>?; }\n"
+           "fn u1<T>(c: mutex Counts) => S<T>::go(c);\n"
+           "fn u0<T>(c: mutex Counts) => u1<T>(c);\n"
+           "fn main() -> int { counts: mutex Counts = Counts(0); return "
+           "u0<int>(counts); }\n";
+  };
+  const std::string notes =
+      ":7:16: note: in instantiation of 'S<int>' requested here\n"
+      ":9:30: note: in instantiation of 'u1<int>' requested here\n"
+      ":10:61: note: in instantiation of 'u0<int>' requested here\n";
+  auto lock = semaCheck(program("lock c as v: inout { bump(c); }"));
+  EXPECT_FALSE(lock.Ok);
+  EXPECT_EQ(summary(lock.Diagnostics),
+            ":6:82: error: 'bump' may wait (it takes a lock); a 'lock' block "
+            "cannot call it\n" +
+                notes)
+      << lock.Diagnostics;
+  auto parallel = semaCheck(program("parallel for i in 0..4 { log(i); }"));
+  EXPECT_FALSE(parallel.Ok);
+  EXPECT_EQ(summary(parallel.Diagnostics),
+            ":6:86: error: a 'parallel for' body cannot call 'log', which "
+            "calls '::io::println<int>', which calls '::io::_println', which "
+            "is not par-safe\n" +
+                notes)
+      << parallel.Diagnostics;
+}
+
 // A result's form is its value's (#554): a `mutex` or `atomic` result is a
 // handle a `parallel for` body may read, but its errors are values each
 // iteration copies, so they are plain ones, as anywhere else.  An error

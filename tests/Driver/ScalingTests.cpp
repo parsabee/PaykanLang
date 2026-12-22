@@ -16,7 +16,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <string>
+#include <vector>
 
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -835,4 +837,258 @@ TEST(Scaling, ATryWhoseErrorsFitLooksAtNoSubclass) {
   ASSERT_EQ(tries.ExitCode, 0) << tries.Out.substr(0, 2000);
   EXPECT_LT(tries.Seconds, 1.5 * calls.Seconds + 0.2 * slowdown())
       << calls.Seconds;
+}
+
+// A template growing two ways or more at each level (`class Bad<T> { a:
+// Bad<(T, int)>?; b: Bad<(T, bool)>?; }`) made a chain of its own for each
+// other way at each level: 2^16 instances for two fields (10 s, and 65,536
+// errors with `--error-limit=0`), 3^16 for three, which ran for minutes.
+// The first chain to reach the depth (16) stops the template for the
+// instantiation it started from, with one error, whatever the error limit:
+// through fields, signatures and bodies, of classes, structs, enums,
+// functions and methods, results written or inferred.  Of each kind, the
+// program growing three ways runs only once the one growing two ways
+// stopped in time, and so on.
+TEST(Scaling, ATemplateGrowingManyWaysStopsAtItsFirstChain) {
+  ScratchDir dir("growing-ways");
+  struct Way {
+    const char *Type;
+    const char *Value;
+  };
+  const std::array<Way, 4> ways = {
+      {{"int", "1"}, {"bool", "True"}, {"char", "'c'"}, {"float", "1.0"}}};
+  // @p each for each of the first @p n ways, `@` its type and `$` a value of
+  // it, `#` its index, joined by @p sep.
+  auto grown = [&](size_t n, const std::string &each, const char *sep) {
+    std::string s;
+    for (size_t i = 0; i < n; ++i) {
+      if (i)
+        s += sep;
+      for (char c : numbered(each.c_str(), static_cast<int>(i))) {
+        if (c == '@')
+          s += ways[i].Type;
+        else if (c == '$')
+          s += ways[i].Value;
+        else
+          s += c;
+      }
+    }
+    return s;
+  };
+  struct Kind {
+    const char *Name;
+    std::function<std::string(size_t)> Program;
+    size_t Most; // the most ways tried
+  };
+  const std::string none = "fn main() -> int { let b: Bad<int>? = None; "
+                           "return 0; }\n";
+  const std::vector<Kind> kinds = {
+      {"class fields",
+       [&](size_t n) {
+         return "class Bad<T> { " + grown(n, "f#: Bad<(T, @)>?;", " ") +
+                " }\n" + none;
+       },
+       4},
+      {"struct fields",
+       [&](size_t n) {
+         return "struct Bad<T> { " + grown(n, "f#: Bad<(T, @)>?;", " ") +
+                " }\n" + none;
+       },
+       3},
+      {"enum variants",
+       [&](size_t n) {
+         return "enum Bad<T> { " + grown(n, "V#(f: Bad<(T, @)>?)", ", ") +
+                ", Leaf }\n" + none;
+       },
+       3},
+      {"a signature",
+       [&](size_t n) {
+         return "class Bad<T> { fn m(" + grown(n, "f#: Bad<(T, @)>?", ", ") +
+                ") -> int { return 0; } }\n" + none;
+       },
+       3},
+      {"a body",
+       [&](size_t n) {
+         return "class Bad<T> { fn m() -> int { " +
+                grown(n, "let f#: Bad<(T, @)>? = None;", " ") +
+                " return 0; } }\nfn main() -> int { return Bad<int>().m(); }\n";
+       },
+       3},
+      {"a function",
+       [&](size_t n) {
+         return "fn grow<T>(x: T) -> int { return " +
+                grown(n, "grow<(T, @)>((x, $))", " + ") +
+                "; }\nfn main() -> int { return grow<int>(0); }\n";
+       },
+       3},
+      {"an inferred function",
+       [&](size_t n) {
+         return "fn grow<T>(x: T) => " +
+                grown(n, "grow<(T, @)>((x, $))", " + ") +
+                ";\nfn main() -> int { return grow<int>(0); }\n";
+       },
+       3},
+      {"a generic method",
+       [&](size_t n) {
+         return "class K;\nimpl K { fn g<T>(x: T) -> int { return " +
+                grown(n, "self.g<(T, @)>((x, $))", " + ") +
+                "; } }\nfn main() -> int { return K().g<int>(0); }\n";
+       },
+       3},
+      {"a generic static function",
+       [&](size_t n) {
+         return "class K;\nimpl K { static fn g<T>(x: T) -> int { return " +
+                grown(n, "K::g<(T, @)>((x, $))", " + ") +
+                "; } }\nfn main() -> int { return K::g<int>(0); }\n";
+       },
+       3},
+  };
+  for (const Kind &kind : kinds)
+    for (size_t n = 2; n <= kind.Most; ++n)
+      for (const char *limit : {"", " --error-limit=0"}) {
+        const std::string path = dir.write("bad.pkn", kind.Program(n));
+        Timed t = timed(std::string(kPaykan) + " --check-only" + limit + " " +
+                        path + " 2>&1");
+        ASSERT_EQ(t.ExitCode, 1) << kind.Name << ' ' << n << t.Out;
+        size_t errors = 0;
+        for (size_t at = t.Out.find("error: "); at != std::string::npos;
+             at = t.Out.find("error: ", at + 1))
+          ++errors;
+        ASSERT_EQ(errors, 1u) << kind.Name << ' ' << n << limit << '\n'
+                              << t.Out.substr(0, 2000);
+        ASSERT_NE(t.Out.find("exceeds the maximum instantiation depth (16)"),
+                  std::string::npos)
+            << kind.Name << ' ' << n << t.Out.substr(0, 2000);
+        ASSERT_LT(t.Seconds, 0.5 * slowdown())
+            << kind.Name << ' ' << n << limit;
+      }
+}
+
+// 8,000 structs, each held in place by the one before it: the walk that
+// orders the structs recursed once per link and overflowed the stack, so
+// the compiler died with no diagnostic (#441); and what a struct holds was
+// asked down the whole chain below it, again for each struct and, in the
+// lowering, for each field, so that 2,000 structs took 14 s to run.  Each
+// walk is a loop, and each answer is kept.
+TEST(Scaling, AChainOfStructsIsWalkedOncePerQuestion) {
+  ScratchDir dir("struct-chain");
+  auto chain = [&](int n) {
+    std::string src;
+    for (int k = 0; k + 1 < n; ++k)
+      src += numbered("struct S# { n: ", k) + numbered("S#; }\n", k + 1);
+    src += numbered("struct S# { k: int; }\n", n - 1) +
+           "fn main() -> int { return 0; }\n";
+    return dir.write("chain.pkn", src);
+  };
+  Timed checked =
+      timed(std::string(kPaykan) + " --check-only " + chain(8000) + " 2>&1");
+  ASSERT_EQ(checked.ExitCode, 0) << checked.Out.substr(0, 2000);
+  EXPECT_LT(checked.Seconds, 2 * slowdown());
+  Timed ran = timed(std::string(kPaykan) + " run " + chain(2000) + " 2>&1");
+  ASSERT_EQ(ran.ExitCode, 0) << ran.Out.substr(0, 2000);
+  EXPECT_LT(ran.Seconds, 2 * slowdown());
+}
+
+// Structs 40 deep that each hold the next twice: what a struct holds was
+// asked down each of the 2^40 paths, and 22 levels took 3.7 s (#514).  A
+// chain of 2,000 that each hold the next once asked down the chain for
+// each struct's constructor.  Each struct is looked into once, and one whose
+// fields are all settled is not looked into again.
+TEST(Scaling, AStructReachedByManyPathsIsLookedIntoOnce) {
+  ScratchDir dir("struct-paths");
+  for (const std::string held : {"a: S#; b: S#;", "a: S#;"}) {
+    const int n = held.size() > 6 ? 40 : 2000;
+    std::string src = numbered("struct S# { v: int; }\n", n);
+    for (int k = n - 1; k >= 0; --k)
+      src +=
+          numbered("struct S# { ", k) + numbered(held.c_str(), k + 1) + " }\n";
+    src += "fn main() -> int { return 0; }\n";
+    const std::string path = dir.write("paths.pkn", src);
+    Timed t = timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+    ASSERT_EQ(t.ExitCode, 0) << t.Out.substr(0, 2000);
+    EXPECT_LT(t.Seconds, 1 * slowdown()) << held;
+  }
+}
+
+// A call moving 8,000 strings in, each place compared with each one before
+// it for a conflict: quadratic, 1.9 s (#515).  The places are kept by the
+// variable each starts from, so each is compared with those of its own
+// variable alone, and the call takes about what one passing 8,000 ints
+// takes.
+TEST(Scaling, ACallsPlacesAreComparedByTheirVariable) {
+  ScratchDir dir("call-places");
+  auto call = [&](const char *type, const char *value, const char *pass) {
+    const int n = 8000;
+    std::string params;
+    std::string sets;
+    std::string args;
+    for (int k = 0; k < n; ++k) {
+      params += numbered(k ? ", a#: " : "a#: ", k) + type;
+      sets += numbered("  a# = ", k) + value + ";\n";
+      args += std::string(k ? ", " : "") + pass + numbered("a#", k);
+    }
+    const std::string path =
+        dir.write("call.pkn", "fn f(" + params +
+                                  ") -> int { return 0; }\nfn main() -> int "
+                                  "{\n" +
+                                  sets + "  return f(" + args + ");\n}\n");
+    return timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+  };
+  Timed plain = call("int", "1", "");
+  ASSERT_EQ(plain.ExitCode, 0) << plain.Out.substr(0, 2000);
+  Timed moved = call("Str", "\"x\"", "move ");
+  ASSERT_EQ(moved.ExitCode, 0) << moved.Out.substr(0, 2000);
+  EXPECT_LT(moved.Seconds, 2 * plain.Seconds + 0.2 * slowdown())
+      << plain.Seconds;
+}
+
+// A result's error set of 8,000 classes, each derived from one error: each
+// pair of members was checked for one deriving from the other, quadratic,
+// and the set took 1.3 s against its classes' 0.4 s (#531).  Each member's
+// superclasses are walked once, against the set's members by class.
+TEST(Scaling, AnErrorSetChecksEachMembersSuperclassesOnce) {
+  ScratchDir dir("error-set");
+  const int n = 8000;
+  const std::string classes =
+      "class E is Raisable { view fn message() -> Str => \"e\"; }\n" +
+      repeated("class A# extn E;\n", n);
+  std::string set;
+  for (int k = 0; k < n; ++k)
+    set += numbered(k ? " | A#" : "A#", k);
+  auto check = [&](const std::string &fn) {
+    const std::string path =
+        dir.write("set.pkn", classes + fn + "fn main() -> int { return 0; }\n");
+    return timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+  };
+  Timed plain = check("");
+  ASSERT_EQ(plain.ExitCode, 0) << plain.Out.substr(0, 2000);
+  Timed withSet = check("fn f() -> int ! " + set + " { return 0; }\n");
+  ASSERT_EQ(withSet.ExitCode, 0) << withSet.Out.substr(0, 2000);
+  EXPECT_LT(withSet.Seconds, 1.5 * plain.Seconds + 0.2 * slowdown())
+      << plain.Seconds;
+}
+
+// A chain of 600 classes, each adding a method, or of 300 with all the
+// methods in the first: the par-safety pass walked each class's whole
+// chain for each of its vtable's slots, cubic, 19 s and 7 s (#553).  What
+// runs for a slot is found once per class and name, from its superclass's.
+TEST(Scaling, ASlotsCodeIsFoundOncePerClass) {
+  ScratchDir dir("slots");
+  std::string spread = "class K0 { view fn m0() -> int { return 1; } }\n";
+  for (int k = 1; k < 600; ++k)
+    spread += numbered("class K# extn ", k) + numbered("K# { ", k - 1) +
+              numbered("view fn m#() -> int { return 1; } }\n", k);
+  std::string top = "class K0 {";
+  for (int k = 0; k < 300; ++k)
+    top += numbered(" view fn m#() -> int { return 1; }", k);
+  top += " }\n";
+  for (int k = 1; k < 300; ++k)
+    top += numbered("class K# extn ", k) + numbered("K#;\n", k - 1);
+  for (const std::string &classes : {spread, top}) {
+    const std::string path =
+        dir.write("slots.pkn", classes + "fn main() -> int { return 0; }\n");
+    Timed t = timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+    ASSERT_EQ(t.ExitCode, 0) << t.Out.substr(0, 2000);
+    EXPECT_LT(t.Seconds, 2 * slowdown());
+  }
 }

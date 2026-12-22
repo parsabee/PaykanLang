@@ -9,6 +9,7 @@
 #include "LoweringInternal.h"
 #include "Names.h"
 #include "NativeABI.h"
+#include "TypeQueries.h"
 
 #include <cassert>
 #include <cmath>
@@ -590,6 +591,8 @@ void ModuleLowering::bootstrapBuiltins() {
 // -- Entry point
 
 bool ModuleLowering::run(ast::TranslationUnit *tu) {
+  // The answers about what types hold, kept for the run.
+  ast::TypeQueryScope typeQueries;
   CurrentScope = nullptr;
   bootstrapBuiltins();
   if (!processImports(tu))

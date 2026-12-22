@@ -438,6 +438,14 @@ enum class BinaryOpcode {
 static_assert(static_cast<unsigned>(UnaryOpcode::Count) <= 32 &&
               static_cast<unsigned>(BinaryOpcode::Count) <= 32);
 
+/// How many times a struct, enum or class type has changed what it holds
+/// or how it behaves so far (a field, a method, a variant, an opt-out, a
+/// superclass): an answer about what a type holds lasts while this count is
+/// the same (Sema::TypeQueryCache).
+uint64_t typeChanges();
+/// Counts one such change (typeChanges).
+void noteTypeChange();
+
 // Base for all types
 class Type : public ASTNode {
   uint32_t UnaryOps = 0;  // bitmask of supported UnaryOpcode values
@@ -1826,12 +1834,16 @@ public:
   /// Take back an `impl` method add() took (one the archetype check made of
   /// a generic method, which is no method of the type).
   void dropImpl(const MethodDecl *m) {
+    noteTypeChange();
     ImplMethods.erase(std::remove(ImplMethods.begin(), ImplMethods.end(), m),
                       ImplMethods.end());
   }
   /// Take back the `__init__` add() set: the default one, which a bounded
   /// block that joins later replaces (Sema::joinLateImpls).
-  void dropInit() { InitMethod = nullptr; }
+  void dropInit() {
+    noteTypeChange();
+    InitMethod = nullptr;
+  }
   /// The `impl` method named @p name, the `__init__` or the `__deinit__`,
   /// or null.
   MethodDecl *find(const std::string &name) const;
@@ -1933,6 +1945,7 @@ public:
   /// Set (or change) the superclass, inheriting its vtable and operator
   /// bitmasks. Used during ASTContext bootstrap to break the Obj/Str cycle.
   void setSuperClass(ClassType *sc) {
+    noteTypeChange();
     SuperClass = sc;
     if (sc)
       inheritFrom(sc);
@@ -1942,6 +1955,7 @@ public:
 
   void addField(const std::string &name, Type *ty, bool weak = false,
                 Qualifier qual = {}) {
+    noteTypeChange();
     Fields.emplace_back(name, ty);
     if (weak)
       WeakFields.insert(name);
@@ -2617,7 +2631,10 @@ class EnumType : public Type {
 public:
   /// Whether it opts out of `Copyable`: one value, which a read moves.
   bool isNotCopyable() const { return NotCopyable; }
-  void setNotCopyable() { NotCopyable = true; }
+  void setNotCopyable() {
+    noteTypeChange();
+    NotCopyable = true;
+  }
   EnumType(SourceLocation loc, const std::string &internedName)
       : Type(NK_EnumType, loc), Name(&internedName) {
     // Enums support only equality / inequality comparisons.
@@ -2628,12 +2645,16 @@ public:
   const std::string &getName() const { return *Name; }
 
   void addVariant(const std::string &internedVariant) {
+    noteTypeChange();
     Variants.push_back(&internedVariant);
     Payloads.push_back(nullptr);
   }
   /// The struct of variant @p i's fields, or nullptr when it has none.
   StructType *getPayload(size_t i) const { return Payloads[i]; }
-  void setPayload(size_t i, StructType *payload) { Payloads[i] = payload; }
+  void setPayload(size_t i, StructType *payload) {
+    noteTypeChange();
+    Payloads[i] = payload;
+  }
   /// Whether a variant has fields: the enum is a tagged union.
   bool hasPayloads() const {
     for (const StructType *p : Payloads)
@@ -3086,11 +3107,15 @@ public:
       : TupleType(NK_StructType, loc, {}), Name(&internedName) {}
   /// Whether it opts out of `Copyable`: one value, which a read moves.
   bool isNotCopyable() const { return NotCopyable; }
-  void setNotCopyable() { NotCopyable = true; }
+  void setNotCopyable() {
+    noteTypeChange();
+    NotCopyable = true;
+  }
 
   const std::string &getName() const { return *Name; }
 
   void setVariantOf(EnumType *e, size_t index) {
+    noteTypeChange();
     VariantEnum = e;
     VariantIndex = index;
   }
@@ -3101,6 +3126,7 @@ public:
   // -- Fields (Sema adds them as it resolves their types)
 
   void addField(const std::string &name, Type *ty, Qualifier qual = {}) {
+    noteTypeChange();
     FieldNames.push_back(name);
     FieldQuals.push_back(qual);
     addElementType(ty);
@@ -3465,68 +3491,12 @@ inline bool isMemType(const Type *ty) {
                 isFunctionValue(ty) || isMemOptional(ty) || isTaggedUnion(ty));
 }
 
-namespace detail {
-/// holdsDeinit's walk, with the tuples, structs and tagged unions it has
-/// looked into already in @p seen.
-inline bool holdsDeinitIn(const Type *ty, std::vector<const Type *> &seen) {
-  if (!ty)
-    return false;
-  if (const auto *qt = dyn_cast<QualifiedType>(ty))
-    return holdsDeinitIn(qt->getInnerType(), seen);
-  if (const auto *ot = dyn_cast<OptionalType>(ty))
-    return holdsDeinitIn(ot->getInnerType(), seen);
-  if (const auto *ft = dyn_cast<FixedArrayType>(ty))
-    return holdsDeinitIn(ft->getElementType(), seen);
-  if (const auto *st = dyn_cast<StructType>(ty); st && st->getDeinitMethod())
-    return true;
-  // A result or a set value holds its success and its members in place.
-  if (isa<FallibleType>(ty) || isa<ErrorSetType>(ty)) {
-    if (std::find(seen.begin(), seen.end(), ty) != seen.end())
-      return false;
-    seen.push_back(ty);
-    const auto *ft = dyn_cast<FallibleType>(ty);
-    if (ft && holdsDeinitIn(ft->getSuccessType(), seen))
-      return true;
-    for (const Type *m :
-         ft ? ft->getErrorTypes() : cast<ErrorSetType>(ty)->getMembers())
-      if (holdsDeinitIn(m, seen))
-        return true;
-    return false;
-  }
-  const auto *tt = dyn_cast<TupleType>(ty);
-  const auto *et = tt ? nullptr : dyn_cast<EnumType>(ty);
-  if (!tt && !et)
-    return false;
-  // A part met again holds what it held: `(T, T, T)`, nested eleven deep,
-  // names 3^11 parts and eleven types.
-  if (std::find(seen.begin(), seen.end(), ty) != seen.end())
-    return false;
-  seen.push_back(ty);
-  if (tt) {
-    for (const Type *e : tt->getElementTypes())
-      if (holdsDeinitIn(e, seen))
-        return true;
-    return false;
-  }
-  for (size_t i = 0; i < et->getNumVariants(); ++i)
-    if (const StructType *payload = et->getPayload(i);
-        payload && holdsDeinitIn(payload, seen))
-      return true;
-  return false;
-}
-} // namespace detail
-
 /// Whether a value of @p ty runs a struct's `__deinit__` when it is
 /// destroyed (#378): a struct that declares one, or a struct, tuple,
-/// fixed-size array, optional or tagged union that holds such a struct in
-/// place.  (An object runs its own, in its `destroy`.)
-inline bool holdsDeinit(const Type *ty) {
-  // (Most types asked about are no aggregate: no list is made for them.)
-  if (!ty || isa<BuiltinType>(ty))
-    return false;
-  std::vector<const Type *> seen;
-  return detail::holdsDeinitIn(ty, seen);
-}
+/// fixed-size array, optional, result, set value or tagged union that
+/// holds such a struct in place.  (An object runs its own, in its
+/// `destroy`.)  TypeQueries.h keeps the answers.
+bool holdsDeinit(const Type *ty);
 
 /// If @p ty is an optional type, return its inner type; otherwise @p ty.
 inline Type *stripOptional(Type *ty) {

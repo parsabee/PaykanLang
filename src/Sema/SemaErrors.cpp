@@ -247,12 +247,23 @@ bool Sema::checkUnrelatedMembers(const std::vector<ast::Type *> &members,
             !up.ClassName.empty())
           if (ast::ClassType *super = Ctx.lookupClassType(up.ClassName))
             subs.emplace_back(u, super);
+  // Each member's superclass chain is walked once, against the members by
+  // class: a set of n members costs n walks, not n^2 (#531).  The first
+  // member, in the set's order, that the chain reaches is reported.
+  std::unordered_map<const ast::ClassType *, size_t> memberAt;
+  for (size_t i = 0; i < members.size(); ++i)
+    if (const auto *bc = ast::dyn_cast<ast::ClassType>(members[i]))
+      memberAt.try_emplace(bc, i);
   for (const auto &[sub, sc] : subs) {
     const bool instance = sub != sc; // (sc is its template's superclass)
-    for (ast::Type *base : members) {
-      auto *bc = ast::dyn_cast<ast::ClassType>(base);
-      if (!bc || (!instance && bc == sc) || (bc != sc && !sc->isSubtypeOf(bc)))
-        continue;
+    std::optional<size_t> first;
+    for (const ast::ClassType *c = instance ? sc : sc->getSuperClass(); c;
+         c = c->getSuperClass())
+      if (auto it = memberAt.find(c);
+          it != memberAt.end() && (!first || it->second < *first))
+        first = it->second;
+    if (first) {
+      ast::Type *base = members[*first];
       std::vector<ast::Type *> rest = members;
       rest.insert(rest.end(), unresolved.begin(), unresolved.end());
       std::erase(rest, sub);
@@ -1074,7 +1085,7 @@ ast::Type *Sema::ExprChecker::visitTryExpr(ast::TryExpr *node) {
       return nullptr;
     // A borrow's value stays with its owner, as a `return` or a `raise` of
     // it does: only a Copyable result is copied out.
-    if (sharesStorage(ty))
+    if (S.sharesStorage(ty))
       if (std::string why = S.viewOf(operand);
           !why.empty() && !S.copiesArgumentForm(operand, ty)) {
         S.error(operand->getLocation(), why + "; 'try' cannot take its value");

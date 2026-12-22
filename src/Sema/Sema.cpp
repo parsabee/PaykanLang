@@ -6,6 +6,7 @@
 #include "Names.h"
 #include "NativeABI.h"
 #include "SemaInternal.h"
+#include "TypeQueries.h"
 #include "paykan/modules/ModuleResolver.h"
 
 #include <algorithm>
@@ -1000,20 +1001,6 @@ int64_t Sema::fixedElementBytes(const ast::Type *ty) {
     return alignUp(size, elementAlign(tt));
   }
   return -1;
-}
-
-bool Sema::holdsFixedArray(const ast::Type *ty) {
-  if (!ty)
-    return false;
-  if (ast::isa<ast::FixedArrayType>(ty) || ast::isa<ast::SliceType>(ty))
-    return true;
-  if (const auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
-    return holdsFixedArray(ot->getInnerType());
-  if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty))
-    for (const ast::Type *e : tt->getElementTypes())
-      if (holdsFixedArray(e))
-        return true;
-  return false;
 }
 
 std::string Sema::sliceArgNote(const ast::Type *param, const ast::Type *arg) {
@@ -5269,7 +5256,7 @@ ast::Type *Sema::ExprChecker::visitTernaryExpr(ast::TernaryExpr *node) {
   }
 
   if (trueTy == falseTy) {
-    if (holdsFixedArray(trueTy)) {
+    if (S.holdsFixedArray(trueTy)) {
       S.errorFixedArrayHere(node->getLocation(), trueTy,
                             "a conditional expression");
       return nullptr;
@@ -5432,7 +5419,7 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
       ok = false;
     // An array into a cell element is the contents of a new cell, which the
     // tuple holds (adoptLiteralElements), as a struct's cell field does.
-    if (holdsFixedArray(ty) &&
+    if (S.holdsFixedArray(ty) &&
         !(expectedTT && S.cellSlot(expectedTT->getElementType(i)))) {
       S.errorFixedArrayHere(elem->getLocation(), ty,
                             "tuple element " + std::to_string(i));
@@ -5845,6 +5832,8 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
 // -- Entry point
 
 SemaContext Sema::run(ast::TranslationUnit *tu) {
+  // The answers about what types hold, kept for the run.
+  ast::TypeQueryScope typeQueries;
   CurrentScope = nullptr;
   AccumulatedImportContexts.clear();
   OwnSourceName = Diags.getSourceName();
@@ -8079,7 +8068,12 @@ bool Sema::inferResultOf(const std::string &name, ast::SourceLocation loc) {
   fn.State = Inference::InProgress;
   bool ok;
   if (const PendingInstantiation *p = fn.Instance.get()) {
+    // The use's frames stay for the notes, as its request's do: the body is
+    // as deep as its Depth, which counted its request's (each frame once).
     const size_t outer = enterPendingBody(*p);
+    std::vector<bool> counted(outer);
+    for (size_t i = 0; i < outer; ++i)
+      counted[i] = !std::exchange(InstantiationStack[i].NotesOnly, true);
     InstanceFrames[fn.Decl] = InstantiationStack;
     CurrentTypeParams = &p->TypeParams;
     CurrentInstantiationDepth = p->Depth;
@@ -8088,13 +8082,26 @@ bool Sema::inferResultOf(const std::string &name, ast::SourceLocation loc) {
     {
       OriginSource inOrigin(*this, p->Origin);
       InstanceCode instance(*this, &p->Args);
-      ok = visitFuncDecl(fn.Decl);
+      ok = detail::withStackForBody([&] { return visitFuncDecl(fn.Decl); });
     }
     InstantiatingTemplates = std::move(savedTemplates);
     InstantiationStack.resize(outer);
+    for (size_t i = 0; i < outer; ++i)
+      InstantiationStack[i].NotesOnly = !counted[i];
   } else {
-    InstanceCode program(*this, nullptr); // the program's own function
-    ok = visitFuncDecl(fn.Decl);
+    // The program's own function: as deep as a written one, in no
+    // instantiation, whatever body first used it.
+    std::vector<InstantiationFrame> savedStack =
+        std::exchange(InstantiationStack, {});
+    std::vector<InstantiatingTemplate> savedTemplates =
+        std::exchange(InstantiatingTemplates, {});
+    CurrentInstantiationDepth = 0;
+    {
+      InstanceCode program(*this, nullptr);
+      ok = detail::withStackForBody([&] { return visitFuncDecl(fn.Decl); });
+    }
+    InstantiatingTemplates = std::move(savedTemplates);
+    InstantiationStack = std::move(savedStack);
   }
   CurrentInstantiationDepth = savedDepth;
   fn.State = ok ? Inference::Done : Inference::Failed;

@@ -118,9 +118,14 @@ add_executable(sema_tests
     Sema/BitwiseTests.cpp
     Sema/PureVirtualTests.cpp
     Sema/CompoundAssignTests.cpp
+    # Not with the Sema tests an out-of-tree frontend builds, as it includes
+    # a header private to the source tree (SemaInternal.h).
+    AST/TypeQueryTests.cpp
 )
 target_include_directories(sema_tests
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+            # SemaInternal.h, for AST/TypeQueryTests.cpp
+            ${CMAKE_SOURCE_DIR}/src/Sema
 )
 # The table Sema/DiagnosticsTableTests.cpp is checked against
 # (docs/design/concurrency.md, "Diagnostics").

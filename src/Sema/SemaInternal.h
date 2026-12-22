@@ -10,6 +10,7 @@
 #include "StringMap.h"
 
 #include <cassert>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -54,6 +55,19 @@ bool isCallish(const ast::Expr *e);
 
 /// `a 'X'` or `an 'X'`, by the spelling's first letter.
 std::string article(const std::string &spelling);
+
+/// Runs @p fn, on this thread's stack when kBodyStack of it is left, and
+/// otherwise on a thread of its own with a stack of kFreshStack, waiting for
+/// it.  A body checked where another body needs its result
+/// (Sema::inferResultOf) nests its frames on the stack of the one that uses
+/// it, so a chain of such bodies is as deep as the native stack lets it be:
+/// each is checked with room for one body nested as deep as the parser
+/// allows (frontend::kMaxNesting), on a fresh stack when there is none.
+bool withStackForBody(const std::function<bool()> &fn);
+/// The room one body needs (an AddressSanitizer build's frames, the
+/// largest, take about 3 MB for kMaxNesting calls), and a fresh stack's.
+inline constexpr size_t kBodyStack = size_t{4} << 20;
+inline constexpr size_t kFreshStack = size_t{64} << 20;
 
 /// Whether the type annotation @p ann names one of @p params, where an
 /// instance's copy puts its type arguments (ASTCloner::cloneType): a struct

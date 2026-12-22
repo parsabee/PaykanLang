@@ -359,7 +359,8 @@ fn main() -> int { let b = Box<int>(1); return 0; }
 
 // A body is checked once per instantiation, with the instantiation note;
 // one never called is not checked; and a method that asks for itself with
-// an ever-growing argument stops at the depth limit.
+// an argument that doubles stops at the limit on its name's length, which
+// it passes before the depth limit.
 TEST(GenericMethods, ABodyIsCheckedPerInstantiation) {
   auto r = semaCheck(R"pkn(import ::io;
 class Box<T> { v: T; }
@@ -385,7 +386,9 @@ fn main() -> int {
            "parameter cannot be constructed)",
            ":4:65: error: no method 'nope' on type 'Str'",
            ":6:46: error: instantiating 'Box<",
-           "exceeds the maximum instantiation depth (16)",
+           "' exceeds the maximum instantiation name length (4096 "
+           "characters; this one has 7179); a generic method may not "
+           "instantiate itself with an ever-growing type argument",
            ":6:46: note: in instantiation of 'Box<",
        })
     EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
