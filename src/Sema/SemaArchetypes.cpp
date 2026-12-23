@@ -712,7 +712,8 @@ bool Sema::checkArchetypes() {
   };
   std::vector<Plan> plans;
   for (const auto &[name, tmpl] : templates) {
-    const std::vector<const std::string *> &params = *detail::typeParamsOf(tmpl);
+    const std::vector<const std::string *> &params =
+        *detail::typeParamsOf(tmpl);
     const ast::TypeParamBounds &bounds = *boundsOf(tmpl);
     Plan plan{name, tmpl, {}, {}, {}, {}};
     if (!argsFor(tmpl, params, bounds, {}, plan.Args))

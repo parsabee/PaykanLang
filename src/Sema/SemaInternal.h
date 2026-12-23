@@ -76,7 +76,8 @@ bool namesParam(const ast::Type *ann, const StringSet &params);
 
 /// The type parameters of template @p d, a generic function, class, struct
 /// or enum; nullptr for any other declaration.
-inline const std::vector<const std::string *> *typeParamsOf(const ast::Decl *d) {
+inline const std::vector<const std::string *> *
+typeParamsOf(const ast::Decl *d) {
   if (const auto *f = ast::dyn_cast<ast::FuncDecl>(d))
     return &f->getTypeParams();
   if (const auto *c = ast::dyn_cast<ast::ClassDecl>(d))
