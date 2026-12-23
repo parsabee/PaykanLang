@@ -2566,7 +2566,8 @@ TEST(Pkm, AnInstanceOfNoTemplateOfItsModuleIsNotUsed) {
   };
   for (const Case &c :
        {Case{"unqualified", "Box<int, int>", "Box<int, int>"},
-        Case{"othermodule", "$lib::b::Box<int>", "lib::b::Box<int>"}})
+        Case{"othermodule", "$lib::b::Box<int>", "lib::b::Box<int>"},
+        Case{"submodule", "$lib::a::x::Box<int>", "lib::a::x::Box<int>"}})
     expectNotUsed(c.Label, renamed(c.To),
                   std::string("has a bad IFACE section: class '") + c.Shown +
                       "' is named as no instance of a template of module "

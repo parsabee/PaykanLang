@@ -1496,43 +1496,48 @@ TEST(Module, TwoModulesInstancesOfOneNameAreTwoTypes) {
   std::filesystem::remove_all(tmp);
 }
 
-// An instance an import gives is constructed as its module constructs it:
-// its constructor, which the importer declares where the module made none,
-// takes its arguments as its `__init__` does, a `shared` parameter a shared
-// reference, and an owning one a unique value only by `move` (a unique
-// `Str` passed without it was accepted).
+// An instance an import gives is constructed as its module constructs it.
+// Here `use` has the instances of `hold`'s templates and `hold` none, so
+// no interface has their constructors and the importer declares them: they
+// take their arguments as their `__init__`s do, a `shared` parameter a
+// shared reference, and an owning one a unique value only by `move` (a
+// unique `Str` passed without it was accepted, and used after).
 TEST(Module, AnImportedInstancesConstructorTakesWhatItsInitTakes) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_imported_ctor").string();
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "hold.pkn",
             "class Holder<T> { v: shared T; }\n"
             "impl Holder<T> { fn __init__(v: shared T) { self.v = v; } }\n"
-            "fn len(h: view Holder<Str>) -> int => h.v.len();\n"
-            "class Cell<T> { v: T; }\n"
-            "fn size(c: view Cell<Str>) -> int => c.v.len();\n");
+            "class Cell<T> { v: T; }\n");
+  writeFile(tmp, "use.pkn",
+            "import hold;\n"
+            "fn len(h: view hold::Holder<Str>) -> int => h.v.len();\n"
+            "fn size(c: view hold::Cell<Str>) -> int => c.v.len();\n");
   auto shared = writeFile(tmp, "main.pkn",
                           "import hold;\n"
+                          "import use;\n"
                           "fn g(t: shared Str) -> int {\n"
                           "  let h = hold::Holder<Str>(t);\n"
-                          "  return hold::len(h) + t.len();\n"
+                          "  return use::len(h) + t.len();\n"
                           "}\n"
                           "fn main() -> int {\n"
                           "  let s: shared Str = \"a\" + \"b\";\n"
                           "  let u = \"c\" + \"d\";\n"
                           "  let c = hold::Cell<Str>(move u);\n"
-                          "  return g(s) + hold::size(c);\n"
+                          "  return g(s) + use::size(c);\n"
                           "}\n");
   auto r = semaCheckFile(shared, tmp);
   EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
   auto unique = writeFile(tmp, "main2.pkn",
                           "import hold;\n"
+                          "import use;\n"
                           "fn main() -> int {\n"
                           "  let s = \"a\" + \"b\";\n"
                           "  let c = hold::Cell<Str>(s);\n"
-                          "  return hold::size(c);\n"
+                          "  return use::size(c) + s.len();\n"
                           "}\n");
   expectOneError(semaCheckFile(unique, tmp),
-                 "main2.pkn:4:27: error: cannot copy 's' (a unique 'Str'); "
+                 "main2.pkn:5:27: error: cannot copy 's' (a unique 'Str'); "
                  "write 'move s' to transfer it, 's.clone()' to copy it, or "
                  "declare it 'shared Str'",
                  tmp);

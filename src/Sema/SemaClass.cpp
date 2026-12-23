@@ -3244,15 +3244,18 @@ Sema::knownInstance(const ast::Decl *tmpl, const std::string &instName,
   if constexpr (std::is_same_v<T, ast::EnumType>) {
     EnumInstantiationInfos[existing] = {ast::cast<ast::EnumDecl>(tmpl), args};
   } else {
-    // Its constructor goes by its name.
+    // Its constructor goes by its name, an import's entry: Paykan code,
+    // whose by-value parameters own what they are given.
     if (!lookupFunction(instName)) {
       auto *init = existing->findMethod(names::kMethodInit);
       declareFunction(instName, existing,
                       init ? init->getParamTypes() : std::vector<ast::Type *>{},
                       /*isBuiltin=*/true);
+      FunctionSig &sig = FunctionTable[instName];
+      sig.Imported = true;
       if (init) {
-        FunctionTable[instName].Modes = init->getParamModes();
-        FunctionTable[instName].ParamQuals = init->getParamQuals();
+        sig.Modes = init->getParamModes();
+        sig.ParamQuals = init->getParamQuals();
       }
     }
     if constexpr (std::is_same_v<T, ast::ClassType>)
