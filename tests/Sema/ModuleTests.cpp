@@ -1496,6 +1496,82 @@ TEST(Module, TwoModulesInstancesOfOneNameAreTwoTypes) {
   std::filesystem::remove_all(tmp);
 }
 
+// An instance an import gives is constructed as its module constructs it:
+// its constructor takes its arguments as its `__init__` does, a `shared`
+// parameter a shared reference, and an owning one a unique value only by
+// `move` (a unique `Str` passed without it was accepted).
+TEST(Module, AnImportedInstancesConstructorTakesWhatItsInitTakes) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_imported_ctor").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "hold.pkn",
+            "class Holder<T> { v: shared T; }\n"
+            "impl Holder<T> { fn __init__(v: shared T) { self.v = v; } }\n"
+            "fn mk(s: shared Str) -> Holder<Str> => Holder(s);\n"
+            "class Cell<T> { v: T; }\n"
+            "fn cell(s: Str) -> Cell<Str> => Cell(move s);\n");
+  auto shared = writeFile(tmp, "main.pkn",
+                          "import hold;\n"
+                          "fn main() -> int {\n"
+                          "  let s: shared Str = \"a\" + \"b\";\n"
+                          "  let h = hold::Holder<Str>(s);\n"
+                          "  let t = \"c\" + \"d\";\n"
+                          "  let c = hold::Cell<Str>(move t);\n"
+                          "  return (s + h.v + c.v).len();\n"
+                          "}\n");
+  auto r = semaCheckFile(shared, tmp);
+  EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
+  auto unique = writeFile(tmp, "main2.pkn",
+                          "import hold;\n"
+                          "fn main() -> int {\n"
+                          "  let s = \"a\" + \"b\";\n"
+                          "  let c = hold::Cell<Str>(s);\n"
+                          "  return c.v.len();\n"
+                          "}\n");
+  expectOneError(semaCheckFile(unique, tmp),
+                 "main2.pkn:4:27: error: cannot copy 's' (a unique 'Str'); "
+                 "write 'move s' to transfer it, 's.clone()' to copy it, or "
+                 "declare it 'shared Str'",
+                 tmp);
+  std::filesystem::remove_all(tmp);
+}
+
+// The advice for a generic type's `toString` names the block by its
+// template, `Pair<A, B>`, in a module as in a program.
+TEST(Module, AGenericTypesTextIsAdvisedByItsTemplate) {
+  const std::string decls =
+      "struct Pair<A, B> { a: A; b: B; }\n"
+      "impl Pair<A, B> { view fn toString() -> Str { return \"p\"; } }\n"
+      "enum Opt<T> { S(v: T), N }\n"
+      "impl Opt<T> { view fn toString() -> Str { return \"o\"; } }\n"
+      "fn mk() -> int {\n"
+      "  let p = Pair(1, \"x\");\n"
+      "  let o = Opt<int>::S(2);\n"
+      "  return p.a;\n"
+      "}\n";
+  const std::vector<std::string> messages = {
+      "2:19: error: 'toString' of struct 'Pair<int, Str>' is its text: write "
+      "it in an 'impl Showable for Pair<A, B>' block",
+      "4:15: error: 'toString' of enum 'Opt<int>' is its text: write it in "
+      "an 'impl Showable for Opt<T>' block"};
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_generic_text").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/pr.pkn", decls);
+  auto own =
+      writeFile(tmp, "own.pkn", decls + "fn main() -> int { return mk(); }\n");
+  auto main = writeFile(tmp, "main.pkn",
+                        "import lib::pr;\n"
+                        "fn main() -> int { return pr::mk(); }\n");
+  for (const auto &[file, shown] :
+       {std::pair{own, "own.pkn:"}, std::pair{main, "pr.pkn:"}}) {
+    auto r = semaCheckFile(file, tmp);
+    EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
+    for (const std::string &m : messages)
+      EXPECT_NE(r.Diagnostics.find(shown + m), std::string::npos)
+          << r.Diagnostics;
+  }
+  std::filesystem::remove_all(tmp);
+}
+
 // In module `a`, a type of its submodule `a::b` is `a::b`'s: it is named
 // through the qualifier `a`'s import gives it, not as `a`'s own.
 TEST(Module, ASubmodulesTypeIsNotTheModulesOwn) {
