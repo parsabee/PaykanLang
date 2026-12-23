@@ -1642,7 +1642,8 @@ TEST(Lowering, ImportedInstantiationsAreReadFromTheirTemplates) {
   auto l = lower(source.str(), dir);
   ASSERT_TRUE(l.Ok) << l.Error;
   // The copies are the module's: the program declares them.
-  for (const char *fn : {"\"$cells::Cell<Str>.put\"", "\"$cells::Slot<Str>.set\""})
+  for (const char *fn :
+       {"\"$cells::Cell<Str>.put\"", "\"$cells::Slot<Str>.set\""})
     EXPECT_NE(l.Text.find(std::string("extern shared fn @") + fn + "("),
               std::string::npos)
         << fn << "\n"
@@ -5157,11 +5158,10 @@ TEST(LoweringMoves, AStableReadOfAContainersStateKeepsTheHandOff) {
   )"),
                  stats);
   ASSERT_TRUE(l.Ok) << l.Error;
-  for (const char *fn :
-       {"\"$::collections::Stack<Str>.push\"",
-        "\"$::collections::Queue<Str>.enqueue\"",
-        "\"$::collections::HashMap<Str, int>.put\"",
-        "\"$::collections::HashSet<Str>.add\""}) {
+  for (const char *fn : {"\"$::collections::Stack<Str>.push\"",
+                         "\"$::collections::Queue<Str>.enqueue\"",
+                         "\"$::collections::HashMap<Str, int>.put\"",
+                         "\"$::collections::HashSet<Str>.add\""}) {
     std::string f = function(l.Text, fn);
     ASSERT_FALSE(f.empty()) << fn << "\n" << l.Text;
     EXPECT_TRUE(stableLoad(f, "ptr.load box, %self.addr")) << fn << "\n" << f;
