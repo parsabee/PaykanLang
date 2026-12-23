@@ -1497,26 +1497,30 @@ TEST(Module, TwoModulesInstancesOfOneNameAreTwoTypes) {
 }
 
 // An instance an import gives is constructed as its module constructs it:
-// its constructor takes its arguments as its `__init__` does, a `shared`
-// parameter a shared reference, and an owning one a unique value only by
-// `move` (a unique `Str` passed without it was accepted).
+// its constructor, which the importer declares where the module made none,
+// takes its arguments as its `__init__` does, a `shared` parameter a shared
+// reference, and an owning one a unique value only by `move` (a unique
+// `Str` passed without it was accepted).
 TEST(Module, AnImportedInstancesConstructorTakesWhatItsInitTakes) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_imported_ctor").string();
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "hold.pkn",
             "class Holder<T> { v: shared T; }\n"
             "impl Holder<T> { fn __init__(v: shared T) { self.v = v; } }\n"
-            "fn mk(s: shared Str) -> Holder<Str> => Holder(s);\n"
+            "fn len(h: view Holder<Str>) -> int => h.v.len();\n"
             "class Cell<T> { v: T; }\n"
-            "fn cell(s: Str) -> Cell<Str> => Cell(move s);\n");
+            "fn size(c: view Cell<Str>) -> int => c.v.len();\n");
   auto shared = writeFile(tmp, "main.pkn",
                           "import hold;\n"
+                          "fn g(t: shared Str) -> int {\n"
+                          "  let h = hold::Holder<Str>(t);\n"
+                          "  return hold::len(h) + t.len();\n"
+                          "}\n"
                           "fn main() -> int {\n"
                           "  let s: shared Str = \"a\" + \"b\";\n"
-                          "  let h = hold::Holder<Str>(s);\n"
-                          "  let t = \"c\" + \"d\";\n"
-                          "  let c = hold::Cell<Str>(move t);\n"
-                          "  return (s + h.v + c.v).len();\n"
+                          "  let u = \"c\" + \"d\";\n"
+                          "  let c = hold::Cell<Str>(move u);\n"
+                          "  return g(s) + hold::size(c);\n"
                           "}\n");
   auto r = semaCheckFile(shared, tmp);
   EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
@@ -1525,7 +1529,7 @@ TEST(Module, AnImportedInstancesConstructorTakesWhatItsInitTakes) {
                           "fn main() -> int {\n"
                           "  let s = \"a\" + \"b\";\n"
                           "  let c = hold::Cell<Str>(s);\n"
-                          "  return c.v.len();\n"
+                          "  return hold::size(c);\n"
                           "}\n");
   expectOneError(semaCheckFile(unique, tmp),
                  "main2.pkn:4:27: error: cannot copy 's' (a unique 'Str'); "
@@ -1569,6 +1573,32 @@ TEST(Module, AGenericTypesTextIsAdvisedByItsTemplate) {
       EXPECT_NE(r.Diagnostics.find(shown + m), std::string::npos)
           << r.Diagnostics;
   }
+  std::filesystem::remove_all(tmp);
+}
+
+// An instance an import gives is read by its template however its
+// arguments are written: a function type's `->` ends none of them
+// (names::instanceArgs), so `Pair<(int) -> int, Str>` has its template's
+// generic method.
+TEST(Module, AnImportedInstanceOfAFunctionTypeHasItsTemplatesMethods) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_fn_type_instance").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/a.pkn",
+            "class Pair<A, B> { f: A; b: B; }\n"
+            "impl Pair<A, B> {\n"
+            "  view fn second() -> view B => self.b;\n"
+            "  view fn pick<C>(c: C) -> C => c;\n"
+            "}\n"
+            "fn mk() -> Pair<(int) -> int, Str> => "
+            "Pair(fn(x: int) -> int => x + 1, \"s\");\n");
+  auto main = writeFile(tmp, "main.pkn",
+                        "import lib::a;\n"
+                        "fn main() -> int {\n"
+                        "  let p = a::mk();\n"
+                        "  return p.second().len() + p.f(2) + p.pick(4);\n"
+                        "}\n");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
 

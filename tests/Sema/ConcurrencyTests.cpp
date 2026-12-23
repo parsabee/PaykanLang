@@ -2895,6 +2895,47 @@ fn main() -> int {
       << r.Diagnostics;
 }
 
+// Only `::memory`'s `Buffer` is one: a program's own of the shape, and a
+// module's, are structs holding an object, which an iteration does not use.
+TEST(Concurrency, ParallelForTakesOnlyTheMemoryModulesBuffer) {
+  const std::string decls = "class Thing { n: int; }\n"
+                            "struct Buffer<T> { __data: Obj; }\n"
+                            "impl Buffer<T> { view fn at(i: unsigned) -> int "
+                            "{ return 0; } }\n";
+  auto r = semaCheck(decls + R"(fn main() -> int {
+  let b = Buffer<int>(Thing(1));
+  parallel for i in 0..4 {
+    let x = b.at(unsigned(i));
+  }
+  return 0;
+}
+)");
+  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("'b' (a 'Buffer<int>') cannot be used in a "
+                               "'parallel for' body"),
+            std::string::npos)
+      << r.Diagnostics;
+  auto dir = tempDir() / "module_buffer";
+  std::filesystem::remove_all(dir);
+  writeModule(dir, "buf.pkn",
+              decls + "fn mk() -> Buffer<int> => Buffer<int>(Thing(1));\n");
+  auto m = semaCheckPath(writeModule(dir, "main.pkn", R"(import buf;
+fn main() -> int {
+  let b = buf::mk();
+  parallel for i in 0..4 {
+    let x = b.at(unsigned(i));
+  }
+  return 0;
+}
+)"));
+  EXPECT_EQ(m.ErrorCount, 1u) << m.Diagnostics;
+  EXPECT_NE(m.Diagnostics.find("'b' (a 'Buffer<int>') cannot be used in a "
+                               "'parallel for' body"),
+            std::string::npos)
+      << m.Diagnostics;
+  std::filesystem::remove_all(dir);
+}
+
 // -- The copy rule on borrowed results and conditionals (#368)
 
 TEST(Concurrency, APartOfAnInoutResultIsAPlace) {
