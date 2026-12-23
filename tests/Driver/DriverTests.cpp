@@ -2120,8 +2120,8 @@ TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
     EXPECT_EQ(r.exitCode, 1) << cmd << "\n" << r.out;
     for (const char *message :
          {"main.pkn:6:10: error: no method 'cv' on type 'Box<Mine>': 'cv' is "
-          "in 'impl lib::g::Conv<::collections::List<Node>> for Box<T is "
-          "Hashable>', and 'Mine' is not 'Hashable'\n",
+          "in 'impl lib::g::Conv<List<Node>> for Box<T is Hashable>', and "
+          "'Mine' is not 'Hashable'\n",
           "lib/g.pkn:8:17: error: field 'm' in class 'Hold<int>' type "
           "argument 1 of '::collections::List' has type 'int[]': a slice can "
           "only be a 'view' or 'inout' parameter\n",
@@ -2708,7 +2708,8 @@ fn main() -> int {
   auto [irRc, ir] = run(paykanRun() + " -O2 --emit-llvm " + src + " 2>&1");
   ASSERT_EQ(irRc, 0) << ir;
   auto indexOf = [&](const std::string &element) {
-    const size_t start = ir.find("@pk__SList_3C" + element + "_3E_2EindexOf(");
+    const size_t start = ir.find("@pk__S_24_3A_3Acollections_3A_3AList_3C" +
+                                 element + "_3E_2EindexOf(");
     return start == std::string::npos
                ? std::string()
                : ir.substr(start, ir.find("\n}\n", start) - start);
@@ -2841,8 +2842,9 @@ fn main() -> int {
   }
   auto [pirRc, pir] = run(paykanRun() + " --emit-pir " + src + " 2>&1");
   ASSERT_EQ(pirRc, 0) << pir;
+  // A quoted name's function: @p name is its opening quote and its text.
   auto function = [&](const std::string &name) {
-    const size_t start = pir.find("fn @" + name + "(");
+    const size_t start = pir.find("fn @" + name + "\"(");
     return start == std::string::npos
                ? std::string()
                : pir.substr(start, pir.find("\n}\n", start) - start);
@@ -2855,7 +2857,8 @@ fn main() -> int {
     return n;
   };
   for (const char *elem : {"Node", "Pair"}) {
-    const std::string buffer = std::string("Buffer<") + elem + ">.";
+    const std::string buffer =
+        std::string("\"$::memory::Buffer<") + elem + ">.";
     const std::string set = function(buffer + "set");
     const std::string pop = function(buffer + "pop");
     const std::string swap = function(buffer + "swap");

@@ -2619,8 +2619,8 @@ TEST(Pkm, CodeAProgramCannotUseIsNotUsed) {
                   named(m.Classes, "Box<int>").VTable[0].Target.clear();
                 }),
                 "has an IFACE section that does not match its CODE: class "
-                "'Box<int>': slot 0 ('destroy') of its vtable is empty in "
-                "CODE");
+                "'lib::a::Box<int>': slot 0 ('destroy') of its vtable is empty "
+                "in CODE");
   expectNotUsed("target", rename("$lib::b::Line.extra", "$lib::b::Line.extrb"),
                 "has an IFACE section that does not match its CODE: class "
                 "'lib::b::Line': slot 7 ('extra') of its vtable names "
@@ -2636,7 +2636,8 @@ TEST(Pkm, CodeAProgramCannotUseIsNotUsed) {
   expectNotUsed("unshared",
                 code([&](Module &m) { fn(m, "Box<int>").Shared = false; }),
                 "has an IFACE section that does not match its CODE: function "
-                "'@Box<int>' is not shared in CODE, its class 'Box<int>' is");
+                "'@lib::a::Box<int>' is not shared in CODE, its class "
+                "'lib::a::Box<int>' is");
   // Or by no name.
   expectNotUsed("nameless",
                 code([&](Module &m) { fn(m, "Box<int>").Name.clear(); }),
@@ -2646,9 +2647,9 @@ TEST(Pkm, CodeAProgramCannotUseIsNotUsed) {
                   ASSERT_EQ(fn(m, "Box<int>.get").NextValueId, 4u);
                   fn(m, "Box<int>.get").NextValueId = 3;
                 }),
-                "has a bad CODE section: it does not verify: lib::b:@Box<int>"
-                ".get: value '%3' is not below the function's next value id "
-                "3");
+                "has a bad CODE section: it does not verify: "
+                "lib::b:@lib::a::Box<int>.get: value '%3' is not below the "
+                "function's next value id 3");
   // Two errors, on the one line.
   expectNotUsed("two", code([&](Module &m) {
                   fn(m, "Shape.__init__").Sig.Params[1] =
@@ -2657,7 +2658,7 @@ TEST(Pkm, CodeAProgramCannotUseIsNotUsed) {
                 }),
                 "has a bad CODE section: it does not verify: lib::b: "
                 "function '@lib::a::Shape.__init__' takes a void parameter; "
-                "lib::b:@Box<int>.get: value '%3' is not below the "
+                "lib::b:@lib::a::Box<int>.get: value '%3' is not below the "
                 "function's next value id 3");
   expectNotUsed("ctor", code([&](Module &m) {
                   fn(m, "Seg").Sig.Ret = paykan::pir::Type::Void;
@@ -4653,12 +4654,13 @@ TEST(Pkm, ModuleCodeKeepsWhatTheModuleAndItsImportersUse) {
   // The exposed instantiations whole (an importer may call any of their
   // functions), the hidden one as far as `hidden` uses it.
   for (const char *kept :
-       {"shared fn @\"Pair<Str, int>.second\"(",
-        "shared fn @\"Pair<Str, int>.first\"(",
-        "shared fn @\"Pair<int, int>.second\"(",
-        "shared class \"Box<Pair<int, int>>\"",
-        "shared fn @\"Pair<int, bool>.first\"(",
-        "extern fn @make(ptr) -> void module \"m2\" uses @\"Pair<Str, int>\"",
+       {"shared fn @\"$lib::gen::Pair<Str, int>.second\"(",
+        "shared fn @\"$lib::gen::Pair<Str, int>.first\"(",
+        "shared fn @\"$lib::gen::Pair<int, int>.second\"(",
+        "shared class \"$lib::gen::Box<$lib::gen::Pair<int, int>>\"",
+        "shared fn @\"$lib::gen::Pair<int, bool>.first\"(",
+        "extern fn @make(ptr) -> void module \"m2\" uses "
+        "@\"$lib::gen::Pair<Str, int>\"",
         "extern fn @hidden() -> i64 module \"m2\" uses"})
     EXPECT_TRUE(contains(code.out, kept)) << kept << "\n" << code.out;
   EXPECT_FALSE(contains(code.out, "Pair<int, bool>.second")) << code.out;
@@ -4708,7 +4710,8 @@ TEST(Pkm, AModuleFileAssumesNothingOfItsClassesSubclasses) {
   // The function's text in @p text, where the class is named @p dog (the
   // module names its own type by its canonical name).
   auto put = [](const std::string &text, const std::string &dog) {
-    const size_t start = text.find("fn @\"HashMap<Str, " + dog + ">.put\"(");
+    const size_t start =
+        text.find("fn @\"$::collections::HashMap<Str, " + dog + ">.put\"(");
     if (start == std::string::npos)
       return std::string();
     return text.substr(start, text.find("\n}\n", start) - start);
@@ -4777,7 +4780,8 @@ TEST(Pkm, ModuleCodeKeepsNoLendMark) {
   for (const char *file : {".paykan_cache/lib.pkm", "lib.pkm"}) {
     auto code = paykan(std::string("pkm dump --section=code ") + file);
     ASSERT_EQ(code.exitCode, 0) << code.out;
-    EXPECT_TRUE(contains(code.out, "shared fn @Pair<Str>.both(")) << code.out;
+    EXPECT_TRUE(contains(code.out, "shared fn @\"$lib::Pair<Str>.both\"("))
+        << code.out;
     // Slot 5: after destroy, toString, equals, the prototype's walk and
     // the superclass link.
     EXPECT_TRUE(contains(code.out, " [5] (lent %x.6)\n")) << code.out;
@@ -4966,7 +4970,8 @@ TEST(Pkm, ImportedInstantiationsAreReadFromTheirTemplates) {
                    const std::string &how) {
     auto pir = in(paykanCmd() + " " + flags + " --emit-pir " + program);
     EXPECT_EQ(pir.exitCode, 0) << how << ":\n" << pir.out;
-    EXPECT_TRUE(contains(pir.out, "extern shared fn @Cell<Str>.put("))
+    EXPECT_TRUE(
+        contains(pir.out, "extern shared fn @\"$cells::Cell<Str>.put\"("))
         << how << ":\n"
         << pir.out;
     return pir.out;
@@ -5761,10 +5766,10 @@ TEST(Pkm, FunctionTypeArgumentsInInstantiationNames) {
   fs::remove_all(dir);
 }
 
-// A struct template and a class template of one name in two modules: the
-// second instantiation of `Pair<int, int>` conflicts with the first, in
-// either order (a class after a struct stopped the compiler).
-TEST(Pkm, StructAndClassInstantiationsOfOneNameConflict) {
+// A struct template and a class template of one name in two modules make two
+// types, `Pair<int, int>` each, in either order (#428): base reported the
+// second as a clash, and a class after a struct stopped the compiler.
+TEST(Pkm, StructAndClassInstantiationsOfOneNameAreTwoTypes) {
   REQUIRE_BACKEND();
   auto dir = fs::temp_directory_path() /
              ("pkm_inst_clash_" + std::to_string(getpid()));
@@ -5785,19 +5790,9 @@ TEST(Pkm, StructAndClassInstantiationsOfOneNameConflict) {
   auto paykan = [&](const std::string &args) {
     return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
   };
-  for (const auto &[file, later, earlier] :
-       {std::tuple{"main.pkn", "b", "a"}, std::tuple{"main2.pkn", "a", "b"}}) {
+  for (const char *file : {"main.pkn", "main2.pkn"}) {
     auto r = paykan(file);
-    EXPECT_NE(r.exitCode, 0) << file << "\n" << r.out;
-    EXPECT_TRUE(contains(r.out, std::string(file) +
-                                    ":5:7: error: instantiation 'Pair<int, "
-                                    "int>' of '" +
-                                    later +
-                                    "::Pair' conflicts with the instantiation "
-                                    "'Pair<int, int>' of '" +
-                                    earlier + "::Pair'"))
-        << file << "\n"
-        << r.out;
+    EXPECT_EQ(r.exitCode, 3) << file << "\n" << r.out;
   }
   fs::remove_all(dir);
 }
@@ -6406,18 +6401,18 @@ TEST(Pkm, ConformancesAcrossModules) {
   // m2's those of the instantiations it made.
   auto keys = p.paykan(kPaykan, "pkm dump --section=iface pk/lib/keys.pkm");
   ASSERT_EQ(keys.exitCode, 0) << keys.out;
-  EXPECT_TRUE(contains(keys.out, "  impl Raisable for $::error::Status\n"
-                                 "  impl Hashable for $lib::keys::CK\n"
-                                 "  impl Hashable for $lib::keys::Key\n"
-                                 "  impl Hashable for $lib::keys::_Priv\n"))
-      << keys.out;
-  EXPECT_TRUE(contains(keys.out, "  impl Hashable for GBox<int>\n"
-                                 "  impl Hashable for Keyed<int>\n"))
+  EXPECT_TRUE(contains(keys.out,
+                       "  impl Raisable for $::error::Status\n"
+                       "  impl Cloneable for $::memory::Buffer<Str>\n"
+                       "  impl Hashable for $lib::keys::CK\n"
+                       "  impl $lib::keys::Named for $lib::keys::GBox<int>\n"
+                       "  impl Hashable for $lib::keys::GBox<int>\n"
+                       "  impl Hashable for $lib::keys::Key\n"
+                       "  impl Hashable for $lib::keys::Keyed<int>\n"
+                       "  impl Hashable for $lib::keys::_Priv\n"))
       << keys.out;
   EXPECT_TRUE(contains(keys.out, "  trait $lib::keys::Named\n"
                                  "    requires name() -> Str flags 0x2\n"))
-      << keys.out;
-  EXPECT_TRUE(contains(keys.out, "  impl $lib::keys::Named for GBox<int>\n"))
       << keys.out;
   auto mid = p.paykan(kPaykan, "pkm dump --section=iface pk/lib/mid.pkm");
   ASSERT_EQ(mid.exitCode, 0) << mid.out;
@@ -6433,8 +6428,10 @@ TEST(Pkm, ConformancesAcrossModules) {
   EXPECT_FALSE(contains(mid.out, "for MSub")) << mid.out;
   auto m2 = p.paykan(kPaykan, "pkm dump --section=iface pk/lib/m2.pkm");
   ASSERT_EQ(m2.exitCode, 0) << m2.out;
-  EXPECT_TRUE(contains(m2.out, "  impl Hashable for GBox<bool>\n")) << m2.out;
-  EXPECT_TRUE(contains(m2.out, "  impl Hashable for Keyed<$lib::keys::Key>\n"))
+  EXPECT_TRUE(contains(m2.out, "  impl Hashable for $lib::keys::GBox<bool>\n"))
+      << m2.out;
+  EXPECT_TRUE(contains(m2.out, "  impl Hashable for "
+                               "$lib::keys::Keyed<$lib::keys::Key>\n"))
       << m2.out;
 
   // keys' templates carry its traits and every `impl` block of its generic
@@ -6920,6 +6917,63 @@ class Holder<T> {
        "here\n"}};
   p.Ok = "ok.pkn";
   p.OkOutput = "hello, Rex hello, Rex\n";
+  expectOnEveryPath(p);
+  fs::remove_all(p.Dir);
+}
+
+// Instances of other modules' templates on every path the modules come
+// from: a `static fn` of an instance another module made (#528), of a
+// struct, a class and an enum template, which was not declared, and two
+// modules' templates of one name, whose instances are two types (#428),
+// which one import reported as a clash of names.
+TEST(Pkm, InstancesOfOtherModulesTemplatesOnEveryPath) {
+  REQUIRE_BACKEND();
+  EveryPathProject p;
+  p.Dir = fs::temp_directory_path() /
+          ("pkm_other_instances_" + std::to_string(getpid()));
+  fs::remove_all(p.Dir);
+  writeFile(p.Dir / "lib" / "a.pkn", R"(struct P<T> { v: T; }
+impl P<T> { static fn seven() -> int => 7; }
+class C<T> { v: T; }
+impl C<T> {
+  fn __init__(v: T) { self.v = move v; }
+  static fn eight() -> int => 8;
+}
+enum E<T> { Some(v: T), Nothing }
+impl E<T> { static fn nine() -> int => 9; }
+class Box<T> { v: T; view fn tag() -> Str { return "a"; } }
+fn mk() -> Box<int> { return Box<int>(1); }
+)");
+  writeFile(p.Dir / "lib" / "b.pkn", R"(import lib::a;
+fn one() -> a::P<int> => a::P(1);
+fn two() -> a::C<int> => a::C(2);
+fn three() -> a::E<int> => a::E<int>::Nothing;
+class Box<T> { v: T; view fn tag() -> Str { return "b"; } }
+fn mk() -> Box<int> { return Box<int>(1); }
+)");
+  writeFile(p.Dir / "ok.pkn", R"(import ::io;
+import lib::a;
+import lib::b;
+fn main() -> int {
+  let n = a::P<int>::seven() + a::C<int>::eight() + a::E<int>::nine();
+  io::println(Str(n) + " " + a::mk().tag() + b::mk().tag() + " " +
+              Str(b::one().v + b::two().v));
+  return 0;
+}
+)");
+  writeFile(p.Dir / "main.pkn", "import lib::a;\n"
+                                "import lib::b;\n"
+                                "fn main() -> int {\n"
+                                "  let x: a::Box<int> = b::mk();\n"
+                                "  return 0;\n"
+                                "}\n");
+  p.Libs = {"a", "b"};
+  p.Mixed = "a";
+  p.Rejected = {{"main.pkn", "main.pkn:4:3: error: initializer of type "
+                             "'b::Box<int>' does not match declared type "
+                             "'a::Box<int>' for variable 'x'\n"}};
+  p.Ok = "ok.pkn";
+  p.OkOutput = "24 ab 3\n";
   expectOnEveryPath(p);
   fs::remove_all(p.Dir);
 }
@@ -7572,9 +7626,11 @@ fn main() -> int {
   ASSERT_EQ(iface.exitCode, 0) << iface.out;
   EXPECT_TRUE(contains(iface.out, "  func twice(int) -> int\n")) << iface.out;
   EXPECT_TRUE(contains(iface.out, "  func same<int>(int) -> int")) << iface.out;
-  EXPECT_TRUE(contains(iface.out, "  func Cell<Str>(Str) -> Cell<Str>"))
+  EXPECT_TRUE(
+      contains(iface.out, "  func Cell<Str>(Str) -> $lib::natives::Cell<Str>"))
       << iface.out;
-  EXPECT_TRUE(contains(iface.out, "  func Holder<Str>(Str) -> Holder<Str>"))
+  EXPECT_TRUE(contains(iface.out,
+                       "  func Holder<Str>(Str) -> $lib::natives::Holder<Str>"))
       << iface.out;
   EXPECT_FALSE(contains(iface.out, "copyOf<")) << iface.out;
   EXPECT_FALSE(contains(iface.out, "exchange<")) << iface.out;

@@ -1598,17 +1598,21 @@ TEST(Lowering, ContainerMethodsHoldTheirStateOnlyForWhatTheyMayLetGo) {
     bool Held;
   };
   for (const Case &c : {
-           Case{"Stack<int>.push", "call @LinkedList<int>.pushFront(", false},
-           Case{"\"HashMap<Str, int>.put\"", "call @\"_Table<Str, int>.put\"(",
-                false},
-           Case{"\"HashMap<Str, int>.clear\"",
-                "call @\"_Table<Str, int>.clear\"(", false},
-           Case{"PriorityQueue<Str?>.pop", "call @_Heap<Str?>.pop(", false},
-           Case{"PriorityQueue<Str>.pop", "call @_Heap<Str>.pop(", false},
-           Case{"\"HashMap<Str, Dog>.put\"", "call @\"_Table<Str, Dog>.put\"(",
+           Case{"\"$::collections::Stack<int>.push\"",
+                "call @\"$::collections::LinkedList<int>.pushFront\"(", false},
+           Case{"\"$::collections::HashMap<Str, int>.put\"",
+                "call @\"$::collections::_Table<Str, int>.put\"(", false},
+           Case{"\"$::collections::HashMap<Str, int>.clear\"",
+                "call @\"$::collections::_Table<Str, int>.clear\"(", false},
+           Case{"\"$::collections::PriorityQueue<Str?>.pop\"",
+                "call @\"$::collections::_Heap<Str?>.pop\"(", false},
+           Case{"\"$::collections::PriorityQueue<Str>.pop\"",
+                "call @\"$::collections::_Heap<Str>.pop\"(", false},
+           Case{"\"$::collections::HashMap<Str, Dog>.put\"",
+                "call @\"$::collections::_Table<Str, Dog>.put\"(", true},
+           Case{"\"$::collections::Stack<() -> int>.push\"",
+                "call @\"$::collections::LinkedList<() -> int>.pushFront\"(",
                 true},
-           Case{"\"Stack<() -> int>.push\"",
-                "call @\"LinkedList<() -> int>.pushFront\"(", true},
        }) {
     std::string f = function(l.Text, c.Fn);
     ASSERT_FALSE(f.empty()) << c.Fn << "\n" << l.Text;
@@ -1638,7 +1642,7 @@ TEST(Lowering, ImportedInstantiationsAreReadFromTheirTemplates) {
   auto l = lower(source.str(), dir);
   ASSERT_TRUE(l.Ok) << l.Error;
   // The copies are the module's: the program declares them.
-  for (const char *fn : {"Cell<Str>.put", "Slot<Str>.set"})
+  for (const char *fn : {"\"$cells::Cell<Str>.put\"", "\"$cells::Slot<Str>.set\""})
     EXPECT_NE(l.Text.find(std::string("extern shared fn @") + fn + "("),
               std::string::npos)
         << fn << "\n"
@@ -1648,12 +1652,14 @@ TEST(Lowering, ImportedInstantiationsAreReadFromTheirTemplates) {
     bool Held;
   };
   for (const Case &c : {
-           Case{"reads", ", Cell<Str>.v", "call @Cell<Str>.size(", false},
-           Case{"replaces", ", Cell<Str>.v", "call @Cell<Str>.put(", true},
+           Case{"reads", ", \"$cells::Cell<Str>\".v",
+                "call @\"$cells::Cell<Str>.size\"(", false},
+           Case{"replaces", ", \"$cells::Cell<Str>\".v",
+                "call @\"$cells::Cell<Str>.put\"(", true},
            Case{"readsSlot", "ptr.load box, %slot.addr",
-                "call @Slot<Str>.size(", false},
-           Case{"setsSlot", "ptr.load box, %slot.addr", "call @Slot<Str>.set(",
-                true},
+                "call @\"$cells::Slot<Str>.size\"(", false},
+           Case{"setsSlot", "ptr.load box, %slot.addr",
+                "call @\"$cells::Slot<Str>.set\"(", true},
        }) {
     std::string f = function(l.Text, c.Fn);
     ASSERT_FALSE(f.empty()) << c.Fn << "\n" << l.Text;
@@ -1673,7 +1679,8 @@ TEST(Lowering, ImportedInstantiationsAreReadFromTheirTemplates) {
                       dir);
   ASSERT_TRUE(called.Ok) << called.Error;
   std::string f = function(called.Text, "viaCall");
-  EXPECT_FALSE(heldAcross(f, defined(f, ", Box.s"), "call @Cell<Str>.size("))
+  EXPECT_FALSE(
+      heldAcross(f, defined(f, ", Box.s"), "call @\"$cells::Cell<Str>.size\"("))
       << f;
   // And of one an import gives of a template of a module the program does
   // not import: `labels` makes cells of strings, with no template of its
@@ -1685,7 +1692,8 @@ TEST(Lowering, ImportedInstantiationsAreReadFromTheirTemplates) {
                              std::filesystem::copy_options::overwrite_existing);
   std::ofstream(through / "labels.pkn")
       << "import cells;\n"
-         "fn labelled(s: Str) -> cells::Cell<Str> => cells::Cell<Str>(s);\n";
+         "fn labelled(s: Str) -> cells::Cell<Str> => cells::Cell<Str>(move "
+         "s);\n";
   auto labelled = lower(R"(import labels;
     class Box { s: Str; }
     fn sized(b: Box) -> Str {
@@ -1703,8 +1711,8 @@ TEST(Lowering, ImportedInstantiationsAreReadFromTheirTemplates) {
   ASSERT_TRUE(labelled.Ok) << labelled.Error;
   for (const auto &[fn, call, held] :
        {std::tuple<const char *, const char *, bool>{
-            "sized", "call @Cell<Str>.size(", false},
-        {"stored", "call @Cell<Str>.put(", true}}) {
+            "sized", "call @\"$cells::Cell<Str>.size\"(", false},
+        {"stored", "call @\"$cells::Cell<Str>.put\"(", true}}) {
     std::string g = function(labelled.Text, fn);
     EXPECT_EQ(heldAcross(g, defined(g, ", Box.s"), call), held) << fn << "\n"
                                                                 << g;
@@ -1771,10 +1779,10 @@ TEST(Lowering, TheMainModuleOfAProgramKnowsItsClassesOverrides) {
       {"Holder.viaQuiet", ", Item.name", "vcall ", false},
       {"Holder.viaLoud", ", Item.name", "vcall ", true},
       {"total", "ptr.load box", "vcall ", false},
-      {"\"HashMap<Str, Dog>.put\"", "ptr.load box, %self.addr",
-       "call @\"_Table<Str, Dog>.put\"(", false},
-      {"\"HashMap<Str, Cat>.put\"", "ptr.load box, %self.addr",
-       "call @\"_Table<Str, Cat>.put\"(", true},
+      {"\"$::collections::HashMap<Str, Dog>.put\"", "ptr.load box, %self.addr",
+       "call @\"$::collections::_Table<Str, Dog>.put\"(", false},
+      {"\"$::collections::HashMap<Str, Cat>.put\"", "ptr.load box, %self.addr",
+       "call @\"$::collections::_Table<Str, Cat>.put\"(", true},
   };
   auto closed =
       lower(source, "", lowering::Copies::Shared, lowering::World::Closed);
@@ -4031,15 +4039,18 @@ TEST(Lowering, ImportedInstantiationsAreEmittedOnce) {
   std::filesystem::remove_all(dir);
   ASSERT_TRUE(l.Ok) << l.Error;
   const std::string &t = l.Text;
-  EXPECT_EQ(count(t, "\nshared class Box<Str> {"), 1u) << t;
-  EXPECT_EQ(count(t, "\nextern shared class Box<Str> module \"a\""), 2u) << t;
+  EXPECT_EQ(count(t, "\nshared class \"$lib::gen::Box<Str>\" {"), 1u) << t;
+  EXPECT_EQ(
+      count(t, "\nextern shared class \"$lib::gen::Box<Str>\" module \"a\""),
+      2u)
+      << t;
   EXPECT_EQ(count(t, "\nshared fn @\"$lib::gen::first<int>\"("), 1u) << t;
   EXPECT_EQ(count(t, "\nextern shared fn @\"$lib::gen::first<int>\"(ptr, i64) "
                      "-> i64 module \"a\"\n"),
             2u)
       << t;
   for (const pir::Module &m : l.Program.Modules) {
-    const pir::Class *box = m.findClass("Box<Str>");
+    const pir::Class *box = m.findClass("$lib::gen::Box<Str>");
     EXPECT_EQ(box && !box->IsExtern, m.Name == "a") << m.Name;
   }
   EXPECT_NE(t.find("extern fn @\"$lib::gen::_h\"() -> i64 module "
@@ -4083,7 +4094,7 @@ TEST(Lowering, EveryModuleLowersItsOwnCopiesUntilShared) {
   for (const pir::Module &m : copies.Program.Modules) {
     if (m.Name == "lib::gen")
       continue;
-    const pir::Class *box = m.findClass("Box<Str>");
+    const pir::Class *box = m.findClass("$lib::gen::Box<Str>");
     const pir::Function *first = m.findFunction("$lib::gen::first<int>");
     ASSERT_TRUE(box && first) << m.Name;
     if (m.Name == "main") {
@@ -4100,7 +4111,8 @@ TEST(Lowering, EveryModuleLowersItsOwnCopiesUntilShared) {
   pir::print(copies.Program, os);
   EXPECT_EQ(os.str(), shared.Text);
   EXPECT_TRUE(pir::verify(copies.Program).empty());
-  EXPECT_EQ(count(shared.Text, "\nshared class Box<Str> {"), 1u) << shared.Text;
+  EXPECT_EQ(count(shared.Text, "\nshared class \"$lib::gen::Box<Str>\" {"), 1u)
+      << shared.Text;
   EXPECT_NE(shared.Text.find(": (obj) -> i64 ["), std::string::npos)
       << shared.Text;
 }
@@ -5145,8 +5157,11 @@ TEST(LoweringMoves, AStableReadOfAContainersStateKeepsTheHandOff) {
   )"),
                  stats);
   ASSERT_TRUE(l.Ok) << l.Error;
-  for (const char *fn : {"Stack<Str>.push", "Queue<Str>.enqueue",
-                         "\"HashMap<Str, int>.put\"", "HashSet<Str>.add"}) {
+  for (const char *fn :
+       {"\"$::collections::Stack<Str>.push\"",
+        "\"$::collections::Queue<Str>.enqueue\"",
+        "\"$::collections::HashMap<Str, int>.put\"",
+        "\"$::collections::HashSet<Str>.add\""}) {
     std::string f = function(l.Text, fn);
     ASSERT_FALSE(f.empty()) << fn << "\n" << l.Text;
     EXPECT_TRUE(stableLoad(f, "ptr.load box, %self.addr")) << fn << "\n" << f;

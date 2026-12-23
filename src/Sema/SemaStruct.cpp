@@ -419,16 +419,15 @@ bool Sema::checkValueSlotMethod(const ast::FuncDecl *fn,
   // The type as a block writes it: `Pair<A, B>` for an instance of the
   // template `struct Pair<A, B>`.
   std::string written = type;
-  const std::string base = type.substr(0, type.find('<'));
-  const std::vector<const std::string *> *params = nullptr;
-  if (auto t = StructTemplates.find(base); t != StructTemplates.end())
-    params = &t->second->getTypeParams();
-  else if (auto e = EnumTemplates.find(base); e != EnumTemplates.end())
-    params = &e->second->getTypeParams();
-  if (params && base != type) {
-    written = base;
-    for (size_t i = 0; i < params->size(); ++i)
-      written += (i ? ", " : "<") + *(*params)[i];
+  const size_t lt = type.find('<');
+  if (const ast::Decl *tmpl = lt == std::string::npos
+                                  ? nullptr
+                                  : typeTemplate(type.substr(0, lt))) {
+    written = detail::templateDeclName(tmpl);
+    const std::vector<const std::string *> &params =
+        *detail::typeParamsOf(tmpl);
+    for (size_t i = 0; i < params.size(); ++i)
+      written += (i ? ", " : "<") + *params[i];
     written += ">";
   }
   msg += ": write it in an 'impl ";
@@ -596,63 +595,12 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
                    tmpl->getTypeParamBounds(), args, loc))
     return nullptr;
 
-  // As for classes, an instantiation is named by its template's own name:
-  // it is one struct in every module that uses it.
+  // Named by its template and the arguments, as a class's instance is.
   const ModuleTemplates *origin = foreignOrigin(tmpl);
-  const std::string instName = typeInstanceName(tmpl->getName(), args);
-  noteInstantiationRequest(instName);
-  if (auto cIt = StructInstantiations.find(instName);
-      cIt != StructInstantiations.end()) {
-    auto info = cIt->second ? StructInstantiationInfos.find(cIt->second)
-                            : StructInstantiationInfos.end();
-    if (info == StructInstantiationInfos.end() ||
-        info->second.Template == tmpl) {
-      if (!cIt->second)
-        ++SuppressedFollowOns; // reported at its first request
-      return cIt->second;
-    }
-    reportInstantiationClash(tmpl, instName, loc);
-    return nullptr;
-  }
-
-  if (auto *existing = Ctx.lookupStructType(instName)) {
-    // An imported module exported `Pair<int>` as a concrete struct: the
-    // very instantiation, when the template is that module's.
-    auto o = ImportedTypeOrigins.find(instName);
-    if (origin && o != ImportedTypeOrigins.end() &&
-        o->second == origin->Module) {
-      if (!lookupFunction(instName)) { // its constructor, by its name
-        auto *init = existing->findMethod(names::kMethodInit);
-        declareFunction(instName, existing,
-                        init ? init->getParamTypes()
-                             : std::vector<ast::Type *>{},
-                        /*isBuiltin=*/true);
-        if (init)
-          FunctionTable[instName].Modes = init->getParamModes();
-      }
-      StructInstantiationInfos[existing] = StructInstantiationInfo{tmpl, args};
-      StructInstantiations[instName] = existing;
-      // Its methods are compiled there; what they do is read from a copy.
-      copyImportedInstance(existing, loc);
-      return existing;
-    }
-    reportInstantiationClash(tmpl, instName, loc);
-    StructInstantiations[instName] = nullptr;
-    return nullptr;
-  }
-  if (Ctx.lookupType(instName)) {
-    reportInstantiationClash(tmpl, instName, loc);
-    StructInstantiations[instName] = nullptr;
-    return nullptr;
-  }
-  if (lookupFunction(instName)) {
-    // The module's own generic function of the template's name, instantiated
-    // with these arguments (`fn Buffer<T>` and `mem::Buffer<int>`): the
-    // constructor would take its place.
-    reportFunctionClash(tmpl, instName, loc);
-    StructInstantiations[instName] = nullptr;
-    return nullptr;
-  }
+  const std::string instName = typeInstanceName(tmpl, args);
+  if (std::optional<ast::StructType *> known =
+          knownInstance(tmpl, instName, args, StructInstantiations, loc))
+    return *known;
   const std::vector<uint64_t> *argParams = writtenArgParams(written);
   bool grows = false;
   if (!mayInstantiate(tmpl, instName, argParams, loc, grows,
@@ -746,49 +694,12 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
                    tmpl->getTypeParamBounds(), args, loc))
     return nullptr;
 
-  // Named by its template's own name, as a struct's instantiation is.
+  // Named by its template and the arguments, as a struct's instance is.
   const ModuleTemplates *origin = foreignOrigin(tmpl);
-  const std::string instName = typeInstanceName(tmpl->getName(), args);
-  noteInstantiationRequest(instName);
-  if (auto cIt = EnumInstantiations.find(instName);
-      cIt != EnumInstantiations.end()) {
-    auto info = cIt->second ? EnumInstantiationInfos.find(cIt->second)
-                            : EnumInstantiationInfos.end();
-    if (info == EnumInstantiationInfos.end() || info->second.Template == tmpl) {
-      if (!cIt->second)
-        ++SuppressedFollowOns; // reported at its first request
-      return cIt->second;
-    }
-    reportInstantiationClash(tmpl, instName, loc);
-    return nullptr;
-  }
-
-  if (auto *existing = Ctx.lookupEnumType(instName)) {
-    // An imported module exported `Maybe<int>` as a concrete enum: the
-    // very instantiation, when the template is that module's.
-    auto o = ImportedTypeOrigins.find(instName);
-    if (origin && o != ImportedTypeOrigins.end() &&
-        o->second == origin->Module) {
-      EnumInstantiationInfos[existing] = EnumInstantiationInfo{tmpl, args};
-      return EnumInstantiations[instName] = existing;
-    }
-    reportInstantiationClash(tmpl, instName, loc);
-    EnumInstantiations[instName] = nullptr;
-    return nullptr;
-  }
-  if (Ctx.lookupType(instName)) {
-    reportInstantiationClash(tmpl, instName, loc);
-    EnumInstantiations[instName] = nullptr;
-    return nullptr;
-  }
-  if (lookupFunction(instName)) {
-    // The module's own generic function of the template's name, as for a
-    // struct: an enum has no constructor, but a function may not be named
-    // like a type (checkDeclNameAvailable).
-    reportFunctionClash(tmpl, instName, loc);
-    EnumInstantiations[instName] = nullptr;
-    return nullptr;
-  }
+  const std::string instName = typeInstanceName(tmpl, args);
+  if (std::optional<ast::EnumType *> known =
+          knownInstance(tmpl, instName, args, EnumInstantiations, loc))
+    return *known;
   const std::vector<uint64_t> *argParams = writtenArgParams(written);
   bool grows = false;
   if (!mayInstantiate(tmpl, instName, argParams, loc, grows,

@@ -1022,6 +1022,21 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- Two templates of one name made instances of one name (#428): a program's own `_Heap<int>`
+  beside the one `::collections` makes of its private `_Heap<T>`, its own `Box<Str>` beside
+  `gen::Box<Str>`, two imported modules' `Box<int>`s, and a generic function named like an
+  imported template (`fn Buffer<T>` and `mem::Buffer<int>`) were each a clash of names, and
+  the archetype check skipped a template whose stand-in instance had such a name. An
+  instance is now named by its template's module and its arguments, so these are distinct
+  types and compile; a message names an instance short where that says which it is and by
+  its module where two of one name meet (`initializer of type 'other::Box<int>' does not
+  match declared type 'm::Box<int>'`). An imported instance's constructor takes its
+  arguments as its `__init__` does, so a unique value passed to one without `move` is now
+  refused, as it is for the module's own call.
+- A `static fn` of an instance another module made (`a::P<int>::seven()` of the `P<int>`
+  that `b` made) was not declared in the importer (#528). It is made from the template's
+  blocks, as for an instance made here, for a struct, a class and an enum template, from
+  sources and from module files.
 - A lambda written after a `move` of a variable could still capture it, and the program
   compiled: with a `shared` reference it then read through the null reference the move left
   and died of SIGSEGV. A capture is a use of the variable where the lambda is written, so it

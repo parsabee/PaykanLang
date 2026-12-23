@@ -1648,37 +1648,40 @@ fn main() -> int { b = gen::mk(); n: int = b.get(); return n; }
   auto r = semaCheckFile(p);
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 
-  // … but the importer's own `Box<int>` would clash with it by name.
-  auto p2 = writeProjectFile(dir, "clash.pkn", R"(
+  // … and the importer's own `Box<int>` is a type of its own, not the
+  // module's (#428).
+  auto p2 = writeProjectFile(dir, "own.pkn", R"(
 import lib::gen;
 class Box<T> { v: T; }
-impl Box<T> { fn __init__(v: T) { self.v = v; } }
-fn main() -> int { b = Box<int>(1); return 0; }
+impl Box<T> { fn __init__(v: T) { self.v = move v; } }
+fn main() -> int { b = Box<int>(1); n: int = gen::mk().get(); return b.v + n; }
 )");
   auto r2 = semaCheckFile(p2);
-  EXPECT_FALSE(r2.Ok);
-  EXPECT_TRUE(has(r2.Diagnostics, "instantiation 'Box<int>' of 'Box' "
-                                  "conflicts with an imported class of the "
-                                  "same name"))
-      << r2.Diagnostics;
+  EXPECT_TRUE(r2.Ok) << r2.Diagnostics;
+  auto mixed = writeProjectFile(dir, "mixed.pkn", R"(
+import lib::gen;
+class Box<T> { v: T; }
+impl Box<T> { fn __init__(v: T) { self.v = move v; } }
+fn main() -> int { b: Box<int> = gen::mk(); return 0; }
+)");
+  auto rm = semaCheckFile(mixed);
+  EXPECT_EQ(rm.ErrorCount, 1u) << rm.Diagnostics;
+  EXPECT_TRUE(has(rm.Diagnostics, "initializer of type 'gen::Box<int>' does "
+                                  "not match declared type 'Box<int>'"))
+      << rm.Diagnostics;
 
-  // So would its own `Box<Str>` and the imported template's, either way
-  // round.
+  // So are its own `Box<Str>` and the imported template's, made in either
+  // order.
   for (const char *body : {"a = Box<Str>(\"x\"); b = gen::Box<Str>(\"y\");",
                            "b = gen::Box<Str>(\"y\"); a = Box<Str>(\"x\");"}) {
     auto r3 = semaCheckFile(writeProjectFile(
-        dir, "clash2.pkn",
+        dir, "both.pkn",
         std::string("import ::io; import lib::gen;\n"
                     "class Box<T> { v: T; }\n"
                     "impl Box<T> { fn __init__(v: T) { self.v = move v; } }\n"
                     "fn main() -> int { ") +
             body + " return 0; }\n"));
-    EXPECT_FALSE(r3.Ok) << body;
-    EXPECT_EQ(r3.ErrorCount, 1u) << r3.Diagnostics;
-    EXPECT_TRUE(has(r3.Diagnostics,
-                    "instantiation 'Box<Str>' of 'Box' conflicts with the "
-                    "instantiation 'Box<Str>' of 'lib::gen::Box'"))
-        << r3.Diagnostics;
+    EXPECT_TRUE(r3.Ok) << body << "\n" << r3.Diagnostics;
   }
   std::filesystem::remove_all(dir);
 }
@@ -3608,105 +3611,31 @@ fn main() -> int {
   }
 }
 
-// Instantiation names are global (OD-9 b): a program's own `_Heap<int>`
-// clashes with the one `::collections` makes of its private `_Heap<T>`, and
-// its own `Buffer<Str>` with the one `::collections` brings in.  The clash is
-// one error, in the program's file, at its own instantiation, with notes at
-// the other template's declaration and at its instantiation and the
-// requests that led there (SW-28).  Base reported it in collections.pkn,
-// the library's file, once per use of the library's template, when the
-// program's instantiation came first, and with no note at all.
-TEST(Generics, AnInstantiationNamedLikeAnotherTemplatesIsOneError) {
-  auto dir = paykan::test::tempDir() / "pkn_sema_inst_clash";
+// An instance is its template's, named by it (#428), whatever another
+// template or function of the name makes: a program's own `_Heap<int>`,
+// `_Table<int, int>` and `Buffer<Str>` beside the ones `::collections` and
+// `::memory` make of theirs, in either order; a program's generic function
+// named like an imported template (`fn Buffer<T>`, `fn Result<T, E>`)
+// beside the template's instances, made in a signature, a field or a body,
+// before or after, or in a template nobody instantiates; and another
+// module's such function (`fns::Buffer<int>`).  Base reported a clash of
+// names for most, and stopped the compiler for some (declareConstructor).
+TEST(Generics, AnInstanceIsItsTemplatesWhateverItsName) {
+  auto dir = paykan::test::tempDir() / "pkn_sema_fn_inst_apart";
   std::filesystem::remove_all(dir);
   auto check = [&](const std::string &src) {
     return semaCheckFile(writeProjectFile(dir, "input.pkn", src));
   };
-  // The errors and notes of @p diags, each with its file's last component.
-  auto summary = [](const std::string &diags) {
-    std::istringstream in(diags);
-    std::string out;
-    for (std::string line; std::getline(in, line);) {
-      size_t kind = line.find(": error: ");
-      if (kind == std::string::npos)
-        kind = line.find(": note: ");
-      if (kind == std::string::npos)
-        continue;
-      const size_t slash = line.rfind('/', kind);
-      out +=
-          (slash == std::string::npos ? line : line.substr(slash + 1)) + "\n";
-    }
-    return out;
-  };
-  // The library's files' line numbers are left out.
-  auto lineless = [](std::string s) {
-    for (std::string_view file : {"collections.pkn", "memory.pkn"})
-      for (size_t at = 0;
-           (at = s.find(std::string(file) + ":", at)) != std::string::npos;) {
-        at += file.size();
-        s.erase(at, s.find(": ", at) - at);
-      }
-    return s;
-  };
+  writeProjectFile(dir, "result.pkn",
+                   "enum Result<T, E> { Ok(value: T), Err(error: E) }\n");
   const std::string heap = "import ::io;\n"
                            "import ::collections;\n"
                            "class _Heap<T> { value: T; }\n"
                            "fn main() -> int {\n";
-  const std::string notes =
-      "collections.pkn: note: '::collections::_Heap' is declared here\n"
-      "collections.pkn: note: '::collections::_Heap' is instantiated as "
-      "'_Heap<int>' here\n";
-  const std::string clash =
-      ": error: instantiation '_Heap<int>' of '_Heap' conflicts with the "
-      "instantiation '_Heap<int>' of '::collections::_Heap'\n";
-  // Either order: the error at the program's `_Heap<int>`, the request of
-  // the PriorityQueue<int> that led to the library's last.
-  struct Order {
-    const char *Body, *Error, *Queue;
-  };
-  for (const Order &o :
-       {Order{
-            "  let n = _Heap<int>(1);\n"
-            "  q = collections::PriorityQueue<int>(collections::Order::Min);\n",
-            "input.pkn:5:11", "input.pkn:6:7"},
-        Order{
-            "  q = collections::PriorityQueue<int>(collections::Order::Min);\n"
-            "  let n = _Heap<int>(1);\n",
-            "input.pkn:6:11", "input.pkn:5:7"}}) {
-    std::string expected = o.Error;
-    expected += clash;
-    expected += notes;
-    expected += o.Queue;
-    expected += ": note: in instantiation of 'PriorityQueue<int>' "
-                "requested here\n";
-    auto r = check(heap + o.Body +
-                   "  q.push(n.value, 1);\n"
-                   "  io::println(q.peek());\n"
-                   "  return 0;\n"
-                   "}\n");
-    EXPECT_FALSE(r.Ok);
-    EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
-    EXPECT_EQ(lineless(summary(r.Diagnostics)), expected) << r.Diagnostics;
-  }
-  // A struct template's instantiation against a class template's.
-  auto table = check("import ::collections;\n"
-                     "struct _Table<K, V> { k: K; v: V; }\n"
-                     "fn main() -> int {\n"
-                     "  m = collections::HashMap<int, int>();\n"
-                     "  m.put(1, 2);\n"
-                     "  let e = _Table<int, int>(1, 2);\n"
-                     "  return e.k;\n"
-                     "}\n");
-  EXPECT_EQ(table.ErrorCount, 1u) << table.Diagnostics;
-  EXPECT_TRUE(has(summary(table.Diagnostics),
-                  "input.pkn:6:11: error: instantiation '_Table<int, int>' of "
-                  "'_Table' conflicts with the instantiation '_Table<int, "
-                  "int>' of '::collections::_Table'"))
-      << table.Diagnostics;
-  // An instantiation an import gives the program (`::collections`' lists of
-  // strings hold a `Buffer<Str>`): the note is at the import, and at the
-  // template.  Asked for again, it adds nothing (it was 'cannot determine
-  // type of initializer').
+  const std::string push = "  q.push(n.value, 1);\n"
+                           "  io::println(q.peek());\n"
+                           "  return 0;\n"
+                           "}\n";
   const std::string buffer = "struct Buffer<T> { value: T; }\n"
                              "fn main() -> int {\n"
                              "  let r = Buffer<Str>(\"x\");\n"
@@ -3714,238 +3643,130 @@ TEST(Generics, AnInstantiationNamedLikeAnotherTemplatesIsOneError) {
                              "  let s = Buffer<Str>(\"y\");\n"
                              "  return 0;\n"
                              "}\n";
-  const std::string imported =
-      ": error: instantiation 'Buffer<Str>' of 'Buffer' conflicts with an "
-      "imported struct of the same name\n"
-      "memory.pkn: note: '::memory::Buffer' is declared here\n";
-  const std::string through =
-      "input.pkn:1:1: note: the struct 'Buffer<Str>' of module '::memory' "
-      "comes in through this import\n";
-  auto r = check("import ::collections;\nimport ::io;\n" + buffer);
-  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
-  EXPECT_EQ(lineless(summary(r.Diagnostics)),
-            "input.pkn:5:11" + imported + through)
-      << r.Diagnostics;
-  r = check("import ::collections;\nimport ::io;\n"
-            "import ::memory as mem;\n" +
-            buffer);
-  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
-  EXPECT_EQ(lineless(summary(r.Diagnostics)),
-            "input.pkn:6:11" + imported + through)
-      << r.Diagnostics;
-  std::filesystem::remove_all(dir);
-}
-
-namespace {
-/// The errors and notes of @p diags, each with its file's last component.
-std::string diagSummary(const std::string &diags) {
-  std::istringstream in(diags);
-  std::string out;
-  for (std::string line; std::getline(in, line);) {
-    size_t kind = line.find(": error: ");
-    if (kind == std::string::npos)
-      kind = line.find(": note: ");
-    if (kind == std::string::npos)
-      continue;
-    const size_t slash = line.rfind('/', kind);
-    out += (slash == std::string::npos ? line : line.substr(slash + 1)) + "\n";
-  }
-  return out;
-}
-} // namespace
-
-// A program's generic function named like an imported template (`fn
-// Buffer<T>` and `::memory`'s `Buffer`) may be declared, but the two
-// instantiated with the same arguments are both `Buffer<int>`: a struct's or
-// a class's constructor goes by its name, and a function may not be named
-// like a type.  It is one error in either order, however often the second is
-// asked for.  With the function's first, the constructor stopped the
-// compiler (an assertion in declareConstructor), and an enum's instance,
-// which has no constructor, was accepted; each later request of the failed
-// type was 'cannot determine type of initializer' too.
-TEST(Generics, AFunctionNamedLikeAnImportedTemplateIsOneErrorEitherWay) {
-  auto dir = paykan::test::tempDir() / "pkn_sema_fn_inst_clash";
-  std::filesystem::remove_all(dir);
-  // An imported generic enum.
-  writeProjectFile(dir, "result.pkn",
-                   "enum Result<T, E> { Ok(value: T), Err(error: E) }\n");
-  auto check = [&](const std::string &src) {
-    return semaCheckFile(writeProjectFile(dir, "input.pkn", src));
-  };
+  std::vector<std::string> programs = {
+      heap +
+          "  let n = _Heap<int>(1);\n"
+          "  q = collections::PriorityQueue<int>(collections::Order::Min);\n" +
+          push,
+      heap +
+          "  q = collections::PriorityQueue<int>(collections::Order::Min);\n"
+          "  let n = _Heap<int>(1);\n" +
+          push,
+      "import ::collections;\n"
+      "struct _Table<K, V> { k: K; v: V; }\n"
+      "fn main() -> int {\n"
+      "  m = collections::HashMap<int, int>();\n"
+      "  m.put(1, 2);\n"
+      "  let e = _Table<int, int>(1, 2);\n"
+      "  return e.k;\n"
+      "}\n",
+      "import ::collections;\nimport ::io;\n" + buffer,
+      "import ::collections;\nimport ::io;\nimport ::memory as mem;\n" + buffer,
+      "import result as res;\n"
+      "enum Result<T, E> { Good(v: T), Bad(e: E) }\n"
+      "fn main() -> int {\n"
+      "  let a = Result<int, int>::Good(1);\n"
+      "  let b = res::Result<int, int>::Ok(2);\n"
+      "  let c = Result<int, int>::Bad(3);\n"
+      "  return 0;\n"
+      "}\n"};
+  // A function's instance and the type's, either way round.
   struct Named {
-    const char *Import, *Fn, *Call, *Use, *Inst, *Base, *Tmpl;
+    const char *Import, *Fn, *Call, *Use;
   };
   for (const Named &n :
        {Named{"import ::memory as mem;\n", "fn Buffer<T>(x: T) -> T",
-              "Buffer<int>(5)", "mem::Buffer<int>()", "Buffer<int>", "Buffer",
-              "::memory::Buffer"},
+              "Buffer<int>(5)", "mem::Buffer<int>()"},
         Named{"import ::memory as mem;\n", "fn Box<T>(x: T) -> T",
-              "Box<int>(5)", "mem::Box(7)", "Box<int>", "Box", "::memory::Box"},
+              "Box<int>(5)", "mem::Box(7)"},
         Named{"import result as res;\n", "fn Result<T, E>(x: T, y: E) -> T",
-              "Result<int, int>(5, 6)", "res::Result<int, int>::Ok(1)",
-              "Result<int, int>", "Result", "result::Result"}}) {
-    auto program = [&](const char *first, const char *second) {
-      return std::string(n.Import) + n.Fn +
-             " { return x; }\n"
-             "fn main() -> int {\n"
-             "  let a = " +
-             first + ";\n  let b = " + second + ";\n  let c = " + second +
-             ";\n  return 0;\n}\n";
-    };
-    // The function's instance first: the type's request is the error.
-    auto r = check(program(n.Call, n.Use));
-    EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
-    EXPECT_EQ(diagSummary(r.Diagnostics),
-              std::string("input.pkn:5:11: error: instantiation '") + n.Inst +
-                  "' of '" + n.Tmpl + "' conflicts with the instantiation '" +
-                  n.Inst + "' of the generic function '" + n.Base + "'\n")
-        << r.Diagnostics;
-    // The type's instance first: the function's is the error, its name taken
-    // by the constructor or the enum.
-    r = check(program(n.Use, n.Call));
-    EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
-    EXPECT_EQ(diagSummary(r.Diagnostics),
-              std::string(n.Base) == "Result"
-                  ? std::string("input.pkn:2:1: error: function '") + n.Inst +
-                        "' conflicts with an imported type of the same "
-                        "name\ninput.pkn:5:11: note: in instantiation of '" +
-                        n.Inst + "' requested here\n"
-                  : std::string("input.pkn:5:11: error: instantiation '") +
-                        n.Inst +
-                        "' conflicts with an imported function of the same "
-                        "name\n")
-        << r.Diagnostics;
-  }
-
-  // The function's own signature makes the type: the function, registered
-  // after it, replaced the constructor (and an enum's instance was
-  // accepted).
-  struct Signature {
-    const char *Import, *Fn, *Call, *Inst;
-  };
-  for (const Signature &s :
-       {Signature{"import ::memory as mem;\n",
-                  "fn Buffer<T>(x: T) -> mem::Buffer<T> { return "
-                  "mem::Buffer<T>(); }\n",
-                  "Buffer<int>(1)", "Buffer<int>"},
-        Signature{"import ::memory as mem;\n",
-                  "fn Box<T is ValueType>(x: T) -> mem::Box<T> { return "
-                  "mem::Box<T>(move x); }\n",
-                  "Box<int>(1)", "Box<int>"},
-        Signature{"import result as res;\n",
-                  "fn Result<T, E>(x: T, y: E) -> res::Result<T, E> { "
-                  "return res::Result<T, E>::Ok(move x); }\n",
-                  "Result<int, int>(1, 2)", "Result<int, int>"}}) {
-    auto r = check(std::string(s.Import) + s.Fn +
-                   "fn main() -> int {\n  let b = " + s.Call +
-                   ";\n  return 0;\n}\n");
-    EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
-    EXPECT_EQ(diagSummary(r.Diagnostics),
-              std::string("input.pkn:2:1: error: function '") + s.Inst +
-                  "' conflicts with an imported type of the same name\n"
-                  "input.pkn:4:11: note: in instantiation of '" +
-                  s.Inst + "' requested here\n")
-        << r.Diagnostics;
-  }
-
-  // The type made after the function's instance, in a signature or a body
-  // checked later: an instance's signature, a generic class's field, an
-  // instance's body.
+              "Result<int, int>(5, 6)", "res::Result<int, int>::Ok(1)"}})
+    for (auto [first, second] :
+         {std::pair{n.Call, n.Use}, std::pair{n.Use, n.Call}})
+      programs.push_back(std::string(n.Import) + n.Fn +
+                         " { return x; }\n"
+                         "fn main() -> int {\n"
+                         "  let a = " +
+                         first + ";\n  let b = " + second +
+                         ";\n  let c = " + second + ";\n  return 0;\n}\n");
+  // The function's own signature makes the type.
+  for (const char *fn :
+       {"import ::memory as mem;\n"
+        "fn Buffer<T>(x: T) -> mem::Buffer<T> { return mem::Buffer<T>(); }\n"
+        "fn main() -> int {\n  let b = Buffer<int>(1);\n  return 0;\n}\n",
+        "import ::memory as mem;\n"
+        "fn Box<T is ValueType>(x: T) -> mem::Box<T> { return "
+        "mem::Box<T>(move x); }\n"
+        "fn main() -> int {\n  let b = Box<int>(1);\n  return 0;\n}\n",
+        "import result as res;\n"
+        "fn Result<T, E>(x: T, y: E) -> res::Result<T, E> { "
+        "return res::Result<T, E>::Ok(move x); }\n"
+        "fn main() -> int {\n  let b = Result<int, int>(1, 2);\n"
+        "  return 0;\n}\n"})
+    programs.push_back(fn);
+  // The type made after the function's instance: in an instance's
+  // signature, a generic class's field, an instance's body, and asked for
+  // again.
   const std::string box = "import ::memory as mem;\n"
                           "fn Box<T>(x: T) -> T { return x; }\n";
-  const std::string clash =
-      ": error: instantiation 'Box<int>' of '::memory::Box' conflicts with the "
-      "instantiation 'Box<int>' of the generic function 'Box'\n";
-  struct Later {
-    const char *Decl, *Error, *Request, *Note;
-  };
-  for (const Later &l :
-       {Later{"fn make<T is ValueType>(v: T) -> mem::Box<T> { return "
-              "mem::Box(move v); }\n",
-              "input.pkn:3:1", "make<int>", "input.pkn:6:11"},
-        Later{"class Holder<T is ValueType> { b: mem::Box<T>; }\n"
-              "impl Holder<T> { fn __init__(v: T) { self.b = "
-              "mem::Box(move v); } }\n",
-              "input.pkn:3:32", "Holder<int>", "input.pkn:7:11"},
-        Later{"fn make<T is ValueType>(v: T) -> int { let b = "
-              "mem::Box<T>(move v); return 0; }\n",
-              "input.pkn:3:48", "make<int>", "input.pkn:6:11"}}) {
-    auto r = check(box + l.Decl +
-                   "fn main() -> int {\n"
-                   "  let a = Box<int>(5);\n"
-                   "  let h = " +
-                   l.Request + "(1);\n  return a;\n}\n");
-    EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
-    EXPECT_EQ(diagSummary(r.Diagnostics), l.Error + clash + l.Note +
-                                              ": note: in instantiation of '" +
-                                              l.Request + "' requested here\n")
-        << r.Diagnostics;
-  }
-  // The failed type asked for again in another instance's signature: that
-  // instance fails with it, and reports nothing of its own.
-  auto r = check(box + "fn make<T is ValueType>(v: T) -> mem::Box<T>? { return "
-                       "None; }\n"
-                       "fn main() -> int {\n"
-                       "  let a = Box<int>(5);\n"
-                       "  let b = mem::Box<int>(2);\n"
-                       "  let c = make<int>(3);\n"
-                       "  return a;\n}\n");
-  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
-  EXPECT_EQ(diagSummary(r.Diagnostics), "input.pkn:6:11" + clash)
-      << r.Diagnostics;
-  std::filesystem::remove_all(dir);
-}
-
-// What a generic function named like an imported template may do: be
-// instantiated with other arguments than the template, sit with the
-// template's instance in a template of the program's that nothing
-// instantiates (the archetype check made both there, and stopped the
-// compiler in declareConstructor), or be another module's, whose instances
-// are that module's (`fns::Buffer<int>`).
-TEST(Generics, AFunctionNamedLikeAnImportedTemplateCoexistsApart) {
-  auto dir = paykan::test::tempDir() / "pkn_sema_fn_inst_apart";
-  std::filesystem::remove_all(dir);
-  auto check = [&](const std::string &src) {
-    return semaCheckFile(writeProjectFile(dir, "input.pkn", src));
-  };
+  for (const char *later :
+       {"fn make<T is ValueType>(v: T) -> mem::Box<T> { return "
+        "mem::Box(move v); }\n"
+        "fn main() -> int {\n  let a = Box<int>(5);\n"
+        "  let h = make<int>(1);\n  return a;\n}\n",
+        "class Holder<T is ValueType> { b: mem::Box<T>; }\n"
+        "impl Holder<T> { fn __init__(v: T) { self.b = mem::Box(move v); } }\n"
+        "fn main() -> int {\n  let a = Box<int>(5);\n"
+        "  let h = Holder<int>(1);\n  return a;\n}\n",
+        "fn make<T is ValueType>(v: T) -> int { let b = "
+        "mem::Box<T>(move v); return 0; }\n"
+        "fn main() -> int {\n  let a = Box<int>(5);\n"
+        "  let h = make<int>(1);\n  return a;\n}\n",
+        "fn make<T is ValueType>(v: T) -> mem::Box<T>? { return None; }\n"
+        "fn main() -> int {\n  let a = Box<int>(5);\n"
+        "  let b = mem::Box<int>(2);\n  let c = make<int>(3);\n"
+        "  return a;\n}\n"})
+    programs.push_back(box + later);
   const std::string memory = "import ::io;\nimport ::memory as mem;\n";
-  for (const std::string &src :
-       {// Other arguments.
-        memory + "fn Buffer<T>(x: T) -> T { return x; }\n"
-                 "fn main() -> int {\n"
-                 "  let a = Buffer<int>(5);\n"
-                 "  b = mem::Buffer<float>();\n"
-                 "  match b.push(2.5) { _ { } }\n"
-                 "  io::println(Str(a) + \" \" + Str(b.len()));\n"
-                 "  return 0;\n}\n",
-        // Both in a template no one instantiates, either way round.
-        memory + "fn Buffer<T>(x: T) -> T { return x; }\n"
-                 "fn both<T>(x: T) -> T {\n"
-                 "  let b = mem::Buffer<T>();\n"
-                 "  return Buffer<T>(move x);\n}\n"
-                 "fn main() -> int { return 0; }\n",
-        memory + "fn Box<T>(x: T) -> T { return x; }\n"
-                 "fn both<T is ValueType>(x: T) -> T {\n"
-                 "  let a = Box<T>(move x);\n"
-                 "  let b = mem::Box<T>(a.clone());\n"
-                 "  return a;\n}\n"
-                 "fn main() -> int { return 0; }\n",
-        // The check stands `int` in for a `Copyable` parameter: its
-        // `mem::Buffer<int>` is named like the program's own `Buffer<int>`.
-        memory + "fn Buffer<T>(x: T) -> T { return x; }\n"
-                 "fn both<T is Copyable, U>(x: T, u: U) -> U {\n"
-                 "  let b = mem::Buffer<T>();\n"
-                 "  return u;\n}\n"
-                 "fn main() -> int {\n"
-                 "  io::println(Str(Buffer<int>(5)));\n"
-                 "  return 0;\n}\n",
-        memory + "fn Box<T>(x: T) -> T { return x; }\n"
-                 "fn both<T is Copyable & ValueType, U>(x: T, u: U) -> U {\n"
-                 "  let b = mem::Box<T>(x);\n"
-                 "  return u;\n}\n"
-                 "fn main() -> int {\n"
-                 "  io::println(Str(Box<int>(5)));\n"
-                 "  return 0;\n}\n"}) {
+  programs.insert(
+      programs.end(),
+      {// Other arguments than the template's.
+       memory + "fn Buffer<T>(x: T) -> T { return x; }\n"
+                "fn main() -> int {\n"
+                "  let a = Buffer<int>(5);\n"
+                "  b = mem::Buffer<float>();\n"
+                "  match b.push(2.5) { _ { } }\n"
+                "  io::println(Str(a) + \" \" + Str(b.len()));\n"
+                "  return 0;\n}\n",
+       // Both in a template no one instantiates, either way round.
+       memory + "fn Buffer<T>(x: T) -> T { return x; }\n"
+                "fn both<T>(x: T) -> T {\n"
+                "  let b = mem::Buffer<T>();\n"
+                "  return Buffer<T>(move x);\n}\n"
+                "fn main() -> int { return 0; }\n",
+       memory + "fn Box<T>(x: T) -> T { return x; }\n"
+                "fn both<T is ValueType>(x: T) -> T {\n"
+                "  let a = Box<T>(move x);\n"
+                "  let b = mem::Box<T>(a.clone());\n"
+                "  return a;\n}\n"
+                "fn main() -> int { return 0; }\n",
+       // The check stands `int` in for a `Copyable` parameter: its
+       // `mem::Buffer<int>` beside the program's own `Buffer<int>`.
+       memory + "fn Buffer<T>(x: T) -> T { return x; }\n"
+                "fn both<T is Copyable, U>(x: T, u: U) -> U {\n"
+                "  let b = mem::Buffer<T>();\n"
+                "  return u;\n}\n"
+                "fn main() -> int {\n"
+                "  io::println(Str(Buffer<int>(5)));\n"
+                "  return 0;\n}\n",
+       memory + "fn Box<T>(x: T) -> T { return x; }\n"
+                "fn both<T is Copyable & ValueType, U>(x: T, u: U) -> U {\n"
+                "  let b = mem::Box<T>(x);\n"
+                "  return u;\n}\n"
+                "fn main() -> int {\n"
+                "  io::println(Str(Box<int>(5)));\n"
+                "  return 0;\n}\n"});
+  for (const std::string &src : programs) {
     auto r = check(src);
     EXPECT_TRUE(r.Ok) << src << "\n" << r.Diagnostics;
   }

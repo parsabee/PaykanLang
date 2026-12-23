@@ -1452,10 +1452,10 @@ fn main() -> int {
   std::filesystem::remove_all(tmp);
 }
 
-// Two modules' templates of one name make instances of one name (#428), so
-// a program that imports both modules' `Box<int>` is rejected at the
-// second import, not given one of them for both.
-TEST(Module, TwoModulesInstancesOfOneNameAreReportedAtTheImport) {
+// Two modules' templates of one name make two types (#428): each instance is
+// its template's, whichever modules a program imports, and one is not the
+// other.
+TEST(Module, TwoModulesInstancesOfOneNameAreTwoTypes) {
   auto tmp =
       (paykan::test::tempDir() / "pkn_ms_instances_two_modules").string();
   std::filesystem::remove_all(tmp);
@@ -1471,24 +1471,28 @@ TEST(Module, TwoModulesInstancesOfOneNameAreReportedAtTheImport) {
             "struct Pair<T> { s: Str; a: T; }\n"
             "fn pair() -> Pair<int> { return Pair<int>(\"x\", 7); }\n");
   auto main = writeFile(tmp, "main.pkn",
-                        "import m;\nimport other;\n"
-                        "fn main() -> int { return 0; }\n");
-  expectOneError(semaCheckFile(main, tmp),
-                 "main.pkn:2:1: error: import of module 'other': "
-                 "instantiation 'Box<int>' of 'other::Box' conflicts with "
-                 "the instantiation 'Box<int>' of 'm::Box'",
-                 tmp);
-  auto structs = writeFile(tmp, "main2.pkn",
-                           "import m;\nimport pairs;\n"
-                           "fn main() -> int { return pairs::pair().a; }\n");
-  auto r = semaCheckFile(structs, tmp);
-  EXPECT_NE(r.Diagnostics.find(
-                "main2.pkn:2:1: error: import of module 'pairs': "
-                "instantiation 'Pair<int>' of 'pairs::Pair' conflicts with "
-                "the instantiation 'Pair<int>' of 'm::Pair'"),
+                        "import m;\nimport other;\nimport pairs;\n"
+                        "fn main() -> int {\n"
+                        "  let a: m::Box<int> = m::mk();\n"
+                        "  let b: other::Box<int> = other::mk();\n"
+                        "  let s: Str = a.tag() + b.tag() + pairs::pair().s;\n"
+                        "  return m::pair().b + pairs::pair().a;\n"
+                        "}\n");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
+  auto mixed = writeFile(tmp, "main2.pkn",
+                         "import m;\nimport other;\n"
+                         "fn main() -> int {\n"
+                         "  let a: m::Box<int> = other::mk();\n"
+                         "  return 0;\n"
+                         "}\n");
+  r = semaCheckFile(mixed, tmp);
+  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("main2.pkn:4:3: error: initializer of type "
+                               "'other::Box<int>' does not match declared "
+                               "type 'm::Box<int>'"),
             std::string::npos)
       << r.Diagnostics;
-  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
 
