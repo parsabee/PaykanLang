@@ -1649,6 +1649,48 @@ TEST(Module, AModulesInstanceOfAnotherModulesTemplateNamesThatModules) {
   std::filesystem::remove_all(tmp);
 }
 
+// A template's body that names a qualifier its module imports nothing by
+// has that error wherever it is instantiated: though the importer's import
+// of that qualifier failed, it is not a follow-on of that failure.
+TEST(Module, ATemplatesUnknownQualifierIsNoFollowOnOfAnImportersFailure) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_failed_qualifier").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/a.pkn",
+            "fn f<T>(x: T) -> int { let y: zz::Thing? = None; return 1; }\n");
+  auto main = writeFile(tmp, "main.pkn",
+                        "import lib::a;\n"
+                        "import lib::nothere as zz;\n"
+                        "fn main() -> int { return a::f(1); }\n");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
+  for (const char *message :
+       {"main.pkn:2:1: error: module 'lib::nothere' not found",
+        "a.pkn:1:24: error: variable 'y' has unknown class type 'zz::Thing'"})
+    EXPECT_NE(r.Diagnostics.find(message), std::string::npos) << message << "\n"
+                                                              << r.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}
+
+// The box a qualifier's error advises holds the type as the file writes
+// it: an imported module's struct through the file's qualifier for it.
+TEST(Module, TheBoxAdvisedForAValueNamesItAsTheFileDoes) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_box_advice").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/other.pkn", "struct Pt { s: Str; }\n");
+  auto main = writeFile(tmp, "main.pkn",
+                        "import lib::other;\n"
+                        "fn main() -> int {\n"
+                        "  let p: shared other::Pt = other::Pt(\"a\");\n"
+                        "  return 0;\n"
+                        "}\n");
+  expectOneError(semaCheckFile(main, tmp),
+                 "main.pkn:3:3: error: 'shared' qualifies a reference; 'Pt' "
+                 "is a value: box it ('mem::Box<other::Pt>') to share what it "
+                 "holds",
+                 tmp);
+  std::filesystem::remove_all(tmp);
+}
+
 // In module `a`, a type of its submodule `a::b` is `a::b`'s: it is named
 // through the qualifier `a`'s import gives it, not as `a`'s own.
 TEST(Module, ASubmodulesTypeIsNotTheModulesOwn) {

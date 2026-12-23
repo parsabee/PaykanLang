@@ -2158,11 +2158,11 @@ TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
 
 // What such an error advises to write is code the module can write: another
 // module's name through the qualifier the module imports it by
-// (`cl::List`, #437).  The module with the advice followed checks, from
-// its source and from its module file.  The standard
-// library has no generic enum and no generic function whose type arguments
-// cannot be inferred, so the test's copy of it adds `::result`, which has
-// both.
+// (`cl::List`, `mem::Box<o::Pt>`, #437), and its own variant's struct as
+// it writes it (`Shape::Rect`).  The module with the advice followed checks,
+// from its source and from its module file.  The standard library has no
+// generic enum and no generic function whose type arguments cannot be inferred,
+// so the test's copy of it adds `::result`, which has both.
 TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
   auto dir = std::filesystem::temp_directory_path() /
              ("drv_hidden_advice_" + std::to_string(getpid()));
@@ -2179,14 +2179,32 @@ TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
          "value); }\n";
   const std::string imports = "import ::collections as cl;\n"
                               "import ::error as err;\n"
-                              "import ::result as res;\n";
+                              "import ::result as res;\n"
+                              "import ::memory as mem;\n"
+                              "import lib::other as o;\n";
+  // A value to box, a variant's, and a struct a buffer cannot hold yet.
+  const std::string other = "struct Pt { s: Str; }\n"
+                            "struct Lock { n: int; }\n"
+                            "impl Lock { fn __deinit__() { } }\n";
   const std::string advised =
-      imports + "fn noargs<T>(x: T) -> int { let l: cl::List = 1; return 1; }\n"
-                "fn fields<T>(x: T) -> int { let e = "
-                "err::Code::NotFound(1); return 1; }\n"
-                "fn typed<T>(x: T) -> int { let r = res::Result::Ok<int>(1); "
-                "return 1; }\n"
-                "fn open<T>(x: T) -> int { let r = res::ok(1); return 1; }\n";
+      imports +
+      "fn noargs<T>(x: T) -> int { let l: cl::List = 1; return 1; }\n"
+      "fn fields<T>(x: T) -> int { let e = "
+      "err::Code::NotFound(1); return 1; }\n"
+      "fn typed<T>(x: T) -> int { let r = res::Result::Ok<int>(1); "
+      "return 1; }\n"
+      "fn open<T>(x: T) -> int { let r = res::ok(1); return 1; }\n"
+      "fn boxed<T>(x: T) -> int { let p: shared o::Pt = o::Pt(\"a\"); "
+      "return 1; }\n"
+      "fn locked<T>(x: T) -> int { let p: mutex o::Pt = o::Pt(\"a\"); "
+      "return 1; }\n"
+      "fn variant<T>(x: T) -> int {\n"
+      "  match Shape::Rect(\"a\") { r: Rect { let s: shared "
+      "Shape::Rect = move r; return 1; } _ { return 0; } }\n"
+      "}\n"
+      "fn buffered<T>(x: T) -> int { let b = mem::Buffer<o::Lock>(); "
+      "return 1; }\n"
+      "enum Shape { Empty, Rect(w: Str) }\n";
   const std::string followed =
       imports + "fn noargs<T>(x: T) -> int { let l: cl::List<int>? = "
                 "None; return 1; }\n"
@@ -2195,7 +2213,19 @@ TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
                 "fn typed<T>(x: T) -> int { let r = res::Result<int, "
                 "int>::Ok(1); return 1; }\n"
                 "fn open<T>(x: T) -> int { let r = res::ok<int, int>(1); "
-                "return 1; }\n";
+                "return 1; }\n"
+                "fn boxed<T>(x: T) -> int { let p: shared mem::Box<o::Pt> = "
+                "mem::Box(o::Pt(\"a\")); return 1; }\n"
+                "fn locked<T>(x: T) -> int { let p: mutex mem::Box<o::Pt> = "
+                "mem::Box(o::Pt(\"a\")); return 1; }\n"
+                "fn variant<T>(x: T) -> int {\n"
+                "  match Shape::Rect(\"a\") { r: Rect { let s: shared "
+                "mem::Box<Shape::Rect> = mem::Box(move r); return 1; } _ { "
+                "return 0; } }\n"
+                "}\n"
+                "fn buffered<T>(x: T) -> int { let b = "
+                "mem::Buffer<mem::Box<o::Lock>>(); return 1; }\n"
+                "enum Shape { Empty, Rect(w: Str) }\n";
   const std::string paykan = "PAYKAN_STDLIB=" + stdlib.string() + " " +
                              kPaykan + " --no-module-cache ";
   for (const std::string *module : {&advised, &followed}) {
@@ -2204,17 +2234,23 @@ TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
     std::filesystem::create_directories(dir / "mods" / "lib");
     std::filesystem::create_directories(dir / "app");
     std::ofstream(dir / "lib" / "g.pkn") << *module;
-    const std::string main = "import lib::g;\n"
-                             "fn main() -> int { return g::noargs(1) + "
-                             "g::fields(2) + g::typed(3) + g::open(4) - 4; }\n";
+    std::ofstream(dir / "lib" / "other.pkn") << other;
+    const std::string main =
+        "import lib::g;\n"
+        "fn main() -> int { return g::noargs(1) + g::fields(2) + g::typed(3) "
+        "+ g::open(4) + g::boxed(5) + g::locked(6) + g::variant(7) + "
+        "g::buffered(8) - 8; }\n";
     std::ofstream(dir / "main.pkn") << main;
     std::ofstream(dir / "app" / "main.pkn") << main;
     std::vector<std::string> runs = {"cd " + dir.string() + " && " + paykan};
     if (hasBackend()) {
-      auto made = run("cd " + dir.string() + " && " + paykan +
-                      "--emit-pkm --module-name=lib::g -o mods/lib/g.pkm "
-                      "lib/g.pkn 2>&1");
-      ASSERT_EQ(made.exitCode, 0) << made.out;
+      for (const char *m : {"other", "g"}) {
+        auto made =
+            run("cd " + dir.string() + " && " + paykan +
+                "--module-path=mods --emit-pkm --module-name=lib::" + m +
+                " -o mods/lib/" + m + ".pkm lib/" + m + ".pkn 2>&1");
+        ASSERT_EQ(made.exitCode, 0) << made.out;
+      }
       runs.push_back("cd " + (dir / "app").string() + " && " + paykan +
                      "--module-path=../mods ");
     }
@@ -2226,16 +2262,26 @@ TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
       }
       EXPECT_EQ(r.exitCode, 1) << cmd << "\n" << r.out;
       for (const char *message :
-           {"lib/g.pkn:4:29: error: variable 'l' names generic struct "
+           {"lib/g.pkn:6:29: error: variable 'l' names generic struct "
             "'::collections::List' without type arguments (write "
             "'cl::List<...>')\n",
-            "lib/g.pkn:5:37: error: variant 'NotFound' of enum 'Code' has "
+            "lib/g.pkn:7:37: error: variant 'NotFound' of enum 'Code' has "
             "no fields: write 'err::Code::NotFound' without arguments\n",
-            "lib/g.pkn:6:36: error: '::result::Result::Ok' is a variant of the "
+            "lib/g.pkn:8:36: error: '::result::Result::Ok' is a variant of the "
             "generic enum '::result::Result': write 'res::Result<...>::Ok("
             "...)' with its type arguments\n",
-            "lib/g.pkn:7:35: note: specify the type arguments explicitly: "
-            "'res::ok<...>(...)'\n"})
+            "lib/g.pkn:9:35: note: specify the type arguments explicitly: "
+            "'res::ok<...>(...)'\n",
+            "lib/g.pkn:10:28: error: 'shared' qualifies a reference; 'Pt' is a "
+            "value: box it ('mem::Box<o::Pt>') to share what it holds\n",
+            "lib/g.pkn:11:29: error: 'mutex' holds an object, not 'Pt': lock a "
+            "'mem::Box<o::Pt>'\n",
+            "lib/g.pkn:13:38: error: 'shared' qualifies a reference; "
+            "'Shape::Rect' is a value: box it ('mem::Box<Shape::Rect>') to "
+            "share what it holds\n",
+            "lib/g.pkn:15:39: error: a buffer cannot hold a 'Lock' yet: its "
+            "elements run no '__deinit__' when the buffer lets them go; hold "
+            "each in a 'mem::Box<o::Lock>'\n"})
         EXPECT_NE(r.out.find(message), std::string::npos) << cmd << "\n"
                                                           << message << "\n"
                                                           << r.out;

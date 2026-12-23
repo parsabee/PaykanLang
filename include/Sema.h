@@ -401,10 +401,13 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
                              ast::SourceLocation loc, bool isValue = false);
   /// Why @p q may not qualify a value of type @p inner (checkQualifierApplies,
   /// and an imported module's types); empty when it may.  @p weakDecl says
-  /// a weak declaration's `shared` is read, which checkWeakType judges.
+  /// a weak declaration's `shared` is read, which checkWeakType judges.  Its
+  /// advice is code as @p code spells it (adviceName), or as code that has
+  /// no Sema does (plainAdviceName).
   static std::string qualifierRefusal(ast::Qualifier q, ast::Type *inner,
                                       bool isValue = false,
-                                      bool weakDecl = false);
+                                      bool weakDecl = false,
+                                      const Sema *code = nullptr);
   /// A reference @p src stored into an owning slot of qualifier @p dst (a
   /// variable, field, element, by-value parameter or result): the
   /// conversion rules, what a unique value becomes there (Materialize),
@@ -5041,6 +5044,8 @@ private:
     ast::Type *Elem;
     /// The instantiations that asked for it, the buffer's own last.
     std::vector<InstantiationFrame> Frames;
+    /// Whose code asked for it, which its advice is written in.
+    const ModuleTemplates *Origin;
   };
   std::vector<BufferElementCheck> BufferElementChecks;
   bool checkBufferElements();

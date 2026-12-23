@@ -1050,7 +1050,9 @@ samples/concurrency/README.md.
   sources and from module files. Advice in such an error is the module's code, with its
   import aliases (`write 'cl::List<...>'`, `'R::No'`, `'<T is Named>'`), where it named
   the module's own declarations by its path. A module file's `TMPL` section records the
-  module's import qualifiers for this.
+  module's import qualifiers for this. The box a qualifier's or a buffer's error advises
+  holds its type as the file writes it, in any code (`'mem::Box<other::Pt>'`, where it
+  said `'mem::Box<Pt>'`).
 - A lambda written after a `move` of a variable could still capture it, and the program
   compiled: with a `shared` reference it then read through the null reference the move left
   and died of SIGSEGV. A capture is a use of the variable where the lambda is written, so it

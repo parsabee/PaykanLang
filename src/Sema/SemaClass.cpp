@@ -5207,11 +5207,13 @@ bool Sema::checkBufferElements() {
     const std::vector<std::string> *savedLines = Diags.getSourceLines();
     if (!own.File.empty())
       Diags.setSourceInfo(own.File, own.Lines);
+    const ModuleTemplates *savedOrigin = std::exchange(CurrentOrigin, c.Origin);
     error(own.RequestLoc,
           "a buffer cannot hold a '" + typeName(c.Elem) +
               "' yet: its elements run no '__deinit__' when the buffer lets "
               "them go; hold each in a 'mem::Box<" +
-              typeName(c.Elem) + ">'");
+              adviceName(typeName(c.Elem)) + ">'");
+    CurrentOrigin = savedOrigin;
     if (!own.File.empty())
       Diags.setSourceInfo(savedName, savedLines);
     InstantiationStack = std::move(saved);
