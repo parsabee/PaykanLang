@@ -2022,14 +2022,18 @@ TEST(Driver, AQualifierClashNamesEachModuleCanonically) {
 // Finding 99: an error in an imported module's template, reported at its
 // instantiation, names the module's generic enum, its variants and its
 // generic functions as the program spells them (`lib::g::R::Ok`), not by
-// the module's hidden qualifier (`$lib::g::R::Ok`).  `wrap` copies out of
-// a view of a `Str`, not of its `T`: that copy, of a `T` without bounds, is
-// the archetype check's error at the module (#368).
+// the module's hidden qualifier (`$lib::g::R::Ok`), and advises what the
+// module's file can write (`R::No`, `pick<...>(...)`, #437), from the
+// module's source and from its module file.  `wrap` copies out of a view
+// of a `Str`, not of its `T`: that copy, of a `T` without bounds, is the
+// archetype check's error at the module (#368).
 TEST(Driver, ErrorsInAnImportedTemplateNameItsGenericsPlainly) {
   auto dir = std::filesystem::temp_directory_path() /
              ("drv_hidden_names_" + std::to_string(getpid()));
   std::filesystem::remove_all(dir);
   std::filesystem::create_directories(dir / "lib");
+  std::filesystem::create_directories(dir / "mods" / "lib");
+  std::filesystem::create_directories(dir / "app");
   std::ofstream(dir / "lib" / "g.pkn")
       << "enum R<T> { Ok(v: T), No }\n"
          "fn wrap<T>(s: view Str) -> R<T> => R::Ok(s);\n"
@@ -2038,32 +2042,47 @@ TEST(Driver, ErrorsInAnImportedTemplateNameItsGenericsPlainly) {
          "fn pick<U>() -> int => 0;\n"
          "fn infer<T>(x: T) -> int => pick();\n"
          "fn guess<T>(x: T) -> int { r = R::No; return 0; }\n";
-  std::ofstream(dir / "main.pkn")
-      << "import lib::g;\nfn main() -> int {\n  a = g::wrap<Str>(\"x\");\n"
-         "  b = g::bad(\"y\");\n  c = g::none(1);\n  d = g::infer(2);\n"
-         "  e = g::guess(3);\n  return 0;\n}\n";
-  auto r = run("cd " + dir.string() + " && " + std::string(kPaykan) +
-               " --no-module-cache --check-only main.pkn 2>&1");
-  EXPECT_EQ(r.exitCode, 1) << r.out;
-  for (const char *message :
-       {"lib/g.pkn:2:42: error: 's' is a 'view' parameter; it can only be "
-        "passed to a 'view' parameter, and parameter 1 of 'lib::g::R::Ok' is "
-        "not one",
-        "lib/g.pkn:3:36: error: field 'v' of 'lib::g::R::Ok' has type 'int', "
-        "got 'Str'",
-        "lib/g.pkn:4:29: error: variant 'No' of enum 'R<int>' has no fields: "
-        "write 'lib::g::R::No' without arguments",
-        "lib/g.pkn:6:29: error: cannot infer type parameter 'U' of "
-        "'lib::g::pick' from the call arguments",
-        "lib/g.pkn:7:32: error: cannot infer the type arguments of generic "
-        "enum 'lib::g::R' for 'lib::g::R::No': write them "
-        "('lib::g::R<...>::No'), or give the value a type ('x: "
-        "lib::g::R<...> = lib::g::R::No')",
-        "main.pkn:3:7: note: in instantiation of 'lib::g::wrap<Str>' "
-        "requested here"})
-    EXPECT_NE(r.out.find(message), std::string::npos) << message << "\n"
-                                                      << r.out;
-  EXPECT_EQ(r.out.find('$'), std::string::npos) << r.out;
+  const std::string main =
+      "import lib::g;\nfn main() -> int {\n  a = g::wrap<Str>(\"x\");\n"
+      "  b = g::bad(\"y\");\n  c = g::none(1);\n  d = g::infer(2);\n"
+      "  e = g::guess(3);\n  return 0;\n}\n";
+  std::ofstream(dir / "main.pkn") << main;
+  std::ofstream(dir / "app" / "main.pkn") << main;
+  const std::string paykan = std::string(kPaykan) + " --no-module-cache ";
+  std::vector<std::string> runs = {"cd " + dir.string() + " && " + paykan};
+  if (hasBackend()) {
+    auto made = run("cd " + dir.string() + " && " + paykan +
+                    "--emit-pkm --module-name=lib::g -o mods/lib/g.pkm "
+                    "lib/g.pkn 2>&1");
+    ASSERT_EQ(made.exitCode, 0) << made.out;
+    runs.push_back("cd " + (dir / "app").string() + " && " + paykan +
+                   "--module-path=../mods ");
+  }
+  for (const std::string &cmd : runs) {
+    auto r = run(cmd + "--check-only main.pkn 2>&1");
+    EXPECT_EQ(r.exitCode, 1) << cmd << "\n" << r.out;
+    for (const char *message :
+         {"lib/g.pkn:2:42: error: 's' is a 'view' parameter; it can only be "
+          "passed to a 'view' parameter, and parameter 1 of 'lib::g::R::Ok' "
+          "is not one",
+          "lib/g.pkn:3:36: error: field 'v' of 'lib::g::R::Ok' has type "
+          "'int', got 'Str'",
+          "lib/g.pkn:4:29: error: variant 'No' of enum 'R<int>' has no "
+          "fields: write 'R::No' without arguments",
+          "lib/g.pkn:6:29: error: cannot infer type parameter 'U' of "
+          "'lib::g::pick' from the call arguments",
+          "lib/g.pkn:6:29: note: specify the type arguments explicitly: "
+          "'pick<...>(...)'",
+          "lib/g.pkn:7:32: error: cannot infer the type arguments of generic "
+          "enum 'lib::g::R' for 'lib::g::R::No': write them ('R<...>::No'), "
+          "or give the value a type ('x: R<...> = R::No')",
+          "main.pkn:3:7: note: in instantiation of 'lib::g::wrap<Str>' "
+          "requested here"})
+      EXPECT_NE(r.out.find(message), std::string::npos) << cmd << "\n"
+                                                        << message << "\n"
+                                                        << r.out;
+    EXPECT_EQ(r.out.find('$'), std::string::npos) << cmd << "\n" << r.out;
+  }
   std::filesystem::remove_all(dir);
 }
 
@@ -2137,13 +2156,13 @@ TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
   std::filesystem::remove_all(dir);
 }
 
-// What such an error advises to write is code the module can write: a
-// system module's name by its path without the `::` (`collections::List`),
-// which no code can write before a name.  The module with the advice
-// followed checks, from its source and from its module file.  The standard
-// library has no generic enum and no generic function whose type arguments
-// cannot be inferred, so the test's copy of it adds `::result`, which has
-// both.
+// What such an error advises to write is code the module can write: another
+// module's name through the qualifier the module imports it by
+// (`cl::List`, `mem::Box<o::Pt>`, #437), and its own variant's struct as
+// it writes it (`Shape::Rect`).  The module with the advice followed checks,
+// from its source and from its module file.  The standard library has no
+// generic enum and no generic function whose type arguments cannot be inferred,
+// so the test's copy of it adds `::result`, which has both.
 TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
   auto dir = std::filesystem::temp_directory_path() /
              ("drv_hidden_advice_" + std::to_string(getpid()));
@@ -2160,23 +2179,53 @@ TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
          "value); }\n";
   const std::string imports = "import ::collections as cl;\n"
                               "import ::error as err;\n"
-                              "import ::result as res;\n";
+                              "import ::result as res;\n"
+                              "import ::memory as mem;\n"
+                              "import lib::other as o;\n";
+  // A value to box, a variant's, and a struct a buffer cannot hold yet.
+  const std::string other = "struct Pt { s: Str; }\n"
+                            "struct Lock { n: int; }\n"
+                            "impl Lock { fn __deinit__() { } }\n";
   const std::string advised =
-      imports + "fn noargs<T>(x: T) -> int { let l: cl::List = 1; return 1; }\n"
-                "fn fields<T>(x: T) -> int { let e = "
-                "err::Code::NotFound(1); return 1; }\n"
-                "fn typed<T>(x: T) -> int { let r = res::Result::Ok<int>(1); "
-                "return 1; }\n"
-                "fn open<T>(x: T) -> int { let r = res::ok(1); return 1; }\n";
+      imports +
+      "fn noargs<T>(x: T) -> int { let l: cl::List = 1; return 1; }\n"
+      "fn fields<T>(x: T) -> int { let e = "
+      "err::Code::NotFound(1); return 1; }\n"
+      "fn typed<T>(x: T) -> int { let r = res::Result::Ok<int>(1); "
+      "return 1; }\n"
+      "fn open<T>(x: T) -> int { let r = res::ok(1); return 1; }\n"
+      "fn boxed<T>(x: T) -> int { let p: shared o::Pt = o::Pt(\"a\"); "
+      "return 1; }\n"
+      "fn locked<T>(x: T) -> int { let p: mutex o::Pt = o::Pt(\"a\"); "
+      "return 1; }\n"
+      "fn variant<T>(x: T) -> int {\n"
+      "  match Shape::Rect(\"a\") { r: Rect { let s: shared "
+      "Shape::Rect = move r; return 1; } _ { return 0; } }\n"
+      "}\n"
+      "fn buffered<T>(x: T) -> int { let b = mem::Buffer<o::Lock>(); "
+      "return 1; }\n"
+      "enum Shape { Empty, Rect(w: Str) }\n";
   const std::string followed =
-      imports + "fn noargs<T>(x: T) -> int { let l: collections::List<int>? = "
+      imports + "fn noargs<T>(x: T) -> int { let l: cl::List<int>? = "
                 "None; return 1; }\n"
                 "fn fields<T>(x: T) -> int { let e = "
-                "error::Code::NotFound; return 1; }\n"
-                "fn typed<T>(x: T) -> int { let r = result::Result<int, "
+                "err::Code::NotFound; return 1; }\n"
+                "fn typed<T>(x: T) -> int { let r = res::Result<int, "
                 "int>::Ok(1); return 1; }\n"
-                "fn open<T>(x: T) -> int { let r = result::ok<int, int>(1); "
-                "return 1; }\n";
+                "fn open<T>(x: T) -> int { let r = res::ok<int, int>(1); "
+                "return 1; }\n"
+                "fn boxed<T>(x: T) -> int { let p: shared mem::Box<o::Pt> = "
+                "mem::Box(o::Pt(\"a\")); return 1; }\n"
+                "fn locked<T>(x: T) -> int { let p: mutex mem::Box<o::Pt> = "
+                "mem::Box(o::Pt(\"a\")); return 1; }\n"
+                "fn variant<T>(x: T) -> int {\n"
+                "  match Shape::Rect(\"a\") { r: Rect { let s: shared "
+                "mem::Box<Shape::Rect> = mem::Box(move r); return 1; } _ { "
+                "return 0; } }\n"
+                "}\n"
+                "fn buffered<T>(x: T) -> int { let b = "
+                "mem::Buffer<mem::Box<o::Lock>>(); return 1; }\n"
+                "enum Shape { Empty, Rect(w: Str) }\n";
   const std::string paykan = "PAYKAN_STDLIB=" + stdlib.string() + " " +
                              kPaykan + " --no-module-cache ";
   for (const std::string *module : {&advised, &followed}) {
@@ -2185,17 +2234,23 @@ TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
     std::filesystem::create_directories(dir / "mods" / "lib");
     std::filesystem::create_directories(dir / "app");
     std::ofstream(dir / "lib" / "g.pkn") << *module;
-    const std::string main = "import lib::g;\n"
-                             "fn main() -> int { return g::noargs(1) + "
-                             "g::fields(2) + g::typed(3) + g::open(4) - 4; }\n";
+    std::ofstream(dir / "lib" / "other.pkn") << other;
+    const std::string main =
+        "import lib::g;\n"
+        "fn main() -> int { return g::noargs(1) + g::fields(2) + g::typed(3) "
+        "+ g::open(4) + g::boxed(5) + g::locked(6) + g::variant(7) + "
+        "g::buffered(8) - 8; }\n";
     std::ofstream(dir / "main.pkn") << main;
     std::ofstream(dir / "app" / "main.pkn") << main;
     std::vector<std::string> runs = {"cd " + dir.string() + " && " + paykan};
     if (hasBackend()) {
-      auto made = run("cd " + dir.string() + " && " + paykan +
-                      "--emit-pkm --module-name=lib::g -o mods/lib/g.pkm "
-                      "lib/g.pkn 2>&1");
-      ASSERT_EQ(made.exitCode, 0) << made.out;
+      for (const char *m : {"other", "g"}) {
+        auto made =
+            run("cd " + dir.string() + " && " + paykan +
+                "--module-path=mods --emit-pkm --module-name=lib::" + m +
+                " -o mods/lib/" + m + ".pkm lib/" + m + ".pkn 2>&1");
+        ASSERT_EQ(made.exitCode, 0) << made.out;
+      }
       runs.push_back("cd " + (dir / "app").string() + " && " + paykan +
                      "--module-path=../mods ");
     }
@@ -2207,16 +2262,26 @@ TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
       }
       EXPECT_EQ(r.exitCode, 1) << cmd << "\n" << r.out;
       for (const char *message :
-           {"lib/g.pkn:4:29: error: variable 'l' names generic struct "
+           {"lib/g.pkn:6:29: error: variable 'l' names generic struct "
             "'::collections::List' without type arguments (write "
-            "'collections::List<...>')\n",
-            "lib/g.pkn:5:37: error: variant 'NotFound' of enum 'Code' has "
-            "no fields: write 'error::Code::NotFound' without arguments\n",
-            "lib/g.pkn:6:36: error: '::result::Result::Ok' is a variant of the "
-            "generic enum '::result::Result': write 'result::Result<...>::Ok("
+            "'cl::List<...>')\n",
+            "lib/g.pkn:7:37: error: variant 'NotFound' of enum 'Code' has "
+            "no fields: write 'err::Code::NotFound' without arguments\n",
+            "lib/g.pkn:8:36: error: '::result::Result::Ok' is a variant of the "
+            "generic enum '::result::Result': write 'res::Result<...>::Ok("
             "...)' with its type arguments\n",
-            "lib/g.pkn:7:35: note: specify the type arguments explicitly: "
-            "'result::ok<...>(...)'\n"})
+            "lib/g.pkn:9:35: note: specify the type arguments explicitly: "
+            "'res::ok<...>(...)'\n",
+            "lib/g.pkn:10:28: error: 'shared' qualifies a reference; 'Pt' is a "
+            "value: box it ('mem::Box<o::Pt>') to share what it holds\n",
+            "lib/g.pkn:11:29: error: 'mutex' holds an object, not 'Pt': lock a "
+            "'mem::Box<o::Pt>'\n",
+            "lib/g.pkn:13:38: error: 'shared' qualifies a reference; "
+            "'Shape::Rect' is a value: box it ('mem::Box<Shape::Rect>') to "
+            "share what it holds\n",
+            "lib/g.pkn:15:39: error: a buffer cannot hold a 'Lock' yet: its "
+            "elements run no '__deinit__' when the buffer lets them go; hold "
+            "each in a 'mem::Box<o::Lock>'\n"})
         EXPECT_NE(r.out.find(message), std::string::npos) << cmd << "\n"
                                                           << message << "\n"
                                                           << r.out;
@@ -2224,6 +2289,111 @@ TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
   }
   std::filesystem::remove_all(dir);
   std::filesystem::remove_all(stdlib);
+}
+
+// A template's body names what its module names, wherever it is
+// instantiated (#437): a name the module does not declare is none at an
+// importer's instance either, though the importer declares it or imports a
+// module by its qualifier, and another module's private name is the error
+// the module gets.  The instances' errors are the same whatever the
+// importer declares, from the module's source and from its module file;
+// a local named like the importer's function is the local.
+TEST(Driver, AnImportedTemplateNamesOnlyWhatItsModuleNames) {
+  auto dir = std::filesystem::temp_directory_path() /
+             ("drv_template_names_" + std::to_string(getpid()));
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir / "lib");
+  std::filesystem::create_directories(dir / "mods" / "lib");
+  std::filesystem::create_directories(dir / "app");
+  std::ofstream(dir / "lib" / "other.pkn")
+      << "class _Hidden { n: int; }\nfn _priv() -> int { return 41; }\n";
+  std::ofstream(dir / "lib" / "g.pkn")
+      << "import lib::other as o;\n"
+         "fn calls<T>(x: T) -> int { return mainOnly(); }\n"
+         "fn makes<T>(x: T) -> int { let c = MainClass(1); return 1; }\n"
+         "fn types<T>(x: T) -> int { let s: MainStruct? = None; return 1; }\n"
+         "fn variants<T>(x: T) -> int { let e = MainEnum::A; return 1; }\n"
+         "fn made<T>(x: T) -> int { let e = MainEnum::B(1); return 1; }\n"
+         "fn generics<T>(x: T) -> int { return mainGeneric(x); }\n"
+         "fn typed<T>(x: T) -> int { return mainGeneric<int>(1); }\n"
+         "fn boxes<T>(x: T) -> int { let b: MainBox<int>? = None; return 1; "
+         "}\n"
+         "fn values<T>(x: T) -> int { let f = mainOnly; return 1; }\n"
+         "fn paths<T>(x: T) -> int { io::println(\"x\"); return 1; }\n"
+         "fn statics<T>(x: T) -> int { return MainClass::make(); }\n"
+         "fn privates<T>(x: T) -> int { return o::_priv(); }\n"
+         "fn hidden<T>(x: T) -> int { let h = o::_Hidden(1); return h.n; }\n"
+         "fn locals<T>(x: T) -> int { let mainOnly = fn() -> int => 2; "
+         "return mainOnly(); }\n"
+         "class Sub<T> extn MainClass;\n";
+  const std::string body =
+      "fn main() -> int {\n"
+      "  return g::calls(1) + g::makes(1) + g::types(1) + g::variants(1) +\n"
+      "    g::made(1) + g::generics(1) + g::typed(1) + g::boxes(1) +\n"
+      "    g::values(1) + g::paths(1) + g::statics(1) + g::privates(1) +\n"
+      "    g::hidden(1) + g::locals(1) + g::Sub<int>().n;\n"
+      "}\n";
+  const std::string bare = "import lib::g;\n" + body;
+  const std::string declares =
+      "import ::io;\nimport lib::g;\nimport lib::other as o;\n"
+      "fn mainOnly() -> int => 5;\n"
+      "class MainClass { n: int; }\n"
+      "impl MainClass { static fn make() -> int => 3; }\n"
+      "struct MainStruct { n: int; }\n"
+      "enum MainEnum { A, B(n: int) }\n"
+      "fn mainGeneric<T>(x: T) -> int => 1;\n"
+      "class MainBox<T> { v: T; }\n" +
+      body;
+  for (const char *file : {"bare.pkn", "declares.pkn"}) {
+    const std::string &text = file[0] == 'b' ? bare : declares;
+    std::ofstream(dir / file) << text;
+    std::ofstream(dir / "app" / file) << text;
+  }
+  const std::string paykan = std::string(kPaykan) + " --no-module-cache ";
+  std::vector<std::string> runs = {"cd " + dir.string() + " && " + paykan};
+  if (hasBackend()) {
+    for (const char *m : {"other", "g"}) {
+      auto made = run("cd " + dir.string() + " && " + paykan +
+                      "--module-path=mods --emit-pkm --module-name=lib::" + m +
+                      " -o mods/lib/" + m + ".pkm lib/" + m + ".pkn 2>&1");
+      ASSERT_EQ(made.exitCode, 0) << made.out;
+    }
+    runs.push_back("cd " + (dir / "app").string() + " && " + paykan +
+                   "--module-path=../mods ");
+  }
+  const std::string expected =
+      "lib/g.pkn:16:1: error: superclass 'MainClass' of class 'Sub<int>' is "
+      "not defined\n"
+      "lib/g.pkn:2:35: error: call to undeclared function 'mainOnly'\n"
+      "lib/g.pkn:3:36: error: call to undeclared function 'MainClass'\n"
+      "lib/g.pkn:4:28: error: variable 's' has unknown class type "
+      "'MainStruct'\n"
+      "lib/g.pkn:5:39: error: unknown enum type 'MainEnum'\n"
+      "lib/g.pkn:6:35: error: call to undeclared function 'MainEnum::B'\n"
+      "lib/g.pkn:7:38: error: call to undeclared function 'mainGeneric'\n"
+      "lib/g.pkn:8:35: error: call to undeclared generic function or class "
+      "'mainGeneric'\n"
+      "lib/g.pkn:9:28: error: unknown generic class 'MainBox'\n"
+      "lib/g.pkn:10:37: error: use of undeclared variable 'mainOnly'\n"
+      "lib/g.pkn:11:28: error: call to undeclared function 'io::println'\n"
+      "lib/g.pkn:12:37: error: call to undeclared function "
+      "'MainClass::make'\n"
+      "lib/g.pkn:13:38: error: 'o::_priv' is private to module "
+      "'lib::other'\n"
+      "lib/g.pkn:14:37: error: 'o::_Hidden' is private to module "
+      "'lib::other'\n";
+  for (const std::string &cmd : runs)
+    for (const char *file : {"bare.pkn", "declares.pkn"}) {
+      auto r = run(cmd + "--check-only " + file + " 2>&1");
+      EXPECT_EQ(r.exitCode, 1) << cmd << file << "\n" << r.out;
+      std::string errors;
+      std::istringstream lines(r.out);
+      for (std::string line; std::getline(lines, line);)
+        if (line.find(": error: ") != std::string::npos)
+          errors += line + "\n";
+      EXPECT_EQ(errors, expected) << cmd << file << "\n" << r.out;
+    }
+  std::filesystem::remove_all(dir);
 }
 
 // A module's own instance of its template, which an importer uses too, reads

@@ -1607,6 +1607,90 @@ TEST(Module, AnImportedInstanceOfAFunctionTypeHasItsTemplatesMethods) {
   std::filesystem::remove_all(tmp);
 }
 
+// A module's instance of another module's template names what that module
+// names (#437): not the importing module's own function, trait or enum of
+// the name, and the advice is the template module's code (`<T is Named>`).
+// A type parameter is the template's, though the importer has a class of
+// its name.
+TEST(Module, AModulesInstanceOfAnotherModulesTemplateNamesThatModules) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_template_names").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/a.pkn",
+            "trait Named { view fn name() -> Str; }\n"
+            "class Node { n: int; }\n"
+            "fn f<T>(x: T) -> int { return helper(); }\n"
+            "fn g<T>(x: T) -> int { let n: Named = Node(1); return 1; }\n"
+            "fn h<T>(x: T) -> int { let k: Kind? = None; return 1; }\n"
+            "fn cons<T>(x: T) -> int { let y = T(1); return 1; }\n");
+  writeFile(tmp, "lib/b.pkn",
+            "import lib::a;\n"
+            "trait Named { view fn other() -> Str; }\n"
+            "enum Kind { A }\n"
+            "class T { n: int; }\n"
+            "fn helper() -> int { return 2; }\n"
+            "fn use() -> int {\n"
+            "  return a::f(1) + a::g(1) + a::h(1) + a::cons(1);\n"
+            "}\n");
+  auto main =
+      writeFile(tmp, "main.pkn",
+                "import lib::b;\nfn main() -> int { return b::use(); }\n");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  for (const char *message :
+       {"a.pkn:3:31: error: call to undeclared function 'helper'",
+        "b.pkn:7:10: note: in instantiation of 'lib::a::f<int>' requested here",
+        "a.pkn:4:24: error: variable 'n' names trait 'lib::a::Named', which is "
+        "not a type (use a type parameter bounded by it: '<T is Named>')",
+        "a.pkn:5:24: error: variable 'k' has unknown class type 'Kind'",
+        "a.pkn:6:35: error: type parameter 'T' cannot be used as a value (a "
+        "type parameter cannot be constructed)"})
+    EXPECT_NE(r.Diagnostics.find(message), std::string::npos) << message << "\n"
+                                                              << r.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}
+
+// A template's body that names a qualifier its module imports nothing by
+// has that error wherever it is instantiated: though the importer's import
+// of that qualifier failed, it is not a follow-on of that failure.
+TEST(Module, ATemplatesUnknownQualifierIsNoFollowOnOfAnImportersFailure) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_failed_qualifier").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/a.pkn",
+            "fn f<T>(x: T) -> int { let y: zz::Thing? = None; return 1; }\n");
+  auto main = writeFile(tmp, "main.pkn",
+                        "import lib::a;\n"
+                        "import lib::nothere as zz;\n"
+                        "fn main() -> int { return a::f(1); }\n");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
+  for (const char *message :
+       {"main.pkn:2:1: error: module 'lib::nothere' not found",
+        "a.pkn:1:24: error: variable 'y' has unknown class type 'zz::Thing'"})
+    EXPECT_NE(r.Diagnostics.find(message), std::string::npos) << message << "\n"
+                                                              << r.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}
+
+// The box a qualifier's error advises holds the type as the file writes
+// it: an imported module's struct through the file's qualifier for it.
+TEST(Module, TheBoxAdvisedForAValueNamesItAsTheFileDoes) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_box_advice").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/other.pkn", "struct Pt { s: Str; }\n");
+  auto main = writeFile(tmp, "main.pkn",
+                        "import lib::other;\n"
+                        "fn main() -> int {\n"
+                        "  let p: shared other::Pt = other::Pt(\"a\");\n"
+                        "  return 0;\n"
+                        "}\n");
+  expectOneError(semaCheckFile(main, tmp),
+                 "main.pkn:3:3: error: 'shared' qualifies a reference; 'Pt' "
+                 "is a value: box it ('mem::Box<other::Pt>') to share what it "
+                 "holds",
+                 tmp);
+  std::filesystem::remove_all(tmp);
+}
+
 // In module `a`, a type of its submodule `a::b` is `a::b`'s: it is named
 // through the qualifier `a`'s import gives it, not as `a`'s own.
 TEST(Module, ASubmodulesTypeIsNotTheModulesOwn) {

@@ -671,8 +671,8 @@ verified PIR"; this design reads that as "ships what importers specialise
 | a local, a parameter, `self`; a field or method name | a **string** (resolved per instantiation against the receiver's type, as today) |
 | a `match` type arm | `Ty` |
 
-The blob does not carry the library's qualifier table; it carries resolved
-references. A name that resolves to nothing is not an export error (a
+No name of the blob is resolved through the library's qualifier table; it
+carries resolved references (§4.8 keeps the table for what messages quote). A name that resolves to nothing is not an export error (a
 template may be dead): it is `UNRESOLVED`, and an importer that
 instantiates the body gets today's diagnostic with a cross-file note.
 
@@ -702,6 +702,9 @@ TmplSection
   "PKMT"  u32 version(= the release's)  u32 flags(0)
   Str file                                the module's source, as diagnostics name it
   uleb n ; Str uses[n]                    the other modules the bodies name (§4.8 Uses)
+  uleb n ; { Str qualifier; Str module }[n]
+                                          the qualifiers the module's file imports those
+                                          modules by, each once, with its module (§4.8)
   uleb n ; { u8 kind (1 class, 2 struct, 3 type, 4 enum); uleb index }[n]
                                           the template each impl block of the unit belongs to;
                                           kind 3: none (index 0), the block is of the class,
@@ -833,13 +836,24 @@ without erasure or `INST` (§4.5 stays the plan for erased copies):
   qualifier, `Sema::hiddenQualifier`: no source can spell `$`). An importer
   registers each module the bodies name under its hidden qualifier, then
   instantiates the clone as it would a local template, in the template
-  module's file for diagnostics (§4.7). A diagnostic names a name under a
+  module's file for diagnostics (§4.7). A name left as written is one the
+  module does not resolve: in the importer's instance it names a local, a
+  type parameter or a built-in, never a declaration of the importer's own or
+  one of its imports by the importer's qualifiers
+  (`Sema::hiddenFromTemplate`), so it is the error the module gets (the
+  `UNRESOLVED` of §4.2). Another module's private name (`o::_priv`) stays as
+  written too, and is reported as private to that module through the
+  module's own qualifier, which `Qualifiers` records. A diagnostic names a name under a
   hidden qualifier by its module's path (`lib::box::Node`,
   `::collections::List<lib::box::Node>`), wherever in the message it is:
   every message Sema reports goes through `Sema::displayName`. What its
-  advice says to write is code (`Sema::adviceName`): a system module's
-  name by the path without its `::` (`write 'collections::List<...>'`),
-  which qualifies the module in a file that imports it. A module's
+  advice says to write is code (`Sema::adviceName`), the module's: its own
+  declarations bare (`write 'R::No'`), another module's through the
+  shortest qualifier the module's file imports it by (`write
+  'cl::List<...>'`), which `ModuleTemplates::Qualifiers` and the
+  section's qualifiers keep; elsewhere a system module's name is spelled by
+  the path without its `::` (`collections::List`), which qualifies the
+  module in a file that imports it. A module's
   `.pkm` holds the clones in its `TMPL` section (§4.3); an importer that
   loads the module from it reads them back and instantiates them the same
   way.
@@ -873,8 +887,9 @@ without erasure or `INST` (§4.5 stays the plan for erased copies):
   those in `SemaContext::ForeignMethodClasses` and `ForeignMethodStructs`,
   and the type itself and its other methods stay the defining module's.
 - **`impl Trait for` blocks.** A generic class's or struct's trait blocks
-  go with its template, their trait names not renamed: a built-in trait is
-  the same in every module, and a module names no other module's traits.
+  go with its template, a trait of the module's own renamed as a type is
+  (`$lib::gen::Named`, never the importer's trait of the name), a built-in
+  trait as it is.
   An importer's instantiation checks a built-in trait's block (`impl
   Hashable for Box<T>`) as the module would check it and records the
   conformance; an instantiation the module made carries it in `IFACE`

@@ -2461,7 +2461,8 @@ TEST(Pkm, NoModuleFileIsWrittenThatWouldNotBeRead) {
 // block of a generic class with another number of type parameters than
 // the class has, or the module among the modules its bodies use, passed
 // `pkm check` and crashed the importer, which read past the template's
-// parameters or loaded the module into itself.
+// parameters or loaded the module into itself.  A qualifier is of one of
+// those modules, and once (#437).
 TEST(Pkm, TemplatesNoCompilationWritesAreRefused) {
   REQUIRE_BACKEND();
   const fs::path dir =
@@ -2516,6 +2517,14 @@ TEST(Pkm, TemplatesNoCompilationWritesAreRefused) {
        "module 'gen' is the module itself among the modules its bodies use"},
       {[&](paykan::pkm::Templates &t) { t.Uses = {"::io", "::io"}; },
        "module '::io' is named twice among the modules its bodies use"},
+      {[&](paykan::pkm::Templates &t) {
+         t.Uses = {"::io"};
+         t.Qualifiers = {{"io", "::io"}, {"io", "::io"}};
+       },
+       "qualifier 'io' is named twice"},
+      {[&](paykan::pkm::Templates &t) { t.Qualifiers = {{"io", "::io"}}; },
+       "qualifier 'io' names module '::io', which is no module its bodies "
+       "use"},
   };
   for (const Case &c : cases) {
     SCOPED_TRACE(c.Why);
@@ -5222,8 +5231,9 @@ TEST(Pkm, PrebuiltModuleCarriesItsTemplates) {
   EXPECT_TRUE(
       contains(dump.out, "contents 0x43 (HAS_CODE,HAS_TEMPLATES,HAS_OBJECT)"))
       << dump.out;
-  EXPECT_TRUE(contains(dump.out, "  file \"lib/gen.pkn\"\n  uses 0\n"
-                                 "  impls 1\n    class 0\n"))
+  EXPECT_TRUE(contains(dump.out,
+                       "  file \"lib/gen.pkn\"\n  uses 0\n  qualifiers 0\n"
+                       "  impls 1\n    class 0\n"))
       << dump.out;
   auto tmpl = paykan("pkm dump --section=tmpl lib/gen.pkm");
   EXPECT_EQ(tmpl.exitCode, 0) << tmpl.out;

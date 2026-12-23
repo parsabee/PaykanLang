@@ -45,6 +45,11 @@ struct Templates {
   /// order the module met them; the importer registers each under its
   /// hidden qualifier.
   std::vector<std::string> Uses;
+  /// The qualifiers the module's file imports the modules of Uses by (an
+  /// alias or a path's last segment, and a full path), each with its
+  /// module, in order: how the module's code names their declarations, for
+  /// what an importer's instance tells it to write.
+  std::vector<std::pair<std::string, std::string>> Qualifiers;
   /// One per `impl` block of the unit, in the unit's order.
   std::vector<Impl> Impls;
   /// The interchange text of the unit.
