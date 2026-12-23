@@ -4690,10 +4690,11 @@ TEST(Pkm, ModuleCodeKeepsWhatTheModuleAndItsImportersUse) {
         "shared fn @\"$lib::gen::Pair<int, int>.second\"(",
         "shared class \"$lib::gen::Box<$lib::gen::Pair<int, int>>\"",
         "shared fn @\"$lib::gen::Pair<int, bool>.first\"(",
-        "extern fn @make(ptr) -> void module \"m2\" uses "
-        "@\"$lib::gen::Pair<Str, int>\"",
         "extern fn @hidden() -> i64 module \"m2\" uses"})
     EXPECT_TRUE(contains(code.out, kept)) << kept << "\n" << code.out;
+  EXPECT_TRUE(contains(code.out, "extern fn @make(ptr) -> void module \"m2\" "
+                                 "uses @\"$lib::gen::Pair<Str, int>\""))
+      << code.out;
   EXPECT_FALSE(contains(code.out, "Pair<int, bool>.second")) << code.out;
   // The functions' bodies are compiled, not in CODE.
   EXPECT_FALSE(contains(code.out, "fn @hidden() -> i64 {")) << code.out;
