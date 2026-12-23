@@ -176,9 +176,10 @@ public:
   /// Sema could not build @p canonical (not found, not a file, errors).
   void failed(const std::string &canonical);
   /// Build @p canonical from its source instead of the cache entry a
-  /// NeedDependency answer came from, @p why --verbose says (its source's
-  /// own imports then say where any of them fails).  False when the answer
-  /// came from a prebuilt file, which has no source.
+  /// NeedDependency answer came from, or that was Loaded and its importer
+  /// cannot use, @p why --verbose says (its source's own imports then say
+  /// where any of them fails).  False when the answer came from a prebuilt
+  /// file, which has no source.
   bool buildFromSource(const std::string &canonical, const std::string &why);
   /// A module built() whose cache entry could not hold all an importer
   /// needs (its code uses an instantiation another module of this program

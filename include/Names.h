@@ -6,6 +6,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace paykan {
 namespace names {
@@ -635,6 +636,33 @@ inline std::string_view ownerTypeName(std::string_view name) {
       return name.substr(0, i);
   }
   return name;
+}
+/// The type arguments of the instance named @p name (`Box<int, (int) ->
+/// Str>`), as instantiationName spells them, ", "-separated; none when
+/// @p name names no instance (it has no '<' or does not end with '>').  A
+/// function type's `->` closes nothing.
+inline std::vector<std::string_view> instanceArgs(std::string_view name) {
+  std::vector<std::string_view> args;
+  const size_t open = name.find('<');
+  if (open == std::string_view::npos || !name.ends_with('>'))
+    return args;
+  int depth = 0;
+  size_t start = open + 1;
+  for (size_t i = start; i + 1 < name.size(); ++i) {
+    const char c = name[i];
+    if (c == '<' || c == '(')
+      ++depth;
+    else if (c == '-' && name[i + 1] == '>')
+      ++i;
+    else if (c == '>' || c == ')')
+      --depth;
+    else if (c == ',' && depth == 0) {
+      args.push_back(name.substr(start, i - start));
+      start = i + 2;
+    }
+  }
+  args.push_back(name.substr(start, name.size() - 1 - start));
+  return args;
 }
 inline constexpr const char *kExternDupSep =
     "."; ///< Suffix separator making a module extern's PIR name unique

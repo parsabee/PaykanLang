@@ -1356,6 +1356,73 @@ Sema::readImport(const pkm::Interface &iface,
   return std::shared_ptr<void>(std::move(*decoded));
 }
 
+std::string Sema::instanceWithoutTemplate(const pkm::Interface &iface,
+                                          const ModuleInfo &info,
+                                          const std::string &canonical,
+                                          ast::SourceLocation loc) {
+  // The templates of each module a record is of: this one's, or those of
+  // one resolved before it (ModuleResolver::checkImportedTypes found each
+  // a dependency).
+  std::unordered_map<std::string, const ModuleTemplates *> loaded;
+  auto templatesOf = [&](const std::string &origin) -> const ModuleTemplates * {
+    if (origin == canonical)
+      return info.Templates.get();
+    auto [it, fresh] = loaded.try_emplace(origin, nullptr);
+    if (!fresh)
+      return it->second;
+    const bool system = origin.starts_with(names::kQualSep);
+    LocatedModule located;
+    if (const ModuleInfo *used =
+            locateModule(origin, system, system ? origin.substr(2) : origin,
+                         loc, located)
+                ? loadModule(origin, located, loc, /*importedHere=*/false)
+                : nullptr)
+      it->second = used->Templates.get();
+    return it->second;
+  };
+  auto check = [&](const char *kind, const auto &records,
+                   auto declsOf) -> std::string {
+    for (const auto &r : records) {
+      // (A variant's struct of an instance enum is its enum's.)
+      const std::vector<std::string_view> args = names::instanceArgs(r.Name);
+      if (args.empty())
+        continue;
+      // Named under its module's qualifier (modules::checkInterface).
+      const std::string &origin =
+          r.IsLocal || r.OriginModule.empty() ? canonical : r.OriginModule;
+      const std::string head = hiddenQualifier(origin) + names::kQualSep;
+      const std::string_view name =
+          r.Name.starts_with(head)
+              ? std::string_view(r.Name).substr(head.size(),
+                                                r.Name.find('<') - head.size())
+              : std::string_view();
+      const ModuleTemplates *mt = name.empty() ? nullptr : templatesOf(origin);
+      if (mt && std::any_of(declsOf(*mt).begin(), declsOf(*mt).end(),
+                            [&](const auto *d) {
+                              return d->getName() == name &&
+                                     d->getTypeParams().size() == args.size();
+                            }))
+        continue;
+      return "has an IFACE section that does not match module '" + origin +
+             "': its " + kind + " '" + names::withoutHiddenPrefixes(r.Name) +
+             "' is no instance of that module's templates";
+    }
+    return "";
+  };
+  std::string why = check(
+      "class", iface.Classes,
+      [](const ModuleTemplates &mt) -> const auto & { return mt.Classes; });
+  if (why.empty())
+    why = check(
+        "struct", iface.Structs,
+        [](const ModuleTemplates &mt) -> const auto & { return mt.Structs; });
+  if (why.empty())
+    why = check(
+        "enum", iface.Enums,
+        [](const ModuleTemplates &mt) -> const auto & { return mt.Enums; });
+  return why;
+}
+
 // -- Locating and loading a module
 
 bool Sema::importTooDeep(const std::string &canonical,
@@ -1501,6 +1568,26 @@ const Sema::ModuleInfo *Sema::loadModule(const std::string &canonical,
         file = usedLocated.Path;
       }
       info.Templates = std::move(*templates);
+    }
+    if (std::string why =
+            instanceWithoutTemplate(*located.Iface, info, canonical, loc);
+        !why.empty()) {
+      // A cache entry is built from its source instead, as one the resolver
+      // finds unusable is; a prebuilt file is refused, as it refuses one.
+      const bool system = canonical.starts_with(names::kQualSep);
+      LocatedModule source;
+      if (Resolver && Resolver->buildFromSource(canonical, why))
+        return locateModule(canonical, system,
+                            system ? canonical.substr(2) : canonical, loc,
+                            source)
+                   ? loadModule(canonical, source, loc, importedHere)
+                   : nullptr;
+      error(loc, "module '" + canonical + "' (" +
+                     DiagEngine::verbatim(displayPath(path) + ") " + why +
+                                          ". Rebuild it from source."));
+      if (FailedModules)
+        FailedModules->insert(canonical);
+      return nullptr;
     }
     return &(ModuleCache[path] = std::move(info));
   }
@@ -2498,34 +2585,17 @@ std::string Sema::shownText(const std::string &msg, bool code,
 
 bool Sema::parseInstantiationName(const std::string &name, std::string &base,
                                   std::vector<ast::Type *> &args) {
-  const size_t open = name.find('<');
-  if (open == std::string::npos || name.back() != '>')
+  const std::vector<std::string_view> spelled = names::instanceArgs(name);
+  if (spelled.empty())
     return false;
-  base = name.substr(0, open);
-  // The arguments as instantiationName spelled them, ", "-separated.
+  base = name.substr(0, name.find('<'));
   args.clear();
-  auto arg = [&](size_t from, size_t to) {
-    auto *ty = resolveExportedType(Ctx, name.substr(from, to - from));
-    args.push_back(ty);
-    return ty != nullptr;
-  };
-  int depth = 0;
-  size_t start = open + 1;
-  for (size_t i = start; i + 1 < name.size(); ++i) {
-    const char c = name[i];
-    if (c == '<' || c == '(')
-      ++depth;
-    else if (c == '-' && name[i + 1] == '>')
-      ++i; // a function type's '->' closes nothing
-    else if (c == '>' || c == ')')
-      --depth;
-    else if (c == ',' && depth == 0) {
-      if (!arg(start, i))
-        return false;
-      start = i + 2;
-    }
+  for (std::string_view arg : spelled) {
+    args.push_back(resolveExportedType(Ctx, std::string(arg)));
+    if (!args.back())
+      return false;
   }
-  return arg(start, name.size() - 1);
+  return true;
 }
 
 template <typename Info, typename Ty, typename Decl>

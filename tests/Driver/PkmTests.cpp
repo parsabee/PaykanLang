@@ -2541,24 +2541,45 @@ TEST(Pkm, TemplatesNoCompilationWritesAreRefused) {
   fs::remove_all(dir);
 }
 
-// An instance record whose arguments do not fit its template (#419): the
-// importer read past the template's type parameters and crashed.  The
-// record is not trusted for an instance; the program is not run.
-TEST(Pkm, AnInstanceWithMoreArgumentsThanItsTemplateDoesNotCrash) {
+// An instance record that names no template of its module, or one with
+// another number of parameters (#419): the importer read past the
+// template's type parameters and crashed, or took the record for a class
+// with no vtable (`PIR verification failed`).  An instance is named by its
+// template's module (Sema::templateKey), which a file alone shows; whether
+// that module has the template is for its import to see.
+TEST(Pkm, AnInstanceOfNoTemplateOfItsModuleIsNotUsed) {
   REQUIRE_BACKEND();
-  Hierarchy h("instarity");
-  ASSERT_EQ(h.paykan("main.pkn").exitCode, 42);
-  h.prebuild();
-  rewriteIface(
-      h.Dir / "pre" / "lib" / "b.pkm", "lib::b", [](paykan::pkm::Interface &i) {
-        named(i.Classes, "Box<int>").Name = "Box<int, int>";
-        named(i.Functions, "bx").ReturnTypeName = "Box<int, int>";
+  // `lib::a::Box<int>`, which `bx` returns, renamed @p to.
+  auto renamed = [](const std::string &to) {
+    return [to](const fs::path &file) {
+      rewriteIface(file, "lib::b", [&](paykan::pkm::Interface &i) {
+        named(i.Classes, "Box<int>").Name = to;
+        named(i.Functions, "bx").ReturnTypeName = to;
         std::sort(i.Classes.begin(), i.Classes.end(),
                   [](const auto &a, const auto &b) { return a.Name < b.Name; });
       });
-  auto r = h.paykan("--module-path=pre --no-module-cache main.pkn");
-  EXPECT_EQ(r.exitCode, 1) << r.out;
-  EXPECT_FALSE(contains(r.out, "internal compiler error")) << r.out;
+    };
+  };
+  // Named as no module's: what the file holds says so.
+  struct Case {
+    const char *Label, *To, *Shown;
+  };
+  for (const Case &c :
+       {Case{"unqualified", "Box<int, int>", "Box<int, int>"},
+        Case{"othermodule", "$lib::b::Box<int>", "lib::b::Box<int>"}})
+    expectNotUsed(c.Label, renamed(c.To),
+                  std::string("has a bad IFACE section: class '") + c.Shown +
+                      "' is named as no instance of a template of module "
+                      "'lib::a'");
+  // Of `lib::a`, which has no such template.
+  for (const Case &c :
+       {Case{"arity", "$lib::a::Box<int, int>", "lib::a::Box<int, int>"},
+        Case{"notemplate", "$lib::a::Gox<int>", "lib::a::Gox<int>"}})
+    expectNotUsed(c.Label, renamed(c.To),
+                  std::string("has an IFACE section that does not match "
+                              "module 'lib::a': its class '") +
+                      c.Shown + "' is no instance of that module's templates",
+                  /*checkSeesIt=*/false);
 }
 
 // A CODE that verifies on its own, and still is not one a program can use:

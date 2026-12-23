@@ -1037,6 +1037,12 @@ samples/concurrency/README.md.
   that `b` made) was not declared in the importer (#528). It is made from the template's
   blocks, as for an instance made here, for a struct, a class and an enum template, from
   sources and from module files.
+- A module file that described an instance of no template of its module, or one with
+  another number of arguments (`lib::a::Gox<int>`, `lib::a::Box<int, int>`), was read and
+  ended in `PIR verification failed` (#419). An instance record named under no template's
+  module is a bad IFACE section, which `pkm check` sees too; one its module has no
+  template for is refused at the import, naming the file, and a cache entry is built from
+  its source instead.
 - A lambda written after a `move` of a variable could still capture it, and the program
   compiled: with a `shared` reference it then read through the null reference the move left
   and died of SIGSEGV. A capture is a use of the variable where the lambda is written, so it

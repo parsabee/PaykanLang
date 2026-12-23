@@ -2507,6 +2507,15 @@ private:
                                const LocatedModule &located,
                                ast::SourceLocation loc,
                                bool importedHere = true);
+  /// What is wrong with the first instance @p iface, the interface of a
+  /// module file of @p canonical, describes that is not one of a template
+  /// its module has with an argument for each of the template's parameters
+  /// (#419), for a message after the file's name; empty when each is.  The
+  /// template's module is @p info's or one loaded before it, from @p loc.
+  std::string instanceWithoutTemplate(const pkm::Interface &iface,
+                                      const ModuleInfo &info,
+                                      const std::string &canonical,
+                                      ast::SourceLocation loc);
   /// Make a module's exports visible under @p qualifier (and
   /// @p fullModulePath): reconstruct its types in Ctx and declare its
   /// functions.  An @p aliased import's functions under the full path yield
