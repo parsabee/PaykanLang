@@ -1607,6 +1607,48 @@ TEST(Module, AnImportedInstanceOfAFunctionTypeHasItsTemplatesMethods) {
   std::filesystem::remove_all(tmp);
 }
 
+// A module's instance of another module's template names what that module
+// names (#437): not the importing module's own function, trait or enum of
+// the name, and the advice is the template module's code (`<T is Named>`).
+// A type parameter is the template's, though the importer has a class of
+// its name.
+TEST(Module, AModulesInstanceOfAnotherModulesTemplateNamesThatModules) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_template_names").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/a.pkn",
+            "trait Named { view fn name() -> Str; }\n"
+            "class Node { n: int; }\n"
+            "fn f<T>(x: T) -> int { return helper(); }\n"
+            "fn g<T>(x: T) -> int { let n: Named = Node(1); return 1; }\n"
+            "fn h<T>(x: T) -> int { let k: Kind? = None; return 1; }\n"
+            "fn cons<T>(x: T) -> int { let y = T(1); return 1; }\n");
+  writeFile(tmp, "lib/b.pkn",
+            "import lib::a;\n"
+            "trait Named { view fn other() -> Str; }\n"
+            "enum Kind { A }\n"
+            "class T { n: int; }\n"
+            "fn helper() -> int { return 2; }\n"
+            "fn use() -> int {\n"
+            "  return a::f(1) + a::g(1) + a::h(1) + a::cons(1);\n"
+            "}\n");
+  auto main =
+      writeFile(tmp, "main.pkn",
+                "import lib::b;\nfn main() -> int { return b::use(); }\n");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  for (const char *message :
+       {"a.pkn:3:31: error: call to undeclared function 'helper'",
+        "b.pkn:7:10: note: in instantiation of 'lib::a::f<int>' requested here",
+        "a.pkn:4:24: error: variable 'n' names trait 'lib::a::Named', which is "
+        "not a type (use a type parameter bounded by it: '<T is Named>')",
+        "a.pkn:5:24: error: variable 'k' has unknown class type 'Kind'",
+        "a.pkn:6:35: error: type parameter 'T' cannot be used as a value (a "
+        "type parameter cannot be constructed)"})
+    EXPECT_NE(r.Diagnostics.find(message), std::string::npos) << message << "\n"
+                                                              << r.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}
+
 // In module `a`, a type of its submodule `a::b` is `a::b`'s: it is named
 // through the qualifier `a`'s import gives it, not as `a`'s own.
 TEST(Module, ASubmodulesTypeIsNotTheModulesOwn) {

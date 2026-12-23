@@ -6,6 +6,7 @@
 //   "PKMT" u32 version u32 flags(0)
 //   Str file
 //   uleb n ; Str uses[n]
+//   uleb n ; { Str qualifier; Str module }[n]
 //   uleb n ; { u8 owner kind (1 class, 2 struct, 3 type); uleb owner index }[n]
 //   Str ast
 //
@@ -30,6 +31,11 @@ std::vector<uint8_t> writeTemplates(const Templates &t) {
   w.uleb(t.Uses.size());
   for (const std::string &u : t.Uses)
     w.str(u);
+  w.uleb(t.Qualifiers.size());
+  for (const auto &[qualifier, module] : t.Qualifiers) {
+    w.str(qualifier);
+    w.str(module);
+  }
   w.uleb(t.Impls.size());
   for (const Templates::Impl &im : t.Impls) {
     w.u8(static_cast<uint8_t>(im.Kind));
@@ -62,6 +68,12 @@ StatusOr<Templates> readTemplates(std::span<const uint8_t> bytes) {
   t.Uses.resize(n);
   for (std::string &u : t.Uses)
     if (!detail::readStr(r, u))
+      return fail(detail::readerError(r));
+  if (!r.count(n, 2))
+    return fail(detail::readerError(r));
+  t.Qualifiers.resize(n);
+  for (auto &[qualifier, module] : t.Qualifiers)
+    if (!detail::readStr(r, qualifier) || !detail::readStr(r, module))
       return fail(detail::readerError(r));
   if (!r.count(n, 2))
     return fail(detail::readerError(r));

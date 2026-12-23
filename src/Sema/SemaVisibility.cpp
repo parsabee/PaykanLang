@@ -265,11 +265,38 @@ bool Sema::reportPrivateImport(const std::string &name,
   if (sep == std::string::npos ||
       !names::isModulePrivateName(base.substr(sep + 2)))
     return false;
-  auto it = ImportQualifiers.find(base.substr(0, sep));
-  if (it == ImportQualifiers.end())
+  const std::string qualifier = base.substr(0, sep);
+  const std::string *module = nullptr;
+  if (CurrentOrigin) {
+    if (auto it = CurrentOrigin->Qualifiers.find(qualifier);
+        it != CurrentOrigin->Qualifiers.end())
+      module = &it->second;
+  } else if (auto it = ImportQualifiers.find(qualifier);
+             it != ImportQualifiers.end()) {
+    module = &it->second.Module;
+  }
+  if (!module)
     return false;
-  error(loc, "'" + base + "' is private to module '" + it->second.Module + "'");
+  error(loc, "'" + base + "' is private to module '" + *module + "'");
   return true;
+}
+
+bool Sema::hiddenFromTemplate(std::string_view name) const {
+  if (!CurrentOrigin || name.starts_with(names::kHiddenQualPrefix))
+    return false;
+  const std::string_view head = name.substr(0, name.find(names::kQualSep));
+  if (CurrentTypeParams && CurrentTypeParams->count(head))
+    return false;
+  if (OwnDeclNames.count(head))
+    return true;
+  for (size_t sep = name.find(names::kQualSep); sep != std::string_view::npos;
+       sep = name.find(names::kQualSep, sep + 1)) {
+    const std::string_view q = name.substr(0, sep);
+    if (ImportQualifiers.count(q) || ClaimedImportQualifiers.count(q) ||
+        FailedImportQualifiers.count(q))
+      return true;
+  }
+  return false;
 }
 
 bool Sema::checkConstructible(const std::string &typeName,

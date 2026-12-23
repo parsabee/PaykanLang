@@ -598,7 +598,8 @@ static void sortModuleInfo(Sema::ModuleInfo &info) {
 // -- Failed imports and diagnostics
 
 bool Sema::isFailedImportUse(std::string_view name) {
-  if (FailedImportQualifiers.empty())
+  // (Another module's template uses none of this file's imports.)
+  if (FailedImportQualifiers.empty() || CurrentOrigin)
     return false;
   // The qualifier is everything before the last "::" of the name proper (a
   // type argument list may hold qualified names of its own).
@@ -2534,10 +2535,6 @@ std::string Sema::shownText(const std::string &msg, bool code,
           std::string_view(names::kHiddenQualPrefix).size(),
           canonical.size() - std::string_view(names::kHiddenQualPrefix).size() -
               std::string_view(names::kQualSep).size() - shortName.size());
-      // Code in another module's template is that module's code, which
-      // names its own types bare, as the template is written.
-      if (code && CurrentOrigin && CurrentOrigin->Module == module)
-        return shortName;
       const std::string *qualifier = nullptr;
       for (const auto &[q, imp] : ImportQualifiers)
         if (imp.Module == module &&
@@ -2580,7 +2577,46 @@ std::string Sema::shownText(const std::string &msg, bool code,
     }
     return shownType(head, used, args && dot == std::string_view::npos);
   };
-  return withoutHiddenQualifiers(msg, code, type);
+  if (!code || !CurrentOrigin)
+    return withoutHiddenQualifiers(msg, code, type);
+  // Code in another module's template is that module's code: it names the
+  // module's own declarations bare, and another module's through the
+  // shortest qualifier the module's file imports it by.  (One the file
+  // imports by none, as code anywhere names one.)
+  const ModuleTemplates &origin = *CurrentOrigin;
+  const TypeShown asWritten = [&](std::string_view qualified, size_t &used,
+                                  bool args) -> std::optional<std::string> {
+    const std::string *module = nullptr;
+    for (const auto &[m, path] : origin.Uses)
+      if (qualified.starts_with(m) &&
+          qualified.substr(m.size()).starts_with(names::kQualSep) &&
+          (!module || m.size() > module->size()))
+        module = &m;
+    const std::string *qualifier = nullptr;
+    if (module && *module != origin.Module)
+      for (const auto &[q, m] : origin.Qualifiers)
+        if (m == *module && (!qualifier || q.size() < qualifier->size()))
+          qualifier = &q;
+    if (!module || (*module != origin.Module && !qualifier))
+      return type(qualified, used, args);
+    std::string spelled =
+        qualifier ? *qualifier + names::kQualSep : std::string();
+    used = module->size() + std::string_view(names::kQualSep).size();
+    // The struct of a variant, `$m::E.V`: `E::V`.
+    const std::string_view rest = qualified.substr(used);
+    if (const size_t dot = rest.find(names::kNameSep);
+        dot != std::string_view::npos)
+      if (const ast::StructType *st = Ctx.lookupStructType(
+              names::kHiddenQualPrefix + std::string(qualified));
+          st && st->getVariantEnum()) {
+        used = qualified.size();
+        return spelled + std::string(rest.substr(0, dot)) + names::kQualSep +
+               std::string(
+                   rest.substr(dot + std::string_view(names::kNameSep).size()));
+      }
+    return spelled;
+  };
+  return withoutHiddenQualifiers(msg, code, asWritten);
 }
 
 bool Sema::parseInstantiationName(const std::string &name, std::string &base,
@@ -2728,8 +2764,14 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
         MT.Uses.emplace_back(
             module, path == S.ModulePaths.end() ? std::string() : path->second);
       }
-      return hiddenQualifier(module) + names::kQualSep +
-             name.substr(sep + std::string_view(names::kQualSep).size());
+      // A name private to the other module is none the module may use: as
+      // written, which an importer resolves to nothing, and reports as the
+      // module would (reportPrivateImport).
+      const std::string member =
+          name.substr(sep + std::string_view(names::kQualSep).size());
+      if (names::isModulePrivateName(member))
+        return "";
+      return hiddenQualifier(module) + names::kQualSep + member;
     }
     std::string spell(const std::string &name, const StringSet &own) const {
       if (std::string q = imported(name); !q.empty())
@@ -2827,6 +2869,10 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
         im->getLocation(), Ctx.intern(im->getTypeName()), std::move(copies),
         nullptr));
   }
+  for (const auto &[q, imp] : ImportQualifiers)
+    if (std::any_of(mt->Uses.begin() + 1, mt->Uses.end(),
+                    [&](const auto &use) { return use.first == imp.Module; }))
+      mt->Qualifiers.emplace(q, imp.Module);
   return mt;
 }
 
@@ -2837,6 +2883,7 @@ std::vector<uint8_t> Sema::encodeTemplates(const ModuleTemplates &mt,
   t.File = file;
   for (size_t i = 1; i < mt.Uses.size(); ++i)
     t.Uses.push_back(mt.Uses[i].first);
+  t.Qualifiers.assign(mt.Qualifiers.begin(), mt.Qualifiers.end());
   // The `impl` blocks after the templates, each with the index of its own.
   std::vector<ast::ImplDecl *> impls;
   auto implsOf = [&](const ast::Decl *d, pkm::Templates::OwnerKind kind,
@@ -2902,6 +2949,19 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
           (u == canonical ? "the module itself" : "named twice") +
           " among the modules its bodies use");
     mt->Uses.emplace_back(std::move(u), "");
+  }
+  // Each qualifier once, of one of those modules.
+  for (auto &[q, module] : t->Qualifiers) {
+    if (!mt->Qualifiers.emplace(q, module).second)
+      return Status::error("TMPL: qualifier '" + q + "' is named twice");
+    if (module == canonical ||
+        std::none_of(mt->Uses.begin(), mt->Uses.end(),
+                     [&](const auto &use) { return use.first == module; })) {
+      std::string msg = "TMPL: qualifier '" + q + "' names module '";
+      msg += module;
+      msg += "', which is no module its bodies use";
+      return Status::error(msg);
+    }
   }
   mt->Classes = tu->getGenericClassDecls();
   mt->Functions = tu->getGenericFuncDecls();

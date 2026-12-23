@@ -1720,9 +1720,20 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// ("'f' is public but its result"), @p fix ("function"), reported.
   bool checkPublicSurface(const std::string &what, const std::string &fix,
                           ast::Type *ty, ast::SourceLocation loc);
-  /// `m::__name` written in an importer: reported as private to its
-  /// module, true; false when @p name is not of that form.
+  /// `m::_name` written in an importer: reported as private to its
+  /// module, true; false when @p name is not of that form.  In another
+  /// module's template (CurrentOrigin), `m` is a qualifier of that
+  /// module's file (ModuleTemplates::Qualifiers).
   bool reportPrivateImport(const std::string &name, ast::SourceLocation loc);
+  /// Whether @p name, written in another module's template (CurrentOrigin),
+  /// would name a declaration of this file's own, or one of its imports'
+  /// through a qualifier of this file's, where the template's module
+  /// declares no such name (exportTemplates spelled every name it has
+  /// otherwise): such a name names nothing in the template, as in the
+  /// module (#437).  A type parameter's never does.
+  bool hiddenFromTemplate(std::string_view name) const;
+  /// The names this file's own top-level declarations are written by.
+  StringSet OwnDeclNames;
   /// Whether code here may construct (@p verb "constructed"), or extend
   /// through `__super__` ("extended"), the type @p typeName whose
   /// initializer is @p init: always, unless the initializer is `___init__`
@@ -2355,6 +2366,12 @@ public:
     /// The modules the bodies name, the module itself first: canonical
     /// name and the file ModuleCache knows it by.
     std::vector<std::pair<std::string, std::string>> Uses;
+    /// The qualifiers the module's file imports the modules of Uses by ->
+    /// each one's module: how the module's code names another module's
+    /// declarations, which is how a message in an importer's instance
+    /// quotes it (reportPrivateImport) and how its advice spells it
+    /// (adviceName).
+    StringMap<std::string> Qualifiers;
     /// Where the bodies' source locations point, for diagnostics.
     std::string File;
     const std::vector<std::string> *Lines = nullptr;

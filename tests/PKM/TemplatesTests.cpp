@@ -19,6 +19,8 @@ Templates sample() {
   Templates t;
   t.File = "lib/gen.pkn";
   t.Uses = {"::memory", "lib::util"};
+  t.Qualifiers = {
+      {"lib::util", "lib::util"}, {"mem", "::memory"}, {"util", "lib::util"}};
   t.Impls = {{Templates::OwnerKind::Class, 0},
              {Templates::OwnerKind::Struct, 1},
              {Templates::OwnerKind::Class, 0},
@@ -69,11 +71,14 @@ TEST(Templates, RejectsWhatIsNotABlobOfThisRelease) {
 TEST(Templates, RejectsABadImplOwner) {
   Templates t = sample();
   std::vector<uint8_t> bytes = writeTemplates(t);
-  // The first impl record's owner kind follows the header, the file and
-  // the uses, then the impl count.
+  // The first impl record's owner kind follows the header, the file, the
+  // uses and the qualifiers, then the impl count.
   size_t at = 12 + 1 + t.File.size() + 1;
   for (const std::string &u : t.Uses)
     at += 1 + u.size();
+  at += 1;
+  for (const auto &[q, m] : t.Qualifiers)
+    at += 1 + q.size() + 1 + m.size();
   at += 1;
   ASSERT_EQ(bytes[at], 1);
   auto kind = bytes;

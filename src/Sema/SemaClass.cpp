@@ -690,10 +690,12 @@ bool Sema::resolveGenericSuperclass(ast::ClassDecl *cd, ast::ClassType *ct,
   const std::string &shown = tmpl ? tmpl->getName() : cd->getName();
   const ast::SourceLocation loc =
       gt->getLocation().isValid() ? gt->getLocation() : cd->getLocation();
-  if (!ClassTemplates.count(name) && !StructTemplates.count(name) &&
-      !EnumTemplates.count(name)) {
+  if (hiddenFromTemplate(name) ||
+      (!ClassTemplates.count(name) && !StructTemplates.count(name) &&
+       !EnumTemplates.count(name))) {
     // `extn Animal<int>` of a class that is not generic; or no class.
-    if (Ctx.lookupClassType(name) || LocalClassNames.count(name))
+    if (!hiddenFromTemplate(name) &&
+        (Ctx.lookupClassType(name) || LocalClassNames.count(name)))
       reportNoClassTemplate(name, /*isClass=*/true, loc);
     else
       reportUndefinedSuperclass(name, shown, tmpl, loc);
@@ -933,6 +935,11 @@ void Sema::reportUndefinedSuperclass(const std::string &super,
   if (reportPrivateImport(super, loc) || isFailedImportUse(super))
     return;
   const std::string head = "superclass '" + super + "' of class '" + cls + "' ";
+  // (In another module's template, a name of this file's is none.)
+  if (hiddenFromTemplate(super)) {
+    error(loc, head + "is not defined");
+    return;
+  }
   if (Traits.count(super)) {
     // How a class takes a trait: `impl T for A`, `impl T for Box<T>`.
     std::string target = cls;
@@ -3682,7 +3689,8 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
   ast::ClassType *superClass = nullptr;
   if (clone->hasSuperClass() && !clone->getSuperGeneric()) {
     const auto &superName = clone->getSuperClassName();
-    superClass = Ctx.lookupClassType(superName);
+    superClass = hiddenFromTemplate(superName) ? nullptr
+                                               : Ctx.lookupClassType(superName);
     if (!superClass) {
       reportUndefinedSuperclass(superName, instName, tmpl,
                                 clone->getLocation());

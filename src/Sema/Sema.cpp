@@ -1427,40 +1427,43 @@ ast::Type *Sema::resolveClassNameAnnotation(ast::ClassType *ct,
       return self;
   if (isImportClashUse(ct->getName()))
     return nullptr;
+  const std::string &name = ct->getName();
+  auto unknown = [&]() -> ast::Type * {
+    if (!reportPrivateImport(name, loc) && !isFailedImportUse(name))
+      error(loc, context.str() + " has unknown class type '" + name + "'");
+    return nullptr;
+  };
+  // In another module's template, a name of this file's is none.  (A type
+  // argument there is the type itself, which no stub the body writes is.)
+  if (hiddenFromTemplate(name) && Ctx.lookupClassType(name) != ct)
+    return unknown();
   // The parser emits a ClassType stub for any unknown type name; it may in
   // fact be an enum or a struct, which are resolved here before falling
   // back to classes.
-  if (auto *enumTy = Ctx.lookupEnumType(ct->getName()))
+  if (auto *enumTy = Ctx.lookupEnumType(name))
     return enumTy;
-  if (auto *structTy = Ctx.lookupStructType(ct->getName()))
+  if (auto *structTy = Ctx.lookupStructType(name))
     return structTy;
-  if (auto *canonical = Ctx.lookupClassType(ct->getName()))
+  if (auto *canonical = Ctx.lookupClassType(name))
     return canonical;
-  if (ClassTemplates.count(ct->getName()) ||
-      StructTemplates.count(ct->getName()) ||
-      EnumTemplates.count(ct->getName())) {
+  if (ClassTemplates.count(name) || StructTemplates.count(name) ||
+      EnumTemplates.count(name)) {
     // (The advice as code writes the name, which another module's template
     // spells under a hidden qualifier: adviceName.)
     error(loc, context.str() + " names generic " +
-                   (ClassTemplates.count(ct->getName())    ? "class '"
-                    : StructTemplates.count(ct->getName()) ? "struct '"
-                                                           : "enum '") +
-                   ct->getName() + "' without type arguments (write '" +
-                   adviceName(ct->getName()) + "<...>')");
+                   (ClassTemplates.count(name)    ? "class '"
+                    : StructTemplates.count(name) ? "struct '"
+                                                  : "enum '") +
+                   name + "' without type arguments (write '" +
+                   adviceName(name) + "<...>')");
     return nullptr;
   }
-  if (Traits.count(ct->getName())) {
-    error(loc, context.str() + " names trait '" + ct->getName() +
-                   "', which is not a type" +
-                   traitTypeAdvice(ct->getName(), context));
+  if (Traits.count(name)) {
+    error(loc, context.str() + " names trait '" + name +
+                   "', which is not a type" + traitTypeAdvice(name, context));
     return nullptr;
   }
-  if (reportPrivateImport(ct->getName(), loc))
-    return nullptr;
-  if (!isFailedImportUse(ct->getName()))
-    error(loc,
-          context.str() + " has unknown class type '" + ct->getName() + "'");
-  return nullptr;
+  return unknown();
 }
 
 std::string Sema::traitTypeAdvice(const std::string &trait,
@@ -1495,8 +1498,8 @@ std::string Sema::traitTypeAdvice(const std::string &trait,
     for (size_t n = 1; taken(param); ++n)
       param = n < 4 ? std::string(1, "TUVW"[n]) : "T" + std::to_string(n - 3);
   }
-  return " (use a type parameter bounded by it: '<" + param + " is " + trait +
-         ">')";
+  return " (use a type parameter bounded by it: '<" + param + " is " +
+         adviceName(trait) + ">')";
 }
 
 const ast::ImplDecl *Sema::blockOfFunction(const ast::FuncDecl *fn,
@@ -1666,6 +1669,12 @@ ast::Type *Sema::resolveGenericAnnotation(ast::GenericType *gt,
     if (!arg)
       return nullptr;
     args.push_back(arg);
+  }
+  // In another module's template, a name of this file's is none.
+  if (hiddenFromTemplate(gt->getName())) {
+    if (!reportPrivateImport(gt->getName(), loc))
+      error(loc, "unknown generic class '" + gt->getName() + "'");
+    return nullptr;
   }
   // The template's own declarations are no part of this type: their
   // qualifiers stand (`fn put(o: mutable Obj)` of a `Tag<int>` in a tuple),
@@ -2641,7 +2650,9 @@ ast::Type *Sema::ExprChecker::visitIdentifier(ast::Identifier *node) {
       if (S.lookupFunction(home))
         fnName = std::move(home);
     }
-    if (const FunctionSig *sig = S.lookupFunction(fnName)) {
+    // (A name of this file's is none there.)
+    const bool hidden = S.hiddenFromTemplate(fnName);
+    if (const FunctionSig *sig = hidden ? nullptr : S.lookupFunction(fnName)) {
       if (!S.checkFunctionValue(fnName, *sig, node->getLocation()) ||
           !S.inferResultOf(fnName, node->getLocation()))
         return nullptr;
@@ -2650,7 +2661,7 @@ ast::Type *Sema::ExprChecker::visitIdentifier(ast::Identifier *node) {
       node->setResolvedType(fnt);
       return fnt;
     }
-    if (S.FuncTemplates.count(node->getName())) {
+    if (!hidden && S.FuncTemplates.count(node->getName())) {
       S.errorGenericFunctionValue(node->getName(), node->getLocation());
       return nullptr;
     }
@@ -2721,8 +2732,10 @@ ast::Type *Sema::ExprChecker::visitEnumValueExpr(ast::EnumValueExpr *node) {
     node->setEnumName(*spelled);
   if (S.isImportClashUse(node->getEnumName()))
     return nullptr;
+  // In another module's template, a name of this file's is none.
+  const bool hidden = S.hiddenFromTemplate(node->getEnumName());
   ast::EnumType *enumTy = nullptr;
-  if (S.EnumTemplates.count(node->getEnumName())) {
+  if (!hidden && S.EnumTemplates.count(node->getEnumName())) {
     // `Maybe<int>::Nothing`, or `Maybe::Nothing` flowing into a
     // `Maybe<int>`.
     enumTy =
@@ -2739,7 +2752,7 @@ ast::Type *Sema::ExprChecker::visitEnumValueExpr(ast::EnumValueExpr *node) {
       return nullptr;
     std::string msg = "'";
     msg += name;
-    if (S.Ctx.lookupEnumType(name)) {
+    if (!hidden && S.Ctx.lookupEnumType(name)) {
       msg += "' is not a generic enum and takes no type arguments";
     } else {
       msg += "' is not a generic enum: only a generic enum's variant takes "
@@ -2752,7 +2765,7 @@ ast::Type *Sema::ExprChecker::visitEnumValueExpr(ast::EnumValueExpr *node) {
     }
     S.error(node->getLocation(), msg);
     return nullptr;
-  } else {
+  } else if (!hidden) {
     enumTy = S.Ctx.lookupEnumType(node->getEnumName());
     if (enumTy &&
         !S.checkVariantNotAFunction(node->getEnumName(), node->getVariantName(),
@@ -2764,10 +2777,11 @@ ast::Type *Sema::ExprChecker::visitEnumValueExpr(ast::EnumValueExpr *node) {
     // value: its function type.
     const std::string qualified =
         node->getEnumName() + names::kQualSep + node->getVariantName();
-    if (!S.checkStaticMemberUse(qualified, node->getLocation()) ||
-        !S.checkUnambiguousImport(qualified, node->getLocation()))
+    if (!hidden && (!S.checkStaticMemberUse(qualified, node->getLocation()) ||
+                    !S.checkUnambiguousImport(qualified, node->getLocation())))
       return nullptr;
-    if (const FunctionSig *sig = S.lookupFunction(qualified)) {
+    if (const FunctionSig *sig =
+            hidden ? nullptr : S.lookupFunction(qualified)) {
       if (!S.checkFunctionValue(qualified, *sig, node->getLocation()) ||
           !S.inferResultOf(qualified, node->getLocation()))
         return nullptr;
@@ -2776,7 +2790,8 @@ ast::Type *Sema::ExprChecker::visitEnumValueExpr(ast::EnumValueExpr *node) {
       node->setResolvedType(fnt);
       return fnt;
     }
-    if (S.FuncTemplates.count(qualified) || S.isGenericStatic(qualified)) {
+    if (!hidden &&
+        (S.FuncTemplates.count(qualified) || S.isGenericStatic(qualified))) {
       S.errorGenericFunctionValue(qualified, node->getLocation());
       return nullptr;
     }
@@ -2787,7 +2802,7 @@ ast::Type *Sema::ExprChecker::visitEnumValueExpr(ast::EnumValueExpr *node) {
     // Under an import's qualifier, a value is one of the module's
     // functions.
     if (auto q = S.ImportQualifiers.find(node->getEnumName());
-        q != S.ImportQualifiers.end())
+        !hidden && q != S.ImportQualifiers.end())
       S.error(node->getLocation(), "'" + qualified +
                                        "' is not a function of module '" +
                                        q->second.Module + "'");
@@ -3695,6 +3710,12 @@ Sema::ExprChecker::checkCallBeforeArgs(ast::CallExpr *node, ast::Type *expected,
   // constructor and its `static fn` or variant.
   if (const std::string *spelled = S.spellSelf(node->getCalleeName()))
     node->setCalleeName(*spelled);
+  // In another module's template, a name of this file's is none, as in the
+  // module (a local's is the local): its arguments are checked, and then
+  // it is an undeclared one (checkCallAfterArgs).
+  if (S.hiddenFromTemplate(node->getCalleeName()) &&
+      !S.CurrentScope->lookup(node->getCalleeName()))
+    return std::nullopt;
   // `lib::Node::mk` of two modules (#529).
   if (!S.checkUnambiguousImport(node->getCalleeName(), node->getLocation()))
     return nullptr;
@@ -3859,6 +3880,21 @@ ast::Type *
 Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
                                       std::vector<ast::Type *> &argTypes,
                                       bool inferred) {
+  if (const std::string &callee = node->getCalleeName();
+      S.hiddenFromTemplate(callee)) {
+    // (As resolveGenericCall reports one with type arguments.)
+    const bool generic = node->hasTypeArgs() || node->hasOwnerTypeArgs();
+    const size_t sep = callee.rfind(names::kQualSep);
+    if (!S.reportPrivateImport(callee, node->getLocation()) &&
+        !(generic && sep != std::string::npos &&
+          S.reportPrivateImport(callee.substr(0, sep), node->getLocation())))
+      S.error(node->getLocation(),
+              std::string(generic ? "call to undeclared generic function or "
+                                    "class '"
+                                  : "call to undeclared function '") +
+                  callee + "'");
+    return nullptr;
+  }
   // -- __super__(args): superclass initializer call
   if (node->getCalleeName() == names::kMethodSuper) {
     if (!S.CurrentClassCtx ||
@@ -6319,6 +6355,19 @@ void Sema::qualifyOwnTypes(ast::TranslationUnit *tu) {
 }
 
 bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
+  auto own = [&](const auto &decls) {
+    for (const auto *d : decls)
+      OwnDeclNames.insert(d->getName());
+  };
+  own(node->getFuncDecls());
+  own(node->getGenericFuncDecls());
+  own(node->getClassDecls());
+  own(node->getGenericClassDecls());
+  own(node->getStructDecls());
+  own(node->getGenericStructDecls());
+  own(node->getEnumDecls());
+  own(node->getGenericEnumDecls());
+  own(node->getTraitDecls());
   qualifyOwnTypes(node);
   // The module's functions by name, before any binder is checked.
   for (const auto *decls :
