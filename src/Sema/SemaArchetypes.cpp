@@ -22,18 +22,6 @@ namespace paykan::sema {
 
 namespace {
 
-const std::vector<const std::string *> *typeParamsOf(const ast::Decl *d) {
-  if (const auto *f = ast::dyn_cast<ast::FuncDecl>(d))
-    return &f->getTypeParams();
-  if (const auto *c = ast::dyn_cast<ast::ClassDecl>(d))
-    return &c->getTypeParams();
-  if (const auto *s = ast::dyn_cast<ast::StructDecl>(d))
-    return &s->getTypeParams();
-  if (const auto *e = ast::dyn_cast<ast::EnumDecl>(d))
-    return &e->getTypeParams();
-  return nullptr;
-}
-
 const ast::TypeParamBounds *boundsOf(const ast::Decl *d) {
   if (const auto *f = ast::dyn_cast<ast::FuncDecl>(d))
     return &f->getTypeParamBounds();
@@ -83,7 +71,7 @@ void Sema::noteArchetypeCopy(ast::SourceLocation loc, const ast::Type *ty,
   if (!args || std::find(own->second.begin(), own->second.end(), *args) ==
                    own->second.end())
     return;
-  const std::vector<const std::string *> *params = typeParamsOf(tmpl);
+  const std::vector<const std::string *> *params = detail::typeParamsOf(tmpl);
   // A generic method's code sees its block's names and its own (#353).
   if (auto m = MethodTemplateParams.find(tmpl); m != MethodTemplateParams.end())
     params = &m->second.Params;
@@ -278,7 +266,7 @@ const std::string *Sema::unboundArchetype(const ast::ClassType *archetype,
   if (!args || std::find(own->second.begin(), own->second.end(), *args) ==
                    own->second.end())
     return nullptr;
-  const std::vector<const std::string *> *params = typeParamsOf(tmpl);
+  const std::vector<const std::string *> *params = detail::typeParamsOf(tmpl);
   const ast::TypeParamBounds *bounds = boundsOf(tmpl);
   if (auto m = MethodTemplateParams.find(tmpl);
       m != MethodTemplateParams.end()) {
@@ -448,7 +436,7 @@ void Sema::noteArchetypeEquality(ast::SourceLocation loc, const ast::Type *ty) {
   walk(ty);
   if (found.empty())
     return;
-  const std::vector<const std::string *> *params = typeParamsOf(tmpl);
+  const std::vector<const std::string *> *params = detail::typeParamsOf(tmpl);
   const ast::TypeParamBounds *bounds = boundsOf(tmpl);
   if (auto m = MethodTemplateParams.find(tmpl);
       m != MethodTemplateParams.end()) {
@@ -724,7 +712,8 @@ bool Sema::checkArchetypes() {
   };
   std::vector<Plan> plans;
   for (const auto &[name, tmpl] : templates) {
-    const std::vector<const std::string *> &params = *typeParamsOf(tmpl);
+    const std::vector<const std::string *> &params =
+        *detail::typeParamsOf(tmpl);
     const ast::TypeParamBounds &bounds = *boundsOf(tmpl);
     Plan plan{name, tmpl, {}, {}, {}, {}};
     if (!argsFor(tmpl, params, bounds, {}, plan.Args))

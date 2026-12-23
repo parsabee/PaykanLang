@@ -6,6 +6,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace paykan {
 namespace names {
@@ -615,9 +616,12 @@ inline std::string withoutHiddenPrefixes(std::string_view text) {
 /// The type a PIR function of a type is named after: @p name up to its
 /// first '.' or "::" outside `<...>` and `(...)` (`Box<int>.get`,
 /// `Box<int>::make` -> `Box<int>`), or all of it (a constructor, a free
-/// function).  A function type's `->` closes nothing.
+/// function).  A function type's `->` closes nothing.  A module's type is
+/// named under its module's hidden qualifier (`$lib::Box<int>.get` ->
+/// `$lib::Box<int>`), whose "::"s end nothing before the type's arguments.
 inline std::string_view ownerTypeName(std::string_view name) {
   int depth = 0;
+  bool qualified = name.starts_with(kHiddenQualPrefix);
   for (size_t i = 0; i < name.size(); ++i) {
     const char c = name[i];
     if (c == '<' || c == '(')
@@ -625,12 +629,40 @@ inline std::string_view ownerTypeName(std::string_view name) {
     else if (c == '-' && i + 1 < name.size() && name[i + 1] == '>')
       ++i;
     else if (c == '>' || c == ')')
-      --depth;
-    else if (depth == 0 && (c == '.' || (c == ':' && i + 1 < name.size() &&
-                                         name[i + 1] == ':')))
+      qualified = --depth != 0 && qualified;
+    else if (depth == 0 &&
+             (c == '.' || (!qualified && c == ':' && i + 1 < name.size() &&
+                           name[i + 1] == ':')))
       return name.substr(0, i);
   }
   return name;
+}
+/// The type arguments of the instance named @p name (`Box<int, (int) ->
+/// Str>`), as instantiationName spells them, ", "-separated; none when
+/// @p name names no instance (it has no '<' or does not end with '>').  A
+/// function type's `->` closes nothing.
+inline std::vector<std::string_view> instanceArgs(std::string_view name) {
+  std::vector<std::string_view> args;
+  const size_t open = name.find('<');
+  if (open == std::string_view::npos || !name.ends_with('>'))
+    return args;
+  int depth = 0;
+  size_t start = open + 1;
+  for (size_t i = start; i + 1 < name.size(); ++i) {
+    const char c = name[i];
+    if (c == '<' || c == '(')
+      ++depth;
+    else if (c == '-' && name[i + 1] == '>')
+      ++i;
+    else if (c == '>' || c == ')')
+      --depth;
+    else if (c == ',' && depth == 0) {
+      args.push_back(name.substr(start, i - start));
+      start = i + 2;
+    }
+  }
+  args.push_back(name.substr(start, name.size() - 1 - start));
+  return args;
 }
 inline constexpr const char *kExternDupSep =
     "."; ///< Suffix separator making a module extern's PIR name unique

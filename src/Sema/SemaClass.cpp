@@ -3201,19 +3201,124 @@ std::string Sema::instantiationName(const std::string &templateName,
   return s + ">";
 }
 
-std::string Sema::typeInstanceName(const std::string &templateName,
+std::string Sema::templateKey(const ast::Decl *tmpl) const {
+  const std::string &declared = detail::templateDeclName(tmpl);
+  if (const ModuleTemplates *origin = foreignOrigin(tmpl))
+    return hiddenQualifier(origin->Module) + names::kQualSep + declared;
+  return canonicalTypeName(declared);
+}
+
+std::string Sema::typeInstanceName(const ast::Decl *tmpl,
                                    const std::vector<ast::Type *> &args) const {
-  std::string name = instantiationName(templateName, args);
-  // A stand-in of the archetype check may ask for an instance named like
-  // one of the module's function instances (`mem::Box<int>` beside the
-  // call `Box<int>(1)` of `fn Box<T>`), which no
-  // instance of the template that asks need be: the check's goes by a name
-  // of its own, under a qualifier no source can spell, as its own instances
-  // of the functions do (instantiateFunction).  (A type's constructor has
-  // the type's name: that is the instance itself, made already.)
-  if (Archetypes && lookupFunction(name) && !Ctx.lookupType(name))
-    name.insert(0, std::string(names::kArchetypePrefix) + names::kQualSep);
-  return name;
+  return instantiationName(templateKey(tmpl), args);
+}
+
+template <typename T>
+std::optional<T *>
+Sema::knownInstance(const ast::Decl *tmpl, const std::string &instName,
+                    const std::vector<ast::Type *> &args, StringMap<T *> &made,
+                    ast::SourceLocation loc) {
+  noteInstantiationRequest(instName);
+  if (auto it = made.find(instName); it != made.end()) {
+    if (!it->second)
+      ++SuppressedFollowOns; // reported at its first request
+    return it->second;
+  }
+  ast::Type *known = Ctx.lookupType(instName);
+  if (!known)
+    return std::nullopt;
+  // The name is the template's and the arguments' (typeInstanceName), so a
+  // type of it is the one an imported module made, and the module's own
+  // interface said so (ModuleResolver::checkImportedTypes).
+  auto *existing = ast::dyn_cast<T>(known);
+  const ModuleTemplates *origin = foreignOrigin(tmpl);
+  auto o = ImportedTypeOrigins.find(instName);
+  if (!existing || !origin || o == ImportedTypeOrigins.end() ||
+      o->second != origin->Module) {
+    error(loc, "internal compiler error: '" + displayName(instName) +
+                   "' is not the instance its imports give");
+    made[instName] = nullptr;
+    return nullptr;
+  }
+  made[instName] = existing;
+  if constexpr (std::is_same_v<T, ast::EnumType>) {
+    EnumInstantiationInfos[existing] = {ast::cast<ast::EnumDecl>(tmpl), args};
+  } else {
+    // Its constructor goes by its name, an import's entry: Paykan code,
+    // whose by-value parameters own what they are given.
+    if (!lookupFunction(instName)) {
+      auto *init = existing->findMethod(names::kMethodInit);
+      declareFunction(instName, existing,
+                      init ? init->getParamTypes() : std::vector<ast::Type *>{},
+                      /*isBuiltin=*/true);
+      FunctionSig &sig = FunctionTable[instName];
+      sig.Imported = true;
+      if (init) {
+        sig.Modes = init->getParamModes();
+        sig.ParamQuals = init->getParamQuals();
+      }
+    }
+    if constexpr (std::is_same_v<T, ast::ClassType>)
+      ClassInstantiationInfo[existing] = {ast::cast<ast::ClassDecl>(tmpl),
+                                          args};
+    else
+      StructInstantiationInfos[existing] = {ast::cast<ast::StructDecl>(tmpl),
+                                            args};
+    // Its methods are compiled there; what they do is read from a copy.
+    copyImportedInstance(existing, loc);
+  }
+  declareImportedStatics(tmpl, instName, args, existing, loc);
+  return existing;
+}
+
+template std::optional<ast::ClassType *>
+Sema::knownInstance(const ast::Decl *, const std::string &,
+                    const std::vector<ast::Type *> &,
+                    StringMap<ast::ClassType *> &, ast::SourceLocation);
+template std::optional<ast::StructType *>
+Sema::knownInstance(const ast::Decl *, const std::string &,
+                    const std::vector<ast::Type *> &,
+                    StringMap<ast::StructType *> &, ast::SourceLocation);
+template std::optional<ast::EnumType *>
+Sema::knownInstance(const ast::Decl *, const std::string &,
+                    const std::vector<ast::Type *> &,
+                    StringMap<ast::EnumType *> &, ast::SourceLocation);
+
+void Sema::declareImportedStatics(const ast::Decl *tmpl,
+                                  const std::string &instName,
+                                  const std::vector<ast::Type *> &args,
+                                  ast::Type *type, ast::SourceLocation loc) {
+  // A `static fn` of the template's blocks is a function of every instance,
+  // whichever module made it (#528): a module that calls one makes it, as
+  // for an instance of its own (its name is the instance's).
+  auto blocks = TemplateImpls.find(tmpl);
+  if (blocks == TemplateImpls.end() || ImplsByClass.count(instName))
+    return;
+  const std::vector<const std::string *> &params = *detail::typeParamsOf(tmpl);
+  const ModuleTemplates *origin = foreignOrigin(tmpl);
+  // (A block's statics the module that made it declared came with it.)
+  const auto statics = [&](const ast::ImplDecl *im, bool imported) {
+    return std::any_of(
+        im->getMethods().begin(), im->getMethods().end(),
+        [&](const ast::FuncDecl *fn) {
+          return fn->isStatic() &&
+                 (!imported ||
+                  lookupFunction(instName + names::kQualSep + fn->getName()));
+        });
+  };
+  for (ast::ImplDecl *im : blocks->second)
+    if (!im->getTrait() && statics(im, false) && !statics(im, true) &&
+        implBoundsHold(im, args))
+      cloneImplFor(im, instName, args, params, origin != nullptr);
+  if (!ImplsByClass.count(instName))
+    return;
+  InstantiationStack.push_back(frameAt(instName, loc));
+  InstantiatingTemplates.push_back({tmpl, &Ctx.intern(instName), nullptr});
+  const PendingInstantiation base =
+      pendingInstance(instName, loc, origin, params, args, /*grows=*/false);
+  InstantiatingTemplates.pop_back();
+  InstantiationStack.pop_back();
+  declareInstantiationStatics(instName, type, base);
 }
 
 const Sema::ModuleTemplates *Sema::foreignOrigin(const ast::Decl *tmpl) const {
@@ -3278,36 +3383,16 @@ void Sema::recordInstantiationSite(const ast::Decl *tmpl,
       request.Name, InstantiationSite{tmpl, request, InstantiationStack});
 }
 
-/// The name template @p tmpl, a generic class, struct or enum, declares.
-static const std::string &templateDeclName(const ast::Decl *tmpl) {
-  if (const auto *cd = ast::dyn_cast<ast::ClassDecl>(tmpl))
-    return cd->getName();
-  if (const auto *sd = ast::dyn_cast<ast::StructDecl>(tmpl))
-    return sd->getName();
-  return ast::cast<ast::EnumDecl>(tmpl)->getName();
-}
-
 std::string Sema::instanceNameOf(const ast::Decl *tmpl, const std::string &name,
                                  const std::vector<ast::Type *> &args) {
   const auto *fn = ast::dyn_cast<ast::FuncDecl>(tmpl);
   if (!fn)
-    return instantiationName(templateDeclName(tmpl), args);
+    return typeInstanceName(tmpl, args);
   // As instantiateFunction names it: per module.
   const ModuleTemplates *origin = foreignOrigin(tmpl);
   return origin ? hiddenQualifier(origin->Module) + names::kQualSep +
                       instantiationName(fn->getName(), args)
                 : instantiationName(name, args);
-}
-
-/// How many type parameters template @p tmpl declares.
-static size_t typeParamCount(const ast::Decl *tmpl) {
-  if (const auto *fn = ast::dyn_cast<ast::FuncDecl>(tmpl))
-    return fn->getTypeParams().size();
-  if (const auto *cd = ast::dyn_cast<ast::ClassDecl>(tmpl))
-    return cd->getTypeParams().size();
-  if (const auto *sd = ast::dyn_cast<ast::StructDecl>(tmpl))
-    return sd->getTypeParams().size();
-  return ast::cast<ast::EnumDecl>(tmpl)->getTypeParams().size();
 }
 
 const std::vector<uint64_t> *
@@ -3394,7 +3479,7 @@ bool Sema::argumentsGrow(size_t anchor, const std::string &instName,
   };
   for (size_t k = anchor + 1; k < InstantiatingTemplates.size(); ++k)
     pass(InstantiatingTemplates[k].ArgParams,
-         typeParamCount(InstantiatingTemplates[k].Template));
+         detail::typeParamsOf(InstantiatingTemplates[k].Template)->size());
   pass(argParams, n);
   // Argument p of the anchor goes into argument i of this one, and grew on
   // the way when i is nested more deeply: than p, when i holds p as
@@ -3460,7 +3545,7 @@ bool Sema::checkGrowingInstantiation(const ast::Decl *tmpl,
   const auto *fn = ast::dyn_cast<ast::FuncDecl>(tmpl);
   error(loc, "instantiating '" + shown.substr(0, cut) +
                  "...' inside an instantiation of '" +
-                 (fn ? fn->getName() : templateDeclName(tmpl)) +
+                 (fn ? fn->getName() : detail::templateDeclName(tmpl)) +
                  "' exceeds the maximum instantiation name length (" +
                  std::to_string(kMaxGrowingInstantiationName) +
                  " characters; this one has " + std::to_string(shown.size()) +
@@ -3516,120 +3601,6 @@ bool Sema::mayInstantiate(const ast::Decl *tmpl, const std::string &instName,
   return false;
 }
 
-void Sema::reportInstantiationClash(const ast::Decl *tmpl,
-                                    const std::string &instName,
-                                    ast::SourceLocation loc) {
-  if (!ReportedInstantiationClashes.insert(instName).second) {
-    ++SuppressedFollowOns;
-    return;
-  }
-  // A template by its module's name, and the file its declaration is in.
-  auto shown = [&](const ast::Decl *t) {
-    const ModuleTemplates *origin = foreignOrigin(t);
-    return origin ? origin->Module + names::kQualSep + templateDeclName(t)
-                  : templateDeclName(t);
-  };
-  const std::string file = Diags.getSourceName();
-  const std::vector<std::string> *lines = Diags.getSourceLines();
-  auto noteDecl = [&](const ast::Decl *t) {
-    const ModuleTemplates *origin = foreignOrigin(t);
-    Diags.setSourceInfo(origin ? origin->File : OwnSourceName,
-                        origin ? origin->Lines : OwnSourceLines);
-    Diags.note(t->getLocation(), "'" + shown(t) + "' is declared here");
-  };
-  auto site = InstantiationSites.find(instName);
-  if (site == InstantiationSites.end() || site->second.Template == tmpl) {
-    // A type an import gave the program, an instantiation of a template of
-    // another module (::collections' `Buffer<Str>`, of ::memory's).
-    const char *kind = Ctx.lookupClassType(instName)    ? "class"
-                       : Ctx.lookupStructType(instName) ? "struct"
-                       : Ctx.lookupEnumType(instName)   ? "enum"
-                                                        : "type";
-    error(loc, "instantiation '" + instName + "' of '" + shown(tmpl) +
-                   "' conflicts with an imported " + kind +
-                   " of the same name");
-    auto origin = ImportedTypeOrigins.find(instName);
-    if (origin == ImportedTypeOrigins.end())
-      return;
-    const std::string base = instName.substr(0, instName.find('<'));
-    const std::string hidden =
-        hiddenQualifier(origin->second) + names::kQualSep + base;
-    const ast::Decl *other = nullptr;
-    if (auto c = ClassTemplates.find(hidden); c != ClassTemplates.end())
-      other = c->second;
-    else if (auto s = StructTemplates.find(hidden); s != StructTemplates.end())
-      other = s->second;
-    else if (auto e = EnumTemplates.find(hidden); e != EnumTemplates.end())
-      other = e->second;
-    if (other)
-      noteDecl(other);
-    if (auto at = ImportedTypeImports.find(instName);
-        at != ImportedTypeImports.end()) {
-      Diags.setSourceInfo(OwnSourceName, OwnSourceLines);
-      Diags.note(at->second, std::string("the ") + kind + " '" + instName +
-                                 "' of module '" + origin->second +
-                                 "' comes in through this import");
-    }
-    Diags.setSourceInfo(file, lines);
-    return;
-  }
-  // Another template's instantiation: the error is at a request this
-  // module's own code made, of its own template when it is one, and the
-  // notes at the other template's.
-  auto rank = [&](const InstantiationSite &s) {
-    const bool own =
-        s.Request.Lines == OwnSourceLines && s.Request.File == OwnSourceName;
-    return (own ? 2 : 0) + (foreignOrigin(s.Template) ? 0 : 1);
-  };
-  const InstantiationSite here{tmpl, frameAt(instName, loc),
-                               InstantiationStack};
-  const bool atOther = rank(site->second) > rank(here);
-  const InstantiationSite &subject = atOther ? site->second : here;
-  const InstantiationSite &rival = atOther ? here : site->second;
-  std::vector<InstantiationFrame> frames =
-      std::exchange(InstantiationStack, subject.Frames);
-  Diags.setSourceInfo(subject.Request.File, subject.Request.Lines);
-  error(subject.Request.RequestLoc,
-        "instantiation '" + instName + "' of '" + shown(subject.Template) +
-            "' conflicts with the instantiation '" + instName + "' of '" +
-            shown(rival.Template) + "'");
-  InstantiationStack = std::move(frames);
-  noteDecl(rival.Template);
-  Diags.setSourceInfo(rival.Request.File, rival.Request.Lines);
-  Diags.note(rival.Request.RequestLoc, "'" + shown(rival.Template) +
-                                           "' is instantiated as '" + instName +
-                                           "' here");
-  for (auto it = rival.Frames.rbegin(); it != rival.Frames.rend(); ++it) {
-    Diags.setSourceInfo(it->File, it->Lines);
-    Diags.note(it->RequestLoc, "in instantiation of '" + displayName(it->Name) +
-                                   "' requested here");
-  }
-  Diags.setSourceInfo(file, lines);
-}
-
-void Sema::reportFunctionClash(const ast::Decl *tmpl,
-                               const std::string &instName,
-                               ast::SourceLocation loc) {
-  if (!ReportedInstantiationClashes.insert(instName).second) {
-    ++SuppressedFollowOns;
-    return;
-  }
-  const ModuleTemplates *origin = foreignOrigin(tmpl);
-  const std::string shown =
-      origin ? origin->Module + names::kQualSep + templateDeclName(tmpl)
-             : templateDeclName(tmpl);
-  // Another module's generic function is instantiated under its hidden
-  // qualifier (instantiateFunction): the function is this module's.
-  auto fn = FuncInstantiations.find(instName);
-  const std::string other =
-      fn != FuncInstantiations.end() && fn->second
-          ? "the instantiation '" + instName + "' of the generic function '" +
-                instName.substr(0, instName.find('<')) + "'"
-          : std::string("a function of the same name");
-  error(loc, "instantiation '" + instName + "' of '" + shown +
-                 "' conflicts with " + other);
-}
-
 void Sema::reportNoClassTemplate(const std::string &name, bool isClass,
                                  ast::SourceLocation loc) {
   if (ErroneousNames.count(name) || isFailedImportUse(name))
@@ -3676,68 +3647,13 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
                    tmpl->getTypeParamBounds(), args, loc))
     return nullptr;
 
-  // An instantiation is named by its template's own name, however it was
-  // spelled here: it is one class in every module that uses it.
+  // Named by its template and the arguments, however it was spelled here:
+  // one class in every module that uses it.
   const ModuleTemplates *origin = foreignOrigin(tmpl);
-  const std::string instName = typeInstanceName(tmpl->getName(), args);
-  noteInstantiationRequest(instName);
-  if (auto cIt = ClassInstantiations.find(instName);
-      cIt != ClassInstantiations.end()) {
-    // Cached (nullptr records an earlier failure) -- unless it is another
-    // template's of the same name.
-    auto info = cIt->second ? ClassInstantiationInfo.find(cIt->second)
-                            : ClassInstantiationInfo.end();
-    if (info == ClassInstantiationInfo.end() || info->second.Template == tmpl) {
-      if (!cIt->second)
-        ++SuppressedFollowOns; // reported at its first request
-      return cIt->second;
-    }
-    reportInstantiationClash(tmpl, instName, loc);
-    return nullptr;
-  }
-
-  if (auto *existing = Ctx.lookupClassType(instName)) {
-    // An imported module exported `Box<int>` as a concrete class: the very
-    // instantiation, when the template is that module's (or one it reached
-    // through the same template's module).
-    auto o = ImportedTypeOrigins.find(instName);
-    if (origin && o != ImportedTypeOrigins.end() &&
-        o->second == origin->Module) {
-      // Its constructor goes by the class's name too.
-      if (!lookupFunction(instName)) {
-        auto *init = existing->findMethod(names::kMethodInit);
-        declareFunction(instName, existing,
-                        init ? init->getParamTypes()
-                             : std::vector<ast::Type *>{},
-                        /*isBuiltin=*/true);
-        if (init)
-          FunctionTable[instName].Modes = init->getParamModes();
-      }
-      ClassInstantiationInfo[existing] = InstantiationInfo{tmpl, args};
-      ClassInstantiations[instName] = existing;
-      // Its methods are compiled there; what they do is read from a copy.
-      copyImportedInstance(existing, loc);
-      return existing;
-    }
-    reportInstantiationClash(tmpl, instName, loc);
-    ClassInstantiations[instName] = nullptr;
-    return nullptr;
-  }
-  if (Ctx.lookupType(instName)) {
-    // A struct (or another type) of that name, from a template of another
-    // module or declared outright: the same rule as for a struct template.
-    reportInstantiationClash(tmpl, instName, loc);
-    ClassInstantiations[instName] = nullptr;
-    return nullptr;
-  }
-  if (lookupFunction(instName)) {
-    // The module's own generic function of the template's name, instantiated
-    // with these arguments (`fn Box<T>` and `mem::Box<int>`): the
-    // constructor would take its place.
-    reportFunctionClash(tmpl, instName, loc);
-    ClassInstantiations[instName] = nullptr;
-    return nullptr;
-  }
+  const std::string instName = typeInstanceName(tmpl, args);
+  if (std::optional<ast::ClassType *> known =
+          knownInstance(tmpl, instName, args, ClassInstantiations, loc))
+    return *known;
   const std::vector<uint64_t> *argParams = writtenArgParams(written);
   bool grows = false;
   if (!mayInstantiate(tmpl, instName, argParams, loc, grows,

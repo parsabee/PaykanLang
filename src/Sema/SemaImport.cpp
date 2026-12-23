@@ -12,6 +12,7 @@
 #include "Names.h"
 #include "ParserDriver.h"
 #include "Sema.h"
+#include "SemaInternal.h"
 #include "paykan/ast/Interchange.h"
 #include "paykan/modules/ModuleResolver.h"
 #include "paykan/pkm/Format.h"
@@ -1355,6 +1356,73 @@ Sema::readImport(const pkm::Interface &iface,
   return std::shared_ptr<void>(std::move(*decoded));
 }
 
+std::string Sema::instanceWithoutTemplate(const pkm::Interface &iface,
+                                          const ModuleInfo &info,
+                                          const std::string &canonical,
+                                          ast::SourceLocation loc) {
+  // The templates of each module a record is of: this one's, or those of
+  // one resolved before it (ModuleResolver::checkImportedTypes found each
+  // a dependency).
+  std::unordered_map<std::string, const ModuleTemplates *> loaded;
+  auto templatesOf = [&](const std::string &origin) -> const ModuleTemplates * {
+    if (origin == canonical)
+      return info.Templates.get();
+    auto [it, fresh] = loaded.try_emplace(origin, nullptr);
+    if (!fresh)
+      return it->second;
+    const bool system = origin.starts_with(names::kQualSep);
+    LocatedModule located;
+    if (const ModuleInfo *used =
+            locateModule(origin, system, system ? origin.substr(2) : origin,
+                         loc, located)
+                ? loadModule(origin, located, loc, /*importedHere=*/false)
+                : nullptr)
+      it->second = used->Templates.get();
+    return it->second;
+  };
+  auto check = [&](const char *kind, const auto &records,
+                   auto declsOf) -> std::string {
+    for (const auto &r : records) {
+      // (A variant's struct of an instance enum is its enum's.)
+      const std::vector<std::string_view> args = names::instanceArgs(r.Name);
+      if (args.empty())
+        continue;
+      // Named under its module's qualifier (modules::checkInterface).
+      const std::string &origin =
+          r.IsLocal || r.OriginModule.empty() ? canonical : r.OriginModule;
+      const std::string head = hiddenQualifier(origin) + names::kQualSep;
+      const std::string_view name =
+          r.Name.starts_with(head)
+              ? std::string_view(r.Name).substr(head.size(),
+                                                r.Name.find('<') - head.size())
+              : std::string_view();
+      const ModuleTemplates *mt = name.empty() ? nullptr : templatesOf(origin);
+      if (mt && std::any_of(declsOf(*mt).begin(), declsOf(*mt).end(),
+                            [&](const auto *d) {
+                              return d->getName() == name &&
+                                     d->getTypeParams().size() == args.size();
+                            }))
+        continue;
+      return "has an IFACE section that does not match module '" + origin +
+             "': its " + kind + " '" + names::withoutHiddenPrefixes(r.Name) +
+             "' is no instance of that module's templates";
+    }
+    return "";
+  };
+  std::string why = check(
+      "class", iface.Classes,
+      [](const ModuleTemplates &mt) -> const auto & { return mt.Classes; });
+  if (why.empty())
+    why = check(
+        "struct", iface.Structs,
+        [](const ModuleTemplates &mt) -> const auto & { return mt.Structs; });
+  if (why.empty())
+    why = check(
+        "enum", iface.Enums,
+        [](const ModuleTemplates &mt) -> const auto & { return mt.Enums; });
+  return why;
+}
+
 // -- Locating and loading a module
 
 bool Sema::importTooDeep(const std::string &canonical,
@@ -1500,6 +1568,26 @@ const Sema::ModuleInfo *Sema::loadModule(const std::string &canonical,
         file = usedLocated.Path;
       }
       info.Templates = std::move(*templates);
+    }
+    if (std::string why =
+            instanceWithoutTemplate(*located.Iface, info, canonical, loc);
+        !why.empty()) {
+      // A cache entry is built from its source instead, as one the resolver
+      // finds unusable is; a prebuilt file is refused, as it refuses one.
+      const bool system = canonical.starts_with(names::kQualSep);
+      LocatedModule source;
+      if (Resolver && Resolver->buildFromSource(canonical, why))
+        return locateModule(canonical, system,
+                            system ? canonical.substr(2) : canonical, loc,
+                            source)
+                   ? loadModule(canonical, source, loc, importedHere)
+                   : nullptr;
+      error(loc, "module '" + canonical + "' (" +
+                     DiagEngine::verbatim(displayPath(path) + ") " + why +
+                                          ". Rebuild it from source."));
+      if (FailedModules)
+        FailedModules->insert(canonical);
+      return nullptr;
     }
     return &(ModuleCache[path] = std::move(info));
   }
@@ -1682,44 +1770,7 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
     if (originModule.empty())
       return;
     ImportedTypeOrigins.try_emplace(name, originModule);
-    // An import of this module's own file (not a template's request).
-    if (Diags.getSourceLines() == OwnSourceLines)
-      ImportedTypeImports.try_emplace(name, loc);
   };
-  // An instantiation is named by its template's short name and its
-  // arguments (#428), not by its module: `Box<int>` of one module's
-  // template and of another's would be one type, and one of them would
-  // run the other's code.  An import that brings in the second is
-  // rejected, and injects nothing: its functions', methods' and fields'
-  // types would name the first.  (A type's canonical name is its module's,
-  // and no two modules share one.)
-  auto clashes = [&](const std::string &name,
-                     const std::string &originModule) -> bool {
-    if (originModule.empty() || name.starts_with(names::kHiddenQualPrefix))
-      return false;
-    auto it = ImportedTypeOrigins.find(name);
-    if (it == ImportedTypeOrigins.end() || it->second == originModule)
-      return false;
-    const std::string tmpl = name.substr(0, name.find('<'));
-    error(loc, diagPrefix + "instantiation '" + name + "' of '" + originModule +
-                   names::kQualSep + tmpl +
-                   "' conflicts with the instantiation '" + name + "' of '" +
-                   it->second + names::kQualSep + tmpl + "'");
-    return true;
-  };
-  bool clash = false;
-  for (const auto &ei : info.ExportedEnums)
-    if (clashes(ei.Name, ei.OriginModule))
-      clash = true;
-  for (const auto &si : info.ExportedStructs)
-    if (clashes(si.Name, si.OriginModule))
-      clash = true;
-  for (const auto &ci : info.ExportedClasses)
-    if (clashes(ci.Name, ci.OriginModule))
-      clash = true;
-  if (clash)
-    return false;
-
   // The name the module writes for its own type @p name, which the
   // qualifiers of this import qualify (`tree::Node`).
   const std::string ownHead = hiddenQualifier(moduleName) + names::kQualSep;
@@ -2231,11 +2282,11 @@ std::string Sema::hiddenQualifier(const std::string &canonical) {
 namespace {
 
 /// What withoutHiddenQualifiers shows for a qualified name it found: given
-/// the name after the `$` (`lib::tree::Node::Leaf`), the text to show for
-/// the part of it that is a type's canonical name, whose length it sets;
-/// nothing when no part is.
+/// the name after the `$` (`lib::tree::Node::Leaf`), and whether type
+/// arguments follow it, the text to show for the part of it that is a
+/// type's canonical name, whose length it sets; nothing when no part is.
 using TypeShown =
-    std::function<std::optional<std::string>(std::string_view, size_t &)>;
+    std::function<std::optional<std::string>(std::string_view, size_t &, bool)>;
 
 /// @p text with each hidden qualifier taken off (Sema::displayName), and,
 /// for @p code, the `::` that starts a system module's path after one
@@ -2274,8 +2325,9 @@ std::string withoutHiddenQualifiers(std::string_view text, bool code,
           text.substr(i + prefix.size(), end - i - prefix.size());
       if (qualified.find(names::kQualSep) != std::string_view::npos) {
         size_t used = 0;
+        const bool args = end < text.size() && text[end] == '<';
         if (std::optional<std::string> t =
-                type ? type(qualified, used) : std::nullopt) {
+                type ? type(qualified, used, args) : std::nullopt) {
           shown += *t;
           i += prefix.size() + used - 1;
           continue;
@@ -2300,6 +2352,26 @@ std::string Sema::plainDisplayName(const std::string &name) {
 
 std::string Sema::plainAdviceName(const std::string &name) {
   return withoutHiddenQualifiers(name, /*code=*/true);
+}
+
+const ast::Decl *Sema::typeTemplate(std::string_view key) const {
+  // Another module's template is registered under its key; the module's own
+  // under the name it is declared by.
+  auto find = [&](const std::string &name) -> const ast::Decl * {
+    if (auto c = ClassTemplates.find(name); c != ClassTemplates.end())
+      return c->second;
+    if (auto s = StructTemplates.find(name); s != StructTemplates.end())
+      return s->second;
+    if (auto e = EnumTemplates.find(name); e != EnumTemplates.end())
+      return e->second;
+    return nullptr;
+  };
+  const ast::Decl *tmpl = find(std::string(key));
+  if (!tmpl && !OwnTypeQualifier.empty() && key.starts_with(OwnTypeQualifier) &&
+      key.substr(OwnTypeQualifier.size()).starts_with(names::kQualSep))
+    tmpl = find(std::string(key.substr(
+        OwnTypeQualifier.size() + std::string_view(names::kQualSep).size())));
+  return tmpl && templateKey(tmpl) == key ? tmpl : nullptr;
 }
 
 std::string Sema::canonicalTypeName(const std::string &name) const {
@@ -2398,6 +2470,18 @@ std::string Sema::shownText(const std::string &msg, bool code,
       add(Ctx.getClassTypes());
       add(Ctx.getStructTypes());
       add(Ctx.getEnumTypes());
+      // And the templates this module can name, each once, whatever names
+      // its imports give it.
+      std::unordered_set<const ast::Decl *> seen;
+      auto addTemplates = [&](const auto &templates) {
+        for (const auto &[key, tmpl] : templates)
+          if (!key.starts_with(names::kHiddenQualPrefix) &&
+              seen.insert(tmpl).second)
+            ++(*shortNames)[detail::templateDeclName(tmpl)];
+      };
+      addTemplates(ClassTemplates);
+      addTemplates(StructTemplates);
+      addTemplates(EnumTemplates);
     }
     auto it = shortNames->find(shortName);
     return it == shortNames->end() ? 0u : it->second;
@@ -2405,8 +2489,8 @@ std::string Sema::shownText(const std::string &msg, bool code,
   // How the type, or the function of one, @p canonical is shown, when it is
   // a type's canonical name or starts with one; with the length of the part
   // of it after the `$` that the text shows (@p used).
-  auto shownType = [&](std::string_view qualified,
-                       size_t &used) -> std::optional<std::string> {
+  auto shownType = [&](std::string_view qualified, size_t &used,
+                       bool args) -> std::optional<std::string> {
     // The module's own, whether or not its type is registered yet (a type
     // reported before or in place of its registration): as written.
     if (isOwnTypeName(names::kHiddenQualPrefix + std::string(qualified))) {
@@ -2422,10 +2506,18 @@ std::string Sema::shownText(const std::string &msg, bool code,
          end = qualified.rfind(names::kQualSep, end - 1)) {
       const std::string canonical =
           names::kHiddenQualPrefix + std::string(qualified.substr(0, end));
-      ast::Type *ty = Ctx.lookupType(canonical);
-      if (!ty || ast::typeName(ty) != canonical)
+      // Or the template that an instance's name starts with
+      // (typeInstanceName), shown as the instance's type is.
+      std::string shortName;
+      const ast::Decl *tmpl =
+          args && end == qualified.size() ? typeTemplate(canonical) : nullptr;
+      if (ast::Type *ty = Ctx.lookupType(canonical);
+          ty && ast::typeName(ty) == canonical)
+        shortName = shortTypeName(canonical);
+      else if (tmpl)
+        shortName = detail::templateDeclName(tmpl);
+      else
         continue;
-      std::string shortName = shortTypeName(canonical);
       if (shortName == canonical)
         return std::nullopt;
       used = end;
@@ -2466,8 +2558,8 @@ std::string Sema::shownText(const std::string &msg, bool code,
     }
     return std::nullopt;
   };
-  const TypeShown type = [&](std::string_view qualified,
-                             size_t &used) -> std::optional<std::string> {
+  const TypeShown type = [&](std::string_view qualified, size_t &used,
+                             bool args) -> std::optional<std::string> {
     const size_t dot = qualified.find(names::kNameSep);
     const std::string_view head = qualified.substr(0, dot);
     // The struct of a variant of a module's enum, `$m::E.V`
@@ -2478,7 +2570,7 @@ std::string Sema::shownText(const std::string &msg, bool code,
       const ast::StructType *st = Ctx.lookupStructType(canonical);
       size_t enumUsed = 0;
       if (st && st->getVariantEnum() && st->getName() == canonical)
-        if (std::optional<std::string> e = shownType(head, enumUsed);
+        if (std::optional<std::string> e = shownType(head, enumUsed, false);
             e && enumUsed == head.size()) {
           used = qualified.size();
           return *e + names::kQualSep +
@@ -2486,111 +2578,63 @@ std::string Sema::shownText(const std::string &msg, bool code,
                      dot + std::string_view(names::kNameSep).size()));
         }
     }
-    return shownType(head, used);
+    return shownType(head, used, args && dot == std::string_view::npos);
   };
   return withoutHiddenQualifiers(msg, code, type);
 }
 
 bool Sema::parseInstantiationName(const std::string &name, std::string &base,
                                   std::vector<ast::Type *> &args) {
-  const size_t open = name.find('<');
-  if (open == std::string::npos || name.back() != '>')
+  const std::vector<std::string_view> spelled = names::instanceArgs(name);
+  if (spelled.empty())
     return false;
-  base = name.substr(0, open);
-  // The arguments as instantiationName spelled them, ", "-separated.
+  base = name.substr(0, name.find('<'));
   args.clear();
-  auto arg = [&](size_t from, size_t to) {
-    auto *ty = resolveExportedType(Ctx, name.substr(from, to - from));
-    args.push_back(ty);
-    return ty != nullptr;
-  };
-  int depth = 0;
-  size_t start = open + 1;
-  for (size_t i = start; i + 1 < name.size(); ++i) {
-    const char c = name[i];
-    if (c == '<' || c == '(')
-      ++depth;
-    else if (c == '-' && name[i + 1] == '>')
-      ++i; // a function type's '->' closes nothing
-    else if (c == '>' || c == ')')
-      --depth;
-    else if (c == ',' && depth == 0) {
-      if (!arg(start, i))
-        return false;
-      start = i + 2;
-    }
+  for (std::string_view arg : spelled) {
+    args.push_back(resolveExportedType(Ctx, std::string(arg)));
+    if (!args.back())
+      return false;
   }
-  return arg(start, name.size() - 1);
+  return true;
+}
+
+template <typename Info, typename Ty, typename Decl>
+const Info *Sema::importedInstanceInfo(Ty *ty,
+                                       std::unordered_map<Ty *, Info> &infos,
+                                       const StringMap<Decl *> &templates) {
+  if (auto it = infos.find(ty); it != infos.end())
+    return &it->second;
+  // `$m::Tmpl<args>` from an import: an instance of the template of module
+  // `m` that its name gives, when that module's templates are here.
+  const std::string &name = ty->getName();
+  auto origin = ImportedTypeOrigins.find(name);
+  std::string key;
+  std::vector<ast::Type *> args;
+  if (origin == ImportedTypeOrigins.end() ||
+      !parseInstantiationName(name, key, args))
+    return nullptr;
+  auto tmpl = templates.find(key);
+  // An instance has an argument for each of its template's parameters,
+  // whatever a module file names (an instance is read by them).
+  if (tmpl == templates.end() || !foreignOrigin(tmpl->second) ||
+      foreignOrigin(tmpl->second)->Module != origin->second ||
+      tmpl->second->getTypeParams().size() != args.size())
+    return nullptr;
+  return &(infos[ty] = Info{tmpl->second, std::move(args)});
 }
 
 const Sema::InstantiationInfo *Sema::instantiationInfo(ast::ClassType *ct) {
-  if (auto it = ClassInstantiationInfo.find(ct);
-      it != ClassInstantiationInfo.end())
-    return &it->second;
-  // `Tmpl<args>` from an import: an instantiation of a template of the
-  // module the class comes from, when that module's templates are here.
-  const std::string &name = ct->getName();
-  auto origin = ImportedTypeOrigins.find(name);
-  std::string base;
-  std::vector<ast::Type *> args;
-  if (origin == ImportedTypeOrigins.end() ||
-      !parseInstantiationName(name, base, args))
-    return nullptr;
-  auto tmpl = ClassTemplates.find(hiddenQualifier(origin->second) +
-                                  names::kQualSep + base);
-  // An instance has an argument for each of its template's parameters,
-  // whatever a module file names (an instance is read by them).
-  if (tmpl == ClassTemplates.end() ||
-      tmpl->second->getTypeParams().size() != args.size())
-    return nullptr;
-  return &(ClassInstantiationInfo[ct] =
-               InstantiationInfo{tmpl->second, std::move(args)});
+  return importedInstanceInfo(ct, ClassInstantiationInfo, ClassTemplates);
 }
 
 const Sema::StructInstantiationInfo *
 Sema::structInstantiationInfo(ast::StructType *st) {
-  if (auto it = StructInstantiationInfos.find(st);
-      it != StructInstantiationInfos.end())
-    return &it->second;
-  const std::string &name = st->getName();
-  auto origin = ImportedTypeOrigins.find(name);
-  std::string base;
-  std::vector<ast::Type *> args;
-  if (origin == ImportedTypeOrigins.end() ||
-      !parseInstantiationName(name, base, args))
-    return nullptr;
-  auto tmpl = StructTemplates.find(hiddenQualifier(origin->second) +
-                                   names::kQualSep + base);
-  // An instance has an argument for each of its template's parameters,
-  // whatever a module file names (an instance is read by them).
-  if (tmpl == StructTemplates.end() ||
-      tmpl->second->getTypeParams().size() != args.size())
-    return nullptr;
-  return &(StructInstantiationInfos[st] =
-               StructInstantiationInfo{tmpl->second, std::move(args)});
+  return importedInstanceInfo(st, StructInstantiationInfos, StructTemplates);
 }
 
 const Sema::EnumInstantiationInfo *
 Sema::enumInstantiationInfo(ast::EnumType *et) {
-  if (auto it = EnumInstantiationInfos.find(et);
-      it != EnumInstantiationInfos.end())
-    return &it->second;
-  const std::string &name = et->getName();
-  auto origin = ImportedTypeOrigins.find(name);
-  std::string base;
-  std::vector<ast::Type *> args;
-  if (origin == ImportedTypeOrigins.end() ||
-      !parseInstantiationName(name, base, args))
-    return nullptr;
-  auto tmpl = EnumTemplates.find(hiddenQualifier(origin->second) +
-                                 names::kQualSep + base);
-  // An instance has an argument for each of its template's parameters,
-  // whatever a module file names (an instance is read by them).
-  if (tmpl == EnumTemplates.end() ||
-      tmpl->second->getTypeParams().size() != args.size())
-    return nullptr;
-  return &(EnumInstantiationInfos[et] =
-               EnumInstantiationInfo{tmpl->second, std::move(args)});
+  return importedInstanceInfo(et, EnumInstantiationInfos, EnumTemplates);
 }
 
 std::shared_ptr<Sema::ModuleTemplates>

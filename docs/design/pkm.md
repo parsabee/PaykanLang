@@ -843,25 +843,30 @@ without erasure or `INST` (§4.5 stays the plan for erased copies):
   `.pkm` holds the clones in its `TMPL` section (§4.3); an importer that
   loads the module from it reads them back and instantiates them the same
   way.
-- **Identity.** A class instantiation is named `Box<int>`, as a local one
-  (open question 3 stands); an instantiation the importer meets as an
-  imported class of the template's module is that class. A function
-  instantiation is `$<module>::f<int>`; one the template's module made is
-  in its `IFACE`, and an importer calls it. An instance of a generic native
-  function is the exception: `IFACE` lists none, and every module that
-  calls one makes it, which crosses into C by its template's rules (the
-  module's own calls go to C directly, so its `CODE` keeps none). Type
-  names are unique across a program (Sema rejects two types of one name
-  anywhere in its imports), so one name is one instantiation program-wide.
+- **Identity.** An instantiation of a generic type is named by its
+  template, the template's module first: `$lib::box::Box<int>` of another
+  module's template (`$::collections::List<Str>`), `Box<int>` of the
+  program's own, each argument by its canonical name too
+  (`$lib::box::Box<$lib::box::Node>`; the spaces of open question 3
+  stand). One name is one instantiation program-wide, and two modules'
+  templates of one name make two types. An instantiation the importer meets
+  as an imported type of the template's module is that type; one named as
+  no instance of a template of the module that declares it is a damaged
+  `IFACE`. A function instantiation is `$<module>::f<int>`; one the
+  template's module made is in its `IFACE`, and an importer calls it. An
+  instance of a generic native function is the exception: `IFACE` lists
+  none, and every module that calls one makes it, which crosses into C by
+  its template's rules (the module's own calls go to C directly, so its
+  `CODE` keeps none).
 - **Generic methods.** A method or `static fn` with type parameters of its
   own is a template of its type, whichever kind the type is.  An importer
   finds it by the type: for an instantiation, through the template it was
   made from (`Sema::instantiationInfo`, which also resolves an instantiation
   an import's interface gave); for a class or struct that is not generic, by
   the type's name, which is one type program-wide.  An instantiation is the
-  `impl` method `Box<int>.map<Str>` or the function `Point::make<int>`: its
-  owner's name and its own type arguments, with no module qualifier, so it
-  is one function whichever module asks for it.  `IFACE` lists none of them:
+  `impl` method `$lib::box::Box<int>.map<Str>` or the function
+  `$lib::box::Point::make<int>`: its owner's name and its own type
+  arguments, so it is one function whichever module asks for it.  `IFACE` lists none of them:
   a module's importers make the ones they call.  Each is emitted as a shared
   copy by every module that makes it, like the methods of an instantiation
   (below), also on a type another module defines: Sema hands the lowering
