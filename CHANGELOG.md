@@ -1022,6 +1022,54 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- Whether a bounded `impl` block joined an instance of its template depended on where the
+  instance was first named (#417). A type declared earlier that held the instance
+  (`class Holder { a: Bx<LateP>?; }` before `struct LateP`), a field whose type is an
+  instance whose blocks had not joined, or an argument still being made had the bound
+  answered before the argument was complete. So a block that lays the type out (a class's
+  `impl Cloneable for`, a block with an `__init__`) joined where its bound did not hold, a
+  block stayed out where it did, a trait's requirements were checked before the block that
+  gives the method joined, a struct's written `impl Cloneable for` was accepted while a
+  field's `clone` came from a block that joined later, and an error of the instance named
+  early came with more errors than the same program without that name. A block is now
+  decided once its arguments are complete, which the blocks decided before it may make
+  them; blocks that wait on each other (an instance whose argument holds the instance) join
+  together, as many as hold with all of them joined, and a block that opts out
+  (`impl !Sendable for Bx<T is Cloneable>;`) is decided before the blocks whose bounds it
+  may fail. A fallible argument (`Bx<Cx<S> ! Status>`) waits for its value and error
+  types, where its `Sendable` was answered before `Cx<S>` opted out. A subclass of such an
+  instance takes the slots and the default `__init__` the instance has once its blocks
+  join. A program gives the same errors, and runs the same, wherever its types are
+  declared.
+- An empty `impl Cloneable for` derived a `clone` beside one the class already had, in its
+  body, in another block or as a generic method, and one of the two was dropped; in the
+  other order the program was refused. It is `class 'C' already has a method 'clone'` in
+  either order, and where the block joins an instance late (#417).
+- The advice for an instance with no `clone` named a block no program can write
+  (`impl Cloneable for Bx<int>`). It names the template's block (`an 'impl Cloneable for
+  Bx<T>' block`) and the module that writes it (`in module 'lib'`; a class: `in its module
+  ('lib')`); where the template has the block, it names the bound the instance misses
+  (`'clone' is in 'impl Cloneable for Bx<T is Cloneable>', and 'Plain' is not
+  'Cloneable'`); and a derived `clone` of an instance names the block as it is written
+  (`'impl Cloneable for Sub<T>;' cannot derive 'clone' for 'Sub<Plain>'`) (#417).
+- `impl Src for X5;`, where `X5`'s superclass implements `Src`, was refused as implemented
+  twice only when the superclass's block or `is` entry came first; the other way round both
+  were accepted. It is refused in either order (#542).
+- A method of an `impl` block written `=> expression` with no result type was refused
+  (#480). It infers its result as a free function or a `static fn` does, when it is first
+  called, recursion rules included: in a plain, trait or generic block, as a generic method,
+  of a struct and of an enum. The result meets a trait's requirement as a written one does,
+  and a public method's is checked as the module's surface. A class body's method, which is
+  virtual, writes its result type, as a class's `clone`, `equals` and `toString` in a block
+  do. Where such a method returns part of a `view fn`'s `self`, the advice says to write the
+  result type (`'-> view Str'`; an instance's: `with 'view' before it`).
+- A class that opts out of `Cloneable` (`class C is !Cloneable`) still derived a `clone`:
+  `C(1).clone()` was accepted, and a subclass `class D extn C;` was refused as inheriting
+  `C`'s `clone`. Neither has one, and a call says why (`class 'D' is not Cloneable: 'C'
+  opts out of 'Cloneable'`). A subclass that opts out again (`class D extn C is
+  !Cloneable`, or `impl !Cloneable for D;`) was refused as though `C` were Cloneable. A
+  generic class's `is !Cloneable` beside a bounded `impl Cloneable for Bx<T is
+  Cloneable>;` is one error, where it was two.
 - Two templates of one name made instances of one name (#428): a program's own `_Heap<int>`
   beside the one `::collections` makes of its private `_Heap<T>`, its own `Box<Str>` beside
   `gen::Box<Str>`, two imported modules' `Box<int>`s, and a generic function named like an

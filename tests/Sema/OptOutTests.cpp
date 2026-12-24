@@ -127,7 +127,7 @@ fn main() -> int {
 
 // A class has `equals` and `toString` through `Obj`, and is what its
 // superclass is: it cannot opt out of what they give it, and its own
-// opt-out holds for its subclasses.
+// opt-out holds for its subclasses, which may say it again.
 TEST(OptOut, AClassKeepsWhatObjAndItsSuperclassGiveIt) {
   auto r = semaCheck(R"(class A is !Equatable { n: int; }
 class B { n: int; }
@@ -136,6 +136,9 @@ class Shape is Cloneable { n: int; }
 class Circle extn Shape is !Cloneable { r: int; }
 class Plain is !Cloneable { n: int; }
 class Sub extn Plain is Cloneable { m: int; }
+class Again extn Plain is !Cloneable { m: int; }
+class Later extn Plain { m: int; }
+impl !Cloneable for Later;
 class Pinned is !Sendable { n: int; }
 class Child extn Pinned { m: int; }
 async fn go(c: Child) -> int { return c.m; }
@@ -154,7 +157,7 @@ fn main() -> int {
                 "'Circle'",
                 ":7:25: error: class 'Sub' cannot implement 'Cloneable': its "
                 "superclass 'Plain' opts out of it",
-                ":12:20: error: cannot send 'Child(...)' (a 'Child'): it is "
+                ":15:20: error: cannot send 'Child(...)' (a 'Child'): it is "
                 "'Pinned', which its module keeps on the thread that made it "
                 "('!Sendable')"});
 }
@@ -190,9 +193,32 @@ fn main() -> int { return 0; }
   EXPECT_NE(r.Diagnostics.find(only), std::string::npos) << r.Diagnostics;
 }
 
+// A class that opts out of `Cloneable` has no `clone`, nor do its
+// subclasses, and a class that holds one derives none; the advice says so
+// rather than to declare it Cloneable.
+TEST(OptOut, AClassThatOptsOutOfCloneableHasNoClone) {
+  auto r = semaCheck(R"(class C is !Cloneable { n: int; }
+class D extn C;
+class P { n: int; }
+impl !Cloneable for P;
+class H { p: P; }
+impl Cloneable for H;
+fn main() -> int { let c = C(1).clone(); let d = D(2).clone(); return 0; }
+)");
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+  expectAll(r, {":6:1: error: 'impl Cloneable for H;' cannot derive 'clone': "
+                "its field 'p' ('P') has no clone: 'P' opts out of "
+                "'Cloneable'; write the 'clone' instead\n",
+                ":7:28: error: class 'C' is not Cloneable: 'C' opts out of "
+                "'Cloneable'\n",
+                ":7:50: error: class 'D' is not Cloneable: 'C' opts out of "
+                "'Cloneable'\n"});
+}
+
 // A trait the type both implements and opts out of is one error, at the
 // later of the two, and the trait it implements is not checked as well:
-// `Copyable` with `!Cloneable` and `Hashable` with `!Equatable` too.
+// `Copyable` with `!Cloneable` and `Hashable` with `!Equatable` too, and a
+// bounded block beside a generic class's `!Cloneable`.
 TEST(OptOut, ImplementingAndOptingOutIsOneError) {
   auto r = semaCheck(R"(struct H is Copyable & !Copyable { v: int; }
 struct K is !Cloneable { v: int; }
@@ -204,9 +230,11 @@ enum E is Showable & !Showable { A }
 struct N { v: int; }
 impl !Showable for N;
 impl Showable for N { view fn toString() -> Str { return "n"; } }
-fn main() -> int { return 0; }
+class Bx<T> is !Cloneable { k: int; }
+impl Cloneable for Bx<T is Cloneable>;
+fn main() -> int { let b = Bx<int>(1); return 0; }
 )");
-  EXPECT_EQ(r.ErrorCount, 6u) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 7u) << r.Diagnostics;
   expectAll(r, {":1:25: error: struct 'H' lists 'Copyable' and '!Copyable': a "
                 "type implements a trait or opts out of it, not both",
                 ":3:1: error: struct 'K' implements 'Cloneable' and opts out "
@@ -217,5 +245,7 @@ fn main() -> int { return 0; }
                 "'Equatable', which every Hashable type implements: drop one",
                 ":7:23: error: enum 'E' lists 'Showable' and '!Showable'",
                 ":10:1: error: struct 'N' implements 'Showable' and opts out "
+                "of it: drop one",
+                ":12:1: error: class 'Bx' implements 'Cloneable' and opts out "
                 "of it: drop one"});
 }

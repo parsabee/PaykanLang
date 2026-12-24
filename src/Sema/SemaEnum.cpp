@@ -138,7 +138,7 @@ bool Sema::checkEnumMethodBodies(ast::EnumDecl *node) {
   if (!et || node->getMethods().empty() ||
       ErroneousClasses.count(node->getName()))
     return true;
-  return checkValueBodies(et, node->getName(), node->getMethods(), nullptr);
+  return checkValueBodies(et, node->getMethods());
 }
 
 bool Sema::checkEnumBodies(ast::TranslationUnit *tu) {

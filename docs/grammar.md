@@ -363,7 +363,7 @@ A function or method written `=> expression ;` has for its body a block of one
 `return` spanning the expression (`fn double(x: int) -> int => x * 2;` is
 `fn double(x: int) -> int { return x * 2; }`); without a result type, `fn
 double(x: int) => x * 2;`, the result type is the expression's, which Sema
-infers (`FuncDecl::hasInferredResult`; a method's is not inferred).  A
+infers (`FuncDecl::hasInferredResult`; a virtual method's is not inferred).  A
 `native fn`'s `=` is followed by its C symbol instead; after any other
 function's signature `=` is a syntax error that names `=>` (`an expression
 body starts with '=>', not '='`).  A trait method's signature has neither

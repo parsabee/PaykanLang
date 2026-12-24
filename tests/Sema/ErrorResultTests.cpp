@@ -2031,6 +2031,8 @@ fn fc() -> int ! C { raise C(); }
 fn main() -> int { return 0; }
 )pkn"),
                {"class 'R4' already implements 'Source' (through 'R3')",
+                // (Its block is written before X4's entry: #542.)
+                "class 'X5' already implements 'Source' (through 'X4')",
                 "'B' from 'fb' is not handled, and 'read' cannot return it: "
                 "it implements 'Source.read' ('-> Str ! A') for 'R1': handle "
                 "it with 'match'",

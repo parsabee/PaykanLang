@@ -91,6 +91,7 @@ add_executable(sema_tests
     Sema/FixedArrayTests.cpp
     Sema/EnumTests.cpp
     Sema/GenericsTests.cpp
+    Sema/DeclarationOrderTests.cpp
     Sema/ConversionTests.cpp
     Sema/OptionalTests.cpp
     Sema/OptionalPrimitiveTests.cpp

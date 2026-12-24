@@ -442,7 +442,7 @@ bool Sema::isErroneousClass(const ast::ClassType *ct) const {
   return false;
 }
 
-bool Sema::checkClassDecls(const std::vector<ast::ClassDecl *> &classDecls) {
+bool Sema::declareClasses(const std::vector<ast::ClassDecl *> &classDecls) {
   bool ok = true;
 
   // A rejected class is not allowed to take the rest of the module down with
@@ -581,10 +581,17 @@ bool Sema::checkClassDecls(const std::vector<ast::ClassDecl *> &classDecls) {
     for (auto *cd : accepted)
       Ctx.placeClass(Ctx.lookupClassType(cd->getName()), cd->getLocation());
   }
+  // Their fields and signatures are laid out once what every type
+  // implements is recorded (populateClasses), in this order.
+  SortedClasses = std::move(sorted);
+  return ok;
+}
 
+bool Sema::populateClasses() {
+  bool ok = true;
   // Phase 4: Populate field types and method signatures for each class.  A
   //          member that fails to resolve is left out of the class.
-  for (auto *cd : sorted) {
+  for (auto *cd : SortedClasses) {
     auto *ct = Ctx.lookupClassType(cd->getName());
     assert(ct && "ClassType stub must exist after pre-registration");
     // `extn Base<int>`: the instance is the superclass (each class the
@@ -601,13 +608,11 @@ bool Sema::checkClassDecls(const std::vector<ast::ClassDecl *> &classDecls) {
   }
 
   // -- Phase 4b: Register constructor functions so method bodies can call them.
-  for (auto *cd : sorted)
+  for (auto *cd : SortedClasses)
     declareConstructor(cd, Ctx.lookupClassType(cd->getName()));
 
   // Method bodies (Phase 5) are checked later by checkClassBodies(), after free
   // functions are forward-declared — so a method may call any module function.
-  // Remember the topological order for that pass.
-  SortedClasses = std::move(sorted);
   return ok;
 }
 
@@ -1084,10 +1089,14 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
     ~SelfGuard() { Slot = Saved; }
   } selfGuard{SelfType, SelfType};
   SelfType = owner;
-  // A method's result type is written, `fn get() -> int => self.n;`: one
-  // with an expression and none is reported (a template's once, by
-  // rejectInferredMethods), as a result type that does not resolve is.
-  if (method->hasInferredResult()) {
+  // A virtual method's result type is written, `fn get() -> int =>
+  // self.n;`, as its slot's: one with an expression and none is reported
+  // (a template's once, by rejectInferredMethods), as a result type that
+  // does not resolve is.  An `impl` block's, called directly, is its
+  // expression's, known once its body is checked (inferMethodResult): none
+  // until then.
+  const bool inferred = method->hasInferredResult() && !method->getReturnType();
+  if (inferred && !(flags & ast::MethodDecl::Impl)) {
     if (className.find('<') == std::string::npos)
       reportInferredMethod(method);
     else
@@ -1107,7 +1116,8 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
   }
   // Resolve return type (whether it is written with `!` noted first).
   noteWrittenResult(method);
-  ast::Type *retTy = Ctx.getVoidTy();
+  ast::Type *retTy =
+      inferred ? static_cast<ast::Type *>(Ctx.getPoisonTy()) : Ctx.getVoidTy();
   if (method->getReturnType()) {
     FixedArrayAllowed = true; // a result may be a fixed-size array
     TypeContext what({"method '", method->getName(), "' in '", className, "'"});
@@ -1310,6 +1320,9 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
   mdecl->setResultWrittenPlain(
       ast::isa<ast::FallibleType>(ast::stripOptional(retTy)) &&
       PlainWrittenResults.count(method));
+  if (inferred)
+    InferredMethods[mdecl] = {method, Inference::Pending, nullptr, mdecl,
+                              owner};
   return mdecl;
 }
 
@@ -1475,6 +1488,22 @@ bool Sema::populateImplMethods(ast::ClassDecl *cd, ast::ClassType *ct,
     // builds a new object from the class's fields (a unique one cloned, a
     // Copyable, `shared` or `weak` one the same).
     if (cloneable && !hasClone) {
+      // One the class has already, in its body or another block, a generic
+      // one too, is a second `clone`: whichever block comes first, and when
+      // the block joins an instance late (#417).  (One it inherits, the
+      // derived one overrides: #369.)
+      if (std::string has; (ct->findMethod(names::kMethodClone) &&
+                            declaringClass(ct, names::kMethodClone) == ct) ||
+                           methodTemplateOwner(ct, names::kMethodClone, has)) {
+        error(im->getLocation(), "class '" + cd->getName() +
+                                     "' already has a method 'clone'" +
+                                     (has.empty() || has == ct->getName()
+                                          ? ""
+                                          : " (from '" + has + "')"));
+        RefusedImpls.insert(im);
+        ok = false;
+        continue;
+      }
       // Whether every field has a clone is known once each field's type is
       // whole: until then the check waits (checkPendingCloneDerives).
       bool whole = true;
@@ -1511,14 +1540,15 @@ bool Sema::populateImplMethods(ast::ClassDecl *cd, ast::ClassType *ct,
 bool Sema::checkOwnClone(const ast::ClassDecl *cd, ast::ClassType *ct) {
   // A class that inherits `Cloneable` clones as its own type: a
   // superclass's `clone` would make only that superclass's object.
+  // (One that opts out has it reported by checkOptOut.)
   ast::ClassType *from = declaringClass(ct, names::kMethodClone);
   if (!from || from == ct || !ct->getSuperClass() ||
-      !hasBuiltinTraitImpl(ct->getSuperClass(), names::kTraitCloneable))
+      !hasBuiltinTraitImpl(ct->getSuperClass(), names::kTraitCloneable) ||
+      optOutOf(ct, names::kTraitCloneable))
     return true;
   // An instance's own may be in a block that waits (joinLateImpls).
-  for (size_t i = LateImplsDone; i < LateImpls.size(); ++i)
-    if (LateImpls[i].Inst == ct->getName() &&
-        isCloneableBlock(LateImpls[i].Impl))
+  for (const LateImpl &l : LateImpls)
+    if (!l.Done && l.Inst == ct->getName() && isCloneableBlock(l.Impl))
       return true;
   std::string msg = "class '" + cd->getName() +
                     "' inherits 'Cloneable' from '" + from->getName() +
@@ -1714,7 +1744,11 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
       continue;
     }
     if (im->getTrait()) {
-      if (!checkTraitImpl(im, target))
+      // What a value holds is known once the blocks that may join its
+      // parts are decided (joinLateImpls).
+      if (!isWhole(target))
+        PendingTraitImpls.push_back({im, target, InstantiationStack, nullptr});
+      else if (!checkTraitImpl(im, target))
         ok = false;
       continue;
     }
@@ -1768,25 +1802,16 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
     }
   }
   ImplsChecked = true;
-  for (const auto &p : PendingTraitImpls) {
-    // Under the instantiations the instance was made in, which its errors
-    // note, as deep as an instance made now is checked: an instance a
-    // field makes is as deep as one a body makes.
-    std::vector<InstantiationFrame> saved =
-        std::exchange(InstantiationStack, p.Frames);
-    const size_t savedDepth = std::exchange(CurrentInstantiationDepth, p.Depth);
-    OriginSource inOrigin(*this, p.Origin);
-    if (!checkTraitImpl(p.Impl, p.Type))
-      ok = false;
-    CurrentInstantiationDepth = savedDepth;
-    InstantiationStack = std::move(saved);
-  }
-  PendingTraitImpls.clear();
+  if (!checkPendingTraitImpls(false))
+    ok = false;
   // What implements a trait is known: the bounded blocks of the instances
-  // made so far join the ones that meet their bounds, and then a derived
+  // made so far join the ones that meet their bounds, and then the blocks
+  // of the types whose parts they joined are checked, and a derived
   // `clone` can be told of its fields.
   ConformancesKnown = true;
   if (!joinLateImpls())
+    ok = false;
+  if (!checkPendingTraitImpls(true))
     ok = false;
   if (!checkPendingCloneDerives())
     ok = false;
@@ -1815,11 +1840,15 @@ bool Sema::checkCloneDerive(const std::string &name, const ast::ClassType *ct,
             typeName(fty).find(names::kArchetypePrefix) != std::string::npos)) {
         std::string inner;
         isCloneable(fty, &inner);
-        // An `is` entry's block is not one the program wrote.
-        std::string msg = listed ? "class '" : "'impl Cloneable for ";
-        msg += name;
-        msg += listed ? "' cannot derive 'clone': its field '"
-                      : ";' cannot derive 'clone': its field '";
+        // An `is` entry's block is not one the program wrote, and an
+        // instance's is its template's.
+        std::string msg = listed ? "class '" + name + "' cannot derive 'clone'"
+                                 : "'impl Cloneable for " + blockType(name) +
+                                       ";' cannot derive 'clone'" +
+                                       (name.find('<') == std::string::npos
+                                            ? ""
+                                            : " for '" + name + "'");
+        msg += ": its field '";
         msg += fname;
         msg += "' ('";
         msg += qualifiedName(ct->findFieldQualifier(fname), fty);
@@ -1877,65 +1906,209 @@ bool Sema::checkPendingCloneDerives() {
   return ok;
 }
 
-bool Sema::isWhole(const ast::Type *ty) const {
-  if (!ty)
-    return true;
-  if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(ty))
-    return isWhole(qt->getInnerType());
-  if (const auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
-    return isWhole(ot->getInnerType());
-  if (const auto *tk = ast::dyn_cast<ast::TaskType>(ty))
-    return isWhole(tk->getInnerType());
-  if (const auto *at = ast::dyn_cast<ast::ArrayType>(ty))
-    return isWhole(at->getElementType());
-  if (const auto *fa = ast::dyn_cast<ast::FixedArrayType>(ty))
-    return isWhole(fa->getElementType());
-  if (const auto *sl = ast::dyn_cast<ast::SliceType>(ty))
-    return isWhole(sl->getElementType());
-  const std::string *name = nullptr;
-  const std::vector<ast::Type *> *args = nullptr;
-  if (const auto *ct = ast::dyn_cast<ast::ClassType>(ty)) {
-    if (ct->isBuiltin() || (Archetypes && Archetypes->Classes.count(ct)))
-      return true;
-    name = &ct->getName();
-    if (auto it = ClassInstantiationInfo.find(const_cast<ast::ClassType *>(ct));
-        it != ClassInstantiationInfo.end())
-      args = &it->second.Args;
-  } else if (const auto *st = ast::dyn_cast<ast::StructType>(ty)) {
-    name = &st->getName();
-    if (auto it =
-            StructInstantiationInfos.find(const_cast<ast::StructType *>(st));
-        it != StructInstantiationInfos.end())
-      args = &it->second.Args;
-  } else if (const auto *et = ast::dyn_cast<ast::EnumType>(ty)) {
-    name = &et->getName();
-    if (auto it = EnumInstantiationInfos.find(const_cast<ast::EnumType *>(et));
-        it != EnumInstantiationInfos.end())
-      args = &it->second.Args;
+bool Sema::checkPendingTraitImpls(bool all) {
+  bool ok = true;
+  std::vector<PendingTraitImpl> pending = std::exchange(PendingTraitImpls, {});
+  std::unordered_set<const ast::Type *> failed;
+  for (PendingTraitImpl &p : pending) {
+    if (!all && !isWhole(p.Type)) {
+      PendingTraitImpls.push_back(std::move(p));
+      continue;
+    }
+    // A type one block of which failed has no more errors to give: an
+    // instance made now would not have been made.
+    if (failed.count(p.Type))
+      continue;
+    // Under the instantiations the instance was made in, which its errors
+    // note, as deep as an instance made now is checked: an instance a
+    // field makes is as deep as one a body makes.
+    std::vector<InstantiationFrame> saved =
+        std::exchange(InstantiationStack, std::move(p.Frames));
+    const size_t savedDepth = std::exchange(CurrentInstantiationDepth, p.Depth);
+    {
+      OriginSource inOrigin(*this, p.Origin);
+      if (!checkTraitImpl(p.Impl, p.Type)) {
+        ok = false;
+        failed.insert(p.Type);
+        dropInstance(p.Type);
+      }
+    }
+    CurrentInstantiationDepth = savedDepth;
+    InstantiationStack = std::move(saved);
   }
-  // (A struct is a tuple with a name: asked by its name, above.)
-  if (const auto *tt = name ? nullptr : ast::dyn_cast<ast::TupleType>(ty)) {
-    const auto &elems = tt->getElementTypes();
-    return std::all_of(elems.begin(), elems.end(),
-                       [&](const ast::Type *e) { return isWhole(e); });
+  return ok;
+}
+
+bool Sema::refreshSubclasses(ast::ClassType *ct,
+                             const std::vector<ast::MethodDecl *> &before,
+                             bool init) {
+  // An instance may be a superclass (`class Sub extn Box<S>`, #472), laid
+  // out before a block joined it: each class below it takes the slots it
+  // has now, and the `__init__` it passes its arguments on to, a superclass
+  // before its subclasses.
+  std::vector<ast::ClassType *> derived = Ctx.getDerivedClasses(ct);
+  const auto depth = [](const ast::ClassType *c) {
+    size_t n = 0;
+    for (; c; c = c->getSuperClass())
+      ++n;
+    return n;
+  };
+  // By depth, never by address; stable, so a depth keeps the classes'
+  // order of declaration (getDerivedClasses).
+  // NOLINTNEXTLINE(bugprone-nondeterministic-pointer-iteration-order)
+  std::stable_sort(derived.begin(), derived.end(),
+                   [&](const ast::ClassType *a, const ast::ClassType *b) {
+                     return depth(a) < depth(b);
+                   });
+  std::unordered_map<const ast::ClassType *, std::vector<ast::MethodDecl *>>
+      old{{ct, before}};
+  for (ast::ClassType *d : derived)
+    old[d] = d->getVTable();
+  bool ok = true;
+  for (ast::ClassType *d : derived) {
+    d->refreshVTable(old.at(d->getSuperClass()));
+    ast::ClassDecl *cd = classDeclOf(d);
+    if (!cd)
+      continue;
+    // A default one takes its superclass's arguments: made again, and the
+    // constructor with it.  No body is checked yet, so none has called it.
+    if (auto by = init ? DefaultInits.find(d->getName()) : DefaultInits.end();
+        by != DefaultInits.end()) {
+      d->dropInitMethod();
+      cd->dropMethod(by->second);
+      DefaultInits.erase(by);
+      if (!declareDefaultInit(cd, d))
+        ok = false;
+      declareConstructor(cd, d, /*again=*/true);
+    }
+    // One that inherits a `clone` it did not have clones as its own type.
+    if (!checkOwnClone(cd, d))
+      ok = false;
   }
-  if (!name)
-    return true; // a number, a function value: nothing waits
-  // Until the module's `impl` blocks are recorded, a type of the module may
-  // get a field or a conformance yet, and so may any instance: its own
-  // `impl ... for` blocks are checked with the module's, and its template's
-  // fields may name a class that has none of its own yet.
-  if (!ConformancesKnown)
-    return !args && ImportedTypeOrigins.count(*name) != 0;
-  if (!args)
-    return true;
-  if (HalfMade.count(ty))
-    return false;
-  for (size_t i = LateImplsDone; i < LateImpls.size(); ++i)
-    if (LateImpls[i].Inst == *name)
-      return false;
-  return std::all_of(args->begin(), args->end(),
-                     [&](const ast::Type *a) { return isWhole(a); });
+  return ok;
+}
+
+ast::ClassDecl *Sema::classDeclOf(const ast::ClassType *ct) const {
+  for (const auto *list : {&Unit->getClassDecls(), &InstantiatedClassDecls,
+                           &ForeignInstantiatedClassDecls})
+    for (ast::ClassDecl *cd : *list)
+      if (cd->getName() == ct->getName())
+        return cd;
+  return nullptr;
+}
+
+void Sema::dropInstance(const ast::Type *ty) {
+  auto *t = const_cast<ast::Type *>(ty);
+  std::string name;
+  if (auto *ct = ast::dyn_cast<ast::ClassType>(t);
+      ct && ClassInstantiationInfo.count(ct))
+    ClassInstantiations[name = ct->getName()] = nullptr;
+  else if (auto *st = ast::dyn_cast<ast::StructType>(t);
+           st && StructInstantiationInfos.count(st))
+    StructInstantiations[name = st->getName()] = nullptr;
+  else if (auto *et = ast::dyn_cast<ast::EnumType>(t);
+           et && EnumInstantiationInfos.count(et))
+    EnumInstantiations[name = et->getName()] = nullptr;
+  else
+    return;
+  DroppedInstances.insert(name);
+}
+
+bool Sema::isWhole(const ast::Type *ty, const ast::Type *made) const {
+  // By a list of its own: a struct may hold a chain of structs as long as
+  // the program writes it (populateStructs), and an instance itself.
+  std::vector<const ast::Type *> work{ty};
+  std::unordered_set<const ast::Type *> seen;
+  while (!work.empty()) {
+    const ast::Type *t = work.back();
+    work.pop_back();
+    if (!t || !seen.insert(t).second)
+      continue;
+    if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(t)) {
+      work.push_back(qt->getInnerType());
+      continue;
+    }
+    if (const auto *ot = ast::dyn_cast<ast::OptionalType>(t)) {
+      work.push_back(ot->getInnerType());
+      continue;
+    }
+    if (const auto *tk = ast::dyn_cast<ast::TaskType>(t)) {
+      work.push_back(tk->getInnerType());
+      continue;
+    }
+    if (const auto *fa = ast::dyn_cast<ast::FixedArrayType>(t)) {
+      work.push_back(fa->getElementType());
+      continue;
+    }
+    if (const auto *ft = ast::dyn_cast<ast::FallibleType>(t)) {
+      work.push_back(ft->getSuccessType());
+      work.insert(work.end(), ft->getErrorTypes().begin(),
+                  ft->getErrorTypes().end());
+      continue;
+    }
+    const std::string *name = nullptr;
+    const std::vector<ast::Type *> *args = nullptr;
+    const auto *ct = ast::dyn_cast<ast::ClassType>(t);
+    const auto *st = ast::dyn_cast<ast::StructType>(t);
+    const auto *et = ast::dyn_cast<ast::EnumType>(t);
+    if (ct) {
+      if (ct->isBuiltin() || (Archetypes && Archetypes->Classes.count(ct)))
+        continue;
+      name = &ct->getName();
+      if (auto it =
+              ClassInstantiationInfo.find(const_cast<ast::ClassType *>(ct));
+          it != ClassInstantiationInfo.end())
+        args = &it->second.Args;
+    } else if (st) {
+      name = &st->getName();
+      if (auto it =
+              StructInstantiationInfos.find(const_cast<ast::StructType *>(st));
+          it != StructInstantiationInfos.end())
+        args = &it->second.Args;
+    } else if (et) {
+      name = &et->getName();
+      if (auto it =
+              EnumInstantiationInfos.find(const_cast<ast::EnumType *>(et));
+          it != EnumInstantiationInfos.end())
+        args = &it->second.Args;
+    } else if (const auto *tt = ast::dyn_cast<ast::TupleType>(t)) {
+      // (A struct is a tuple with a name: asked by its name, above.)
+      work.insert(work.end(), tt->getElementTypes().begin(),
+                  tt->getElementTypes().end());
+      continue;
+    }
+    if (!name)
+      continue; // a number, a function value: nothing waits
+    // Until the module's `impl` blocks are recorded, a type of the module
+    // may get a conformance yet, and so may any instance.
+    if (!ConformancesRecorded) {
+      if (args || !ImportedTypeOrigins.count(*name))
+        return false;
+      continue;
+    }
+    if (args) {
+      if (t != made && HalfMade.count(t))
+        return false;
+      for (const LateImpl &l : LateImpls)
+        if (!l.Done && l.Inst == *name)
+          return false;
+      work.insert(work.end(), args->begin(), args->end());
+    }
+    // A class is what it says it is, and what its superclass is; a value is
+    // what its fields are.
+    if (ct) {
+      work.push_back(ct->getSuperClass());
+    } else if (st) {
+      if (UnlaidStructs.count(st))
+        return false;
+      work.insert(work.end(), st->getElementTypes().begin(),
+                  st->getElementTypes().end());
+    } else {
+      for (size_t v = 0; v < et->getNumVariants(); ++v)
+        work.push_back(et->getPayload(v));
+    }
+  }
+  return true;
 }
 
 bool Sema::checkDeinitDecl(const ast::FuncDecl *fn, const ast::Type *owner) {
@@ -1971,29 +2144,27 @@ bool Sema::joinsLater(const ast::ImplDecl *im,
   if (Archetypes)
     return false;
   bool bounded = false;
+  bool sends = false;
   for (const auto &bs : im->getTypeParamBounds())
-    bounded = bounded || !bs.empty();
+    for (const ast::Type *b : bs) {
+      bounded = true;
+      // What may cross is told by every class it may hold, and every
+      // subclass of those (uncrossable).
+      sends = sends || (namesBuiltinTrait(b) &&
+                        traitAnnotationName(b) == names::kTraitSendable);
+    }
   if (!bounded)
     return false;
-  return !std::all_of(args.begin(), args.end(),
+  return (sends && !ConformancesKnown) ||
+         !std::all_of(args.begin(), args.end(),
                       [&](const ast::Type *a) { return isWhole(a); });
 }
 
 bool Sema::isCloneableBlock(const ast::ImplDecl *im) const {
-  return im->getTrait() && namesBuiltinTrait(im->getTrait()) &&
+  // (`impl !Cloneable for C;` gives no `clone`.)
+  return im->getTrait() && !im->isNegative() &&
+         namesBuiltinTrait(im->getTrait()) &&
          traitAnnotationName(im->getTrait()) == names::kTraitCloneable;
-}
-
-bool Sema::laysOut(const ast::ImplDecl *im, bool ofClass) const {
-  if (ofClass && isCloneableBlock(im))
-    return true;
-  // An initializer is a method of the object: a `static fn __init__` is
-  // none, and is refused where it joins.
-  return std::any_of(im->getMethods().begin(), im->getMethods().end(),
-                     [](const ast::FuncDecl *fn) {
-                       return fn->getName() == names::kMethodInit &&
-                              !fn->isStatic();
-                     });
 }
 
 ast::ImplDecl *
@@ -2016,6 +2187,7 @@ void Sema::instancesMade() {
   if (JoiningLateImpls || !ConformancesKnown)
     return;
   joinLateImpls();
+  checkPendingTraitImpls(true);
   checkPendingCloneDerives();
   checkPendingClaims();
   checkEnumTraitLists();
@@ -2030,99 +2202,245 @@ bool Sema::joinLateImpls() {
     return true;
   JoiningLateImpls = true;
   bool ok = true;
-  // A block that joins may ask for an instance, whose own blocks wait in
-  // turn: at the end of the list, which is done in order.
-  {
-    for (; LateImplsDone < LateImpls.size(); ++LateImplsDone) {
-      LateImpl l = std::move(LateImpls[LateImplsDone]);
-      if (!l.Base)
-        continue; // the instance was not made
-      ast::ClassType *ct = nullptr;
-      ast::StructType *st = nullptr;
-      ast::EnumType *et = nullptr;
-      if (l.Base->Class) {
-        auto it = ClassInstantiations.find(l.Inst);
-        ct = it == ClassInstantiations.end() ? nullptr : it->second;
-      } else if (l.Base->Enum) {
-        auto it = EnumInstantiations.find(l.Inst);
-        et = it == EnumInstantiations.end() ? nullptr : it->second;
-      } else {
-        auto it = StructInstantiations.find(l.Inst);
-        st = it == StructInstantiations.end() ? nullptr : it->second;
+  // The instance a waiting block is for, and the context it was asked in.
+  struct Target {
+    ast::ClassType *Class = nullptr;
+    ast::StructType *Struct = nullptr;
+    ast::EnumType *Enum = nullptr;
+    ast::Type *type() const {
+      return Class  ? static_cast<ast::Type *>(Class)
+             : Enum ? static_cast<ast::Type *>(Enum)
+                    : static_cast<ast::Type *>(Struct);
+    }
+  };
+  const auto targetOf = [&](const LateImpl &l) {
+    Target t;
+    if (!l.Base) // the instance was not made
+      return t;
+    if (l.Base->Class) {
+      auto it = ClassInstantiations.find(l.Inst);
+      t.Class = it == ClassInstantiations.end() ? nullptr : it->second;
+    } else if (l.Base->Enum) {
+      auto it = EnumInstantiations.find(l.Inst);
+      t.Enum = it == EnumInstantiations.end() ? nullptr : it->second;
+    } else {
+      auto it = StructInstantiations.find(l.Inst);
+      t.Struct = it == StructInstantiations.end() ? nullptr : it->second;
+    }
+    return t;
+  };
+  // Whether the bounds of LateImpls[i] hold, asked as where its instance
+  // was made.
+  // (A copy of what it needs: the question may make an instance, whose
+  // blocks join the list.)
+  const auto holds = [&](size_t i) {
+    const LateImpl &l = LateImpls[i];
+    const ast::Decl *tmpl = l.Template;
+    const ast::ImplDecl *im = l.Impl;
+    const std::vector<ast::Type *> args = l.Args;
+    const ModuleTemplates *origin = l.Origin;
+    std::vector<InstantiationFrame> savedStack =
+        std::exchange(InstantiationStack, l.Frames);
+    std::vector<InstantiatingTemplate> savedTemplates =
+        std::exchange(InstantiatingTemplates, l.Base->Templates);
+    bool yes;
+    {
+      OriginSource inOrigin(*this, origin);
+      MakingInstance making(*this, tmpl, args);
+      yes = implBoundsHold(im, args);
+    }
+    InstantiatingTemplates = std::move(savedTemplates);
+    InstantiationStack = std::move(savedStack);
+    return yes;
+  };
+  // Joins LateImpls[i] to its instance @p t.
+  const auto join = [&](size_t i, const Target &t) {
+    LateImpl l = std::move(LateImpls[i]);
+    if (DroppedInstances.count(l.Inst))
+      return; // another of its blocks failed
+    ast::ClassType *ct = t.Class;
+    ast::StructType *st = t.Struct;
+    ast::EnumType *et = t.Enum;
+    ast::Type *type = t.type();
+    // As where the instance was made: in its module's file, under the
+    // instantiations in progress there.
+    std::vector<InstantiationFrame> savedStack =
+        std::exchange(InstantiationStack, std::move(l.Frames));
+    std::vector<InstantiatingTemplate> savedTemplates =
+        std::exchange(InstantiatingTemplates, l.Base->Templates);
+    ast::ImplDecl *copy = nullptr;
+    std::vector<ast::MethodDecl *> slots; // the class's, before the block
+    if (ct)
+      slots = ct->getVTable();
+    bool init = false;
+    {
+      OriginSource inOrigin(*this, l.Origin);
+      MakingInstance making(*this, l.Template, l.Args);
+      const std::vector<const std::string *> &typeParams =
+          ct   ? ast::cast<ast::ClassDecl>(l.Template)->getTypeParams()
+          : et ? ast::cast<ast::EnumDecl>(l.Template)->getTypeParams()
+               : ast::cast<ast::StructDecl>(l.Template)->getTypeParams();
+      copy =
+          cloneImplFor(l.Impl, l.Inst, l.Args, typeParams, l.Origin != nullptr);
+      TypeParamScope params(*this, typeParams);
+      // The block's `__init__` replaces the default one the instance was
+      // made with, and so the constructor.  No body is checked while an
+      // instance is made, so none has called it yet.
+      init = std::any_of(copy->getMethods().begin(), copy->getMethods().end(),
+                         [](const ast::FuncDecl *fn) {
+                           return fn->getName() == names::kMethodInit &&
+                                  !fn->isStatic();
+                         });
+      auto byDefault = init ? DefaultInits.find(l.Inst) : DefaultInits.end();
+      if (byDefault != DefaultInits.end()) {
+        if (ct) {
+          ct->dropInitMethod();
+          l.Base->Class->dropMethod(byDefault->second);
+        } else {
+          st->dropInitMethod();
+          l.Base->Struct->dropMethod(byDefault->second);
+        }
+        DefaultInits.erase(byDefault);
       }
-      ast::Type *type = ct   ? static_cast<ast::Type *>(ct)
-                        : et ? static_cast<ast::Type *>(et)
-                             : st;
-      if (!type)
-        continue;
-      // As where the instance was made: in its module's file, under the
-      // instantiations in progress there.
-      std::vector<InstantiationFrame> savedStack =
-          std::exchange(InstantiationStack, std::move(l.Frames));
-      std::vector<InstantiatingTemplate> savedTemplates =
-          std::exchange(InstantiatingTemplates, l.Base->Templates);
-      ast::ImplDecl *copy = nullptr;
-      {
-        OriginSource inOrigin(*this, l.Origin);
-        MakingInstance making(*this, l.Template, l.Args);
-        if (implBoundsHold(l.Impl, l.Args)) {
-          const std::vector<const std::string *> &typeParams =
-              ct   ? ast::cast<ast::ClassDecl>(l.Template)->getTypeParams()
-              : et ? ast::cast<ast::EnumDecl>(l.Template)->getTypeParams()
-                   : ast::cast<ast::StructDecl>(l.Template)->getTypeParams();
-          copy = cloneImplFor(l.Impl, l.Inst, l.Args, typeParams,
-                              l.Origin != nullptr);
-          TypeParamScope params(*this, typeParams);
-          // The block's `__init__` replaces the default one the instance
-          // was made with, and so the constructor.  No body is checked
-          // while an instance is made, so none has called it yet.
-          const bool init = std::any_of(
-              copy->getMethods().begin(), copy->getMethods().end(),
-              [](const ast::FuncDecl *fn) {
-                return fn->getName() == names::kMethodInit && !fn->isStatic();
-              });
-          auto byDefault =
-              init ? DefaultInits.find(l.Inst) : DefaultInits.end();
-          if (byDefault != DefaultInits.end()) {
-            if (ct) {
-              ct->dropInitMethod();
-              l.Base->Class->dropMethod(byDefault->second);
-            } else {
-              st->dropInitMethod();
-              l.Base->Struct->dropMethod(byDefault->second);
-            }
-            DefaultInits.erase(byDefault);
-          }
-          if (!(ct   ? populateImplMethods(l.Base->Class, ct, copy)
-                : et ? populateImplMethods(l.Base->Enum, et, copy)
-                     : populateImplMethods(l.Base->Struct, st, copy)))
-            ok = false;
-          if (init) {
-            if (ct)
-              declareConstructor(l.Base->Class, ct, /*again=*/true);
-            else
-              declareConstructor(l.Base->Struct, st, /*again=*/true);
-          }
-          // A class's `clone` takes a slot, or fills its superclass's.
-          if (ct && isCloneableBlock(copy))
-            ct->updateAbstract();
-          if (copy->getTrait() && !checkTraitImpl(copy, type))
-            ok = false;
-        } else if (ct && isCloneableBlock(l.Impl) &&
-                   !checkOwnClone(l.Base->Class, ct)) {
-          // Without the block, the instance clones as its superclass.
+      // One whose block fails is wrong, as it would be made now.
+      if (!(ct   ? populateImplMethods(l.Base->Class, ct, copy)
+            : et ? populateImplMethods(l.Base->Enum, et, copy)
+                 : populateImplMethods(l.Base->Struct, st, copy))) {
+        ok = false;
+        dropInstance(type);
+      } else {
+        if (init) {
+          if (ct)
+            declareConstructor(l.Base->Class, ct, /*again=*/true);
+          else
+            declareConstructor(l.Base->Struct, st, /*again=*/true);
+        }
+        // A class's `clone` takes a slot, or fills its superclass's.
+        if (ct && isCloneableBlock(copy))
+          ct->updateAbstract();
+        if (copy->getTrait() && !checkTraitImpl(copy, type)) {
           ok = false;
+          dropInstance(type);
         }
       }
-      InstantiatingTemplates = std::move(savedTemplates);
-      InstantiationStack.pop_back(); // the instance's own request
-      if (copy)
-        declareInstantiationStatics(l.Inst, type, *l.Base, copy);
-      InstantiationStack = std::move(savedStack);
     }
+    InstantiatingTemplates = std::move(savedTemplates);
+    InstantiationStack.pop_back(); // the instance's own request
+    declareInstantiationStatics(l.Inst, type, *l.Base, copy);
+    InstantiationStack = std::move(savedStack);
+    if (ct && (init || ct->getVTable() != slots) &&
+        !refreshSubclasses(ct, slots, init))
+      ok = false;
+  };
+  // Without its block, a class instance clones as its superclass.
+  const auto refuse = [&](size_t i, const Target &t) {
+    if (t.Class && isCloneableBlock(LateImpls[i].Impl) &&
+        !checkOwnClone(LateImpls[i].Base->Class, t.Class))
+      ok = false;
+  };
+  // Each block is decided once what its bounds ask is known: when its
+  // arguments are whole, which a block decided before it may make them.  A
+  // block that joins may ask for an instance, whose own blocks wait in turn.
+  for (;;) {
+    size_t next = LateImpls.size();
+    std::vector<size_t> rest;
+    for (size_t i = 0; i < LateImpls.size(); ++i) {
+      LateImpl &l = LateImpls[i];
+      if (l.Done)
+        continue;
+      if (!targetOf(l).type()) {
+        l.Done = true;
+        continue;
+      }
+      if (std::all_of(l.Args.begin(), l.Args.end(),
+                      [&](const ast::Type *a) { return isWhole(a); })) {
+        next = i;
+        break;
+      }
+      rest.push_back(i);
+    }
+    if (next < LateImpls.size()) {
+      const Target t = targetOf(LateImpls[next]);
+      LateImpls[next].Done = true;
+      if (holds(next))
+        join(next, t);
+      else
+        refuse(next, t);
+      continue;
+    }
+    if (rest.empty())
+      break;
+    // What is left waits on each other: an instance whose arguments hold
+    // instances of their own, a struct that holds itself through the very
+    // instance whose block is decided.  Such blocks join together when
+    // their bounds hold with all of them joined: the most that can, as
+    // each of them would if every type were declared first.
+    std::vector<std::pair<const ast::Type *, TraitRef>> assumed;
+    const auto assume = [&](size_t i) {
+      const ast::Type *ty = targetOf(LateImpls[i]).type();
+      if (std::optional<TraitRef> tr = saidTrait(
+              LateImpls[i].Impl, ty, LateImpls[i].Origin != nullptr)) {
+        assumed.emplace_back(ty, *tr);
+        TraitImpls[ty].push_back(*tr);
+      }
+    };
+    const auto retract = [&] {
+      for (const auto &[ty, tr] : assumed) {
+        std::vector<TraitRef> &impls = TraitImpls[ty];
+        if (auto it = std::find_if(
+                impls.begin(), impls.end(),
+                [&](const TraitRef &t) { return sameTraitRef(t, tr); });
+            it != impls.end())
+          impls.erase(it);
+      }
+      assumed.clear();
+    };
+    // Decides the blocks @p which: those of @p joins join.
+    const auto decide = [&](const std::vector<size_t> &which,
+                            const std::vector<size_t> &joins) {
+      std::vector<Target> targets;
+      for (size_t i : which) {
+        targets.push_back(targetOf(LateImpls[i]));
+        LateImpls[i].Done = true;
+      }
+      for (size_t k = 0; k < which.size(); ++k)
+        if (std::find(joins.begin(), joins.end(), which[k]) != joins.end())
+          join(which[k], targets[k]);
+        else
+          refuse(which[k], targets[k]);
+    };
+    // A block that opts out (`impl !Sendable for Bx<T is Cloneable>;`)
+    // takes a trait away, which a bound of another may ask: it is decided
+    // first, with the most of the others that can join assumed, and they
+    // are decided again once it has joined.
+    std::vector<size_t> optOuts;
+    std::vector<size_t> together;
+    for (size_t i : rest)
+      (LateImpls[i].Impl->isNegative() ? optOuts : together).push_back(i);
+    for (bool changed = true; changed;) {
+      for (size_t i : together)
+        assume(i);
+      const size_t before = together.size();
+      together.erase(std::remove_if(together.begin(), together.end(),
+                                    [&](size_t i) { return !holds(i); }),
+                     together.end());
+      retract();
+      changed = together.size() != before;
+    }
+    if (optOuts.empty()) {
+      decide(rest, together);
+      continue;
+    }
+    for (size_t i : together)
+      assume(i);
+    std::vector<size_t> hold;
+    for (size_t i : optOuts)
+      if (holds(i))
+        hold.push_back(i);
+    retract();
+    decide(optOuts, hold);
   }
   LateImpls.clear();
-  LateImplsDone = 0;
   JoiningLateImpls = false;
   return ok;
 }
@@ -2155,167 +2473,229 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
   // the method bodies.
   auto *ct = Ctx.lookupClassType(node->getName());
   assert(ct && "ClassType must exist before visitClassDecl body-check");
-
-  ClassContext classCtx;
-  classCtx.ClassType = ct;
-  auto *savedClassCtx = CurrentClassCtx;
-  CurrentClassCtx = &classCtx;
-
   bool ok = true;
-
   for (auto *method : node->getMethods()) {
-    classCtx.MethodName = method->getName();
-    classCtx.ViewMethod = method->isView();
-    classCtx.SharedMethod = method->isShared();
-    std::optional<TypeParamScope> params;
-    implTypeParamScope(params, method);
-
     if (rejectReservedDestroy(method, ct)) {
       ok = false;
       continue;
     }
     // A pure virtual method has no body to check (a bodiless `__init__`
     // was reported by rejectBodyInits).
-    if (!method->getBody())
-      continue;
-
-    // Determine whether this __init__ must call __super__.  A derived
-    // __init__ must call __super__(...) as its first statement whenever its
-    // superclass (other than the implicit Obj root) declares an __init__ at
-    // all — even a zero-parameter one — so the base initializer always runs.
-    classCtx.SuperInitRequired = false;
-    classCtx.FrontSuperCall =
-        method->getName() == names::kMethodInit
-            ? frontSuperCall(method->getBody()->getStatements())
-            : nullptr;
-    if (method->getName() == names::kMethodInit && ct->getSuperClass() &&
-        ct->getSuperClass() != Ctx.getObjTy()) {
-      auto *superInit = ct->getSuperClass()->findMethod(names::kMethodInit);
-      if (superInit && !doesNothing(ct->getSuperClass()))
-        classCtx.SuperInitRequired = true;
-    }
-
-    // Resolve return type (already validated in Phase 4; needed for body).
-    ast::Type *retTy = Ctx.getVoidTy();
-    if (method->getReturnType()) {
-      FixedArrayAllowed = true;
-      retTy = resolveType(method->getReturnType(), method->getLocation(),
-                          "method '" + method->getName() + "'");
-    }
-
-    // Resolve parameter types.
-    std::vector<ast::Type *> paramTys;
-    for (auto &p : method->getParams()) {
-      FixedArrayAllowed = true;
-      auto *pty = resolveType(p.ParamType, method->getLocation(),
-                              "parameter '" + p.getName() + "'");
-      // Unreachable in practice (a class with an unresolvable parameter type
-      // is erroneous and its bodies are skipped); poisoned if it ever is.
-      paramTys.push_back(pty ? pty : Ctx.getPoisonTy());
-    }
-    auto *savedRetTy = CurrentReturnType;
-    const ResultContext savedResult = CurrentResult;
-    CurrentReturnType = retTy;
-    {
-      ScopeGuard guard(*this);
-      // `self` is written in every method but a `view fn` (`__init__`
-      // builds it); an `inout` parameter is the borrow's writes.  A
-      // `shared fn`'s is shared: a Copyable reference it may hand on.  An
-      // `atomic fn`'s is an `atomic`, which is what the method promises:
-      // its object's `atomic` fields are written and the rest of it is
-      // read, as every holder of that form has it.
-      CurrentScope->declare(
-          names::kSelf, ct,
-          method->isAtomicMethod()
-              ? ast::Qualifier{ast::QualForm::Atomic, /*Mutable=*/false}
-              : ast::Qualifier{method->isShared() ? ast::QualForm::Shared
-                                                  : ast::QualForm::Unique,
-                               !method->isView()});
-      declareParams(method, paramTys);
-      CurrentResultQual = method->getResultQual(); // the prototype
-
-      // What the body does to `self`, for warnMissingViewFns.
-      if (method->getName() != names::kMethodInit) {
-        CurrentMethodUse = &MethodUses.emplace_back();
-        CurrentMethodUse->Class = ct;
-        CurrentMethodUse->Decl = method;
-      }
-
-      // The method's moves, task handles and loop depths are its own (the
-      // prototype); a generic instance's methods are checked in the middle
-      // of another body, whose state comes back after.
-      Scope *savedFunctionScope = std::exchange(FunctionScope, CurrentScope);
-      std::unordered_map<std::string, ast::SourceLocation> savedTasks =
-          std::exchange(TaskLocals, {});
-      MovedMap savedMoves = std::exchange(MovedVars, {});
-      std::vector<LoopMoves> savedLoopMoves = std::exchange(LoopMoveStack, {});
-      const bool savedFlowEnded = std::exchange(FlowEnded, false);
-      std::unordered_map<std::string, unsigned> savedDeclDepths =
-          std::exchange(DeclLoopDepth, {});
-      const unsigned savedLoopDepth = std::exchange(LoopDepth, 0u);
-      TryBarrier ownCalls(*this); // checked in the middle of another body
-      bool bodyOk = visitBody(method->getBody()->getStatements());
-      if (bodyOk && !FlowEnded)
-        checkTasksAwaited(CurrentScope, nullptr, method->getLocation());
-      LoopDepth = savedLoopDepth;
-      DeclLoopDepth = std::move(savedDeclDepths);
-      FlowEnded = savedFlowEnded;
-      LoopMoveStack = std::move(savedLoopMoves);
-      MovedVars = std::move(savedMoves);
-      FunctionScope = savedFunctionScope;
-      TaskLocals = std::move(savedTasks);
-      CurrentMethodUse = nullptr;
-
-      if (!bodyOk) {
-        ok = false;
-      } else {
-        if (!returnsNoValue(retTy) &&
-            !detail::blockAlwaysReturns(method->getBody()->getStatements())) {
-          error(method->getLocation(), "non-void method '" + method->getName() +
-                                           "' in class '" + node->getName() +
-                                           "' does not always return a value");
-          ok = false;
-        }
-        // A `__super__(...)` anywhere but first was reported at the call, so
-        // a body that checked calls it first or not at all.
-        if (classCtx.SuperInitRequired && !classCtx.FrontSuperCall) {
-          const std::string &super = ct->getSuperClass()->getName();
-          std::string msg = "'";
-          msg += names::kMethodInit;
-          msg += "' in class '" + node->getName() + "' must call '";
-          msg += names::kMethodSuper;
-          msg += "' as its first statement because its superclass '";
-          msg += super + "' ";
-          if (auto d = DefaultInits.find(super); d != DefaultInits.end()) {
-            msg += "has fields to initialize (its default '";
-            msg += names::kMethodInit;
-            msg += "' takes " + paramList(d->second) + ")";
-          } else {
-            msg += "has an '";
-            msg += names::kMethodInit;
-            msg += "'";
-          }
-          error(method->getLocation(), msg);
-          ok = false;
-        }
-
-        // Definite-assignment: every own field must be set on every path out
-        // of __init__.  Run after the body type-checks so subject types (used
-        // for match-exhaustiveness) are resolved.
-        if (method->getName() == names::kMethodInit) {
-          if (!checkInitFieldsAssigned(ct->getFields(), method->getBody(),
-                                       method->getLocation(), "class",
-                                       node->getName()))
-            ok = false;
-        }
-      }
-    }
-    CurrentReturnType = savedRetTy;
-    CurrentResult = savedResult;
+    if (method->getBody() && !checkMethodBodyOnce(method, ct))
+      ok = false;
   }
-
-  CurrentClassCtx = savedClassCtx;
   return ok;
+}
+
+bool Sema::checkMethodBodyOnce(ast::FuncDecl *method, ast::Type *owner) {
+  auto it = InferredMethods.find(methodOf(owner, method->getName()));
+  if (it == InferredMethods.end() || it->second.Decl != method)
+    return checkMethodBody(method, owner);
+  // One whose result is inferred was checked where it was first called
+  // (inferMethodResult), or is now.
+  InferredFunction &fn = it->second;
+  if (fn.State == Inference::Pending) {
+    fn.State = Inference::InProgress;
+    fn.State =
+        checkMethodBody(method, owner) ? Inference::Done : Inference::Failed;
+  }
+  return fn.State == Inference::Done;
+}
+
+bool Sema::checkMethodBody(ast::FuncDecl *method, ast::Type *owner) {
+  auto *ct = ast::dyn_cast<ast::ClassType>(owner);
+  ClassContext ctx;
+  ctx.ClassType = ct;
+  ctx.Struct = ast::dyn_cast<ast::StructType>(owner);
+  ctx.Enum = ast::dyn_cast<ast::EnumType>(owner);
+  const std::string &name = ct           ? ct->getName()
+                            : ctx.Struct ? ctx.Struct->getName()
+                                         : ctx.Enum->getName();
+  ctx.MethodName = method->getName();
+  ctx.ViewMethod = method->isView();
+  ctx.SharedMethod = method->isShared();
+  // A derived `__init__` calls `__super__(...)` first whenever its
+  // superclass (other than the implicit Obj root) declares an `__init__`
+  // at all, even a zero-parameter one, so the base initializer always runs.
+  const bool init = method->getName() == names::kMethodInit;
+  ctx.FrontSuperCall =
+      init ? frontSuperCall(method->getBody()->getStatements()) : nullptr;
+  if (init && ct && ct->getSuperClass() &&
+      ct->getSuperClass() != Ctx.getObjTy() &&
+      ct->getSuperClass()->findMethod(names::kMethodInit) &&
+      !doesNothing(ct->getSuperClass()))
+    ctx.SuperInitRequired = true;
+  std::optional<TypeParamScope> params;
+  implTypeParamScope(params, method);
+
+  // The signature was resolved when the method joined its type
+  // (declareMethod); resolveSlot is idempotent.  One written `=> expression`
+  // with no result type is checked against none, and takes its expression's
+  // (#480).
+  const bool inferring =
+      method->hasInferredResult() && !method->getReturnType();
+  ast::Type *retTy = inferring ? nullptr : Ctx.getVoidTy();
+  // The result's qualifier (`-> shared N`) is what its `return`s flow into.
+  ast::Qualifier resultQual = method->getResultQual();
+  if (method->getReturnType()) {
+    FixedArrayAllowed = true;
+    const SlotType ret =
+        resolveSlot(method->getReturnType(), method->getLocation(),
+                    "method '" + method->getName() + "'");
+    retTy = ret.Ty;
+    if (resultQual.isUnique())
+      resultQual = ret.Qual;
+  }
+  std::vector<ast::Type *> paramTys;
+  for (auto &p : method->getParams()) {
+    FixedArrayAllowed = true;
+    // (The parameter's form is recorded on it, p.Qual.)  Poisoned if it
+    // does not resolve: a type with an erroneous signature has its bodies
+    // skipped.
+    auto *pty = resolveSlot(p.ParamType, method->getLocation(),
+                            "parameter '" + p.getName() + "'")
+                    .Ty;
+    paramTys.push_back(pty ? pty : Ctx.getPoisonTy());
+  }
+  ClassContext *savedCtx = std::exchange(CurrentClassCtx, &ctx);
+  ast::Type *savedRetTy = std::exchange(CurrentReturnType, retTy);
+  const ResultContext savedResult = CurrentResult;
+  const ast::Qualifier savedResultQual =
+      std::exchange(CurrentResultQual, resultQual);
+  bool ok = true;
+  {
+    ScopeGuard guard(*this);
+    // A class's `self` is written in every method but a `view fn`
+    // (`__init__` builds it); a `shared fn`'s is shared, a Copyable
+    // reference it may hand on; an `atomic fn`'s is an `atomic`, which is
+    // what the method promises: its object's `atomic` fields are written
+    // and the rest of it is read.  A value's `self` is the receiver's
+    // storage: read-only in a `view fn` (frozenPlace), the caller's
+    // variable, field or element to change in any other method, as an
+    // `inout` parameter is.
+    CurrentScope->declare(
+        names::kSelf, owner,
+        !ct ? ast::Qualifier{}
+        : method->isAtomicMethod()
+            ? ast::Qualifier{ast::QualForm::Atomic, /*Mutable=*/false}
+            : ast::Qualifier{method->isShared() ? ast::QualForm::Shared
+                                                : ast::QualForm::Unique,
+                             !method->isView()});
+    declareParams(method, paramTys);
+
+    // What the body does to `self`, for warnMissingViewFns.
+    if (!init) {
+      CurrentMethodUse = &MethodUses.emplace_back();
+      CurrentMethodUse->Class = ct;
+      CurrentMethodUse->Struct = ctx.Struct;
+      CurrentMethodUse->Enum = ctx.Enum;
+      CurrentMethodUse->Decl = method;
+    }
+    // The method's moves, task handles and loop depths are its own (the
+    // prototype); a generic instance's methods are checked in the middle
+    // of another body, whose state comes back after.
+    Scope *savedFunctionScope = std::exchange(FunctionScope, CurrentScope);
+    std::unordered_map<std::string, ast::SourceLocation> savedTasks =
+        std::exchange(TaskLocals, {});
+    MovedMap savedMoves = std::exchange(MovedVars, {});
+    std::vector<LoopMoves> savedLoopMoves = std::exchange(LoopMoveStack, {});
+    const bool savedFlowEnded = std::exchange(FlowEnded, false);
+    std::unordered_map<std::string, unsigned> savedDeclDepths =
+        std::exchange(DeclLoopDepth, {});
+    const unsigned savedLoopDepth = std::exchange(LoopDepth, 0u);
+    TryBarrier ownCalls(*this); // checked in the middle of another body
+    ok = visitBody(method->getBody()->getStatements());
+    if (ok && !FlowEnded)
+      checkTasksAwaited(CurrentScope, nullptr, method->getLocation());
+    LoopDepth = savedLoopDepth;
+    DeclLoopDepth = std::move(savedDeclDepths);
+    FlowEnded = savedFlowEnded;
+    LoopMoveStack = std::move(savedLoopMoves);
+    MovedVars = std::move(savedMoves);
+    FunctionScope = savedFunctionScope;
+    TaskLocals = std::move(savedTasks);
+    CurrentMethodUse = nullptr;
+    if (ok && inferring)
+      retTy = inferredMethodResult(method, owner);
+  }
+  const bool bodyOk = ok && retTy;
+  ok = bodyOk;
+  if (bodyOk && !returnsNoValue(retTy) &&
+      !detail::blockAlwaysReturns(method->getBody()->getStatements())) {
+    error(method->getLocation(), "non-void method '" + method->getName() +
+                                     "' in " + typeKindWord(owner) + " '" +
+                                     name + "' does not always return a value");
+    ok = false;
+  }
+  // A `__super__(...)` anywhere but first was reported at the call, so a
+  // body that checked calls it first or not at all.
+  if (bodyOk && ctx.SuperInitRequired && !ctx.FrontSuperCall) {
+    const std::string &super = ct->getSuperClass()->getName();
+    std::string msg = "'";
+    msg += names::kMethodInit;
+    msg += "' in class '" + name + "' must call '";
+    msg += names::kMethodSuper;
+    msg += "' as its first statement because its superclass '";
+    msg += super + "' ";
+    if (auto d = DefaultInits.find(super); d != DefaultInits.end()) {
+      msg += "has fields to initialize (its default '";
+      msg += names::kMethodInit;
+      msg += "' takes " + paramList(d->second) + ")";
+    } else {
+      msg += "has an '";
+      msg += names::kMethodInit;
+      msg += "'";
+    }
+    error(method->getLocation(), msg);
+    ok = false;
+  }
+  // Definite assignment: every own field is set on every path out of
+  // `__init__` (an enum has neither).  Run after the body checks, so the
+  // subjects' types (match exhaustiveness) are resolved.
+  if (bodyOk && init && !ctx.Enum) {
+    std::vector<std::pair<std::string, ast::Type *>> own;
+    if (!ct)
+      for (size_t i = 0; i < ctx.Struct->getNumFields(); ++i)
+        own.emplace_back(ctx.Struct->getFieldName(i),
+                         ctx.Struct->getElementType(i));
+    if (!checkInitFieldsAssigned(ct ? ct->getFields() : own, method->getBody(),
+                                 method->getLocation(), typeKindWord(owner),
+                                 name))
+      ok = false;
+  }
+  CurrentReturnType = savedRetTy;
+  CurrentResult = savedResult;
+  CurrentResultQual = savedResultQual;
+  CurrentClassCtx = savedCtx;
+  return ok;
+}
+
+ast::Type *Sema::inferredMethodResult(ast::FuncDecl *method, ast::Type *owner) {
+  const std::string &name = method->getName();
+  ast::Type *ty =
+      returnedType(method->getBody(), "the result of '" + name + "'",
+                   "fn " + name + "(...) { ...; }");
+  if (!ty ||
+      !checkFixedResult(ty, method->getResultMode(), method->getLocation()))
+    return nullptr;
+  // What declareMethod checks of a written result.
+  const std::string className = typeName(owner);
+  if (!names::isPrivateName(name) && !isModuleOwnName(className) &&
+      className.find('<') == std::string::npos &&
+      name.find('<') == std::string::npos &&
+      !checkPublicSurface("method '" + name + "' of '" + className +
+                              "' is public but its result",
+                          "method", ty, method->getLocation()))
+    return nullptr;
+  // Written back, with the form its `return` gave it (visitReturnStmt).
+  ast::MethodDecl *md = methodOf(owner, name);
+  method->setReturnType(ty);
+  md->setReturnType(ty);
+  if (!CurrentResultQual.isUnique()) {
+    method->setResultQual(CurrentResultQual);
+    md->setResultQual(CurrentResultQual);
+  }
+  return ty;
 }
 
 // -- Generics: templates, instantiation, type-argument inference
@@ -3683,7 +4063,7 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
   OriginSource inOrigin(*this, origin);
   bool ok = true;
 
-  // Superclass (phases 2-3 of checkClassDecls, for this one class).  One
+  // Superclass (phases 2-3 of declareClasses, for this one class).  One
   // with type arguments, `extn Base<T>`, is instantiated once this class is
   // registered (below): its fields may name this one.
   ast::ClassType *superClass = nullptr;
@@ -4010,11 +4390,9 @@ size_t Sema::joinTemplateImpls(
   auto it = TemplateImpls.find(tmpl);
   if (it == TemplateImpls.end())
     return late;
-  const bool layout = !ast::isa<ast::EnumDecl>(tmpl);
   for (ast::ImplDecl *im : it->second) {
     const bool later = joinsLater(im, args);
-    if ((!later || (layout && laysOut(im, ast::isa<ast::ClassDecl>(tmpl)))) &&
-        implBoundsHold(im, args)) {
+    if (!later && implBoundsHold(im, args)) {
       cloneImplFor(im, instName, args, typeParams, origin != nullptr);
     } else if (later) {
       LateImpls.push_back(
@@ -4034,10 +4412,14 @@ bool Sema::checkInstanceTraitImpls(const std::string &instName, ast::Type *ty,
   for (ast::ImplDecl *im : impls) {
     if (!ok || !im->getTrait())
       continue;
-    if (!ImplsChecked)
+    // What it says the instance implements is recorded now, and checked with
+    // the module's blocks, or once a block that may join a part of it is
+    // decided.  (Its fields are all there.)
+    if (!ImplsChecked || !isWhole(ty, ty)) {
+      recordAhead(im, ty);
       PendingTraitImpls.push_back(
           {im, ty, InstantiationStack, origin, CurrentInstantiationDepth});
-    else
+    } else
       ok = checkTraitImpl(im, ty);
   }
   return ok;
@@ -5252,9 +5634,14 @@ bool Sema::checkPendingInstantiationBodies(
   // A body may request further instantiations, which append to the list, so
   // index (not iterate) and copy the entry (the vector may reallocate).
   for (size_t i = 0; i < PendingInstantiations.size(); ++i) {
+    // What a trait requires of a method of the instances made so far whose
+    // result is inferred, before their bodies are (#480).
+    if (!checkPendingInferredChecks(false))
+      ok = false;
     PendingInstantiation p = PendingInstantiations[i];
-    // Its bounds failed (reported): its bodies would only repeat that.
-    if (FailedBoundInstances.count(p.Name))
+    // Its bounds or a block failed (reported): its bodies would only repeat
+    // that.
+    if (FailedBoundInstances.count(p.Name) || DroppedInstances.count(p.Name))
       continue;
     if (madeOnlyForFailedBounds(p.Name)) {
       held.push_back(std::move(p));
@@ -5313,20 +5700,22 @@ size_t Sema::enterPendingBody(const PendingInstantiation &p) {
   // away from its request (one made for a field before the bodies are checked,
   // called in a body), they go above the use's frames, which the stack holds; a
   // frame both hold is there once.
-  for (const InstantiationFrame &f : p.Frames) {
+  // (A method of an instance whose bodies are being checked is inferred
+  // under its own request, which the stack holds too.)
+  auto push = [&](const InstantiationFrame &f) {
     if (std::any_of(InstantiationStack.begin(), InstantiationStack.end(),
                     [&](const InstantiationFrame &held) {
                       return held.Name == f.Name &&
                              held.RequestLoc == f.RequestLoc &&
                              held.File == f.File;
                     }))
-      continue;
+      return;
     InstantiationStack.push_back(f);
     InstantiationStack.back().NotesOnly = true;
-  }
-  InstantiationStack.push_back(
-      {p.Name, p.RequestLoc, p.RequestFile, p.RequestLines});
-  InstantiationStack.back().NotesOnly = true;
+  };
+  for (const InstantiationFrame &f : p.Frames)
+    push(f);
+  push({p.Name, p.RequestLoc, p.RequestFile, p.RequestLines});
   return outer;
 }
 

@@ -74,7 +74,7 @@ bool Sema::declareStructs(ast::TranslationUnit *tu) {
       ok = false;
       continue;
     }
-    Ctx.registerStructType(name, sd->getLocation());
+    UnlaidStructs.insert(Ctx.registerStructType(name, sd->getLocation()));
     DeclaredStructs.push_back(sd);
   }
   return ok;
@@ -247,7 +247,10 @@ bool Sema::populateStructs() {
     assert(st && "StructType stub must exist after declareStructs");
     if (ErroneousClasses.count(sd->getName()))
       continue; // it contains itself: reported, no fields
-    if (!populateStructType(sd, st)) {
+    const bool populated = populateStructType(sd, st);
+    // Its fields, its `__deinit__` and its methods are known.
+    UnlaidStructs.erase(st);
+    if (!populated) {
       ok = false;
       ErroneousClasses.insert(sd->getName());
       continue;
@@ -255,6 +258,7 @@ bool Sema::populateStructs() {
     if (!st->getVariantEnum()) // a variant's fields: `E::V(1)` is the enum
       declareConstructor(sd, st);
   }
+  UnlaidStructs.clear(); // one that holds itself has no fields to wait for
   return ok;
 }
 
@@ -416,23 +420,7 @@ bool Sema::checkValueSlotMethod(const ast::FuncDecl *fn,
   msg += typeKindWord(owner);
   msg += " '" + type + "' is its ";
   msg += name == names::kMethodEquals ? "'=='" : "text";
-  // The type as a block writes it: `Pair<A, B>` for an instance of the
-  // template `struct Pair<A, B>`.
-  std::string written = type;
-  const size_t lt = type.find('<');
-  if (const ast::Decl *tmpl = lt == std::string::npos
-                                  ? nullptr
-                                  : typeTemplate(type.substr(0, lt))) {
-    written = detail::templateDeclName(tmpl);
-    const std::vector<const std::string *> &params =
-        *detail::typeParamsOf(tmpl);
-    for (size_t i = 0; i < params.size(); ++i)
-      written += (i ? ", " : "<") + *params[i];
-    written += ">";
-  }
-  msg += ": write it in an 'impl ";
-  msg += trait;
-  msg += " for " + written + "' block";
+  msg += ": write it in " + blockFor(type, trait);
   error(fn->getLocation(), msg);
   return false;
 }
@@ -817,25 +805,14 @@ bool Sema::checkStructBodies() {
 bool Sema::visitStructDecl(ast::StructDecl *node) {
   auto *st = Ctx.lookupStructType(node->getName());
   assert(st && "StructType must exist before its bodies are checked");
-  return checkValueBodies(st, node->getName(), node->getMethods(), st);
+  return checkValueBodies(st, node->getMethods());
 }
 
-bool Sema::checkValueBodies(ast::Type *owner, const std::string &name,
-                            const std::vector<ast::FuncDecl *> &methods,
-                            ast::StructType *st) {
-  const std::string kind = typeKindWord(owner);
+bool Sema::checkValueBodies(ast::Type *owner,
+                            const std::vector<ast::FuncDecl *> &methods) {
   const std::string aKind = typeKindPhrase(owner);
-
-  ClassContext ctx;
-  ctx.Struct = st;
-  ctx.Enum = ast::dyn_cast<ast::EnumType>(owner);
-  auto *savedCtx = CurrentClassCtx;
-  CurrentClassCtx = &ctx;
   bool ok = true;
-
   for (auto *method : methods) {
-    ctx.MethodName = method->getName();
-    ctx.ViewMethod = method->isView();
     // A value type's `self` is the receiver's storage, which is never
     // shared.
     if (method->isShared()) {
@@ -854,109 +831,9 @@ bool Sema::checkValueBodies(ast::Type *owner, const std::string &name,
       ok = false;
       continue;
     }
-    std::optional<TypeParamScope> params;
-    implTypeParamScope(params, method);
-
-    // The signature was resolved when the method joined the type
-    // (populateImplMethods); resolveType is idempotent.
-    ast::Type *retTy = Ctx.getVoidTy();
-    // The result's qualifier (`-> shared N`) is what its `return`s flow
-    // into, as a class method's is.
-    ast::Qualifier resultQual = method->getResultQual();
-    if (method->getReturnType()) {
-      FixedArrayAllowed = true;
-      const SlotType ret =
-          resolveSlot(method->getReturnType(), method->getLocation(),
-                      "method '" + method->getName() + "'");
-      retTy = ret.Ty;
-      if (resultQual.isUnique())
-        resultQual = ret.Qual;
-    }
-    std::vector<ast::Type *> paramTys;
-    for (auto &p : method->getParams()) {
-      FixedArrayAllowed = true;
-      // (The parameter's form is recorded on it, p.Qual.)
-      auto *pty = resolveSlot(p.ParamType, method->getLocation(),
-                              "parameter '" + p.getName() + "'")
-                      .Ty;
-      paramTys.push_back(pty ? pty : Ctx.getPoisonTy());
-    }
-    auto *savedRetTy = CurrentReturnType;
-    const ResultContext savedResult = CurrentResult;
-    const ast::Qualifier savedResultQual =
-        std::exchange(CurrentResultQual, resultQual);
-    CurrentReturnType = retTy;
-    {
-      ScopeGuard guard(*this);
-      // `self` is the receiver's storage: read-only in a `view fn`
-      // (frozenPlace), the caller's variable, field or element to change
-      // in any other method, as an `inout` parameter is.
-      CurrentScope->declare(names::kSelf, owner, {});
-      declareParams(method, paramTys);
-
-      if (method->getName() != names::kMethodInit) {
-        CurrentMethodUse = &MethodUses.emplace_back();
-        CurrentMethodUse->Struct = st;
-        CurrentMethodUse->Enum = ctx.Enum;
-        CurrentMethodUse->Decl = method;
-      }
-      // The method's moves, task handles and loop depths are its own (the
-      // prototype); a generic instance's methods are checked in the middle
-      // of another body, whose state comes back after.
-      Scope *savedFunctionScope = std::exchange(FunctionScope, CurrentScope);
-      std::unordered_map<std::string, ast::SourceLocation> savedTasks =
-          std::exchange(TaskLocals, {});
-      MovedMap savedMoves = std::exchange(MovedVars, {});
-      std::vector<LoopMoves> savedLoopMoves = std::exchange(LoopMoveStack, {});
-      const bool savedFlowEnded = std::exchange(FlowEnded, false);
-      std::unordered_map<std::string, unsigned> savedDeclDepths =
-          std::exchange(DeclLoopDepth, {});
-      const unsigned savedLoopDepth = std::exchange(LoopDepth, 0u);
-      TryBarrier ownCalls(*this); // checked in the middle of another body
-      bool bodyOk = visitBody(method->getBody()->getStatements());
-      if (bodyOk && !FlowEnded)
-        checkTasksAwaited(CurrentScope, nullptr, method->getLocation());
-      LoopDepth = savedLoopDepth;
-      DeclLoopDepth = std::move(savedDeclDepths);
-      FlowEnded = savedFlowEnded;
-      LoopMoveStack = std::move(savedLoopMoves);
-      MovedVars = std::move(savedMoves);
-      FunctionScope = savedFunctionScope;
-      TaskLocals = std::move(savedTasks);
-      CurrentMethodUse = nullptr;
-
-      if (!bodyOk) {
-        ok = false;
-      } else {
-        if (!returnsNoValue(retTy) &&
-            !detail::blockAlwaysReturns(method->getBody()->getStatements())) {
-          std::string msg = "non-void method '";
-          msg += method->getName();
-          msg += "' in " + kind + " '";
-          msg += name;
-          msg += "' does not always return a value";
-          error(method->getLocation(), msg);
-          ok = false;
-        }
-        // Every field is set on every path out of `__init__` (an enum has
-        // neither).
-        if (st && method->getName() == names::kMethodInit) {
-          std::vector<std::pair<std::string, ast::Type *>> fields;
-          fields.reserve(st->getNumFields());
-          for (size_t i = 0; i < st->getNumFields(); ++i)
-            fields.emplace_back(st->getFieldName(i), st->getElementType(i));
-          if (!checkInitFieldsAssigned(fields, method->getBody(),
-                                       method->getLocation(), "struct", name))
-            ok = false;
-        }
-      }
-    }
-    CurrentReturnType = savedRetTy;
-    CurrentResult = savedResult;
-    CurrentResultQual = savedResultQual;
+    if (!checkMethodBodyOnce(method, owner))
+      ok = false;
   }
-
-  CurrentClassCtx = savedCtx;
   return ok;
 }
 
