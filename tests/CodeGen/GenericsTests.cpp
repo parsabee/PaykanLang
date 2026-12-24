@@ -1042,3 +1042,245 @@ fn main() -> int {
   EXPECT_EQ(r.StdOut, "next\n4 0\n0\n-128 0 32767\n0\n0\n0 0 0\n0 0 0 0\n");
   g.expectNoLeaks("ALiteralInATupleArgumentHasTheRestsType");
 }
+
+// What a program does is what it says, wherever its declarations are: an
+// instance a field names before its argument is declared has the blocks
+// the argument's later ones let it have (#417), a conformance is a
+// subclass's whichever block says it first (#542), and a method of an
+// `impl` block infers its result where it is first called (#480).
+TEST(Generics, AProgramRunsAsWrittenWhateverItsOrder) {
+  struct Run {
+    const char *Program;
+    const char *Out;
+  };
+  const std::vector<Run> runs = {
+      {R"pkn(import ::io;
+trait Dup { view fn clone() -> Self; }
+class Holder { a: Bx<Late>?; }
+class Bx<T> { v: T; }
+impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.v.clone()); } }
+impl Dup for Bx<T>;
+class Late { n: int; }
+impl Cloneable for Late { view fn clone() -> Self { return Late(self.n + 1); } }
+fn dup<T is Dup>(x: view T) -> T { return x.clone(); }
+fn main() -> int { let b = dup(Bx<Late>(Late(1))); io::println(Str(b.v.n)); return 0; }
+)pkn",
+       "2\n"},
+      {R"pkn(import ::io;
+trait Dup { view fn clone() -> Self; }
+class Bx<T> { v: T?; }
+impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(None); } }
+impl Dup for Bx<T>;
+class W<T> { b: Bx<W<T>>?; n: T; }
+impl Cloneable for W<T is Cloneable> { view fn clone() -> Self { return W<T>(None, self.n.clone()); } }
+fn dup<T is Dup>(x: view T) -> T { return x.clone(); }
+fn main() -> int { let w = W<int>(None, 3); let b = dup(Bx<W<int>>(None)); io::println(Str(w.n)); return 0; }
+)pkn",
+       "3\n"},
+      {R"pkn(import ::io;
+class Holder { c: Cx<S>?; }
+class Cx<T> { v: T; }
+impl Cx<T is Cloneable> { view fn dup() -> T { return self.v.clone(); } }
+struct S { b: Bx<Late>; }
+class Bx<T> { v: T; }
+impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.v.clone()); } }
+class Late { n: int; }
+impl Cloneable for Late { view fn clone() -> Self { return Late(self.n + 1); } }
+fn main() -> int { let d = Cx<S>(S(Bx<Late>(Late(1)))).dup(); io::println(Str(d.b.v.n)); return 0; }
+)pkn",
+       "2\n"},
+      {R"pkn(import ::io;
+class Bx<T> { v: T?; }
+impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { io::println("bx clone"); return Bx<T>(None); } }
+struct W<T> { b: Bx<W<T>>?; n: T; }
+fn main() -> int {
+  let w = W<int>(Bx<W<int>>(None), 3).clone();
+  io::println(Str(w.n));
+  return 0;
+}
+)pkn",
+       "bx clone\n3\n"},
+      {R"pkn(import ::io;
+class Bx<T> { v: T; }
+impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { io::println("bx clone"); return Bx<T>(self.v.clone()); } }
+class Sub extn Bx<S> is Cloneable { k: int; }
+class Sub2 extn Sub { j: int; }
+impl Cloneable for Sub2;
+struct S { n: int; }
+fn main() -> int {
+  let c = Sub2(S(1), 2, 3).clone();
+  io::println(Str(c.v.n) + " " + Str(c.k) + " " + Str(c.j));
+  let b: Bx<S> = move c;
+  let d = b.clone();
+  io::println(Str(d.v.n));
+  return 0;
+}
+)pkn",
+       "1 2 3\n1\n"},
+      {R"pkn(import ::io;
+class Bx<T> { v: T; w: int; }
+impl Bx<T is Cloneable> { fn __init__(v: T) { self.v = move v; self.w = 7; } }
+class Sub extn Bx<S> { k: int; }
+class Sub2 extn Sub { j: int; }
+class Own extn Bx<S> { q: int; }
+impl Own { fn __init__(v: S) { __super__(move v); self.q = 9; } }
+struct S { n: int; }
+fn main() -> int {
+  let s = Sub2(S(1), 2, 3);
+  let o = Own(S(4));
+  io::println(Str(s.w) + " " + Str(s.k) + " " + Str(s.j) + " " + Str(o.w) + " " + Str(o.q));
+  return 0;
+}
+)pkn",
+       "7 2 3 7 9\n"},
+      {R"pkn(import ::io;
+class Bx<T> { v: T; }
+impl Bx<T is Cloneable> { view fn twice() -> int { return 2; } }
+impl Showable for Bx<T is Cloneable> { view fn toString() -> Str { return "bx"; } }
+class Sub extn Bx<S> { k: int; }
+struct S { n: int; }
+fn main() -> int { let s = Sub(S(1), 2); io::println(s.toString()); io::println(Str(s.twice())); return 0; }
+)pkn",
+       "bx\n2\n"},
+      {R"pkn(import ::io;
+trait Src { view fn read() -> int; }
+class X { view fn read() -> int => 1; }
+class X4 extn X;
+class X5 extn X4;
+impl Src for X4;
+fn get<T is Src>(s: T) -> int => s.read();
+fn main() -> int { io::println(get(X5()) + get(X4())); return 0; }
+)pkn",
+       "2\n"},
+      {R"pkn(import ::io;
+trait Named { view fn name() -> int; }
+struct V is Named { n: int; }
+impl V { view fn name() => self.n + twice(); view fn twice() => 2 * self.n; }
+impl Showable for V { view fn toString() => "V(" + self.n.toString() + ")"; }
+class C is Named { n: int; }
+impl C { view fn name() => self.n; }
+struct G<T> { v: T; }
+impl Named for G<T> { view fn name() => 1; }
+impl G<T is Copyable> { view fn get() => self.v; view fn both() => (self.get(), self.v); }
+class B<T> { v: T; }
+impl B<T is Copyable> { view fn get() => self.v; view fn twice() => (self.get(), self.get()); }
+struct H { n: int; }
+impl H { view fn map<U>(f: (int) -> U) => f(self.n); }
+enum E { A, B }
+impl E { view fn code() => 7; }
+fn twice() -> int => 2;
+fn show<T is Named>(x: T) -> int => x.name();
+fn main() -> int {
+  io::println(V(1).name());
+  io::println(V(3));
+  io::println(C(2).name());
+  io::println(G(5).get());
+  io::println(G(2.5).both().0);
+  io::println(B(7).twice().1);
+  io::println(H(5).map(fn(x: int) => x * 3));
+  io::println(E::A.code());
+  io::println(show(V(4)) + show(G(3)));
+  return 0;
+}
+)pkn",
+       "3\nV(3)\n2\n5\n2.5\n7\n15\n7\n7\n"},
+      {R"pkn(import ::io;
+class Bx<T> { k: int; }
+impl Bx<T is Cloneable> { view fn get() -> int { return 7; } }
+class Sub extn Bx<S>;
+class S { n: int; }
+impl Cloneable for S { view fn clone() -> Self { return S(self.n); } }
+fn main() -> int { io::println(Str(Sub(1).get())); return 0; }
+)pkn",
+       "7\n"},
+      {R"pkn(import ::io;
+trait Named { view fn name() -> int; }
+class Cx<T> { k: int; }
+impl Cx<T is Cloneable> { view fn name() -> int { return 3; } }
+class Sub extn Cx<LateS>;
+impl Named for Sub;
+struct LateS { n: int; }
+fn show<T is Named>(x: T) -> int => x.name();
+fn main() -> int { io::println(Str(show(Sub(1)))); return 0; }
+)pkn",
+       "3\n"},
+      {R"pkn(import ::io;
+class Base { tag: int; view fn clone() -> Self; }
+class Sub<T> extn Base { v: T; }
+impl Cloneable for Sub<T is Cloneable> { view fn clone() -> Self { return Sub<T>(self.tag, self.v.clone()); } }
+class Holder { s: Sub<LateS>?; }
+struct LateS { n: int; }
+fn main() -> int { let s = Sub<LateS>(1, LateS(2)); let t = s.clone(); io::println(Str(t.v.n)); return 0; }
+)pkn",
+       "2\n"},
+      {R"pkn(import ::io;
+class Bx<T> { k: int; }
+impl Showable for Bx<T is Cloneable> { view fn toString() -> Str { return "bx " + Str(self.k); } }
+class C2 extn C1 { view fn two() -> int { return 2; } }
+class C1 extn Bx<LateS> { view fn one() -> int { return 1; } }
+struct LateS { n: int; }
+fn main() -> int {
+  let a: Bx<LateS> = C2(3);
+  io::println(a.toString());
+  let b: C1 = C2(4);
+  io::println(b);
+  io::println(Str(b.one()));
+  return 0;
+}
+)pkn",
+       "bx 3\nbx 4\n1\n"},
+      {R"pkn(import ::io;
+class Bx<T> { k: int; }
+impl Showable for Bx<T is Cloneable> { view fn toString() -> Str { return "bx " + Str(self.k); } }
+class Sub extn Bx<LateS> { view fn tag() -> int { return 9; } }
+struct LateS { n: int; }
+fn main() -> int { let a: Bx<LateS> = Sub(3); io::println(a.toString()); io::println(Sub(4)); io::println(Str(Sub(5).tag())); return 0; }
+)pkn",
+       "bx 3\nbx 4\n9\n"},
+      {R"pkn(import ::io;
+class Bx<T> { k: int; }
+impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { io::println("bx"); return Bx<T>(self.k); } }
+class Sub extn Bx<LateS> { view fn tag() -> int { return 9; } }
+impl Cloneable for Sub { view fn clone() -> Self { io::println("sub"); return Sub(self.k); } }
+struct LateS { n: int; }
+fn main() -> int { let a: Bx<LateS> = Sub(3); let c = a.clone(); io::println(Str(c.k)); let s = Sub(4); io::println(Str(s.tag())); return 0; }
+)pkn",
+       "sub\n3\n9\n"},
+      {R"pkn(import ::io;
+class Bx<T> { k: int; }
+impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { io::println("bx"); return Bx<T>(self.k); } }
+class C2 extn C1 { view fn two() -> int { return 2; } }
+impl Cloneable for C2 { view fn clone() -> Self { io::println("c2"); return C2(self.k); } }
+class C1 extn Bx<LateS> { view fn one() -> int { return 1; } }
+impl Cloneable for C1 { view fn clone() -> Self { io::println("c1"); return C1(self.k); } }
+struct LateS { n: int; }
+fn main() -> int {
+  let a: Bx<LateS> = C2(3);
+  let c = a.clone();
+  let b: C1 = C2(4);
+  io::println(Str(c.k + b.one()));
+  let d = b.clone();
+  io::println(Str(d.k));
+  return 0;
+}
+)pkn",
+       "c2\n4\nc2\n4\n"},
+      {R"pkn(import ::io;
+class Bx<T> { k: int; }
+impl Cloneable for Bx<T>;
+impl !Sendable for Bx<T is Cloneable>;
+class Cx<T> { k: int; }
+impl Cx<T is Sendable> { view fn get() -> int { return 5; } }
+struct S { b: Bx<S>?; c: Cx<S>?; }
+fn main() -> int { io::println(Str(Cx<S>(1).get())); return 0; }
+)pkn",
+       "5\n"},
+  };
+  for (const Run &run : runs) {
+    LeakGuard g;
+    auto r = compileAndRun(run.Program);
+    ASSERT_TRUE(r.CompileOk) << run.Program << r.StdErr;
+    EXPECT_EQ(r.StdOut, run.Out) << run.Program;
+    g.expectNoLeaks("AProgramRunsAsWrittenWhateverItsOrder");
+  }
+}

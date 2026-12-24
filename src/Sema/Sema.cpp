@@ -4526,8 +4526,11 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
     const size_t lt = ct->getName().find('<');
     const std::string fix = S.isListFix(ct->getName(), names::kTraitCloneable);
     const std::string field = S.underivableField(ct);
+    const std::string out = S.optOutReason(ct, names::kTraitCloneable);
     std::string why =
-        !field.empty() ? "it cannot derive a 'clone' (" + field + "): write one"
+        !out.empty() ? out
+        : !field.empty()
+            ? "it cannot derive a 'clone' (" + field + "): write one"
         : !fix.empty() ? fix + " to derive its 'clone', or write one"
         : lt == std::string::npos
             ? "it is not declared Cloneable and has no 'clone'"
@@ -4597,6 +4600,10 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
                                     S.declaringClass(ct, node->getMethodName()))
                               : vt,
                            writtenName, node->getLocation()))
+    return nullptr;
+  // A result inferred from the method's expression is known once its body
+  // is checked (#480).
+  if (!S.inferMethodResult(method, node->getLocation()))
     return nullptr;
 
   // `destroy` is the compiler-generated ARC destructor; it runs automatically
@@ -6390,7 +6397,7 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   if (!declareTraits(node))
     ok = false;
   // `impl` blocks by their class or struct, whose methods they join in
-  // checkClassDecls / populateStructs (a generic class's, in
+  // populateClasses / populateStructs (a generic class's, in
   // registerGenericTemplates, when instantiated).
   for (auto *im : node->getImplDecls())
     if (im->getTypeParams().empty())
@@ -6420,9 +6427,14 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   // Register class types, fields, method signatures, and constructors first, so
   // that function signatures below can name class types (e.g. a function that
   // takes or returns a class).  Method bodies are deferred (checkClassBodies).
-  if (!node->getClassDecls().empty())
-    if (!checkClassDecls(node->getClassDecls()))
-      ok = false;
+  // Every type is named before any is laid out, and what each implements is
+  // recorded in between: a bound an instance in a field asks of a type is
+  // answered by the type's blocks wherever they are written (#417).
+  if (!declareClasses(node->getClassDecls()))
+    ok = false;
+  recordConformances(node);
+  if (!populateClasses())
+    ok = false;
   if (!populateStructs())
     ok = false;
   // Then the enums' methods, whose signatures may name any of those types.
@@ -6488,8 +6500,11 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   }
 
   // The functions written `=> expression` with no result type: their
-  // bodies first, so every body below sees their result types.
+  // bodies first, so every body below sees their result types.  Then what
+  // a trait requires of a method whose result is inferred too.
   if (!inferResults(declaredFns))
+    ok = false;
+  if (!checkPendingInferredChecks(false))
     ok = false;
 
   if (!checkEntryPoint(node, declaredFns))
@@ -6514,6 +6529,8 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   // Bodies of the instantiations requested so far (and of any they request
   // in turn): checked last, like C++ instantiates at the end of the TU.
   if (!checkPendingInstantiations())
+    ok = false;
+  if (!checkPendingInferredChecks(true))
     ok = false;
   if (!checkBufferElements())
     ok = false;
@@ -6653,6 +6670,7 @@ bool Sema::visitEnumDecl(ast::EnumDecl *node) {
     auto *st = Ctx.registerStructType(name, sd->getLocation());
     st->setVariantOf(enumTy, enumTy->getNumVariants() - 1);
     enumTy->setPayload(enumTy->getNumVariants() - 1, st);
+    UnlaidStructs.insert(st);
     DeclaredStructs.push_back(sd);
     EnumPayloadStructs[node->getName()].push_back(name);
   }
@@ -8060,9 +8078,87 @@ bool Sema::inferResults(const std::vector<ast::FuncDecl *> &fns) {
 
 bool Sema::inferResultOf(const std::string &name, ast::SourceLocation loc) {
   auto it = InferredFunctions.find(functionKey(name));
-  if (it == InferredFunctions.end())
+  return it == InferredFunctions.end() || inferNow(it->second, loc);
+}
+
+bool Sema::inferMethodResult(const ast::MethodDecl *md,
+                             ast::SourceLocation loc) {
+  auto it = InferredMethods.find(md);
+  return it == InferredMethods.end() || inferNow(it->second, loc);
+}
+
+bool Sema::resultPending(const ast::MethodDecl *md) const {
+  auto it = InferredMethods.find(md);
+  return it != InferredMethods.end() && it->second.State == Inference::Pending;
+}
+
+bool Sema::bodyReady(InferredFunction &fn) {
+  if (!fn.Method || fn.Instance ||
+      (typeName(fn.Owner).find('<') == std::string::npos &&
+       !MemberInstanceOf.count(fn.Decl)))
     return true;
-  InferredFunction &fn = it->second;
+  // Checked as its instance's bodies are, while they wait.
+  auto p =
+      std::find_if(PendingInstantiations.begin(), PendingInstantiations.end(),
+                   [&](const PendingInstantiation &q) {
+                     const std::vector<ast::FuncDecl *> *methods =
+                         q.Class    ? &q.Class->getMethods()
+                         : q.Struct ? &q.Struct->getMethods()
+                         : q.Enum   ? &q.Enum->getMethods()
+                                    : nullptr;
+                     return methods && !FailedBoundInstances.count(q.Name) &&
+                            !DroppedInstances.count(q.Name) &&
+                            std::find(methods->begin(), methods->end(),
+                                      fn.Decl) != methods->end();
+                   });
+  if (p == PendingInstantiations.end())
+    return false;
+  fn.Instance = std::make_shared<PendingInstantiation>(*p);
+  return true;
+}
+
+bool Sema::checkPendingInferredChecks(bool all) {
+  bool ok = true;
+  // By index: inferring a method may ask for an instance, whose blocks'
+  // checks join the list.
+  for (size_t i = 0; i < PendingInferredChecks.size();) {
+    const bool ready =
+        all || std::all_of(PendingInferredChecks[i].Methods.begin(),
+                           PendingInferredChecks[i].Methods.end(),
+                           [&](const ast::MethodDecl *m) {
+                             auto it = InferredMethods.find(m);
+                             return it->second.State != Inference::Pending ||
+                                    bodyReady(it->second);
+                           });
+    if (!ready) {
+      ++i;
+      continue;
+    }
+    PendingInferredCheck c = std::move(PendingInferredChecks[i]);
+    PendingInferredChecks.erase(PendingInferredChecks.begin() +
+                                static_cast<std::ptrdiff_t>(i));
+    // One whose inference failed was reported: the comparison would only
+    // repeat it.
+    bool inferred = true;
+    for (const ast::MethodDecl *m : c.Methods)
+      inferred = inferMethodResult(m, m->getLocation()) && inferred;
+    if (!inferred) {
+      ok = false;
+      continue;
+    }
+    std::vector<InstantiationFrame> saved =
+        std::exchange(InstantiationStack, std::move(c.Frames));
+    {
+      OriginSource inOrigin(*this, c.Origin);
+      if (!c.Check())
+        ok = false;
+    }
+    InstantiationStack = std::move(saved);
+  }
+  return ok;
+}
+
+bool Sema::inferNow(InferredFunction &fn, ast::SourceLocation loc) {
   switch (fn.State) {
   case Inference::Done:
     return true;
@@ -8070,7 +8166,9 @@ bool Sema::inferResultOf(const std::string &name, ast::SourceLocation loc) {
     ++SuppressedFollowOns; // its own error was reported
     return false;
   case Inference::InProgress: {
-    const std::string shown = writtenName(displayName(name));
+    const std::string shown =
+        fn.Method ? fn.Decl->getName()
+                  : writtenName(displayName(fn.Decl->getName()));
     error(loc, "the result type of '" + shown +
                    "' is inferred from its expression, which uses '" + shown +
                    "' itself: write the result type, 'fn " + shown +
@@ -8081,6 +8179,12 @@ bool Sema::inferResultOf(const std::string &name, ast::SourceLocation loc) {
     if (!InferenceReady)
       return true; // the signatures are still being registered
     break;
+  }
+  // A method of an instance whose instance's bodies are not checked: its
+  // bounds or a block failed (reported).
+  if (!bodyReady(fn)) {
+    ++SuppressedFollowOns;
+    return false;
   }
   // Its body is checked now, as a body of its own: nothing of the body that
   // uses it (its scopes, lambdas, borrows, loops, class) is in scope there.
@@ -8118,7 +8222,10 @@ bool Sema::inferResultOf(const std::string &name, ast::SourceLocation loc) {
     {
       OriginSource inOrigin(*this, p->Origin);
       InstanceCode instance(*this, &p->Args);
-      ok = detail::withStackForBody([&] { return visitFuncDecl(fn.Decl); });
+      ok = detail::withStackForBody([&] {
+        return fn.Method ? checkMethodBody(fn.Decl, fn.Owner)
+                         : visitFuncDecl(fn.Decl);
+      });
     }
     InstantiatingTemplates = std::move(savedTemplates);
     InstantiationStack.resize(outer);
@@ -8134,7 +8241,10 @@ bool Sema::inferResultOf(const std::string &name, ast::SourceLocation loc) {
     CurrentInstantiationDepth = 0;
     {
       InstanceCode program(*this, nullptr);
-      ok = detail::withStackForBody([&] { return visitFuncDecl(fn.Decl); });
+      ok = detail::withStackForBody([&] {
+        return fn.Method ? checkMethodBody(fn.Decl, fn.Owner)
+                         : visitFuncDecl(fn.Decl);
+      });
     }
     InstantiatingTemplates = std::move(savedTemplates);
     InstantiationStack = std::move(savedStack);
@@ -8175,13 +8285,6 @@ bool Sema::rejectInferredMethods(ast::TranslationUnit *tu) {
         reportInferredMethod(m);
         ok = false;
       }
-  for (auto *im : tu->getImplDecls())
-    if (!im->getTypeParams().empty())
-      for (auto *m : im->getMethods())
-        if (!m->isStatic() && m->hasInferredResult()) {
-          reportInferredMethod(m);
-          ok = false;
-        }
   return ok;
 }
 

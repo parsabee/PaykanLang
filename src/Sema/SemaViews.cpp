@@ -766,13 +766,21 @@ bool Sema::checkViewNotReturned(const ast::Expr *e, const ast::Type *ty) {
     std::string msg = "'self' is read-only in 'view fn " + name +
                       "', so part of it can only be returned as a 'view'";
     // An override returns its result as the method it overrides does.  An
-    // instance of a generic class (`Box<Str>`) knows the result's type only
-    // with its parameters substituted.  (A struct's method overrides
-    // nothing.)
+    // instance of a generic type (`Box<Str>`) knows the result's type only
+    // with its parameters substituted, and an inferred one (#480) has none
+    // written.  (A struct's method overrides nothing.)
     const ast::ClassType *cls = CurrentClassCtx->ClassType;
+    const ast::Type *owner = cls ? cls : CurrentClassCtx->value();
+    const bool instance =
+        owner &&
+        typeName(const_cast<ast::Type *>(owner)).find('<') != std::string::npos;
     if (cls && cls->getSuperClass() && cls->getSuperClass()->findMethod(name))
       msg += "; the method it overrides returns a copy, so return a new value";
-    else if (cls && cls->getName().find('<') != std::string::npos)
+    else if (!CurrentReturnType)
+      msg += instance ? ": write its result type, with 'view' before it"
+                      : ": write its result type, '-> view " +
+                            typeName(const_cast<ast::Type *>(ty)) + "'";
+    else if (instance)
       msg += ": write 'view' before its result type";
     else
       msg += ": write '-> view " + typeName(CurrentReturnType) + "'";

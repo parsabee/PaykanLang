@@ -430,7 +430,7 @@ impl Inner<T> {
   static fn make() { let y: int = "s"; }
   view fn get<U>(u: U) { let z: int = "s"; }
 }
-impl Named for Inner<T> { view fn name() -> int { return 1; } }
+impl Named for Outer<T> { view fn name() -> int { return 1; } }
 class Mid<T> { i: Inner<T>?; }
 impl Mid<T> { view fn go(x: T) { let i = Inner<T>(move x); i.get<Str>("a"); } }
 class Outer<T> { m: Mid<T>?; }
@@ -451,11 +451,14 @@ fn main() -> int {
   const std::string str =
       "error: initializer of type 'Str' does not match declared type 'int' "
       "for variable '";
+  // (An instance whose block fails has no bodies checked: Outer<int>.)
   const std::string want =
-      ":8:27: error: 'view fn name() -> int' of class 'Inner<int>' does not "
-      "match 'view fn name() -> Str' of trait 'Named'\n" +
-      inner + ":4:15: " + str + "x'\n" + inner + ":5:22: " + str + "y'\n" +
-      inner + ":6:26: " + str + "z'\n" +
+      ":8:27: error: 'view fn name() -> int' of class 'Outer<int>' does not "
+      "match 'view fn name() -> Str' of trait 'Named'\n"
+      ":12:16: note: in instantiation of 'Outer<int>' requested here\n"
+      ":4:15: " +
+      str + "x'\n" + inner + ":5:22: " + str + "y'\n" + inner +
+      ":6:26: " + str + "z'\n" +
       ":10:60: note: in instantiation of 'Inner<int>.get<Str>' requested "
       "here\n" +
       outer + ":13:17: " + str + "w'\n" +
