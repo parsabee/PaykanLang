@@ -2086,6 +2086,140 @@ TEST(Driver, ErrorsInAnImportedTemplateNameItsGenericsPlainly) {
   std::filesystem::remove_all(dir);
 }
 
+// An importer's instance of a module's template is checked against what
+// the template's blocks implement, the module's own traits too, as the
+// module's own instance is (#418): the trait's type arguments under the
+// instance's, its requirements, a trait implemented twice, and an enum's
+// `is` entry.  From the module's source, its cache entry and a module file
+// alike; the importer's own trait of the same name is another trait.
+TEST(Driver, AnImportersInstanceIsCheckedByItsModulesBlocks) {
+  auto dir = std::filesystem::temp_directory_path() /
+             ("drv_instance_traits_" + std::to_string(getpid()));
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir / "lib");
+  std::filesystem::create_directories(dir / "mods" / "lib");
+  std::filesystem::create_directories(dir / "app");
+  std::ofstream(dir / "lib" / "gen.pkn")
+      << "import ::collections as cl;\n"
+         "trait Conv<Q> { view fn cv() -> int; }\n"
+         "trait Take<Q> { view fn take(q: view Q) -> int; }\n"
+         "trait Mark<Q>;\n"
+         "class Node { n: int; }\n"
+         "class B1<T> { v: T; }\n"
+         "impl Conv<shared T> for B1<T> { view fn cv() -> int { return 1; } }\n"
+         "class B2<T> { v: T; }\n"
+         "impl Take<int> for B2<T> { view fn take(q: view T) -> int { return "
+         "3; } }\n"
+         "class B3<T> { v: T; }\n"
+         "impl Mark<int> for B3<T>;\n"
+         "impl Mark<T> for B3<T>;\n"
+         "struct B4<T> { f0: T; }\n"
+         "impl Conv<cl::HashSet<T>> for B4<T> { view fn cv() -> int { return "
+         "7; } }\n"
+         "enum E<T> is Conv<shared T> { A(v: T), B }\n";
+  const std::string main = "import lib::gen as g;\n"
+                           "trait Take<Q> { view fn other() -> int; }\n"
+                           "class Mine { n: int; }\n"
+                           "impl Take<int> for Mine { view fn other() -> int "
+                           "{ return 1; } }\n"
+                           "fn main() -> int {\n"
+                           "  let a = g::B1<int>(1);\n"
+                           "  let b = g::B2<bool>(True);\n"
+                           "  let c = g::B3<int>(1);\n"
+                           "  let d = g::B4<g::Node>(g::Node(1));\n"
+                           "  let e = g::E<int>::B;\n"
+                           "  return Mine(1).other();\n"
+                           "}\n";
+  std::ofstream(dir / "main.pkn") << main;
+  std::ofstream(dir / "app" / "main.pkn") << main;
+  // A program that compiles writes the module's cache entry.
+  std::ofstream(dir / "ok.pkn")
+      << "import lib::gen as g;\nfn main() -> int { let n = g::Node(1); "
+         "return 0; }\n";
+  const std::string at = "cd " + dir.string() + " && " + kPaykan + " ";
+  std::vector<std::string> runs = {at + "--no-module-cache "};
+  if (hasBackend()) {
+    auto wrote = run(at + "ok.pkn 2>&1");
+    ASSERT_EQ(wrote.exitCode, 0) << wrote.out;
+    ASSERT_TRUE(
+        std::filesystem::exists(dir / ".paykan_cache" / "lib" / "gen.pkm"));
+    runs.push_back(at);
+    auto made = run(at + "--no-module-cache --emit-pkm --module-name=lib::gen "
+                         "-o mods/lib/gen.pkm lib/gen.pkn 2>&1");
+    ASSERT_EQ(made.exitCode, 0) << made.out;
+    runs.push_back("cd " + (dir / "app").string() + " && " + kPaykan +
+                   " --no-module-cache --module-path=../mods ");
+  }
+  for (const std::string &cmd : runs) {
+    auto r = run(cmd + "--check-only main.pkn 2>&1");
+    EXPECT_EQ(r.exitCode, 1) << cmd << "\n" << r.out;
+    EXPECT_EQ(countErrors(r.out), 5u) << cmd << "\n" << r.out;
+    for (const char *message :
+         {"lib/gen.pkn:7:1: error: 'shared' qualifies a reference; 'int' is a "
+          "value",
+          "main.pkn:6:11: note: in instantiation of 'B1<int>' requested here",
+          "lib/gen.pkn:9:28: error: 'view fn take(view bool) -> int' of class "
+          "'B2<bool>' does not match 'view fn take(view int) -> int' of trait "
+          "'Take<int>'",
+          "lib/gen.pkn:12:1: error: class 'B3<int>' already implements "
+          "'Mark<int>'",
+          "lib/gen.pkn:14:1: error: 'Node' does not implement trait "
+          "'Hashable', which '::collections::HashSet' requires of 'K'",
+          "main.pkn:9:11: note: in instantiation of 'B4<Node>' requested here",
+          "lib/gen.pkn:15:14: error: 'shared' qualifies a reference; 'int' is "
+          "a value",
+          "main.pkn:10:11: note: in instantiation of 'E<int>' requested here"})
+      EXPECT_NE(r.out.find(message), std::string::npos) << cmd << "\n"
+                                                        << message << "\n"
+                                                        << r.out;
+  }
+  std::filesystem::remove_all(dir);
+}
+
+// A method of a library's generic class that calls a type argument's
+// method gets no `view fn` warning when the module is built into a file
+// (#432): an importer's argument may have that method change its object,
+// and the importer of the file then runs the method as it is written.
+TEST(Driver, AModuleFileHoldsNoViewFnAdviceAnImporterWouldBreakOn) {
+  if (!hasBackend())
+    GTEST_SKIP() << "needs a backend";
+  auto dir = std::filesystem::temp_directory_path() /
+             ("drv_view_fn_argument_" + std::to_string(getpid()));
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir / "mods");
+  std::filesystem::create_directories(dir / "app");
+  std::ofstream(dir / "lib.pkn")
+      << "class Two<T> { v: T; n: int; }\n"
+         "impl Two<T is Hashable> {\n"
+         "  fn which() -> int { return self.v.code(); }\n"
+         "}\n"
+         "class K1 { n: int; view fn code() -> int { return self.n; } }\n"
+         "impl Hashable for K1 { view fn hash() -> int { return self.n; } }\n"
+         "fn useLib() -> int {\n"
+         "  b = Two<K1>(K1(1), 2);\n"
+         "  return b.which();\n"
+         "}\n";
+  std::ofstream(dir / "app" / "main.pkn")
+      << "import lib;\n"
+         "class K2 { n: int; fn code() -> int { self.n = self.n + 1; return "
+         "self.n; } }\n"
+         "impl Hashable for K2 { view fn hash() -> int { return self.n; } }\n"
+         "fn main() -> int {\n"
+         "  c = lib::Two<K2>(K2(1), 3);\n"
+         "  return c.which() + lib::useLib();\n"
+         "}\n";
+  auto made = run("cd " + dir.string() + " && " + kPaykan +
+                  " --no-module-cache --emit-pkm --module-name=lib -o "
+                  "mods/lib.pkm lib.pkn 2>&1");
+  ASSERT_EQ(made.exitCode, 0) << made.out;
+  EXPECT_EQ(made.out.find("warning"), std::string::npos) << made.out;
+  auto r = run("cd " + (dir / "app").string() + " && " + kPaykan +
+               " --no-module-cache --module-path=../mods main.pkn 2>&1");
+  EXPECT_EQ(r.exitCode, 3) << r.out;
+  EXPECT_EQ(r.out.find("warning"), std::string::npos) << r.out;
+  std::filesystem::remove_all(dir);
+}
+
 // And every other name of the module, or of a module it imports, that an
 // error at an importer's instance of its template spells, wherever in the
 // message it is: the trait of a block whose bound the instance does not meet

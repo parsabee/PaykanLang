@@ -571,11 +571,14 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// A qualifier written on a borrow (a `view` or `inout` parameter,
   /// result or local) is an error: a borrow takes the object whatever its
   /// qualifier, a `view` is read-only already, and an `inout` of an immutable
-  /// object could not change it (owner, 2026-11-02).  One a template's type
-  /// argument gave (`view T` with T = `shared Node`, Qualifier::FromArgument)
-  /// is the borrowed object's form, and stands (#368).
-  bool checkBorrowQualifier(ast::Qualifier q, ast::ParamMode mode,
-                            const std::string &what, ast::SourceLocation loc);
+  /// object could not change it (owner, 2026-11-02).  @p q is the borrow's
+  /// resolved qualifier (none for an `atomic` number, a cell) and @p written
+  /// its annotation: one only a template's type argument gave (`view T` with
+  /// T = `shared Node`) is the borrowed object's form, and stands (#368); one
+  /// written is an error whatever the argument is (#433).
+  bool checkBorrowQualifier(ast::Qualifier q, const ast::Type *written,
+                            ast::ParamMode mode, const std::string &what,
+                            ast::SourceLocation loc);
   /// Error (and false) when @p place is a `mutex`: its contents are reached
   /// only in a `lock` block.
   bool checkNotMutex(const ast::Expr *place, ast::SourceLocation loc);
@@ -1152,11 +1155,13 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     bool ChangesSelf = false; // writes `self`, calls a changing method on
                               // something reached through it, or returns
                               // part of it for its caller to change
-    /// Returns or stores a copy of part of `self` that holds a type
-    /// argument (`self.v` of a `T` field): another instance's would share
-    /// it, which a `view fn` cannot, so whether the template's method could
-    /// be one depends on the instance.
-    bool CopiesTypeArgument = false;
+    /// Whether the template's method could be a `view fn` depends on the
+    /// instance: it returns or stores a copy of part of `self` that holds a
+    /// type argument (`self.v` of a `T` field), which another instance's
+    /// would share and a `view fn` cannot, or calls a method on such a part
+    /// that its parameter's bounds do not require as a `view fn`, which
+    /// another instance's argument may have change its object (#432).
+    bool ArgumentDecides = false;
     std::vector<std::string> SelfCalls; // `self.m()` of a non-`view fn` m
   };
   std::deque<MethodUse> MethodUses; // stable addresses for CurrentMethodUse
@@ -1736,12 +1741,34 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// method of class or struct `C`, when @p qualified has that form.
   bool checkStaticMemberUse(const std::string &qualified,
                             ast::SourceLocation loc);
-  /// The private type @p ty names, anywhere in it, or "".
+  /// The private type @p ty names, anywhere in it, or "": none of
+  /// SurfaceSkip, and none another module's written as it is (`m::_T`,
+  /// refused where it resolves).
   std::string privateTypeIn(ast::Type *ty);
   /// A public declaration's type must not name a private type: @p what
   /// ("'f' is public but its result"), @p fix ("function"), reported.
   bool checkPublicSurface(const std::string &what, const std::string &fix,
                           ast::Type *ty, ast::SourceLocation loc);
+  /// The names privateTypeIn passes over: a template's type parameters,
+  /// which are no types of the module whatever their names, or the private
+  /// types an instance's arguments hold, which are whoever's made it.
+  StringSet SurfaceSkip;
+  /// checkPublicSurface of what a template's public members are written
+  /// with, once, for each of the module's own templates (#544): a generic
+  /// function's parameters and result, a class's or struct's public fields
+  /// and methods, and the members of their blocks (checkMethodTemplate
+  /// checks a generic method's).  An instance's are the template's.
+  bool checkTemplateSurfaces(ast::TranslationUnit *node);
+  /// checkPublicSurface of @p ty, the result an instance's body gave a
+  /// public member of a template: the private types the instance's
+  /// arguments hold are whoever's made it.  Reported for one instance of
+  /// each template (by @p name without its type arguments); the others fail
+  /// quietly.
+  bool checkInferredSurface(const std::string &name, const std::string &what,
+                            const std::string &fix, ast::Type *ty,
+                            ast::SourceLocation loc);
+  /// The templates checkInferredSurface reported.
+  StringSet InferredSurfaceReported;
   /// `m::_name` written in an importer: reported as private to its
   /// module, true; false when @p name is not of that form.  In another
   /// module's template (CurrentOrigin), `m` is a qualifier of that
@@ -1768,6 +1795,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// Whether a declaration's name is its module's own (`_f`, `_T`,
   /// `_T::f`): the first segment is private to the module.
   bool isModuleOwnName(const std::string &name) const;
+  /// Whether the function @p name is public: not its module's own, and a
+  /// type's static function not private by its own name (`P::_f`,
+  /// `P::__f`), as a method is not (#555).
+  bool isPublicFunction(const std::string &name) const;
   /// The canonical name of the module that declares @p ty (for an
   /// instantiation, its template's), "" for this module's own or a builtin.
   std::string moduleOf(ast::Type *ty);
@@ -2377,9 +2408,8 @@ public:
     /// The IFACE TRAIT records say which traits these are (pkm::TraitRec).
     std::vector<ast::TraitDecl *> Traits;
     /// The `impl` blocks of each of Classes and Structs, `impl Trait for`
-    /// blocks too: a built-in trait's gives an importer's instantiation the
-    /// trait, a block of the module's own trait only its methods (#147,
-    /// checkTraitImpl).
+    /// blocks too, which give an importer's instantiation the trait, the
+    /// module's own as well (Traits; checkTraitImpl).
     std::unordered_map<const ast::Decl *, std::vector<ast::ImplDecl *>> Impls;
     /// The generic methods and generic `static fn`s (#353) of the module's
     /// classes and structs that are not generic: `impl` blocks by the
@@ -2486,6 +2516,14 @@ public:
                                               std::string &error);
   static StatusOr<std::shared_ptr<ModuleTemplates>>
   decodeTemplates(std::span<const uint8_t> bytes, const std::string &canonical);
+  /// What decodeTemplates checks of @p im, a block a file holds for the
+  /// @p kind template @p name of @p mt, beyond its type parameters: what
+  /// the module's own compilation refuses of a block whatever its
+  /// instances are (registerGenericTemplates), its bounds, its trait and
+  /// that trait's form, and a `__deinit__` only some instances would have.
+  static Status checkFileBlock(const ast::ImplDecl &im, const char *kind,
+                               const std::string &name,
+                               const ModuleTemplates &mt);
 
   /// Whether every type the interface @p iface names, in its fields and
   /// signatures, is a builtin or one it describes, and no parameter is
@@ -2688,7 +2726,7 @@ private:
   /// @p e, a value that shares nothing here, is copied (returned or
   /// stored): in a method that is not a `view fn`, note when it is (or
   /// either branch of a conditional is) part of `self` that holds a type
-  /// argument (MethodUse::CopiesTypeArgument).
+  /// argument (MethodUse::ArgumentDecides).
   void noteTypeArgumentCopy(const ast::Expr *e);
   /// While a `match` arm binds a name: whether the subject is a `view`, so
   /// that the name is one too.
@@ -3409,9 +3447,10 @@ private:
   /// Why the instance @p instName has no method @p member (no `static fn`,
   /// with @p statics) although its template declares one: each `impl` block
   /// that has it, a trait's too, has a bound the instance's arguments do not
-  /// meet (`get` of `impl List<T is Copyable>` on a `List<Node>`).  The text
-  /// after "no method ... on type ...": "" when no block has the member, or
-  /// one that has it is the instance's.  Reports nothing.
+  /// meet (`get` of `impl List<T is Copyable>` on a `List<Node>`), or was
+  /// refused where it is written (RejectedBlocks).  The text after "no
+  /// method ... on type ...": "" when no block has the member, or one that
+  /// has it is the instance's.  Reports nothing.
   std::string unmetBlockOf(const std::string &instName,
                            const std::string &member, bool statics = false);
   /// The method @p name of @p ty, a class (its own or inherited, vtable or
@@ -3433,6 +3472,18 @@ private:
   /// template.
   std::unordered_map<const ast::Decl *, std::vector<ast::ImplDecl *>>
       TemplateImpls;
+  /// The blocks of those that were refused where they are written
+  /// (registerGenericTemplates): they join no instance.
+  std::unordered_map<const ast::Decl *, std::vector<const ast::ImplDecl *>>
+      RejectedBlocks;
+  /// @p im as it is written, `impl Conv<Undefined> for Box<T>` or
+  /// `impl Box<T is Nope>`; an `is` entry's as `is Conv<T[]>`.
+  std::string writtenBlock(const ast::ImplDecl *im) const;
+  /// Why @p ty does not implement @p trait when a block of its template
+  /// that would give it was refused (RejectedBlocks, or RefusedImpls by
+  /// checkBlockTraits): "'impl Conv<Undefined> for Box<T>' has an error";
+  /// "" otherwise.
+  std::string refusedBlockReason(const ast::Type *ty, const std::string &trait);
   /// The type parameters of the `impl` block an instantiation's method or
   /// `static fn` was copied from, by that block's own names (`impl Box<U>`):
   /// its declaration and its body are checked with those.
@@ -3477,15 +3528,19 @@ private:
   /// superclasses'), by canonical type.
   std::unordered_map<const ast::Type *, std::vector<TraitRef>> TraitImpls;
   /// The trait the block @p im says @p ty has by saying so, when it can be
-  /// told without resolving anything: a trait of the program's, or one
-  /// built in that a type has by its declaration, taking no type
-  /// arguments.  None for another module's (@p foreign) template's trait.
+  /// told without resolving anything: a trait of the program's (another
+  /// module's template's by its hidden qualifier), or one built in that a
+  /// type has by its declaration, taking no type arguments.
   std::optional<TraitRef> saidTrait(const ast::ImplDecl *im,
-                                    const ast::Type *ty, bool foreign) const;
+                                    const ast::Type *ty) const;
   /// The conformances recorded ahead (recordAhead), by block.
   std::unordered_map<const ast::ImplDecl *,
                      std::pair<const ast::Type *, TraitRef>>
       EarlyConformances;
+  /// What each block checkTraitImpl recorded implements, and for which
+  /// type: an error's reason quotes a requirement as the block meets it.
+  std::unordered_map<const ast::ImplDecl *, std::pair<ast::Type *, TraitRef>>
+      BlockTraits;
   /// The type `Self` names while a method's signature is resolved (in its
   /// body, the class or struct being checked), and while a free function or
   /// a `static fn` is declared or checked (its type, none for a free
@@ -3572,7 +3627,8 @@ private:
   /// Whether a function can name @p ty as an error of its result: not a
   /// type private to another module than the code's (CurrentOrigin's, in
   /// another module's template), nor, when @p publicExit, one private to
-  /// that module.
+  /// that module.  In another module's template, not the importer's own
+  /// type either, which that module cannot name (#558).
   bool canNameError(ast::Type *ty, bool publicExit);
   /// Whether @p src is a result or a set value that converts into @p dst
   /// (docs/language/20-errors.md, "Conversions"), or @p dst a result whose
@@ -3795,10 +3851,13 @@ private:
   /// that method.  Null for any other receiver, which calls its own method
   /// in the template, whatever its type in this instance.  The receiver's
   /// type parameter, where it was read (only where a bound requires the
-  /// method), in @p head.
-  const ast::FuncDecl *
-  boundRequirement(const ast::MethodCallExpr *call, std::string *trait,
-                   const std::string **head = nullptr) const;
+  /// method), in @p head.  A call goes through a bound that is a trait of
+  /// the program's taking no type arguments; with @p anyTrait, the
+  /// requirement of any bound is found.
+  const ast::FuncDecl *boundRequirement(const ast::MethodCallExpr *call,
+                                        std::string *trait,
+                                        const std::string **head = nullptr,
+                                        bool anyTrait = false) const;
   /// How rule 1 names the source of a covered expression: `'parseInt'`.
   std::string errorSource(const ast::Expr *e) const;
   /// The source a set value bound by `e: _` came from (its match's subject's
@@ -4097,15 +4156,37 @@ private:
   std::unordered_set<const ast::ImplDecl *> RefusedImpls;
   bool checkImplForm(const ast::ImplDecl *im, const std::string &trait,
                      bool builtin, const std::string &what);
+  /// Why @p im, a block of @p trait (@p builtin, or not), is wrong in its
+  /// form for every type, @p what (`class 'Box<T>'`): an opt-out of a trait
+  /// no structure gives, or with methods, or a block of a trait a type has
+  /// by what it holds or is; "" when it is not.  @p at is where to say so.
+  /// checkImplForm reports it; decodeTemplates refuses a file that has one.
+  static std::string implFormError(const ast::ImplDecl *im,
+                                   const std::string &trait, bool builtin,
+                                   const std::string &what,
+                                   ast::SourceLocation &at);
+  /// That a bound of an `impl` block names @p name, no built-in trait.
+  static std::string notBuiltinBoundError(const std::string &name);
+  /// Why @p im has a `__deinit__` it cannot have: in a block with bounds,
+  /// which only some instances have (#378); "" when it has none.  @p at is
+  /// the `__deinit__`.
+  static std::string conditionalDeinitError(const ast::ImplDecl *im,
+                                            const ast::FuncDecl *&at);
   /// Check the trait of @p im, an `impl Trait for` block of a template
   /// (`impl Conv<int> for Box<T>`): it names a trait, with as many type
   /// arguments as it takes, and each argument names types there are.  No
   /// instance changes that, so a block that fails is reported here, once,
   /// at the block; it is no part of the template, and joins none of its
-  /// instances.  What an argument is as a type is each instance's
-  /// (checkTraitImpl): nothing is resolved here, so nothing is
-  /// instantiated.
+  /// instances.  Nothing is resolved here, so nothing is instantiated: what
+  /// an argument is as a type is checkBlockTraits' and each instance's
+  /// (checkTraitImpl).
   bool checkImplTrait(const ast::ImplDecl *im);
+  /// The traits of the module's templates' blocks, each once, at its block,
+  /// once every type of the module is declared and before any instance's
+  /// copy is checked: what no instance changes (`Conv<Other<Node>>`,
+  /// `Conv<T[]>`), as a bound's are (checkBoundTrait).  A block that fails
+  /// is refused (RefusedImpls): its copies are follow-ons.
+  bool checkBlockTraits();
   /// Whether every name in the type annotation @p ann names a type: one of
   /// @p params, a class of the module, a type that resolves by its name,
   /// or a template given as many type arguments as it takes.  Reports at

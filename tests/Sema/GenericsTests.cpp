@@ -3588,29 +3588,142 @@ fn main() -> int {
                                                            << r.Diagnostics;
 }
 
-// A bound that names no trait is reported with its block, once, where it is
-// written: asking why a method of that block is missing reports nothing
-// more.
-TEST(Generics, AMissingMethodOfABlockWithABadBoundIsNotExplained) {
-  for (const char *program : {R"(class Box<T> { v: T; }
-impl Box<T is Copyable<int>> { view fn get() -> int { return 1; } }
+// A block refused where it is written (a trait or a bound that is not one,
+// a wrong number of type parameters) is reported there, once; what asks for
+// a member, the constructor, a `clone` or the trait it would give says the
+// block has an error (#418).
+TEST(Generics, AMemberOfARefusedBlockIsSaidToBeInIt) {
+  struct Case {
+    const char *Program;
+    const char *Errors;
+  };
+  const Case cases[] = {
+      {R"(trait Conv<Q> { view fn cv() -> int; }
+struct Box<T> { v: T; }
+impl Conv<Undefined> for Box<T> { view fn cv() -> int { return 1; } }
+fn use<X is Conv<int>>(x: view X) -> int { return x.cv(); }
+fn main() -> int { let a = Box<int>(1); return a.cv() + use(a); }
+)",
+       ":3:1: error: type argument 1 of trait 'Conv' has unknown class type "
+       "'Undefined'\n"
+       ":5:48: error: no method 'cv' on type 'Box<int>': 'cv' is in 'impl "
+       "Conv<Undefined> for Box<T>', which has an error\n"
+       ":5:57: error: 'Box<int>' does not implement trait 'Conv<int>', which "
+       "'use' requires of 'X': 'impl Conv<Undefined> for Box<T>' has an "
+       "error\n"},
+      {R"(class Bx<T> { v: T; w: int; }
+impl Bx<T is Nope> { fn __init__(v: T) { self.v = move v; self.w = 1; } }
+fn main() -> int { let b = Bx<int>(1); return b.w; }
+)",
+       ":2:14: error: the bounds of an 'impl' block name built-in traits "
+       "('Cloneable', 'Copyable', ...), not 'Nope'\n"
+       ":3:28: error: function 'Bx<int>' expects 2 argument(s), got 1 (it has "
+       "no '__init__': '__init__' is in 'impl Bx<T is Nope>', which has an "
+       "error, so it takes v: int, w: int)\n"},
+      {R"(class Bx<T> { v: T; }
+impl Cloneable for Bx<T is Nope> { view fn clone() -> Self { return Bx<T>(self.v); } }
+fn main() -> int { let b = Bx<int>(1); let c = b.clone(); return 0; }
+)",
+       ":2:28: error: the bounds of an 'impl' block name built-in traits "
+       "('Cloneable', 'Copyable', ...), not 'Nope'\n"
+       ":3:48: error: no method 'clone' on type 'Bx<int>': 'clone' is in "
+       "'impl Cloneable for Bx<T is Nope>', which has an error\n"},
+      {R"(class Bx<T> { v: T; }
+impl Cloneable for Bx<T is Nope> { view fn clone() -> Self { return Bx<T>(self.v); } }
+fn main() -> int { let b: Bx<int>? = Bx<int>(1); let c = b.clone(); return 0; }
+)",
+       ":2:28: error: the bounds of an 'impl' block name built-in traits "
+       "('Cloneable', 'Copyable', ...), not 'Nope'\n"
+       ":3:58: error: 'Bx<int>?' is not Cloneable: 'clone' is in 'impl "
+       "Cloneable for Bx<T is Nope>', which has an error\n"},
+      {R"(class Box<T> { v: T; }
+impl Nope for Box<T> { view fn cv() -> int { return 1; } }
+fn main() -> int { let b = Box<int>(1); return b.cv() - 1; }
+)",
+       ":2:1: error: unknown trait 'Nope'\n"
+       ":3:48: error: no method 'cv' on type 'Box<int>': 'cv' is in 'impl Nope "
+       "for Box<T>', which has an error\n"},
+      {R"(class Box<T> { v: T; }
+impl Box<T is Nope> { view fn get() -> int { return 1; } static fn of() -> int { return 2; } }
 fn main() -> int {
   let b = Box<int>(1);
-  return b.get();
+  return b.get() + Box<int>::of();
 }
 )",
-                              R"(class Box<T> { v: T; }
-impl Box<T is Sendable<int>> { static fn of() -> int { return 1; } }
-fn main() -> int {
-  return Box<int>::of();
-}
-)"}) {
-    auto r = semaCheck(program);
-    EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
-    EXPECT_NE(r.Diagnostics.find(":2:15: error: trait '"), std::string::npos)
-        << r.Diagnostics;
-    EXPECT_EQ(r.Diagnostics.find(" is in 'impl "), std::string::npos)
-        << r.Diagnostics;
+       ":2:15: error: the bounds of an 'impl' block name built-in traits "
+       "('Cloneable', 'Copyable', ...), not 'Nope'\n"
+       ":5:10: error: no method 'get' on type 'Box<int>': 'get' is in 'impl "
+       "Box<T is Nope>', which has an error\n"
+       ":5:20: error: 'Box<int>' has no static function 'of': 'of' is in "
+       "'impl Box<T is Nope>', which has an error\n"},
+      {R"(class Box<T> { v: T; }
+impl Box<T is Copyable<int>> { view fn get() -> int { return 1; } }
+fn main() -> int { let b = Box<int>(1); return b.get(); }
+)",
+       ":2:15: error: trait 'Copyable' expects 0 type argument(s), got 1\n"
+       ":3:48: error: no method 'get' on type 'Box<int>': 'get' is in 'impl "
+       "Box<T is Copyable<int>>', which has an error\n"},
+      {R"(class Box<T> { v: T; }
+impl Box<T, U> { view fn get() -> int { return 1; } }
+fn main() -> int { let b = Box<int>(1); return b.get(); }
+)",
+       ":2:1: error: 'impl Box' names 2 type parameter(s); generic class 'Box' "
+       "has 1\n"
+       ":3:48: error: no method 'get' on type 'Box<int>': 'get' is in 'impl "
+       "Box<T, U>', which has an error\n"},
+      {R"(import ::collections as cl;
+struct Key<T> { k: T; }
+impl Hashable for Key<T is Nope> { view fn hash() -> int { return 1; } }
+fn main() -> int { let m = cl::HashMap<Key<int>, int>(); return 0; }
+)",
+       ":3:28: error: the bounds of an 'impl' block name built-in traits "
+       "('Cloneable', 'Copyable', ...), not 'Nope'\n"
+       ":4:28: error: 'Key<int>' does not implement trait 'Hashable', which "
+       "'cl::HashMap' requires of 'K': 'impl Hashable for Key<T is Nope>' has "
+       "an error\n"},
+      {R"(trait T { view fn cv() -> int; }
+class Box<T> { v: T; }
+impl T for Box<T> { view fn cv() -> int { return 1; } }
+fn via<A is T>(a: view A) -> int { return a.cv(); }
+fn main() -> int { let b = Box<int>(1); return b.cv() + via(b); }
+)",
+       ":3:1: error: 'T' is a type parameter of the 'impl' block for 'Box', "
+       "not "
+       "a trait\n"
+       ":5:48: error: no method 'cv' on type 'Box<int>': 'cv' is in 'impl T "
+       "for Box<T>', which has an error\n"
+       ":5:57: error: 'Box<int>' does not implement trait 'T', which 'via' "
+       "requires of 'A': 'impl T for Box<T>' has an error\n"},
+      // A block is named as written: an opt-out's `!`, and every bound.
+      {R"(trait Conv<Q> { view fn cv() -> int; }
+class Box<T> { v: T; }
+impl !Hashable for Box<T> { view fn cv() -> int => 1; }
+impl Conv<Undefined> for Box<T is Copyable & Sendable> { view fn cw() -> int => 1; }
+fn main() -> int { b = Box<int>(1); return b.cv() + b.cw(); }
+)",
+       ":3:1: error: class 'Box<T>' cannot opt out of 'Hashable': a type "
+       "implements it only by saying so, so there is nothing to opt out of\n"
+       ":4:1: error: type argument 1 of trait 'Conv' has unknown class type "
+       "'Undefined'\n"
+       ":5:44: error: no method 'cv' on type 'Box<int>': 'cv' is in 'impl "
+       "!Hashable for Box<T>', which has an error\n"
+       ":5:53: error: no method 'cw' on type 'Box<int>': 'cw' is in 'impl "
+       "Conv<Undefined> for Box<T is Copyable & Sendable>', which has an "
+       "error\n"},
+      // A block that has no error but whose bound the argument misses is
+      // not said to have one.
+      {R"(class Node { n: int; }
+class Set<K is Hashable> { k: K?; }
+class Box<T> { v: T; }
+impl Hashable for Box<T is Hashable> { view fn hash() -> int => 1; }
+fn main() -> int { s = Set<Box<Node>>(None); return 0; }
+)",
+       ":5:24: error: 'Box<Node>' does not implement trait 'Hashable', which "
+       "'Set' requires of 'K'\n"},
+  };
+  for (const Case &c : cases) {
+    auto r = semaCheck(c.Program);
+    EXPECT_EQ(errorsAndNotes(r.Diagnostics), c.Errors) << c.Program;
   }
 }
 

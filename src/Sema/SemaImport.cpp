@@ -2918,6 +2918,66 @@ std::vector<uint8_t> Sema::encodeTemplates(const ModuleTemplates &mt,
   return pkm::writeTemplates(t);
 }
 
+Status Sema::checkFileBlock(const ast::ImplDecl &im, const char *kind,
+                            const std::string &name,
+                            const ModuleTemplates &mt) {
+  // What the module's own compilation refuses of a block whatever its
+  // instances are (registerGenericTemplates).  A bound names a built-in
+  // trait, which takes no type arguments.
+  for (const auto &bs : im.getTypeParamBounds())
+    for (ast::Type *b : bs) {
+      const auto *g = ast::dyn_cast<ast::GenericType>(b);
+      if (!names::isBuiltinTrait(traitAnnotationName(b)) ||
+          (g && g->getNumArgs() != 0))
+        return Status::error(
+            "TMPL: " + notBuiltinBoundError(
+                           names::withoutHiddenPrefixes(ast::typeName(b))));
+    }
+  if (const ast::FuncDecl *at = nullptr;
+      !conditionalDeinitError(&im, at).empty())
+    return Status::error("TMPL: " + conditionalDeinitError(&im, at));
+  ast::Type *ref = im.getTrait();
+  if (!ref)
+    return Status::ok();
+  // The trait is a built-in one, or the module's own with as many type
+  // arguments as it takes (by its hidden qualifier, as the bodies name
+  // it), or a trait of a module the bodies use.
+  const std::string trait = traitAnnotationName(ref);
+  const auto *g = ast::dyn_cast<ast::GenericType>(ref);
+  const size_t args = g ? g->getNumArgs() : 0;
+  const bool builtin = names::isBuiltinTrait(trait);
+  const std::string own =
+      hiddenQualifier(mt.Module) + std::string(names::kQualSep);
+  bool known = builtin && args == 0;
+  if (trait.starts_with(own)) {
+    const std::string bare = trait.substr(own.size());
+    known = std::any_of(
+        mt.Traits.begin(), mt.Traits.end(), [&](const ast::TraitDecl *td) {
+          return td->getName() == bare && td->getTypeParams().size() == args;
+        });
+  } else if (!builtin) {
+    known =
+        std::any_of(mt.Uses.begin() + 1, mt.Uses.end(), [&](const auto &use) {
+          return trait.starts_with(hiddenQualifier(use.first) +
+                                   names::kQualSep);
+        });
+  }
+  if (!known)
+    return Status::error("TMPL: 'impl' block for '" + name + "' implements '" +
+                         names::withoutHiddenPrefixes(ast::typeName(ref)) +
+                         "', which is no trait the module has");
+  std::string what = std::string(kind) + " '" + name;
+  for (size_t i = 0; i < im.getTypeParams().size(); ++i)
+    (what += i ? ", " : "<") += *im.getTypeParams()[i];
+  what += ">'";
+  ast::SourceLocation at;
+  if (std::string why = implFormError(&im, names::withoutHiddenPrefixes(trait),
+                                      builtin, what, at);
+      !why.empty())
+    return Status::error("TMPL: " + why);
+  return Status::ok();
+}
+
 StatusOr<std::shared_ptr<Sema::ModuleTemplates>>
 Sema::decodeTemplates(std::span<const uint8_t> bytes,
                       const std::string &canonical) {
@@ -3065,6 +3125,8 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
     if (const std::string *p = twice(params))
       return Status::error("TMPL: duplicate type parameter '" + *p +
                            "' in 'impl' block for '" + name + "'");
+    if (Status s = checkFileBlock(*impls[i], kind, name, *mt); !s)
+      return s;
     mt->Impls[d].push_back(impls[i]);
   }
   // The blocks the templates' `is` lists stand for, where the module had

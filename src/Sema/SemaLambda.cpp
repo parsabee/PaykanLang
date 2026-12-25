@@ -267,8 +267,8 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
     // #368) is dropped: the lambda's function type carries none, so its
     // callers may lend any form, which its body must not keep a copy of.
     if (!q.isUnique()) {
-      if (!checkBorrowQualifier(q, p.Mode, "parameter '" + p.getName() + "'",
-                                p.Loc))
+      if (!checkBorrowQualifier(q, p.ParamType, p.Mode,
+                                "parameter '" + p.getName() + "'", p.Loc))
         ok = false;
       p.Qual = p.Mode != ast::ParamMode::Value && q.FromArgument
                    ? ast::Qualifier{}

@@ -206,20 +206,20 @@ void Sema::warnMissingViewFns() {
   // returns or stores part of `self` holding a type argument: `Box<int>`'s
   // `get` could, but `Box<Str>`'s returns a reference its caller may change
   // (or keeps one in a local, an array or a tuple), and an importer of the
-  // module may make a `Box<Str>` the module never sees.
+  // module may make a `Box<Str>` the module never sees.  Nor when it calls
+  // a method on such a part that no bound requires as a `view fn`
+  // (MethodUse::ArgumentDecides).
   std::set<Declared> cannot;
   for (const auto &[family, members] : families)
     if (!could.count(family) ||
         std::any_of(members.begin(), members.end(),
-                    [](const MethodUse *m) { return m->CopiesTypeArgument; }))
+                    [](const MethodUse *m) { return m->ArgumentDecides; }))
       cannot.insert(declarations.at(family));
   // A method that meets a requirement of a trait is declared as the
   // requirement is (sameSignature): one that is not a `view fn` keeps its
-  // marker, with its family, an inherited one too.  The module's own
-  // conformances are all there are: a built-in trait's requirements are
-  // `view fn`s, an importer's instance of a template does not implement the
-  // module's own trait (#147), and what the archetype check made
-  // (`Leaf<%T>`) is not the module's.
+  // marker, with its family, an inherited one too.  (A built-in trait's
+  // requirements are `view fn`s, and what the archetype check made
+  // (`Leaf<%T>`) is not the module's.)
   for (const auto &[implementer, traits] : TraitImpls) {
     auto *type = const_cast<ast::Type *>(implementer);
     auto *ct = ast::dyn_cast<ast::ClassType>(type);

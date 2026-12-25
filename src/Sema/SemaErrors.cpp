@@ -38,11 +38,6 @@ namespace sema {
 
 namespace {
 
-/// An instantiation shown by its template's name, as it was written.
-std::string writtenName(const std::string &shown) {
-  return shown.substr(0, shown.find('<'));
-}
-
 /// Whether @p ty, an annotation, is a result written with `!` (a parsed
 /// FallibleType, or an instance's copy of one), not a canonical result a
 /// type argument put there.
@@ -62,6 +57,18 @@ std::string markedArmText(const ast::MatchArm *arm, const std::string &ty) {
 }
 
 } // namespace
+
+std::string detail::writtenName(const std::string &name) {
+  std::string out;
+  size_t depth = 0;
+  for (const char c : name) {
+    depth += c == '<';
+    if (!depth)
+      out += c;
+    depth -= depth && c == '>';
+  }
+  return out;
+}
 
 std::string detail::article(const std::string &spelling) {
   const char c = spelling.empty() ? 'x' : spelling.front();
@@ -83,6 +90,7 @@ bool detail::isCallish(const ast::Expr *e) {
 namespace {
 using detail::article;
 using detail::isCallish;
+using detail::writtenName;
 } // namespace
 
 // -- Sets
@@ -120,6 +128,8 @@ Sema::withMembers(std::vector<ast::Type *> set,
 }
 
 bool Sema::canNameError(ast::Type *ty, bool publicExit) {
+  if (CurrentOrigin && moduleOf(ty).empty())
+    return false;
   // (privateTypeIn notes a private member of a set for its own message.)
   const bool savedInSet = std::exchange(PrivateInErrorSet, false);
   const std::string priv = privateTypeIn(ty);
@@ -489,7 +499,7 @@ Sema::ErrorExit Sema::errorExit() {
                                    : std::string();
     x.Public = !names::isPrivateName(name) && !isModuleOwnName(declared(owner));
   } else {
-    x.Public = !isModuleOwnName(declared(fn->getName()));
+    x.Public = isPublicFunction(declared(fn->getName()));
   }
   if (!method && fn->getName() == names::kMain) {
     x.K = ErrorExit::Kind::Main;
@@ -636,31 +646,57 @@ void Sema::limitErrorExit(ErrorExit &x) {
     auto t = Traits.find(trait);
     if (t == Traits.end())
       continue;
+    // As the block meets it: its `Self` and the trait's arguments put in
+    // (checkTraitImpl resolved it so), a template's by the copy of the
+    // instance whose code this is.  Else as the trait writes it.
+    auto said = BlockTraits.find(tb);
+    if (ast::Type *self = ct ? ct : CurrentClassCtx->value();
+        said == BlockTraits.end() && self)
+      if (auto copies = ImplsByClass.find(typeName(self));
+          copies != ImplsByClass.end())
+        for (const ast::ImplDecl *copy : copies->second)
+          if (auto of = ImplCopyOf.find(copy);
+              of != ImplCopyOf.end() && of->second == tb)
+            said = BlockTraits.find(copy);
     for (const ast::FuncDecl *req : t->second.Decl->getMethods()) {
       if (req->getName() != name)
         continue;
       if (!met.insert(req).second)
         break;
-      // The requirement's result as the trait writes it.
-      std::string reason = "'" + trait;
-      reason += "." + name + "' ('";
-      if (req->getReturnType()) {
-        reason += "-> ";
-        reason += typeName(req->getReturnType());
+      ast::Type *ret = const_cast<ast::Type *>(req->getReturnType());
+      std::string shown = trait;
+      std::string spelled = ret ? typeName(ret) : "";
+      bool resolved = false;
+      if (said != BlockTraits.end()) {
+        const TraitRef &tr = said->second.second;
+        Subst subst{{std::string(names::kSelfType), said->second.first}};
+        const auto &params = tr.Trait->Decl->getTypeParams();
+        for (size_t i = 0; i < params.size() && i < tr.Args.size(); ++i)
+          subst[*params[i]] = tr.Args[i];
+        RequiredSig sig;
+        resolved = resolveRequirement(req, subst, trait, sig);
+        if (resolved) {
+          // Spelled as written, with the arguments put in.
+          if (ret)
+            spelled = typeName(ast::ASTCloner(Ctx, subst).cloneType(ret));
+          ret = sig.Ret;
+          shown = traitRefName(tr);
+        }
       }
+      std::string reason = "'" + shown;
+      reason += "." + name + "' ('";
+      if (ret)
+        reason += "-> " + spelled;
       reason += "')";
       if (!sub.empty())
         reason += " for '" + sub + "'";
       reasons.push_back(std::move(reason));
-      auto *rf = req->getReturnType()
-                     ? ast::dyn_cast<ast::FallibleType>(
-                           const_cast<ast::Type *>(req->getReturnType()))
-                     : nullptr;
-      // Members as the trait resolves them, by name.
+      auto *rf = ret ? ast::dyn_cast<ast::FallibleType>(ret) : nullptr;
+      // Its members, or the trait's by name.
       std::vector<ast::Type *> set;
       if (rf)
         for (ast::Type *m : rf->getErrorTypes())
-          if (ast::Type *r = Ctx.lookupType(typeName(m)))
+          if (ast::Type *r = resolved ? m : Ctx.lookupType(typeName(m)))
             set.push_back(r);
       if (reasons.size() == 1) {
         x.Ceiling = std::move(set);
@@ -703,6 +739,15 @@ bool Sema::declarableErrors(const ErrorExit &x,
   replaced.clear();
   const bool ceiling = x.K == ErrorExit::Kind::Fixed;
   for (ast::Type *u : added) {
+    // An instance's type argument is the template's parameter, which a set
+    // cannot name yet: no declaration would hold in every instance (#558).
+    if (CurrentInstanceArgs &&
+        std::any_of(CurrentInstanceArgs->begin(), CurrentInstanceArgs->end(),
+                    [&](ast::Type *arg) {
+                      const auto *qt = ast::dyn_cast<ast::QualifiedType>(arg);
+                      return (qt ? qt->getInnerType() : arg) == u;
+                    }))
+      return false;
     ast::Type *named = nullptr;
     if (canNameError(u, x.Public)) {
       named = u;
@@ -918,9 +963,10 @@ void Sema::instanceParamBounds(const std::vector<const std::string *> *&params,
       *block = &it->second->getTypeParamBounds();
 }
 
-const ast::FuncDecl *
-Sema::boundRequirement(const ast::MethodCallExpr *call, std::string *trait,
-                       const std::string **receiverHead) const {
+const ast::FuncDecl *Sema::boundRequirement(const ast::MethodCallExpr *call,
+                                            std::string *trait,
+                                            const std::string **receiverHead,
+                                            bool anyTrait) const {
   ast::Type *recv = call->getReceiver()->getResolvedType();
   if (!recv || InstantiatingTemplates.empty() || !CurrentInstanceArgs)
     return nullptr;
@@ -943,8 +989,7 @@ Sema::boundRequirement(const ast::MethodCallExpr *call, std::string *trait,
   };
   std::vector<Candidate> candidates;
   const std::vector<ast::Type *> &args = *CurrentInstanceArgs;
-  for (size_t i = 0;
-       i < params->size() && i < args.size() && i < bounds->size(); ++i) {
+  for (size_t i = 0; i < params->size() && i < args.size(); ++i) {
     ast::Type *arg = args[i];
     if (auto *qt = ast::dyn_cast<ast::QualifiedType>(arg))
       arg = qt->getInnerType();
@@ -953,15 +998,19 @@ Sema::boundRequirement(const ast::MethodCallExpr *call, std::string *trait,
     auto add = [&](const std::vector<ast::Type *> &list) {
       for (const ast::Type *bound : list) {
         auto t = Traits.find(traitAnnotationName(bound));
-        if (t == Traits.end() || t->second.IsBuiltin ||
-            !t->second.Decl->getTypeParams().empty())
+        if (t == Traits.end() ||
+            (!anyTrait &&
+             (t->second.IsBuiltin || !t->second.Decl->getTypeParams().empty())))
           continue;
         for (const ast::FuncDecl *req : t->second.Decl->getMethods())
           if (req->getName() == call->getMethodName())
             candidates.push_back({(*params)[i], req, &t->first});
       }
     };
-    add((*bounds)[i]);
+    // The template's bounds, and its block's (a class with none of its own
+    // has an empty list).
+    if (i < bounds->size())
+      add((*bounds)[i]);
     if (block && i < block->size())
       add((*block)[i]);
   }

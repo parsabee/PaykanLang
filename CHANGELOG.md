@@ -1022,6 +1022,65 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- An importer's instance of another module's template was not checked against the trait its
+  module's `impl` blocks give it (#418): the block's trait arguments (`impl Conv<shared T>
+  for B1<T>` with `B1<int>`) and the trait's requirements (`take(q: view T)` against
+  `Take<int>`) went unchecked, and a block named twice was taken twice, so an importer
+  compiled and ran a program the module refuses in one file. From source, from the module
+  cache and from a module file, the instance is checked as the module's own is, with the
+  module's trait whatever the importer's own traits are named. An enum's `is` entry was
+  skipped the same way.
+- A part of a block's trait that no type argument changes was checked per instance (#418,
+  #433): `impl Conv<Other<Node>> for Box<T>`, with `Other<W is Copyable>`, and `impl
+  Conv<T[]> for Box<T>`, which no instance can meet, were accepted while `Box` had no
+  instance and reported once per instance after. Each block's trait, and each `is` entry,
+  is now checked once, at the block, with its type parameters as parameters (`type
+  argument 1 of trait 'Conv' has type 'T[]'`); what depends on the arguments
+  (`Conv<Other<T>>`) is still checked per instance, and a block refused at the block is not
+  reported again by its instances.
+- A member of a refused block was reported as missing (#418): `no method 'cv' on type
+  'Box<int>'`, or a bound the type plainly meets as unmet. The message says so: `'cv' is in
+  'impl Conv<Undefined> for Box<T>', which has an error`, and an unmet bound names the
+  block whose trait has the error.
+- A module file whose `impl` block no compilation writes was read as the module's (#419):
+  a bound that is not a built-in trait, or one with type arguments, a trait the module does
+  not have, or not with those type arguments, a block form no source may have (`impl
+  !Mark for`, `impl Sendable for`, an `impl !Copyable for` with methods), or a `__deinit__`
+  in a conditional block. `pkm check` and every importer refuse the file, as the module's
+  compilation refuses the source.
+- A borrow's qualifier was judged by the type argument (#433): `fn g<A>(f: (view shared
+  mutable A) -> int)` was accepted as `g<shared mutable Node>` and refused as `g<Node>`,
+  and a block's `impl Conv<(view T) -> int> for Bx<T>` was refused for `Bx<shared mutable
+  Node>`, where nothing is written on the borrow. A qualifier written on a borrow is an
+  error whatever the argument is, in a parameter, a result, a local or a lambda, and one
+  only the argument gives stands on every path.
+- A public generic function, and a public field or method of a public generic class or
+  struct, could name a private type (#544): the public surface check skipped templates, so
+  the library built and its importers failed inside it. A template's public members are
+  checked once, where they are written, as a non-generic declaration's are (a type
+  parameter is no private type, whatever its name), and a result an instance's body gives
+  is checked with the instance, the private types its arguments hold being whoever's made
+  it.
+- A type's `static fn _f` or `static fn __f` was checked as public (#555): it could not
+  name a private type, and an error it did not declare was advised as a public function's.
+  It is private by its own name, as a method is.
+- The reason an error cannot leave a method that implements a generic trait's requirement
+  quoted the requirement as the trait declares it (#545): `it implements 'Source.read' ('->
+  T ! A')` for `impl Source<int>`. It is quoted as the block meets it, `'Source<int>.read'
+  ('-> int ! A')`, an instance's block by its own arguments; and a requirement whose error
+  set is the trait's parameter (`trait Of<E> { view fn read() -> int ! E; }`) takes what
+  the block's argument is, where `impl Of<A>` refused an `A`.
+- An error that came into a template through a type argument was advised to be declared by
+  name (#558): in another module's template, `declare it ('-> int ! Mine')` named the
+  importer's class, which the module cannot name, and in any template the declaration held
+  for that instance only. No declaration is advised for such an error; one the template's
+  module names still is.
+- A generic method that calls a method on a type argument's part of `self` (`self.v.code()`)
+  was warned to be a `view fn` when every instance the module made had a `view fn code`
+  (#432); an importer's argument may have a `code` that changes its object, and following
+  the warning broke it. Such a call leaves the method to its instances, unless the
+  parameter's bound requires the method as a `view fn` (`self.v.hash()` under `T is
+  Hashable`), which is still warned.
 - Whether a bounded `impl` block joined an instance of its template depended on where the
   instance was first named (#417). A type declared earlier that held the instance
   (`class Holder { a: Bx<LateP>?; }` before `struct LateP`), a field whose type is an

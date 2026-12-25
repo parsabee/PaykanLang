@@ -556,10 +556,6 @@ bool Sema::checkEnumTraits(const ast::EnumDecl *ed, ast::EnumType *et,
     // (checkEnumTraitNames).
     if (repeated[i] || BadEnumEntries.count(entry))
       continue;
-    // Another module's own trait, which no importer resolves (#147), as
-    // checkTraitImpl leaves an imported template's block.
-    if (CurrentOrigin && !namesBuiltinTrait(entry))
-      continue;
     // `enum E is !Copyable`: the enum opts out, before its claims are
     // checked (checkEnumTraitNames checked the trait).
     const bool negated = ast::traitEntryNegated(ed, i);
