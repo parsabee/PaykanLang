@@ -420,6 +420,60 @@ TEST(ViewFn, AGenericMethodIsWarnedAboutForEveryInstance) {
   std::filesystem::remove_all(dir);
 }
 
+// A call on part of `self` that holds a type argument is the instance's
+// argument's method (#432): `Two<K1>`'s `which` never changes `self`, but
+// an importer's `Two<K2>` has a `code` that changes its object, so no
+// warning, which a library following it broke every such importer for.  A
+// method the parameter's bound requires as a `view fn` (`hash`) is one in
+// every instance, and so is a call on `self` itself: still warned.
+TEST(ViewFn, ACallOnATypeArgumentIsTheInstancesToDecide) {
+  const std::string warning = "never changes 'self': make it a 'view fn'";
+  auto dir = tempDir() / "view_fn_argument_calls";
+  std::filesystem::remove_all(dir);
+  const std::string lib =
+      writeModule(dir, "lib.pkn", R"(class Two<T> { v: T; n: int; }
+impl Two<T is Copyable> {
+  fn bump() -> int { self.n = self.n + 1; return self.n; }
+}
+impl Two<T is Hashable> {
+  fn which() -> int { return self.v.code(); }
+  fn hashed() -> int { return self.v.hash(); }
+  view fn peek() -> int { return self.n; }
+  fn viaSelf() -> int { return self.peek(); }
+}
+class K1 { n: int; view fn code() -> int { return self.n; } }
+impl Hashable for K1 { view fn hash() -> int { return self.n; } }
+fn useLib() -> int {
+  b = Two<K1>(K1(1), 2);
+  f = Two<float>(1.5, 1);
+  return b.which() + b.hashed() + b.viaSelf() + f.bump();
+}
+)");
+  const std::string main = writeModule(dir, "main.pkn", R"(import lib;
+class K2 { n: int; fn code() -> int { self.n = self.n + 1; return self.n; } }
+impl Hashable for K2 { view fn hash() -> int { return self.n; } }
+fn main() -> int {
+  c = lib::Two<K2>(K2(1), 3);
+  return c.which() + lib::useLib();
+}
+)");
+  for (const std::string &path : {lib, main}) {
+    SCOPED_TRACE(path);
+    auto r = semaCheckPath(path);
+    EXPECT_TRUE(r.Ok) << r.Diagnostics;
+    EXPECT_EQ(r.Diagnostics.find("'which' " + warning), std::string::npos)
+        << r.Diagnostics;
+    EXPECT_NE(r.Diagnostics.find("lib.pkn:7:3: warning: 'hashed' " + warning),
+              std::string::npos)
+        << r.Diagnostics;
+    // A call on `self` itself is the method's own.
+    EXPECT_NE(r.Diagnostics.find("lib.pkn:9:3: warning: 'viaSelf' " + warning),
+              std::string::npos)
+        << r.Diagnostics;
+  }
+  std::filesystem::remove_all(dir);
+}
+
 // The warnings come in source order, whatever order the types are made in
 // (`Late` is registered first, `Bag<Str>` made before `Bag<int>`) and
 // whatever the methods are called (`zeta` is declared before `alpha`), and

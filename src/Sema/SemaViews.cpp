@@ -248,6 +248,19 @@ bool Sema::checkMethodReceiver(const ast::MethodCallExpr *call,
   // it, as a `view fn` writes none of them: every receiver calls either, an
   // `atomic` one (whose cells are what it writes) included.  Neither changes
   // an ordinary field, so no other receiver check is their concern.
+  //
+  // On part of `self` that holds a type argument, the call is the
+  // instance's argument's method, which another instance's may not be, so
+  // the warning leaves the method alone, unless the parameter's bounds
+  // require it as a `view fn`, every argument's then being one.
+  if (const auto *id = ast::dyn_cast<ast::Identifier>(call->getReceiver());
+      CurrentMethodUse && CurrentClassCtx && !CurrentClassCtx->ViewMethod &&
+      !(id && id->getName() == names::kSelf) &&
+      holdsTypeArgument(call->getReceiver()))
+    if (const ast::FuncDecl *req =
+            boundRequirement(call, nullptr, nullptr, /*anyTrait=*/true);
+        !req || !req->isView())
+      CurrentMethodUse->ArgumentDecides = true;
   if (method->isAtomicMethod() || method->isView())
     return true;
   // A cell's tag is read for the call, so a method that may change its
@@ -728,7 +741,7 @@ void Sema::noteTypeArgumentCopy(const ast::Expr *e) {
     noteTypeArgumentCopy(te->getTrueExpr());
     noteTypeArgumentCopy(te->getFalseExpr());
   } else if (holdsTypeArgument(e)) {
-    CurrentMethodUse->CopiesTypeArgument = true;
+    CurrentMethodUse->ArgumentDecides = true;
   }
 }
 

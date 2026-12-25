@@ -791,6 +791,99 @@ fn main() -> int {
            .c_str()});
 }
 
+// A borrow is judged by the qualifier written on it (#433): one written
+// on a template's type parameter is an error whatever the argument is,
+// `shared mutable Node` as `Node`, and one only the argument gives is the
+// object's form and stands, in a block's trait as in a function's
+// parameter, a local or a lambda.  A block's trait refused `(view T) -> int`
+// for `Bx<shared Node>`, and `view shared A` was accepted for A = `shared
+// Node`.
+TEST(Qualifier, ABorrowIsJudgedByTheQualifierWrittenOnIt) {
+  auto bad = semaCheck(R"(class Node { n: int; }
+class Bx<T> { v: T; view fn m(x: view shared T) -> int { return 1; } }
+fn h(x: view Node) -> int { return x.n; }
+fn g<A>(f: (view shared mutable A) -> int) -> int { return 0; }
+fn p<A>(x: view shared A) -> int { return 1; }
+fn r<A>(x: A) -> view shared A { return x; }
+fn q<A>(a: A) -> int { v: view shared A = a; return 1; }
+fn main() -> int {
+  s: shared Node = Node(1);
+  b = Bx<shared Node>(s);
+  return g<shared mutable Node>(h) + g<Node>(h) + p<shared Node>(s) +
+         q<shared Node>(s) + b.m(s) + r<shared Node>(s);
+})");
+  EXPECT_EQ(bad.ErrorCount, 6u) << bad.Diagnostics;
+  const std::string fn = "parameter 'f' parameter 1";
+  expectErrors(
+      bad,
+      {(":2:31: " + noQualifierOnBorrow("parameter 'x'", "view shared", "view"))
+           .c_str(),
+       (":4:9: " + noQualifierOnBorrow(fn, "view shared mutable", "view"))
+           .c_str(),
+       (":4:9: " + noQualifierOnBorrow(fn, "view shared mutable", "view"))
+           .c_str(),
+       (":5:9: " + noQualifierOnBorrow("parameter 'x'", "view shared", "view"))
+           .c_str(),
+       (":6:1: " + noQualifierOnBorrow("the result of 'r<shared Node>'",
+                                       "view shared", "view"))
+           .c_str(),
+       (":7:24: " + noQualifierOnBorrow("local 'v'", "view shared", "view"))
+           .c_str()});
+  auto good = semaCheck(R"(trait Conv<Q> { view fn cv() -> int; }
+class Node { n: int; }
+class Bx<T> {
+  v: T;
+  view fn m(x: view T) -> int { return 1; }
+  view fn k() -> int { f = fn(x: view T) => 2; return f(self.v); }
+}
+impl Conv<(view T) -> int> for Bx<T> { view fn cv() -> int { return 1; } }
+fn h(x: view Node) -> int { return x.n; }
+fn g<A>(f: (view A) -> int) -> int { return 0; }
+fn q<A>(a: A) -> int { v: view A = a; return 1; }
+fn main() -> int {
+  s: shared Node = Node(1);
+  m: shared mutable Node = Node(2);
+  b = Bx<shared Node>(s);
+  c = Bx<shared mutable Node>(m);
+  return g<shared mutable Node>(h) + g<shared Node>(h) + q<shared Node>(s) +
+         b.m(s) + b.cv() + c.cv() + b.k() + c.k();
+})");
+  EXPECT_EQ(good.ErrorCount, 0u) << good.Diagnostics;
+}
+
+// Every place a borrow is written refuses a qualifier on it: a method's
+// result, a function type in a block's trait or in a bound (beside a type
+// parameter), a lambda's parameter, and a local with its type or without.
+TEST(Qualifier, EveryBorrowSiteRefusesAWrittenQualifier) {
+  auto r = semaCheck(R"(trait Conv<Q> { view fn cv() -> int; }
+class Node { n: int; view fn me() -> view shared Node { return self; } }
+class Bx<T> { v: T; }
+impl Conv<(view shared Node) -> int> for Bx<T> { view fn cv() -> int => 1; }
+fn g<T is Conv<(view shared Node, view T) -> int>>(t: view T) -> int => 1;
+fn main() -> int {
+  s: shared Node = Node(1);
+  f = fn(x: view shared Node) => x.n;
+  v: view shared = s;
+  w: view shared Node = s;
+  return f(s) + v.n + w.n;
+})");
+  EXPECT_EQ(r.ErrorCount, 6u) << r.Diagnostics;
+  const std::string arg = "type argument 1 of trait 'Conv' parameter 1";
+  expectErrors(
+      r,
+      {(":2:22: " +
+        noQualifierOnBorrow("the result of 'me'", "view shared", "view"))
+           .c_str(),
+       (":4:1: " + noQualifierOnBorrow(arg, "view shared", "view")).c_str(),
+       (":5:11: " + noQualifierOnBorrow(arg, "view shared", "view")).c_str(),
+       (":8:10: " + noQualifierOnBorrow("parameter 'x'", "view shared", "view"))
+           .c_str(),
+       (":9:3: " + noQualifierOnBorrow("local 'v'", "view shared", "view"))
+           .c_str(),
+       (":10:3: " + noQualifierOnBorrow("local 'w'", "view shared", "view"))
+           .c_str()});
+}
+
 // A unique or `shared mutable` object passes to `inout T` and to `view T`,
 // and is named by an `inout` or `view` local; `shared T` and a frozen object
 // pass to `view T` (and are read through a `view` local) but not to

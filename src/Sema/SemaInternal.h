@@ -56,6 +56,10 @@ bool isCallish(const ast::Expr *e);
 /// `a 'X'` or `an 'X'`, by the spelling's first letter.
 std::string article(const std::string &spelling);
 
+/// @p name without its type argument lists: an instantiation by its
+/// template's name, as it was written (`Box<int>::make` is `Box::make`).
+std::string writtenName(const std::string &name);
+
 /// Runs @p fn, on this thread's stack when kBodyStack of it is left, and
 /// otherwise on a thread of its own with a stack of kFreshStack, waiting for
 /// it.  A body checked where another body needs its result

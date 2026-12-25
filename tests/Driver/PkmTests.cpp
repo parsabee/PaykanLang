@@ -2550,6 +2550,136 @@ TEST(Pkm, TemplatesNoCompilationWritesAreRefused) {
   fs::remove_all(dir);
 }
 
+// A block no compilation of its module writes (#419): a bound that is no
+// built-in trait, a trait the module has not, or not with those type
+// arguments, a block of a form no source may have, or a '__deinit__' only
+// some instances would have.  The importer took each as the module's and
+// gave its instances the trait, or no trait at all.
+TEST(Pkm, BlocksNoCompilationWritesAreRefused) {
+  REQUIRE_BACKEND();
+  const fs::path dir =
+      fs::temp_directory_path() / ("pkm_badblock_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "lib" / "a.pkn", "trait Tr;\n");
+  writeFile(dir / "gen.pkn", "import lib::a;\n"
+                             "\n"
+                             "trait Conv<Q> {\n"
+                             "  view fn cv() -> Q;\n"
+                             "}\n"
+                             "\n"
+                             "trait Mark;\n"
+                             "\n"
+                             "class Box<T> {\n"
+                             "  v: T;\n"
+                             "}\n"
+                             "\n"
+                             "impl Conv<int> for Box<T is Copyable> {\n"
+                             "  view fn cv() -> int { return 1; }\n"
+                             "}\n"
+                             "\n"
+                             "impl Mark for Box<T>;\n"
+                             "\n"
+                             "impl a::Tr for Box<T>;\n"
+                             "\n"
+                             "impl Box<T> {\n"
+                             "  fn __deinit__() { }\n"
+                             "}\n");
+  writeFile(dir / "use" / "main.pkn", "import gen;\n"
+                                      "\n"
+                                      "fn main() -> int {\n"
+                                      "  return gen::Box<int>(1).cv();\n"
+                                      "}\n");
+  const std::string cd = "cd " + dir.string() + " && ";
+  fs::create_directories(dir / "pre" / "lib");
+  auto r = run(cd + paykanCmd() +
+               " --emit-pkm --module-name=lib::a -o pre/lib/a.pkm lib/a.pkn");
+  ASSERT_EQ(r.exitCode, 0) << r.out;
+  r = run(cd + paykanCmd() +
+          " --emit-pkm --module-name=gen -o pre/gen.pkm gen.pkn");
+  ASSERT_EQ(r.exitCode, 0) << r.out;
+  const std::string pristine = slurp(dir / "pre" / "gen.pkm");
+  // As written, with a block of another module's trait.
+  r = run(cd + "cd use && " + paykanCmd() +
+          " --no-module-cache --module-path=../pre main.pkn");
+  ASSERT_EQ(r.exitCode, 1) << r.out;
+  auto replace = [](std::string &text, const std::string &from,
+                    const std::string &to) {
+    const size_t at = text.find(from);
+    ASSERT_NE(at, std::string::npos) << from;
+    ASSERT_EQ(text.find(from, at + 1), std::string::npos) << from;
+    text.replace(at, from.size(), to);
+  };
+  const std::string bound = "(named-type @13:29-13:37 \"Copyable\")";
+  const std::string conv = "(for\n"
+                           "        (generic-type @13:6-13:15 \"$gen::Conv\"\n"
+                           "          (named-type \"int\")))";
+  const std::string mark = "(for\n"
+                           "        (named-type @17:6-17:10 \"$gen::Mark\"))";
+  const std::string deinit = "(type-params \"T\")\n"
+                             "      (methods\n"
+                             "        (fn @22:3-22:22 \"__deinit__\"";
+  struct Case {
+    std::string From, To, Why;
+  };
+  const Case cases[] = {
+      {bound, "(named-type \"$gen::Mark\")",
+       "the bounds of an 'impl' block name built-in traits ('Cloneable', "
+       "'Copyable', ...), not 'gen::Mark'"},
+      {bound, "(generic-type \"Copyable\" (named-type \"int\"))",
+       "the bounds of an 'impl' block name built-in traits ('Cloneable', "
+       "'Copyable', ...), not 'Copyable<int>'"},
+      {"\"$gen::Conv\"", "\"$gen::Nope\"",
+       "'impl' block for 'Box' implements 'gen::Nope<int>', which is no "
+       "trait the module has"},
+      {mark, "(for (generic-type \"$gen::Mark\" (named-type \"int\")))",
+       "'impl' block for 'Box' implements 'gen::Mark<int>', which is no "
+       "trait the module has"},
+      {mark, "(for (generic-type \"Showable\" (named-type \"int\")))",
+       "'impl' block for 'Box' implements 'Showable<int>', which is no "
+       "trait the module has"},
+      {"\"$lib::a::Tr\"", "\"$lib::b::Tr\"",
+       "'impl' block for 'Box' implements 'lib::b::Tr', which is no trait "
+       "the module has"},
+      {mark, "(not (named-type \"$gen::Mark\"))",
+       "class 'Box<T>' cannot opt out of 'gen::Mark': a type implements it "
+       "only by saying so, so there is nothing to opt out of"},
+      {conv, "(not (named-type \"Copyable\"))",
+       "'impl !Copyable for' takes no methods"},
+      {mark, "(for (named-type \"Sendable\"))",
+       "'Sendable' is built in: a type is Sendable by what it holds, and "
+       "cannot be implemented (a class whose 'shared' links stay inside it "
+       "cannot say so yet)"},
+      {deinit,
+       "(type-params (bound \"T\" (named-type \"Copyable\")))\n"
+       "      (methods\n"
+       "        (fn @22:3-22:22 \"__deinit__\"",
+       "'__deinit__' cannot be in a conditional 'impl' block: every "
+       "'Box<T>' is destroyed the same way; declare it in 'impl Box<T>'"},
+  };
+  for (const Case &c : cases) {
+    SCOPED_TRACE(c.Why);
+    writeFile(dir / "pre" / "gen.pkm", pristine);
+    rewriteSection(dir / "pre" / "gen.pkm", paykan::pkm::Kind::Tmpl,
+                   [&](std::vector<uint8_t> &bytes) {
+                     auto t = paykan::pkm::readTemplates(bytes);
+                     ASSERT_TRUE(t) << t.status().message();
+                     replace((*t).Ast, c.From, c.To);
+                     bytes = paykan::pkm::writeTemplates(*t);
+                   });
+    const std::string why = "has a bad TMPL section: TMPL: " + c.Why;
+    r = run(cd + paykanCmd() + " pkm check pre/gen.pkm");
+    EXPECT_EQ(r.exitCode, 1) << r.out;
+    EXPECT_EQ(r.out, "pre/gen.pkm: corrupt: " + why + "\n");
+    r = run(cd + "cd use && " + paykanCmd() +
+            " --no-module-cache --module-path=../pre main.pkn");
+    EXPECT_EQ(r.exitCode, 1) << r.out;
+    EXPECT_TRUE(contains(r.out, "error: module 'gen' (../pre/gen.pkm) " + why +
+                                    ". Rebuild it from source.\n"))
+        << r.out;
+  }
+  fs::remove_all(dir);
+}
+
 // An instance record that names no template of its module, or one with
 // another number of parameters (#419): the importer read past the
 // template's type parameters and crashed, or took the record for a class
@@ -6921,7 +7051,7 @@ fn wrapn() -> Str { return greet(Dog()); }
 class Set<K is Hashable> { k: K; }
 struct _F { a: float; }
 class Holder<T> {
-  s: Set<_F>;
+  _s: Set<_F>;
 }
 )");
   writeFile(p.Dir / "lib" / "greeter.pkn",

@@ -8,6 +8,7 @@
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
+#include <sstream>
 
 using namespace paykan::test;
 
@@ -25,6 +26,17 @@ size_t countOf(const std::string &haystack, const std::string &needle) {
        at = haystack.find(needle, at + needle.size()))
     ++n;
   return n;
+}
+
+/// The errors and notes of @p diags, one per line, from the position on.
+std::string errorsAndNotes(const std::string &diags) {
+  std::istringstream in(diags);
+  std::string out;
+  for (std::string line; std::getline(in, line);)
+    if (line.find(": error: ") != std::string::npos ||
+        line.find(": note: ") != std::string::npos)
+      out += line.substr(line.find(".pkn:") + 4) + "\n";
+  return out;
 }
 
 } // namespace
@@ -1769,4 +1781,88 @@ fn main() -> int {
 }
 )");
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
+}
+
+// What a block's trait names whatever the instance is, a part that names
+// no type parameter or a form no argument makes right, is one error at the
+// block, with an instance or without, and none at an instance's request
+// (#418, #433).  What an argument makes wrong is that instance's.
+TEST(Trait, ABlocksTraitIsCheckedOnceAtTheBlock) {
+  struct Case {
+    const char *Program;
+    const char *Errors;
+  };
+  const char *const head = "trait Conv<Q> { view fn cv() -> int; }\n"
+                           "class Other<W is Copyable> { w: W; }\n"
+                           "class Node { n: int; }\n";
+  const Case cases[] = {
+      // No instance, two, and two made in a field's type before the block.
+      {"class Box<T> { v: T; }\n"
+       "impl Conv<Other<Node>> for Box<T> { view fn cv() -> int { return 1; } "
+       "}\n"
+       "fn main() -> int { return 0; }\n",
+       ":5:1: error: 'Node' does not implement trait 'Copyable', which 'Other' "
+       "requires of 'W': a unique reference, a 'Str' or a task is move-only\n"},
+      {"class Box<T> { v: T; }\n"
+       "impl Conv<Other<Node>> for Box<T> { view fn cv() -> int { return 1; } "
+       "}\n"
+       "fn main() -> int { let a = Box<int>(1); let b = Box<bool>(True); "
+       "return a.cv(); }\n",
+       ":5:1: error: 'Node' does not implement trait 'Copyable', which 'Other' "
+       "requires of 'W': a unique reference, a 'Str' or a task is move-only\n"},
+      {"class H { b: Box<int>; c: Box<bool>?; }\n"
+       "class Box<T> { v: T; }\n"
+       "impl Conv<Other<Node>> for Box<T> { view fn cv() -> int { return 1; } "
+       "}\n"
+       "fn main() -> int { let h = H(Box<int>(1), None); return h.b.cv(); }\n",
+       ":6:1: error: 'Node' does not implement trait 'Copyable', which 'Other' "
+       "requires of 'W': a unique reference, a 'Str' or a task is move-only\n"},
+      // Inside a part that names one.
+      {"class Box<T> { v: T; }\n"
+       "impl Conv<(T, Other<Node>)> for Box<T> { view fn cv() -> int { return "
+       "1; } }\n"
+       "fn main() -> int { let a = Box<int>(1); return 0; }\n",
+       ":5:1: error: 'Node' does not implement trait 'Copyable', which 'Other' "
+       "requires of 'W': a unique reference, a 'Str' or a task is move-only\n"},
+      {"class Box<T> { v: T; }\n"
+       "impl Conv<int[]> for Box<T> { view fn cv() -> int { return 1; } }\n"
+       "fn main() -> int { return 0; }\n",
+       ":5:1: error: type argument 1 of trait 'Conv' has type 'int[]': a slice "
+       "can only be a 'view' or 'inout' parameter\n"},
+      // A form wrong for every argument, worded with the parameter; an `is`
+      // entry's too.
+      {"class Box<T> { v: T; }\n"
+       "impl Conv<T[]> for Box<T> { view fn cv() -> int { return 1; } }\n"
+       "fn main() -> int { let a = Box<int>(1); let b = Box<bool>(True); "
+       "return 0; }\n",
+       ":5:1: error: type argument 1 of trait 'Conv' has type 'T[]': a slice "
+       "can only be a 'view' or 'inout' parameter\n"},
+      {"class L<T> is Conv<T[]> { v: T; }\n"
+       "fn main() -> int { let a = L<int>(1); let b = L<bool>(True); return "
+       "0; }\n",
+       ":4:15: error: type argument 1 of trait 'Conv' has type 'T[]': a slice "
+       "can only be a 'view' or 'inout' parameter\n"},
+      {"class Box<T> { v: T; }\n"
+       "impl Conv<atomic (T, int)> for Box<T> { view fn cv() -> int { return "
+       "1; } }\n"
+       "fn main() -> int { let a = Box<int>(1); return 0; }\n",
+       ":5:1: error: 'atomic' qualifies a reference; '(T, int)' is a value: "
+       "box it ('mem::Box<(T, int)>') to share what it holds\n"},
+      // What the argument makes wrong, at each instance that does.
+      {"class Box<T> { v: T; }\n"
+       "impl Conv<Other<T>> for Box<T> { view fn cv() -> int { return 1; } }\n"
+       "fn main() -> int { let a = Box<int>(1); let b = Box<Node>(Node(1)); "
+       "let c = Box<Str>(\"x\"); return a.cv(); }\n",
+       ":5:1: error: 'Node' does not implement trait 'Copyable', which 'Other' "
+       "requires of 'W': a unique reference, a 'Str' or a task is move-only\n"
+       ":6:49: note: in instantiation of 'Box<Node>' requested here\n"
+       ":5:1: error: 'Str' does not implement trait 'Copyable', which 'Other' "
+       "requires of 'W': a unique reference, a 'Str' or a task is move-only\n"
+       ":6:77: note: in instantiation of 'Box<Str>' requested here\n"},
+  };
+  for (const Case &c : cases) {
+    const std::string program = std::string(head) + c.Program;
+    auto r = semaCheck(program);
+    EXPECT_EQ(errorsAndNotes(r.Diagnostics), c.Errors) << program;
+  }
 }
