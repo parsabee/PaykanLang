@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -3118,9 +3119,13 @@ private:
   /// nullptr if one does not resolve.  @p overridden is the superclass
   /// method it overrides, if any.  A mistake that leaves the signature
   /// usable (an override that does not match) is reported and clears @p ok.
+  /// One refused is recorded in RefusedMethods.
   ast::MethodDecl *declareMethod(ast::FuncDecl *method, ast::Type *owner,
                                  const ast::MethodDecl *overridden,
                                  uint16_t flags, bool &ok);
+  ast::MethodDecl *resolveMethodDecl(ast::FuncDecl *method, ast::Type *owner,
+                                     const ast::MethodDecl *overridden,
+                                     uint16_t flags, bool &ok);
 
   /// Phase 4 for the `impl` blocks of @p cd's class: their methods join it.
   /// Those of the block @p only alone, when given.
@@ -3541,6 +3546,22 @@ private:
   /// type: an error's reason quotes a requirement as the block meets it.
   std::unordered_map<const ast::ImplDecl *, std::pair<ast::Type *, TraitRef>>
       BlockTraits;
+  /// Each requirement as a block meets it (checkBlockMeets), by its `Self`
+  /// and the trait's arguments, none where it does not resolve: a call
+  /// through a bound and an error's reason read it, so it is resolved, and
+  /// reported, once.
+  using RequiredFor = std::tuple<const ast::Type *, const ast::FuncDecl *,
+                                 std::vector<ast::Type *>>;
+  std::map<RequiredFor, std::optional<RequiredSig>> RequiredSigs;
+  /// The requirement @p req with the trait's arguments @p args as @p ty's
+  /// block, or a superclass's, meets it: nullptr when no block resolved it,
+  /// none when it did not resolve.
+  const std::optional<RequiredSig> *
+  requiredSigOf(const ast::Type *ty, const ast::FuncDecl *req,
+                const std::vector<ast::Type *> &args = {}) const;
+  /// The methods whose signatures were refused (declareMethod), by type: a
+  /// requirement one would have met asks nothing more of it (#556).
+  std::set<std::pair<const ast::Type *, std::string>> RefusedMethods;
   /// The type `Self` names while a method's signature is resolved (in its
   /// body, the class or struct being checked), and while a free function or
   /// a `static fn` is declared or checked (its type, none for a free
@@ -3589,14 +3610,14 @@ private:
   };
   /// A member's check that it implements Raisable, which needs the
   /// program's `impl` blocks: run now when they are known, else when they
-  /// are (checkPendingRaisables).  A member of a block's own requirement
-  /// keeps the requirement (its Trait null otherwise), noted with its
-  /// error as when it is checked at once.
+  /// are (checkPendingRaisables).
   struct PendingRaisable {
     ast::Type *Member;
     std::string SetText;
     ast::SourceLocation Loc;
-    BlockRequirement Requirement;
+    /// The trait whose own requirement names it (checkTraitDecls), which
+    /// is wrong for every block when it is not Raisable.
+    const ast::Decl *Of = nullptr;
   };
   std::vector<PendingRaisable> PendingRaisables;
   bool RaisablesKnown = false;
@@ -3843,7 +3864,8 @@ private:
   /// instance's body, a method call @p e of type @p ty on a receiver the
   /// template writes as a type parameter bounded by a trait with that method
   /// (boundRequirement) has the requirement's result, which the
-  /// implementation's converts to.
+  /// implementation's converts to: as the receiver's block met it.  None,
+  /// a follow-on, for a trait whose own checks failed.
   ast::Type *throughBound(ast::Expr *e, ast::Type *ty);
   /// The requirement a method call @p call of an instance's body is made
   /// through, its trait's name in @p trait: where the template writes the
@@ -4279,6 +4301,9 @@ private:
   /// Record `impl Trait for A` (@p ty, a class or a struct) and check that
   /// A has every method the trait requires, with its signature.
   bool checkTraitImpl(ast::ImplDecl *im, ast::Type *ty);
+  /// That @p ty, by its block @p im of trait @p tr, has every method the
+  /// trait requires, with its signature, and the block no other.
+  bool checkBlockMeets(ast::ImplDecl *im, ast::Type *ty, const TraitRef &tr);
   /// Whether method @p m has the signature @p sig of requirement @p req:
   /// its types, modes and forms (formMeets).
   static bool sameSignature(const ast::MethodDecl *m, const ast::FuncDecl *req,
@@ -5040,12 +5065,8 @@ private:
     const ast::Decl *BoundOf = nullptr;
     /// The requirement an implementation's block resolved when it was
     /// asked for (ResolvingRequirement), if any (else its Trait is null):
-    /// noted with its error.  One the requirement's own types asked for,
-    /// rather than an instantiation they made (OwnRequirement), is not
-    /// made once the trait's own checks failed (BadBounds), which were the
-    /// error.
+    /// noted with its error.
     BlockRequirement Requirement;
-    bool OwnRequirement = false;
   };
   std::vector<PendingBoundCheck> PendingBoundChecks;
   /// Set while checkPendingBounds runs the checks that waited.
@@ -5181,6 +5202,14 @@ private:
     size_t Depth = 0;
   };
   std::vector<PendingTraitImpl> PendingTraitImpls;
+  /// The blocks checkTraitImpl recorded before the checks that wait
+  /// for the `impl` blocks were made, compared with their requirements
+  /// after those (checkWaitingBlocks): a requirement a check finds wrong,
+  /// for every implementation or for a block, is that error, and no
+  /// block's missing method (#511, #512).
+  std::vector<PendingTraitImpl> WaitingBlocks;
+  bool RequirementsDecided = false;
+  bool checkWaitingBlocks();
   /// A comparison of a trait's requirement with methods whose results are
   /// not inferred yet, made again once they are, where it was asked.
   struct PendingInferredCheck {

@@ -530,6 +530,25 @@ fn main() -> int { b = Bx<bool>(True); return 0; }
                 ":30:41: error: 'B' from 'fb' is not handled, and 'read' "
                 "cannot return it: it implements 'Of<A>.read' ('-> int ! A'): "
                 "handle it with 'match'"});
+  // A requirement the block does not meet, its parameter wrong for the
+  // trait's argument, is quoted as the trait writes it.
+  expectErrors(semaCheck(R"pkn(import ::collections as cl;
+class A is Raisable { view fn message() -> Str => "a"; }
+class B is Raisable { view fn message() -> Str => "b"; }
+fn fb() -> int ! B { return 1; }
+class Node;
+trait Src<T> { view fn read(k: view cl::HashSet<T>) -> int ! A; }
+class H;
+impl Src<Node> for H {
+  view fn read(k: view cl::HashSet<Node>) -> int { try fb(); return 1; }
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {":9:16: error: 'Node' does not implement trait 'Hashable'",
+                ":8:1: error: 'Node' does not implement trait 'Hashable'",
+                ":9:56: error: 'B' from 'fb' is not handled, and 'read' "
+                "cannot return it: it implements 'Src.read' ('-> int ! A'): "
+                "handle it with 'match'"});
 }
 
 TEST(ErrorResult, ComparisonAdviceTakesValuesOnlyWhereTheyCompare) {
