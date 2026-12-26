@@ -2416,3 +2416,29 @@ fn main() -> int { b = Bx<int>(None, 1); return b.w; }
       << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
+
+// Another module's block of an instance a field makes, which waits for the
+// module's requirements to be decided, is that module's: its error is in
+// the module's file, noted where the importer asks for the instance.
+TEST(Module, AnotherModulesBlockOfAFieldsInstanceIsReportedInItsFile) {
+  auto tmp = paykan::test::tempDir() / "pkn_ms_field_instance_block";
+  std::filesystem::remove_all(tmp);
+  const std::string dir = tmp.string();
+  writeFile(dir, "a.pkn",
+            "trait Tag { view fn tag() -> int; }\n"
+            "class Bx<T> { v: T; }\n"
+            "impl Tag for Bx<T> { view fn tag() -> T? { return None; } }\n");
+  auto r = semaCheckFile(writeFile(dir, "main.pkn",
+                                   R"(import a;
+class Holder { b: a::Bx<Str>?; }
+fn main() -> int { return 0; }
+)"),
+                         dir);
+  EXPECT_EQ(diagSummary(r.Diagnostics),
+            "a.pkn:3:22: error: 'view fn tag() -> Str?' of class 'Bx<Str>' "
+            "does not match 'view fn tag() -> int' of trait 'Tag'\n"
+            "main.pkn:2:16: note: in instantiation of 'Bx<Str>' requested "
+            "here\n")
+      << r.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}

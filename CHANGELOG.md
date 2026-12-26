@@ -1022,6 +1022,24 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- A trait requirement that is wrong for every implementation was reported again for each
+  `impl` block (#511, #512): an error type that is not Raisable (`-> int ! Node`) or a
+  bound its own types break (`-> cl::HashSet<Self>` of a trait whose check waited) was the
+  trait's error and then each block's, and two identical copies stopped a debug build with
+  "the same diagnostic was reported twice"; an empty block was also told it lacked the
+  method. Each block is compared with the trait once the checks that wait for the `impl`
+  blocks are made, and a trait whose own checks failed is that error alone.
+- A call through a bound resolved its requirement again (#512): each call re-reported what
+  the receiver's block had already reported, and two calls in one instance stopped a debug
+  build. A call through a trait whose requirement names an unknown type did the same. A
+  call reads the requirement as the receiver's block met it, a subclass's by its
+  superclass's block, and a call through a trait whose own checks failed reports nothing
+  more.
+- A method whose signature is refused was then reported missing from its type's trait
+  (#556), with advice to add the method it already declares: a private type in its result,
+  a parameter or an error set, an unknown type, or a `self` parameter. A refused override
+  was compared through the superclass's method instead. The refused signature is the
+  error, for a trait in the `is` list or a block, of the type or a superclass.
 - An importer's instance of another module's template was not checked against the trait its
   module's `impl` blocks give it (#418): the block's trait arguments (`impl Conv<shared T>
   for B1<T>` with `B1<int>`) and the trait's requirements (`take(q: view T)` against

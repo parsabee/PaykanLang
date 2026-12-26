@@ -6486,6 +6486,9 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
     ok = false;
   if (!checkPendingBounds())
     ok = false;
+  // The blocks of the traits whose own checks waited for them.
+  if (!checkWaitingBlocks())
+    ok = false;
   // And what the async methods declared so far return (checkAsyncDecl).
   if (!checkPendingAsyncResults())
     ok = false;

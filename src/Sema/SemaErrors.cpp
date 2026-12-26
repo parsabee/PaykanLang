@@ -221,13 +221,13 @@ bool Sema::resolveErrorMembers(const std::vector<ast::Type *> &written,
       continue;
     }
     all.push_back(m);
-    PendingRaisable p{m, setText, at, {}};
+    PendingRaisable p{m, setText, at};
     if (RaisablesKnown) {
       if (!checkMemberRaisable(p))
         ok = false;
     } else {
-      if (inOwnRequirement())
-        p.Requirement = *ResolvingRequirement;
+      if (CheckingBoundsOf && ast::isa<ast::TraitDecl>(CheckingBoundsOf))
+        p.Of = CheckingBoundsOf;
       PendingRaisables.push_back(std::move(p));
     }
   }
@@ -416,16 +416,14 @@ bool Sema::checkPendingRaisables() {
   RaisablesKnown = true;
   bool ok = true;
   std::vector<PendingRaisable> pending = std::exchange(PendingRaisables, {});
-  for (PendingRaisable &p : pending) {
-    // A block's requirement's member: noted with the requirement's part,
-    // as when it is checked at once.
-    p.Requirement.Depth = InstantiationStack.size();
-    BlockRequirement *const saved = std::exchange(
-        ResolvingRequirement, p.Requirement.Trait ? &p.Requirement : nullptr);
-    if (!checkMemberRaisable(p))
+  // One a trait's own requirement names: the trait is wrong for every
+  // block (checkWaitingBlocks).
+  for (const PendingRaisable &p : pending)
+    if (!checkMemberRaisable(p)) {
       ok = false;
-    ResolvingRequirement = saved;
-  }
+      if (p.Of)
+        BadBounds.insert(p.Of);
+    }
   return ok;
 }
 
@@ -673,9 +671,11 @@ void Sema::limitErrorExit(ErrorExit &x) {
         const auto &params = tr.Trait->Decl->getTypeParams();
         for (size_t i = 0; i < params.size() && i < tr.Args.size(); ++i)
           subst[*params[i]] = tr.Args[i];
-        RequiredSig sig;
-        resolved = resolveRequirement(req, subst, trait, sig);
+        const std::optional<RequiredSig> *met =
+            requiredSigOf(said->second.first, req, tr.Args);
+        resolved = met && met->has_value();
         if (resolved) {
+          const RequiredSig &sig = **met;
           // Spelled as written, with the arguments put in.
           if (ret)
             spelled = typeName(ast::ASTCloner(Ctx, subst).cloneType(ret));
@@ -1038,12 +1038,29 @@ ast::Type *Sema::throughBound(ast::Expr *e, ast::Type *ty) {
   const ast::FuncDecl *req = boundRequirement(call, &trait);
   if (!req)
     return ty;
+  // Of a trait whose own checks failed: the call is a follow-on of that
+  // error.
+  if (auto t = Traits.find(trait);
+      t != Traits.end() &&
+      (t->second.Erroneous || BadBounds.count(t->second.Decl))) {
+    ++SuppressedFollowOns;
+    return nullptr;
+  }
   ast::Type *recv = call->getReceiver()->getResolvedType();
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(recv))
     recv = qt->getInnerType();
+  // As the receiver's block met it, which reported what does not resolve;
+  // an archetype, which has no block, as the trait writes it.
   RequiredSig sig;
-  Subst subst{{std::string(names::kSelfType), recv}};
-  if (!resolveRequirement(req, subst, trait, sig) || !sig.Ret)
+  if (const std::optional<RequiredSig> *met = requiredSigOf(recv, req)) {
+    if (!*met)
+      return ty;
+    sig = **met;
+  } else if (Subst subst{{std::string(names::kSelfType), recv}};
+             !resolveRequirement(req, subst, trait, sig)) {
+    return ty;
+  }
+  if (!sig.Ret)
     return ty;
   // The requirement's result, when the implementation's converts to it (its
   // own set is no larger: checked at its `impl` block).
