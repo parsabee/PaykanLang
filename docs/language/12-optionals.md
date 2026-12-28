@@ -494,7 +494,9 @@ fn show(o: int?) -> Str {
   `float?`, after the usual `int` -> `float` promotion (`f: float? = 3`).
 - An `int?` does **not** convert to a `float?` (or any other optional). `int[2]` is not an
   `int?[2]` either. An array or tuple literal still works where its elements need widening
-  (`xs: int?[2] = [1, 2]`, `p: (int?, Str) = (1, "a")`), but destructuring does not widen:
+  (`xs: int?[2] = [1, 2]`, `p: (int?, Str) = (1, "a")`), and so does a conditional of
+  literals (`if c then (if d then [1] else [2]) else [None]` is an `int?[1]`), but
+  destructuring does not widen:
   `a: int?, s: Str = (1, "a")` is an error. See [Literals take their destination's
   types](#literals-take-their-destinations-types) for `None` and mixed elements.
 - In a `match` on an `int?` subject, the only type arm is `n: int`. It matches every present

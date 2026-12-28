@@ -388,6 +388,67 @@ TEST(Tuple, ClassPartsJoinToTheirCommonAncestor) {
   }
 }
 
+// A conditional typed on its own (an outer conditional's arm typed first, an
+// array literal's element) converts into the join as its arms would alone:
+// fresh arms take its parts' types, a place's stay its own.
+TEST(Tuple, AConditionalTakesTheJoinAsItsArmsWould) {
+  const std::string classes = R"(
+    class Base;
+    impl Base { fn __init__() {} }
+    class Sub extn Base;
+    impl Sub { fn __init__() { __super__(); } }
+  )";
+  for (auto [body, type] :
+       std::initializer_list<std::pair<const char *, const char *>>{
+           {"x = if True then (if False then [Sub()] else [Sub()]) else "
+            "[Base()];",
+            "Base[1]"},
+           {"x = if True then (if False then (1, \"a\") else (2, \"b\")) else "
+            "(None, \"c\");",
+            "(int?, Str)"},
+           {"x = if True then [if False then [Sub()] else [Sub()]] else "
+            "[[Base()]];",
+            "Base[1][1]"},
+           {"x = [if False then [Sub()] else [Sub()], [Base()]];",
+            "Base[2][1]"},
+           {"x = if True then (if False then [Sub()] else None) else [Base()];",
+            "Base[1]?"},
+           {"x = if True then (if False then [1, 2] else [3, 4]) else [None, "
+            "5];",
+            "int?[2]"},
+           {"x = if True then (if False then [Sub()] else [Sub()]) else if "
+            "False then [Base()] else [Base()];",
+            "Base[1]"}}) {
+    auto r =
+        semaCheck(classes + wrapMain(std::string(body) + " bad: int = x;"));
+    EXPECT_NE(r.Diagnostics.find("initializer of type '" + std::string(type) +
+                                 "' does not match declared type 'int'"),
+              std::string::npos)
+        << body << "\n"
+        << r.Diagnostics;
+    EXPECT_EQ(r.Diagnostics.find("error", r.Diagnostics.find("error") + 1),
+              std::string::npos)
+        << body << "\n"
+        << r.Diagnostics;
+  }
+  for (auto [body, msg] :
+       std::initializer_list<std::pair<const char *, const char *>>{
+           {"s = [Sub()]; x = if True then (if False then [Sub()] else s) else "
+            "[Base()];",
+            "ternary branches have incompatible types 'Sub[1]' and 'Base[1]'"},
+           {"t = (1, \"a\"); x = if True then (if False then (2, \"b\") else "
+            "t) else (None, \"c\");",
+            "ternary branches have incompatible types '(int, Str)' and "
+            "'(None, Str)'"},
+           {"s = [Sub()]; x = [if False then [Sub()] else s, [Base()]];",
+            "array literal element of type 'Sub[1]' does not match the element "
+            "type 'Base[1]' of 'Base[2][1]'"}}) {
+    auto r = semaCheck(classes + wrapMain(body));
+    EXPECT_NE(r.Diagnostics.find(msg), std::string::npos) << body << "\n"
+                                                          << r.Diagnostics;
+  }
+}
+
 // A value element of a nested tuple must match exactly: no int -> float.
 TEST(Tuple, NestedValueElementsMustMatch) {
   auto r = semaCheck(wrapMain(R"(

@@ -884,6 +884,61 @@ TEST(FixedArray, ClassPartsJoinToTheirAncestor) {
   g.expectNoLeaks("ClassPartsJoinToTheirAncestor");
 }
 
+// A conditional typed on its own (an outer conditional's arm typed first, an
+// array literal's element) takes the join as its arms would alone.
+TEST(FixedArray, AConditionalTakesTheJoinAsItsArmsWould) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    class Base { view fn name() -> Str => "base"; }
+    class Sub extn Base { view fn name() -> Str => "sub"; }
+    fn arr(c: bool, d: bool) -> Str {
+      let a = if c then (if d then [Sub()] else [Sub()]) else [Base()];
+      return a[0].name();
+    }
+    fn tup(c: bool, d: bool) -> Str {
+      let t = if c then (if d then (1, "a") else (2, "b")) else (None, "c");
+      match t.0 { v: int { return Str(v) + t.1; } None { return "-" + t.1; } }
+    }
+    fn nested(c: bool, d: bool) -> Str {
+      let a = if c then [if d then [Sub()] else [Sub()]] else [[Base()]];
+      return a[0][0].name();
+    }
+    fn elem(d: bool) -> Str {
+      let a = [if d then [Sub()] else [Sub()], [Base()]];
+      return a[0][0].name() + a[1][0].name();
+    }
+    fn optArm(c: bool, d: bool) -> Str {
+      let a = if c then (if d then [Sub()] else None) else [Base()];
+      match a { v: view Base[1] { return v[0].name(); } None { return "-"; } }
+    }
+    fn ints(c: bool, d: bool) -> Str {
+      let a = if c then (if d then [1, 2] else [3, 4]) else [None, 5];
+      match a[0] { v: int { return Str(v); } None { return "-"; } }
+    }
+    fn strs(c: bool, d: bool) -> Str {
+      let a = if c then (if d then [("x", 1)] else [("y", 2)]) else [("z", None)];
+      match a[0].1 { v: int { return a[0].0 + Str(v); } None { return a[0].0 + "!"; } }
+    }
+    fn main() -> int {
+      for i in 0..4 {
+        let c = i < 2;
+        let d = i % 2 == 0;
+        io::println(arr(c, d) + " " + tup(c, d) + " " + nested(c, d) + " " +
+                    elem(d) + " " + optArm(c, d) + " " + ints(c, d) + " " +
+                    strs(c, d));
+      }
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "sub 1a sub subbase sub 1 x1\n"
+                      "sub 2b sub subbase - 3 y2\n"
+                      "base -c base subbase base - z!\n"
+                      "base -c base subbase base - z!\n");
+  g.expectNoLeaks("AConditionalTakesTheJoinAsItsArmsWould");
+}
+
 // A `view` or `inout` result of an array (#524): part of a `view` or `inout`
 // parameter (a struct's field, a row) or of `self`, read and written
 // through it, and passed on to a slice.

@@ -707,7 +707,7 @@ ast::Type *Sema::adoptLiteralElements(ast::Type *dst, ast::Type *srcTy,
       return d;
     }
     if (ast::isa<ast::ArrayLiteralExpr>(e) ||
-        ast::isa<ast::TupleLiteralExpr>(e)) {
+        ast::isa<ast::TupleLiteralExpr>(e) || ast::isa<ast::TernaryExpr>(e)) {
       ast::Type *adopted = adoptLiteralElements(d, t, e);
       // The adopted literal is the present value of an optional slot
       // (`(1, ("x", "y"))` into `(int, (Str, Str)?)`): wrapped as a call's
@@ -765,6 +765,23 @@ ast::Type *Sema::adoptLiteralElements(ast::Type *dst, ast::Type *srcTy,
         Ctx.getFixedArrayType(d, litFT->getLength(), litFT->getElemQual());
     lit->setResolvedType(retyped);
     return retyped;
+  }
+  // A conditional typed on its own (an outer conditional's arm typed first,
+  // `if c then (if d then [Sub()] else [Sub()]) else [Base()]`) takes the
+  // slot's type when each of its arms converts into it, as each would alone.
+  if (auto *te = ast::dyn_cast<ast::TernaryExpr>(src)) {
+    auto *parts = ast::stripOptional(dst);
+    if (isAssignable(dst, srcTy) || !(ast::isa<ast::FixedArrayType>(parts) ||
+                                      (ast::isa<ast::TupleType>(parts) &&
+                                       !ast::isa<ast::StructType>(parts))))
+      return srcTy;
+    for (ast::Expr *arm : {te->getTrueExpr(), te->getFalseExpr()})
+      if (!checkAssignable(
+              dst, isNoneValue(arm) ? Ctx.getNoneTy() : arm->getResolvedType(),
+              arm))
+        return srcTy;
+    te->setResolvedType(dst);
+    return dst;
   }
   return srcTy;
 }

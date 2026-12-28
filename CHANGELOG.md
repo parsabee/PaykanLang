@@ -1041,7 +1041,9 @@ samples/concurrency/README.md.
   `if c then (Base(), 1) else (Sub(), 2)` were refused, the conditional also under a written
   type. Tuples and fixed-size arrays now join part by part, so these are a `(Base, int)[2]`,
   a `Base[2][2]` and a `(Base, int)`; an array-literal arm widens the other arm's array to
-  the join (`if c then [Sub()] else [Base()]` is a `Base[1]`). A `None` part beside a `T`
+  the join (`if c then [Sub()] else [Base()]` is a `Base[1]`), and so does a nested
+  conditional of literals (`if c then (if d then [Sub()] else [Sub()]) else [Base()]`,
+  `[if d then [Sub()] else [Sub()], [Base()]]`). A `None` part beside a `T`
   part, or a `T?` beside a `T` (`[move m, Base()]` with `m: Sub?`), joins to the optional,
   as a conditional's arms already did at the top: `[(None, 1), (Node(1), 2)]` is a
   `(Node?, int)[2]`.
