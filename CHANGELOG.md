@@ -1780,6 +1780,52 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   parse(a) else parse(b))` with `keep(r: int ! E)` left the function when the arm failed
   instead of handing the result to `keep`. The arms take the slot the conditional is
   passed to, as one call does, through a nested conditional too.
+- Functions whose results are inferred (`=>`), each calling the next, overflowed the native
+  stack and killed the compiler with no diagnostic (#429): about 640 of them on a Debug
+  build, and fewer whose bodies nest calls deeply (three generic ones nesting 500 calls
+  each). A body is checked on a fresh stack when the one in use runs low, so 5,000 such
+  functions compile, and so do eight generic ones nesting 500 calls each.
+- Instantiations nest 16 deep however they are made (#429). A chain of generic functions,
+  each calling the next, stopped at its ninth function, or its sixth with inferred
+  results, and so did a chain of generic methods or of generic `static fn`s; 16 compile,
+  and a 17th is `instantiating 'g16<int>' exceeds the maximum instantiation depth (16)`, as
+  for 17 generic classes. An inferred chain reaching a standard library template four
+  levels down (`mem::Buffer<T>().len()`) got ten errors inside the library; it compiles.
+  The `impl ... for` block of an instance made for a field of a class that is not generic
+  counted only the instance's own request, so what the block's header makes went 31 levels
+  deep; it stops at 16, as in a body.
+- A template instantiating itself two ways or more at each level (`class Bad<T> { a:
+  Bad<(T, int)>?; b: Bad<(T, bool)>?; }`) made 2^16 instances, which took 10 s and, with
+  `--error-limit=0`, printed 65,536 depth errors; with a third field it did not finish
+  (#429). The first chain to reach a limit stops the template for the instantiation it
+  started from, with one error, through fields, signatures and bodies, of classes,
+  structs, enums and functions; the body of such an instance is checked next, so a
+  template growing in its bodies reaches the limit after as many bodies as it is deep.
+- The depth error of a chain of 17 distinct templates said `a generic class may not
+  instantiate itself with an ever-growing type argument` where nothing instantiated itself
+  (#429). That advice is given where the template stopped is in the chain already
+  (`Bad<Bad<T>>` in `Bad<T>`); a chain of distinct templates gets the plain error.
+- The lock and `parallel for` rules' errors in a body whose result is inferred noted only
+  the instance's request when a field had asked for the instance before its first use
+  (#429); they note the uses as the body's other errors do.
+- 8,000 structs, each held in place by the one before it, crashed the compiler with no
+  diagnostic (#441): the walk ordering the structs recursed once per link. Every walk of
+  what a type holds is a loop, so the depth of a chain of structs is no native stack's.
+- What a struct holds was asked down every path to each of its parts (#514): structs 22
+  deep each holding the next twice took 3.7 s and 40 deep did not finish, and a chain of
+  structs each holding the next once took quadratic time to check and cubic time to lower
+  (2,000 took 14 s to run). Each type is looked into once per question, and the answers
+  are kept while no type changes.
+- A call compared each place it lends or moves with each one before it (#515): 8,000
+  moved arguments took 1.9 s, and a chain of classes each adding a field, whose default
+  constructors forward every field to the one above, took cubic time. Each place is
+  compared with those of its own variable.
+- An error set checked each pair of its members for one deriving from the other (#531):
+  16,000 members took 6 s. Each member's superclasses are walked once.
+- The par-safety check walked a class's chain of superclasses for each slot of its vtable,
+  cubic in a chain of subclasses (#553): 600 classes each adding a method took 19 s. What
+  runs for a slot is found once per class and name, and the classes derived from one are
+  listed once.
 
 ### Removed
 

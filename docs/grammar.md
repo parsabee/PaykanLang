@@ -1194,6 +1194,16 @@ with arguments that do not grow: swapped or repeated (`Pair<B, A>` or
 `Pair<A, A>` in `impl Pair<A, B>`), grown from one it keeps (`Pair<A, (A,
 A)>`, whose own is itself), or holding none of its own (an `X<…>` reached
 from `X<int>` through a field `L0<int>`).
+Each instantiation is one level, whether it is requested in a field, a
+signature, an `impl ... for` block or a body, and whether its result is
+written or inferred: a chain of 16 generic functions, each calling the
+next, is as deep as a chain of 16 generic classes, each holding the next.
+A template that reaches either limit is reported once for the instantiation
+the chain started from (the outermost one): its other instantiations
+requested inside that one are not made, and nothing more is reported of
+them, so a template growing two ways at each level (`class Bad<T> { a:
+Bad<(T, int)>?; b: Bad<(T, bool)>?; }`) stops at its first chain to the
+limit.
 The bounds of an instance are checked before it is made, and a check of
 them inside checks of its own template's, which a bound that names its
 template with an ever-growing argument makes (`class G<W is Conv<G<(W,

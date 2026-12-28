@@ -141,6 +141,9 @@ class ASTContext {
 
 public:
   ASTContext();
+  /// Its types go: counted as a change of types (ast::typeChanges), so no
+  /// answer about one is taken for a type made later at its address.
+  ~ASTContext();
   ASTContext(const ASTContext &) = delete;
   ASTContext &operator=(const ASTContext &) = delete;
   ASTContext(ASTContext &&) = delete;

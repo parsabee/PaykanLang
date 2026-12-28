@@ -10,6 +10,8 @@
 namespace paykan {
 namespace ast {
 
+ASTContext::~ASTContext() { noteTypeChange(); }
+
 ASTContext::ASTContext()
     : IntTy(nullptr), FloatTy(nullptr), BoolTy(nullptr), CharTy(nullptr),
       VoidTy(nullptr), ObjTy(nullptr), StrTy(nullptr) {

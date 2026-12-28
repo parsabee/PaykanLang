@@ -21,7 +21,6 @@
 #include "SemaInternal.h"
 
 #include <algorithm>
-#include <functional>
 #include <utility>
 
 namespace paykan {
@@ -153,10 +152,23 @@ bool Sema::populateStructs() {
   // first, so its size is known when the holder's is computed.  A struct
   // that holds itself, through other structs or not, has no size: it is
   // reported once, where the cycle closes, and left without fields.
+  // A depth-first walk with a stack of its own, so the length of a chain of
+  // structs, each held in place by the one before it, is no native stack's
+  // depth: each frame is a struct being visited, with the field it has
+  // reached and that field's held structs.
   StringMap<uint8_t> color; // 0 = white, 1 = in progress, 2 = done
   std::vector<std::string> path;
   StringSet reported;
-  std::function<void(ast::StructDecl *)> visit = [&](ast::StructDecl *sd) {
+  struct Frame {
+    ast::StructDecl *Decl;
+    size_t Field = 0;              // the next field to look into
+    std::vector<std::string> Held; // the held structs of the field before it
+    size_t Next = 0;               // the next of them to visit
+  };
+  std::vector<Frame> stack;
+  // Starts the visit of @p sd, unless it is done, or in progress: an edge
+  // that closes a cycle, reported once.
+  const auto enter = [&](ast::StructDecl *sd) {
     const std::string &name = sd->getName();
     if (color[name] == 2)
       return;
@@ -204,19 +216,31 @@ bool Sema::populateStructs() {
     }
     color[name] = 1;
     path.push_back(name);
-    for (auto *field : sd->getFields()) {
-      std::vector<std::string> held;
-      heldStructNames(field->getType(), names, payloads, held);
-      for (const std::string &h : held)
-        if (auto it = byName.find(h); it != byName.end())
-          visit(it->second);
-    }
-    path.pop_back();
-    color[name] = 2;
-    SortedStructs.push_back(sd);
+    stack.push_back(Frame{sd, 0, {}, 0});
   };
-  for (auto *sd : DeclaredStructs)
-    visit(sd);
+  for (auto *root : DeclaredStructs) {
+    enter(root);
+    while (!stack.empty()) {
+      Frame &f = stack.back();
+      if (f.Next < f.Held.size()) {
+        if (auto it = byName.find(f.Held[f.Next++]); it != byName.end())
+          enter(it->second); // (f is not used after: the stack may grow)
+        continue;
+      }
+      if (f.Field < f.Decl->getFields().size()) {
+        f.Held.clear();
+        f.Next = 0;
+        heldStructNames(f.Decl->getFields()[f.Field++]->getType(), names,
+                        payloads, f.Held);
+        continue;
+      }
+      ast::StructDecl *done = f.Decl;
+      stack.pop_back();
+      path.pop_back();
+      color[done->getName()] = 2;
+      SortedStructs.push_back(done);
+    }
+  }
 
   for (auto *sd : SortedStructs) {
     auto *st = Ctx.lookupStructType(sd->getName());
@@ -355,6 +379,7 @@ bool Sema::populateStructType(ast::StructDecl *sd, ast::StructType *st) {
                             "field", fty, field->getLocation()))
       ok = false;
   }
+  settleStruct(st);
   if (st->getVariantEnum())
     return ok; // a variant's fields: no methods, no constructor
   if (!populateImplMethods(sd, st))
@@ -547,62 +572,6 @@ void Sema::declareConstructor(ast::StructDecl *sd, ast::StructType *st,
 
 // -- Generic structs
 
-// static
-bool Sema::holdsStruct(const ast::Type *ty, const ast::StructType *target) {
-  std::unordered_set<const ast::Type *> seen;
-  return holdsStruct(ty, target, seen);
-}
-
-// static
-bool Sema::holdsStruct(const ast::Type *ty, const ast::StructType *target,
-                       std::unordered_set<const ast::Type *> &seen) {
-  if (ty == target)
-    return true;
-  if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
-    if (!seen.insert(tt).second)
-      return false; // looked into by another path
-    for (const ast::Type *e : tt->getElementTypes())
-      if (holdsStruct(e, target, seen))
-        return true;
-    return false;
-  }
-  if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty))
-    return holdsStruct(ft->getElementType(), target, seen);
-  // An optional struct or tuple holds its value in place.
-  if (const auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
-    return holdsStruct(ot->getInnerType(), target, seen);
-  // A result holds its success and its errors in place, a set value its
-  // members.
-  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
-    if (!seen.insert(ty).second)
-      return false; // looked into by another path
-    const auto *ft = ast::dyn_cast<ast::FallibleType>(ty);
-    if (ft && holdsStruct(ft->getSuccessType(), target, seen))
-      return true;
-    for (const ast::Type *m :
-         ft ? ft->getErrorTypes()
-            : ast::cast<ast::ErrorSetType>(ty)->getMembers())
-      if (holdsStruct(m, target, seen))
-        return true;
-    return false;
-  }
-  // An enum holds its variants' fields (those resolved so far: an
-  // instantiation of a generic enum is populated as it is made).
-  if (const auto *et = ast::dyn_cast<ast::EnumType>(ty)) {
-    if (!seen.insert(et).second)
-      return false; // looked into by another path
-    for (size_t i = 0; i < et->getNumVariants(); ++i)
-      if (const ast::StructType *p = et->getPayload(i)) {
-        if (p == target)
-          return true;
-        for (const ast::Type *f : p->getElementTypes())
-          if (holdsStruct(f, target, seen))
-            return true;
-      }
-  }
-  return false;
-}
-
 ast::StructType *Sema::instantiateStruct(const std::string &name,
                                          const std::vector<ast::Type *> &args,
                                          ast::SourceLocation loc,
@@ -684,54 +653,24 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
     StructInstantiations[instName] = nullptr;
     return nullptr;
   }
-  if (instantiationDepth() >= kMaxInstantiationDepth) {
-    error(loc, "instantiating '" + instName +
-                   "' exceeds the maximum instantiation depth (" +
-                   std::to_string(kMaxInstantiationDepth) +
-                   "); a generic struct may not instantiate itself with an "
-                   "ever-growing type argument");
-    StructInstantiations[instName] = nullptr;
-    return nullptr;
-  }
   const std::vector<uint64_t> *argParams = writtenArgParams(written);
-  if (!checkGrowingInstantiation(tmpl, instName, argParams, loc)) {
-    StructInstantiations[instName] = nullptr;
+  bool grows = false;
+  if (!mayInstantiate(tmpl, instName, argParams, loc, grows,
+                      [&] { StructInstantiations[instName] = nullptr; }))
     return nullptr;
-  }
 
   // Clone the template with the type parameters substituted, and its
-  // `impl` blocks, each by its own names for the type parameters.
-  Subst subst;
-  for (size_t i = 0; i < args.size(); ++i)
-    subst[*tmpl->getTypeParams()[i]] = args[i];
-  ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, origin != nullptr);
-  cloner.recordTypeArgs(WrittenTypeArgs, tmpl->getTypeParams(), instName);
-  cloner.recordWrittenDecls(WrittenDecls);
-  ast::StructDecl *clone = cloner.cloneStructDecl(tmpl, instName);
+  // `impl` blocks.
+  ast::StructDecl *clone =
+      instanceCloner(tmpl->getTypeParams(), args, instName, origin != nullptr)
+          .cloneStructDecl(tmpl, instName);
   const InstantiationFrame request = frameAt(instName, loc);
-  const size_t late = LateImpls.size();
-  if (auto it = TemplateImpls.find(tmpl); it != TemplateImpls.end())
-    for (auto *im : it->second) {
-      // A block bounded on its parameters (`impl List<T is Cloneable>`) joins
-      // only the instances whose arguments meet the bounds (#369): now, or
-      // once what the bounds ask can be told (joinLateImpls).  One that
-      // lays the type out joins now if they hold already.
-      const bool later = joinsLater(im, args);
-      if ((!later || laysOut(im, /*ofClass=*/false)) &&
-          implBoundsHold(im, args)) {
-        cloneImplFor(im, instName, args, tmpl->getTypeParams(),
-                     origin != nullptr);
-      } else if (later) {
-        LateImpls.push_back(
-            {tmpl, im, instName, args, origin, InstantiationStack, {}});
-        LateImpls.back().Frames.push_back(request);
-      }
-    }
+  const size_t late = joinTemplateImpls(tmpl, tmpl->getTypeParams(), instName,
+                                        args, origin, request);
 
   recordInstantiationSite(tmpl, request);
   InstantiationStack.push_back(request);
-  const InstantiatingTemplate self{tmpl, &clone->getName(), argParams};
-  InstantiatingTemplates.push_back(self);
+  InstantiatingTemplates.push_back({tmpl, &clone->getName(), argParams});
   std::optional<MakingInstance> making(std::in_place, *this, tmpl, args);
   OriginSource inOrigin(*this, origin);
 
@@ -752,39 +691,13 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
     if (ok)
       declareConstructor(clone, st);
   }
-  // A copy: checking one may ask for an instance, whose blocks join the
-  // table this list is in.
-  const std::vector<ast::ImplDecl *> traitImpls = ImplsByClass[instName];
-  for (auto *im : traitImpls) {
-    if (!ok || !im->getTrait())
-      continue;
-    if (!ImplsChecked)
-      PendingTraitImpls.push_back({im, st, InstantiationStack, origin});
-    else if (!checkTraitImpl(im, st))
-      ok = false;
-  }
+  ok = ok && checkInstanceTraitImpls(instName, st, origin);
 
-  PendingInstantiation pending;
+  PendingInstantiation pending = pendingInstance(
+      instName, loc, origin, tmpl->getTypeParams(), args, grows);
   pending.Struct = clone;
-  pending.Name = instName;
-  pending.Depth = instantiationDepth();
-  pending.RequestLoc = loc;
-  pending.Origin = origin;
-  pending.RequestFile = request.File;
-  pending.RequestLines = request.Lines;
-  for (auto *p : tmpl->getTypeParams())
-    pending.TypeParams.insert(*p);
-  pending.Args = args;
-  pending.Templates = InstantiatingTemplates;
-  // (Its own request is on the stack still.)
-  pending.Frames.assign(InstantiationStack.begin(),
-                        InstantiationStack.end() - 1);
-  // Its blocks that wait are its own from here: before the outermost
-  // instance is whole (making), which joins them.
   if (ok)
-    for (size_t i = late; i < LateImpls.size(); ++i)
-      if (LateImpls[i].Inst == instName)
-        LateImpls[i].Base = pending;
+    adoptLateImpls(late, pending);
   HalfMade.erase(st);
   making.reset();
   InstantiatingTemplates.pop_back();
@@ -796,7 +709,7 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
     return nullptr;
   }
 
-  PendingInstantiations.push_back(pending);
+  queueInstantiation(pending);
   if (ast::Type *elem = bufferElementType(st)) {
     BufferElementChecks.push_back({elem, InstantiationStack});
     BufferElementChecks.back().Frames.push_back(request);
@@ -876,48 +789,20 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
     EnumInstantiations[instName] = nullptr;
     return nullptr;
   }
-  if (instantiationDepth() >= kMaxInstantiationDepth) {
-    error(loc, "instantiating '" + instName +
-                   "' exceeds the maximum instantiation depth (" +
-                   std::to_string(kMaxInstantiationDepth) +
-                   "); a generic enum may not instantiate itself with an "
-                   "ever-growing type argument");
-    EnumInstantiations[instName] = nullptr;
-    return nullptr;
-  }
   const std::vector<uint64_t> *argParams = writtenArgParams(written);
-  if (!checkGrowingInstantiation(tmpl, instName, argParams, loc)) {
-    EnumInstantiations[instName] = nullptr;
+  bool grows = false;
+  if (!mayInstantiate(tmpl, instName, argParams, loc, grows,
+                      [&] { EnumInstantiations[instName] = nullptr; }))
     return nullptr;
-  }
 
-  Subst subst;
-  for (size_t i = 0; i < args.size(); ++i)
-    subst[*tmpl->getTypeParams()[i]] = args[i];
-  ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, origin != nullptr);
-  cloner.recordTypeArgs(WrittenTypeArgs, tmpl->getTypeParams(), instName);
-  cloner.recordWrittenDecls(WrittenDecls);
-  ast::EnumDecl *clone = cloner.cloneEnumDecl(tmpl, instName);
-
+  // The template's copy, and its `impl` blocks, as a generic struct's are
+  // (#578).
+  ast::EnumDecl *clone =
+      instanceCloner(tmpl->getTypeParams(), args, instName, origin != nullptr)
+          .cloneEnumDecl(tmpl, instName);
   const InstantiationFrame request = frameAt(instName, loc);
-  // Its template's `impl` blocks, each by its own names for the type
-  // parameters, as a generic struct's are (#578).
-  const size_t late = LateImpls.size();
-  if (auto it = TemplateImpls.find(tmpl); it != TemplateImpls.end())
-    for (auto *im : it->second) {
-      // A block bounded on its parameters (`impl Maybe<T is Cloneable>`)
-      // joins only the instances whose arguments meet the bounds, now or
-      // once what the bounds ask can be told (joinLateImpls).
-      const bool later = joinsLater(im, args);
-      if (!later && implBoundsHold(im, args)) {
-        cloneImplFor(im, instName, args, tmpl->getTypeParams(),
-                     origin != nullptr);
-      } else if (later) {
-        LateImpls.push_back(
-            {tmpl, im, instName, args, origin, InstantiationStack, {}});
-        LateImpls.back().Frames.push_back(request);
-      }
-    }
+  const size_t late = joinTemplateImpls(tmpl, tmpl->getTypeParams(), instName,
+                                        args, origin, request);
   recordInstantiationSite(tmpl, request);
   InstantiationStack.push_back(request);
   InstantiatingTemplates.push_back({tmpl, &clone->getName(), argParams});
@@ -974,38 +859,13 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
       ok = false;
   }
   HalfMade.erase(et);
-  // A copy: checking one may ask for an instance, whose blocks join the
-  // table this list is in.
-  const std::vector<ast::ImplDecl *> traitImpls = ImplsByClass[instName];
-  for (auto *im : traitImpls) {
-    if (!ok || !im->getTrait())
-      continue;
-    if (!ImplsChecked)
-      PendingTraitImpls.push_back({im, et, InstantiationStack, origin});
-    else if (!checkTraitImpl(im, et))
-      ok = false;
-  }
+  ok = ok && checkInstanceTraitImpls(instName, et, origin);
   // Its method bodies, checked as a struct instance's are.
-  PendingInstantiation pending;
+  PendingInstantiation pending = pendingInstance(
+      instName, loc, origin, tmpl->getTypeParams(), args, grows);
   pending.Enum = clone;
-  pending.Name = instName;
-  pending.Depth = instantiationDepth();
-  pending.RequestLoc = loc;
-  pending.Origin = origin;
-  pending.RequestFile = request.File;
-  pending.RequestLines = request.Lines;
-  for (auto *p : tmpl->getTypeParams())
-    pending.TypeParams.insert(*p);
-  pending.Args = args;
-  pending.Templates = InstantiatingTemplates;
-  // (Its own request is on the stack still.)
-  pending.Frames.assign(InstantiationStack.begin(),
-                        InstantiationStack.end() - 1);
-  // Its blocks that wait are its own from here.
   if (ok)
-    for (size_t i = late; i < LateImpls.size(); ++i)
-      if (LateImpls[i].Inst == instName)
-        LateImpls[i].Base = pending;
+    adoptLateImpls(late, pending);
   // Its template's `is` list, of this instance: reported at the entries,
   // the instance is made all the same (as a class's whose block fails).
   if (ok) {
@@ -1023,7 +883,7 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
     return nullptr;
   }
   declareInstantiationStatics(instName, et, pending);
-  PendingInstantiations.push_back(std::move(pending));
+  queueInstantiation(std::move(pending));
   (origin ? ForeignInstantiatedEnumDecls : InstantiatedEnumDecls)
       .push_back(clone);
   return et;

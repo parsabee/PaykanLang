@@ -466,11 +466,10 @@ fn main() -> int {
 
 // The `impl ... for` block of an instance made before the module's blocks
 // are checked is checked with them, under the instantiations the instance
-// was made in, which its errors note: the last of a chain of 16 classes,
-// each a field of the next, that a field of a class that is not generic
-// asks for.  The depth counted them where the instance was made, and the
-// check counts its own request: the trait's argument `H<int>`, which only
-// the block's header names, is made there.
+// was made in, which its errors note and its depth counts: the last of a
+// chain of 15 classes, each a field of the next, that a field of a class
+// that is not generic asks for.  The trait's argument `H<int>`, which only
+// the block's header names, is made there, at the 16th level.
 TEST(Generics, AnEarlyTraitBlockNotesTheChainItsDepthLeavesOut) {
   auto chain = [](const std::string &tag) {
     std::string src = "trait Tagged<U> { view fn tag() -> int; }\n"
@@ -478,10 +477,10 @@ TEST(Generics, AnEarlyTraitBlockNotesTheChainItsDepthLeavesOut) {
                       "class L0<T> { x: int; }\n"
                       "impl Tagged<H<T>> for L0<T> { view fn tag() -> " +
                       tag + " }\n";
-    for (int i = 1; i < 16; ++i)
+    for (int i = 1; i < 15; ++i)
       src += "class L" + std::to_string(i) + "<T> { a: L" +
              std::to_string(i - 1) + "<T>?; }\n";
-    return src + "class Root { r: L15<int>?; }\n"
+    return src + "class Root { r: L14<int>?; }\n"
                  "fn main() -> int { return 0; }\n";
   };
   auto taken = semaCheck(chain("int { return 7; }"));
@@ -491,12 +490,12 @@ TEST(Generics, AnEarlyTraitBlockNotesTheChainItsDepthLeavesOut) {
   std::string want = ":4:31: error: 'view fn tag() -> Str' of class 'L0<int>' "
                      "does not match 'view fn tag() -> int' of trait "
                      "'Tagged<H<int>>'\n";
-  // L<i>'s field asks for L<i - 1>, Root's for L15.
-  for (int i = 1; i < 16; ++i)
+  // L<i>'s field asks for L<i - 1>, Root's for L14.
+  for (int i = 1; i < 15; ++i)
     want += ":" + std::to_string(i + 4) + ":" + (i < 10 ? "15" : "16") +
             ": note: in instantiation of 'L" + std::to_string(i - 1) +
             "<int>' requested here\n";
-  want += ":20:14: note: in instantiation of 'L15<int>' requested here\n";
+  want += ":19:14: note: in instantiation of 'L14<int>' requested here\n";
   EXPECT_EQ(errorsAndNotes(mismatched.Diagnostics), want)
       << mismatched.Diagnostics;
 }
@@ -507,11 +506,11 @@ TEST(Generics, AnEarlyTraitBlockNotesTheChainItsDepthLeavesOut) {
 // class asks for before the bodies are checked, has an inferred `static fn
 // go` that functions called from `main` call first: an error in its body
 // notes them after `S<int>`, and `Outer<int>` before them when the field is
-// that of an `Outer<int>` the class holds.  So does the error at the depth
-// limit their frames, counted twice there, lead to.  And where the instance
-// was asked for deeper than it is used (in the body of `mk<int>`, whose
-// result is inferred, checked inside `g0<int>`'s), its frames go on to
-// `mk<int>`.
+// that of an `Outer<int>` the class holds.  So does an error at the depth
+// limit, which the frames of the instance's request count toward, and the
+// use's do not.  And where the instance was asked for deeper than it is
+// used (in the body of `mk<int>`, whose result is inferred, checked inside
+// `g0<int>`'s), its frames go on to `mk<int>`.
 TEST(Generics, AnInferredResultsBodyNotesItsUseAndItsRequest) {
   const std::string bad = "error: use of undeclared variable 'bad'\n";
   auto direct = semaCheck(R"(fn f1<T>(n: int) => n + bad;
@@ -555,32 +554,44 @@ fn main() -> int { return g0<int>(1); }
                 ":8:27: note: in instantiation of 'g0<int>' requested here\n")
       << held.Diagnostics;
 
-  auto deep = semaCheck(R"(fn f0<T>(n: int) => f1<T>(n);
-fn f1<T>(n: int) => f2<T>(n);
-fn f2<T>(n: int) => n + 1;
-struct S<T> { v: int; }
-impl S<T> { static fn go(n: int) => f0<T>(n); }
-class Holder { s: S<int>?; }
-fn g0<T>(n: int) => g1<T>(n);
-fn g1<T>(n: int) => g2<T>(n);
-fn g2<T>(n: int) => g3<T>(n);
-fn g3<T>(n: int) => g4<T>(n);
-fn g4<T>(n: int) => S<T>::go(n);
-fn main() -> int { return g0<int>(1); }
-)");
+  // `f0` to `f<last>`, each calling the next.
+  auto deepChain = [](int last) {
+    std::string src;
+    for (int i = 0; i < last; ++i)
+      src += "fn f" + std::to_string(i) + "<T>(n: int) => f" +
+             std::to_string(i + 1) + "<T>(n);\n";
+    return src + "fn f" + std::to_string(last) +
+           "<T>(n: int) => n + 1;\n"
+           "struct S<T> { v: int; }\n"
+           "impl S<T> { static fn go(n: int) => f0<T>(n); }\n"
+           "class Holder { s: S<int>?; }\n"
+           "fn g0<T>(n: int) => g1<T>(n);\n"
+           "fn g1<T>(n: int) => g2<T>(n);\n"
+           "fn g2<T>(n: int) => g3<T>(n);\n"
+           "fn g3<T>(n: int) => g4<T>(n);\n"
+           "fn g4<T>(n: int) => S<T>::go(n);\n"
+           "fn main() -> int { return g0<int>(1); }\n";
+  };
+  // `S<int>` is one level, its `go` and `f0` to `f14` 15 more: the uses'
+  // frames are noted, not counted.
+  auto deepest = semaCheck(deepChain(14));
+  EXPECT_TRUE(deepest.Ok) << deepest.Diagnostics;
+  auto deep = semaCheck(deepChain(15));
   EXPECT_FALSE(deep.Ok);
-  EXPECT_EQ(errorsAndNotes(deep.Diagnostics),
-            ":2:21: error: instantiating 'f2<int>' exceeds the maximum "
-            "instantiation depth (16)\n"
-            ":1:21: note: in instantiation of 'f1<int>' requested here\n"
-            ":5:37: note: in instantiation of 'f0<int>' requested here\n"
-            ":6:16: note: in instantiation of 'S<int>' requested here\n"
-            ":10:21: note: in instantiation of 'g4<int>' requested here\n"
-            ":9:21: note: in instantiation of 'g3<int>' requested here\n"
-            ":8:21: note: in instantiation of 'g2<int>' requested here\n"
-            ":7:21: note: in instantiation of 'g1<int>' requested here\n"
-            ":12:27: note: in instantiation of 'g0<int>' requested here\n")
-      << deep.Diagnostics;
+  std::string want = ":15:22: error: instantiating 'f15<int>' exceeds the "
+                     "maximum instantiation depth (16)\n";
+  for (int i = 14; i >= 1; --i)
+    want += ":" + std::to_string(i) + ":" + (i <= 10 ? "21" : "22") +
+            ": note: in instantiation of 'f" + std::to_string(i) +
+            "<int>' requested here\n";
+  want += ":18:37: note: in instantiation of 'f0<int>' requested here\n"
+          ":19:16: note: in instantiation of 'S<int>' requested here\n"
+          ":23:21: note: in instantiation of 'g4<int>' requested here\n"
+          ":22:21: note: in instantiation of 'g3<int>' requested here\n"
+          ":21:21: note: in instantiation of 'g2<int>' requested here\n"
+          ":20:21: note: in instantiation of 'g1<int>' requested here\n"
+          ":25:27: note: in instantiation of 'g0<int>' requested here\n";
+  EXPECT_EQ(errorsAndNotes(deep.Diagnostics), want) << deep.Diagnostics;
 
   auto inner = semaCheck(R"(struct S<T> { v: int; }
 impl S<T> { static fn go(n: int) => n + bad; }
@@ -764,54 +775,192 @@ TEST(Generics, InstantiationDepthGuard) {
       << r.Diagnostics;
 }
 
-// The body of an instance of a function whose result is inferred is checked
-// where the instance is first used, inside the check of the body that uses
-// it and on its native stack, where a written result's body waits until the
-// bodies before it are done.  Its depth counts the frames of that check at
-// the use again: a chain of such functions, each calling the next, stops at
-// its sixth, where one with the results written goes on to the eighth, and
-// so does one with an inferred result among written ones, as the frames the
-// checked body was requested in, under it for the notes, are not counted
-// again (were they, it would stop at its seventh).  Counted once, the
-// inferred chain would go on to the eighth too, and six bodies of 200
-// nested calls each, checked inside one another, would overflow the stack.
-// Each error notes every request on the way.
-TEST(Generics, AnInferredResultsBodyCountsTheBodyItIsCheckedIn) {
+// A chain of generic functions, each calling the next, is as deep as a
+// chain of generic classes, each holding the next: 16 are taken, and a 17th
+// is the depth error.  So it is whether each result is written or inferred
+// (an inferred one's body is checked where it is first used, inside the
+// body using it, and counts one level all the same), and for generic
+// methods and generic static functions.  Each error notes every request on
+// the way.  (An inferred chain stopped at its sixth function, as the frames
+// of the use counted twice, and a written one at its ninth, as each body
+// counted its own request again.)
+TEST(Generics, AChainOfGenericFunctionsIsAsDeepAsAChainOfClasses) {
   // kinds[i] says whether g<i>'s result is inferred ('i') or written ('w');
-  // the last function, written, returns 1.
-  auto chain = [](const std::string &kinds) {
-    std::string src;
+  // the last function, written, returns 1.  @p call spells the call of the
+  // next, `#` its number.
+  auto chain = [](const std::string &kinds, const std::string &owner) {
+    auto callOf = [&](size_t i) {
+      const std::string name = "g" + std::to_string(i);
+      return (owner.empty()     ? name
+              : owner == "self" ? "self." + name
+                                : owner + "::" + name) +
+             "(move x)";
+    };
+    const std::string pre = owner.empty() || owner == "self" ? "" : "static ";
+    std::string src = owner.empty() ? "" : "class K;\nimpl K {\n";
     for (size_t i = 0; i < kinds.size(); ++i) {
-      const std::string next = "g" + std::to_string(i + 1) + "(move x) + 1";
-      src += "fn g" + std::to_string(i) + "<T>(x: T)" +
+      const std::string next = callOf(i + 1) + " + 1";
+      src += pre + "fn g" + std::to_string(i) + "<T>(x: T)" +
              (kinds[i] == 'i' ? " => " + next + ";\n"
                               : " -> int { return " + next + "; }\n");
     }
-    return src + "fn g" + std::to_string(kinds.size()) +
-           "<T>(x: T) -> int { return 1; }\n"
-           "fn main() -> int { return g0(1); }\n";
+    src += pre + "fn g" + std::to_string(kinds.size()) +
+           "<T>(x: T) -> int { return 1; }\n";
+    if (!owner.empty())
+      src += "}\n";
+    const std::string first = owner.empty()     ? "g0(1)"
+                              : owner == "self" ? "K().g0(1)"
+                                                : "K::g0(1)";
+    return src + "fn main() -> int { return " + first + "; }\n";
   };
-  // Each chain is taken, and one function longer it stops at that function.
-  for (const char *spelled : {"wwwwwww", "iiii", "wwwwiww"}) {
-    const std::string kinds = spelled;
-    auto taken = semaCheck(chain(kinds));
-    EXPECT_TRUE(taken.Ok) << kinds << '\n' << taken.Diagnostics;
-    const std::string longer = kinds + kinds.back();
-    auto stopped = semaCheck(chain(longer));
+  struct Case {
+    std::string Kinds; // 15: the chain is 16 functions
+    std::string Owner;
+    std::string Shown; // how the error names an instance: `#` its number
+  };
+  const std::string written(15, 'w');
+  const std::vector<Case> cases = {
+      {written, "", "g#"},           {std::string(15, 'i'), "", "g#"},
+      {"wwwwiwwwwiwwwww", "", "g#"}, {written, "self", "K.g#"},
+      {written, "K", "K::g#"},
+  };
+  for (const Case &c : cases) {
+    auto taken = semaCheck(chain(c.Kinds, c.Owner));
+    EXPECT_TRUE(taken.Ok) << c.Kinds << ' ' << c.Owner << '\n'
+                          << taken.Diagnostics;
+    const std::string longer = c.Kinds + c.Kinds.back();
+    auto stopped = semaCheck(chain(longer, c.Owner));
     EXPECT_FALSE(stopped.Ok) << longer;
     EXPECT_EQ(stopped.ErrorCount, 1u) << longer << '\n' << stopped.Diagnostics;
-    EXPECT_TRUE(has(stopped.Diagnostics,
-                    "error: instantiating 'g" + std::to_string(longer.size()) +
-                        "<int>' exceeds the maximum instantiation depth (16)"))
-        << longer << '\n'
+    std::string shown = c.Shown;
+    shown.replace(shown.find('#'), 1, std::to_string(longer.size()));
+    EXPECT_TRUE(
+        has(stopped.Diagnostics,
+            "error: instantiating '" + shown +
+                "<int>' exceeds the maximum instantiation depth (16)\n"))
+        << longer << ' ' << c.Owner << '\n'
         << stopped.Diagnostics;
     size_t notes = 0;
-    for (size_t at = stopped.Diagnostics.find("note: in instantiation of 'g");
+    for (size_t at = stopped.Diagnostics.find("note: in instantiation of '");
          at != std::string::npos;
-         at = stopped.Diagnostics.find("note: in instantiation of 'g", at + 1))
+         at = stopped.Diagnostics.find("note: in instantiation of '", at + 1))
       ++notes;
     EXPECT_EQ(notes, longer.size()) << longer << '\n' << stopped.Diagnostics;
   }
+}
+
+// Bodies checked inside one another, deeper than the native stack holds:
+// 5,000 functions whose results are inferred, each calling the next, and
+// eight generic ones whose bodies each nest 500 calls around the call of the
+// next.  A body is checked on a fresh stack when the one it would be
+// checked on runs low.  (Each overflowed the stack, killing the compiler
+// with no diagnostic: 640 functions were enough on a Debug build.)
+TEST(Generics, BodiesCheckedInsideOneAnotherDoNotOverflowTheStack) {
+  std::string chain;
+  for (int i = 0; i < 4999; ++i)
+    chain += "fn g" + std::to_string(i) + "(x: int) => g" +
+             std::to_string(i + 1) + "(x);\n";
+  chain += "fn g4999(x: int) => 1;\nfn main() -> int { return g0(1); }\n";
+  auto r = semaCheck(chain);
+  EXPECT_TRUE(r.Ok) << r.Diagnostics.substr(0, 2000);
+
+  std::string nested = "fn h(x: int) -> int { return x; }\n";
+  for (int i = 0; i < 8; ++i) {
+    std::string e = i < 7 ? "g" + std::to_string(i + 1) + "(move x)" : "1";
+    for (int k = 0; k < 500; ++k)
+      e.insert(0, "h(").append(")");
+    nested += "fn g" + std::to_string(i) + "<T>(x: T) => " + e + ";\n";
+  }
+  nested += "fn main() -> int { return g0(1); }\n";
+  r = semaCheck(nested);
+  EXPECT_TRUE(r.Ok) << r.Diagnostics.substr(0, 2000);
+}
+
+// The `impl ... for` block of an instance is checked under every
+// instantiation the instance was made in, wherever it was asked for: what
+// its header makes is one level deeper than the instance.  `H<int>`, made
+// by the block of `L0<int>` at the bottom of a chain of 16 classes, is the
+// 17th level, from a field of a class that is not generic as from `main`'s
+// body; with 15 classes it is the 16th, taken.  (From the field, only the
+// instance's own request was counted: the chain went on 31 levels deep.)
+TEST(Generics, AnImplForBlockCountsEveryLevelItWasMadeIn) {
+  auto chain = [](int top, bool field, int held = 1) {
+    std::string src = "trait Tagged<U> { view fn tag() -> int; }\n";
+    // H0 .. H<held - 1>, each holding the next.
+    for (int i = 0; i < held; ++i)
+      src += "class H" + std::to_string(i) + "<T> { " +
+             (i + 1 < held ? "a: H" + std::to_string(i + 1) + "<T>?;"
+                           : std::string("v: int;")) +
+             " }\n";
+    src += "class L0<T> { x: int; }\n"
+           "impl Tagged<H0<T>> for L0<T> { view fn tag() -> int { return 7; "
+           "} }\n";
+    for (int i = 1; i <= top; ++i)
+      src += "class L" + std::to_string(i) + "<T> { a: L" +
+             std::to_string(i - 1) + "<T>?; }\n";
+    const std::string inst = "L" + std::to_string(top) + "<int>?";
+    return src +
+           (field ? "class Root { r: " + inst +
+                        "; }\nfn main() -> int { return 0; }\n"
+                  : "fn main() -> int { r: " + inst + " = None; return 0; }\n");
+  };
+  for (bool field : {true, false}) {
+    auto taken = semaCheck(chain(14, field));
+    EXPECT_TRUE(taken.Ok) << field << '\n' << taken.Diagnostics;
+    for (int held : {1, 15}) {
+      auto deep = semaCheck(chain(15, field, held));
+      EXPECT_FALSE(deep.Ok) << field << ' ' << held;
+      EXPECT_EQ(deep.ErrorCount, 1u) << deep.Diagnostics;
+      EXPECT_TRUE(has(deep.Diagnostics,
+                      "error: instantiating 'H0<int>' exceeds the maximum "
+                      "instantiation depth (16)\n"))
+          << field << ' ' << held << '\n'
+          << deep.Diagnostics;
+    }
+  }
+}
+
+// The depth error advises against a template instantiating itself with an
+// ever-growing type argument only where the template it stops at is in the
+// chain already: a chain of 17 distinct classes, structs or enums gets the
+// plain error, and `Bad<Bad<T>>` in `Bad<T>`, through a field or the result
+// of a method, the advice.
+TEST(Generics, TheDepthErrorAdvisesOnlyAgainstSelfInstantiation) {
+  auto distinct = [](const std::string &kind) {
+    std::string src = kind + (kind == "enum" ? " L0<T> { A(x: int), B }\n"
+                                             : " L0<T> { x: int; }\n");
+    for (int i = 1; i < 17; ++i) {
+      const std::string held = "L" + std::to_string(i - 1) + "<T>?";
+      src += kind + " L" + std::to_string(i) + "<T> { " +
+             (kind == "enum" ? "A(a: " + held + "), B" : "a: " + held + ";") +
+             " }\n";
+    }
+    return src + "fn main() -> int { r: L16<int>? = None; return 0; }\n";
+  };
+  for (const std::string kind : {"class", "struct", "enum"}) {
+    auto r = semaCheck(distinct(kind));
+    EXPECT_FALSE(r.Ok) << kind;
+    EXPECT_TRUE(has(r.Diagnostics, "error: instantiating 'L0<int>' exceeds "
+                                   "the maximum instantiation depth (16)\n"))
+        << kind << '\n'
+        << r.Diagnostics;
+  }
+  const std::string advice = "exceeds the maximum instantiation depth (16); "
+                             "a generic class may not instantiate itself "
+                             "with an ever-growing type argument\n";
+  auto field = semaCheck("class Bad<T> { inner: Bad<Bad<T>>?; }\n"
+                         "fn main() -> int { let b: Bad<int>? = None; "
+                         "return 0; }\n");
+  EXPECT_FALSE(field.Ok);
+  EXPECT_TRUE(has(field.Diagnostics, advice)) << field.Diagnostics;
+  auto method = semaCheck(
+      "class Late { v: int; }\nclass Bx<T> { v: T?; }\n"
+      "impl Bx<T> { view fn nest() -> Bx<Bx<T>>? { let b = Bx<Bx<T>>(None); "
+      "return b.nest(); } }\n"
+      "fn main() -> int { let b = Bx<Late>(None); let n = b.nest(); return 0; "
+      "}\n");
+  EXPECT_FALSE(method.Ok);
+  EXPECT_TRUE(has(method.Diagnostics, advice)) << method.Diagnostics;
 }
 
 // Ten templates each instantiating the next with a tuple of three of its
