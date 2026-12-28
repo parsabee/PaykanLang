@@ -1074,7 +1074,8 @@ Stmt *ASTCloner::cloneStmt(Stmt *s) {
     std::vector<DestructureStmt::Target> targets;
     targets.reserve(d->getNumTargets());
     for (const auto &t : d->getTargets())
-      targets.push_back({&in(t.getName()), cloneType(t.DeclType), t.Loc});
+      targets.push_back(
+          {&in(t.getName()), cloneType(t.DeclType), t.Loc, t.Weak});
     return Ctx.make<DestructureStmt>(loc, std::move(targets),
                                      cloneExpr(d->getValue()));
   }

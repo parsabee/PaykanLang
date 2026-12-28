@@ -1911,9 +1911,14 @@ private:
           if (!ty)
             return nullptr;
         }
+        // `w: weak Node?`: a trailing (weak), as a weak `var`'s; its type,
+        // absent, is the element's.
+        const SExpr *weak = tf.optionalList("weak");
+        if (weak && !weak->Items.empty())
+          return fail(*weak, "(weak) takes no fields"), nullptr;
         if (!tf.done())
           return nullptr;
-        targets.push_back({name, ty, tloc});
+        targets.push_back({name, ty, tloc, weak != nullptr});
       }
       if (targets.size() < 2)
         return fail(*tl, "a destructuring needs at least two targets"), nullptr;

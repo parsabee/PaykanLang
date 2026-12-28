@@ -177,7 +177,8 @@ fn main() -> int {
       {":5:13: error: 'c' is a 'mutex Base': reach its contents in 'lock c as "
        "c: "
        "view { }' (or 'inout')",
-       ":7:13: error: 'o' is a 'mutex Base?': reach its contents in 'lock o",
+       ":7:13: error: 'o' is a 'mutex Base?': 'match' it, and reach the "
+       "contents in 'lock v as c: view { }' on the cell its arm binds",
        ":9:3: error: 'd' is a 'mutex Node': reach its contents in 'lock d",
        ":11:28: error: 'n' is a 'mutex Node': reach its contents in 'lock n"});
   auto fine = semaCheck(R"(class Base { v: int; }
@@ -193,6 +194,60 @@ fn main() -> int {
     None { }
   }
   return 0;
+}
+)");
+  EXPECT_TRUE(fine.Ok) << fine.Diagnostics;
+}
+
+// A result's form is its value's: a `mutex Node ! E` holds a cell once a
+// `match` has taken it out (#549, #550).  A `lock` of the result took it as
+// the cell, bound the whole result and failed PIR verification; reaching
+// into it advised that `lock`.  A local, a parameter, a field, an optional
+// value and a conditional all get the advice that works.
+TEST(MatchBinding, AResultsCellIsLockedOnceMatched) {
+  auto r = semaCheck(R"(import ::error as err;
+class Node is Cloneable { id: int; }
+class Holder { m: mutex Node ! err::Status; }
+fn read(m: mutex Node ! err::Status) {
+  lock m as c: view { }
+}
+fn main() -> int {
+  let m: mutex Node ! err::Status = Node(1);
+  let q: mutex Node? ! err::Status = Node(3);
+  let h = Holder(Node(4));
+  let k = 1;
+  lock m as c: view { }
+  lock q as c: inout { }
+  lock h.m as c: view { }
+  lock (if k == 1 then m else m) as c: view { }
+  let c = m.clone();
+  return h.m.id;
+}
+)");
+  const std::string lock =
+      "may hold an error: 'match' it, and lock the cell its success arm binds";
+  const std::string reach =
+      "'match' it, and reach the contents in 'lock v as c: view { }' on the "
+      "cell its success arm binds";
+  for (const std::string &d :
+       {":5:8: error: 'm' " + lock, ":12:8: error: 'm' " + lock,
+        ":13:8: error: 'q' " + lock, ":14:8: error: 'h.m' " + lock,
+        ":15:9: error: '(if ... then m else m)' " + lock,
+        ":16:11: error: 'm' is a 'mutex Node ! Status': " + reach,
+        ":17:10: error: 'h.m' is a 'mutex Node ! Status': " + reach})
+    EXPECT_NE(r.Diagnostics.find(d), std::string::npos) << d << "\n"
+                                                        << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 7u) << r.Diagnostics;
+  auto fine = semaCheck(R"(import ::error as err;
+class Node is Cloneable { id: int; }
+fn main() -> int {
+  let m: mutex Node ! err::Status = Node(1);
+  n = 0;
+  match m {
+    v: mutex Node { lock v as c: view { let d = c.clone(); n = d.id; } }
+    ! e: view err::Status { }
+  }
+  return n;
 }
 )");
   EXPECT_TRUE(fine.Ok) << fine.Diagnostics;

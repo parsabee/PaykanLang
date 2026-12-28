@@ -179,6 +179,81 @@ TEST(SizedTypes, TheOperandsOfAnOperationHaveOneType) {
                   "d: i32 = a + i32(b);"));
 }
 
+TEST(SizedTypes, AConditionalsLiteralArmTakesTheSlotsOrTheOtherArmsType) {
+  // As an operator's literal operand does (`x + 1`): the other arm, typed
+  // first on either side and through a nested conditional, gives its type,
+  // and so does the slot the conditional flows into: a variable's, an
+  // optional's, a cell's contents', a parameter's and a result's.
+  expectOk(R"(
+    fn takes(n: u8) -> u8 { return n; }
+    fn pick(t: bool, x: i32) -> i32 { return if t then x else 5; }
+    fn main() -> int {
+      x: i32 = 7;  t = True;
+      a = if t then x else 5;  a2: i32 = a;
+      b = if t then 5 else x;  b2: i32 = b;
+      c = if t then x else if t then 3 else -4;  c2: i32 = c;
+      d = if t then (if t then 3 else 4) else x;  d2: i32 = d;
+      e: u8 = if t then 1 else 2;
+      f: i32? = if t then 9 else None;
+      g: f32 = if t then 1.5 else 2.5;
+      h = if t then 0xFF else e;  h2: u8 = h;
+      m: atomic u8 = if t then 200 else 1;
+      n = takes(if t then 255 else 0);
+      return int(pick(t, x));
+    }
+  )");
+  // The literal is checked against that type.
+  expectError(inMain("t = True; e: u8 = if t then 300 else 2;"),
+              "the literal 300 does not fit in 'u8' (0 to 255)");
+  expectError(inMain("t = True; x: i8 = 1; e = if t then 128 else x;"),
+              "the literal 128 does not fit in 'i8' (-128 to 127)");
+  // Without a slot, two literals keep their own type, and only a literal
+  // adapts: an `int` arm stays one.
+  expectError(inMain("t = True; c = if t then 5 else 6; d: i32 = c;"),
+              "initializer of type 'int' does not match declared type 'i32' "
+              "for variable 'd'");
+  expectError(inMain("t = True; x: i32 = 7; n = 5; a = if t then x else n;"),
+              "ternary branches have incompatible types 'i32' and 'int'");
+  expectError(inMain("t = True; x: u8 = 1; a = if t then x else 1.5;"),
+              "ternary branches have incompatible types 'u8' and 'float'");
+}
+
+TEST(SizedTypes, AnArrayLiteralsNumberLiteralTakesTheOtherElementsType) {
+  // As an operator's literal operand does: the first element of the rest,
+  // on either side, gives its type to the literals, a tuple literal's
+  // literal parts and a nested array literal's included, and to a call
+  // (`fill`) as an array of it.  `int` and `float` still promote.
+  expectOk(R"(
+    fn fill<T>(xs: view T[], v: T) -> int { return 1; }
+    fn main() -> int {
+      x: i32 = 7;  y: u8 = 1;  f: f32 = 0.5;  n = 4;
+      a = [x, 5];  a2: i32[2] = a;
+      b = [5, y, -0];  b2: u8[3] = b;
+      c = [f, 1, 2.5];  c2: f32[3] = c;
+      p: (i32, u8) = (1, 2);
+      d = [(x, 5), p];  d2: (i32, u8)[2] = d;
+      e = [p, (3, 4)];  e2: (i32, u8)[2] = e;
+      g = [[y, 1], [2, 3]];  g2: u8[2][2] = g;
+      h = [n, 2.5];  h2: float[2] = h;
+      k = [(x, 5), (x, 6)];  k2: (i32, int)[2] = k;
+      m = [None, y, 9];  m2: u8?[3] = m;
+      return fill([y, 1], 2);
+    }
+  )");
+  // The literal is checked against that type, and only a literal adapts.
+  expectError(inMain("y: u8 = 1; a = [y, 300];"),
+              "the literal 300 does not fit in 'u8' (0 to 255)");
+  expectError(inMain("p: (i32, u8) = (1, 2); x: i32 = 1; a = [p, (x, 256)];"),
+              "the literal 256 does not fit in 'u8' (0 to 255)");
+  expectError(inMain("y: u8 = 1; a = [y, 1.5];"),
+              "array literal has inconsistent element types: 'u8' and 'float'");
+  expectError(inMain("y: u8 = 1; n = 5; a = [y, n];"),
+              "array literal has inconsistent element types: 'u8' and 'int'");
+  expectError(inMain("a = [5, 6]; b: u8[2] = a;"),
+              "initializer of type 'int[2]' does not match declared type "
+              "'u8[2]' for variable 'b'");
+}
+
 TEST(SizedTypes, ArithmeticHasTheOperandsTypeAndComparisonsAreBool) {
   expectOk(inMain(R"(
     a: u8 = 1;  b: u8 = a + a;  c: u8 = a * a - a;  d: u8 = a / a;  e: u8 = a % a;

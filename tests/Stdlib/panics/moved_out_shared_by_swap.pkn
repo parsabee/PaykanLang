@@ -1,0 +1,19 @@
+// expect-panic: a value moved out of 'q' is still borrowed
+import ::io;
+import ::memory as mem;
+
+class Node {
+  id: int;
+}
+
+// `t` still holds what the swap puts in the unique `n`.
+fn main() -> int {
+  let t: shared mutable Node = Node(1);
+  q: shared mutable Node = t;
+  n = Node(2);
+  mem::swap<Node>(q, n);
+  let g: mutex Node = move n;
+  t.id = 7;
+  lock g as c: view { io::println(Str(c.id)); }
+  return 0;
+}

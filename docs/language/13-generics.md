@@ -801,18 +801,37 @@ first<Str>(words);        // explicit — always allowed
 ```
 
 Inference looks through slices (`view T[]`, against an array's elements),
+fixed arrays (`T[2]` or `view T[2]`, against a fixed array's elements),
+cells (`atomic T` against a cell or an `atomic` result, `atomic T[2]` against a cell of an
+array or an array value; a number gives an `atomic T` nothing, so `k(5, 2.5)` with
+`fn k<T>(c: atomic T, t: T)` is `k<float>`),
 tuples (`(A, B)`, element by element), optionals (`T?` against a `U?` or a
 plain `U`), function types (`(T) -> U`, parameter by parameter and the
 result, see [Function types and lambdas](14-function-types.md)) and instantiations
-(`Box<T>`, or a generic struct's `Pair<A, B>`). A by-value or `inout` `T` or `T?` parameter
-takes a `shared` argument's form (`twice(s)` with `s: shared Node` is `twice<shared Node>`),
-and a `view` one the plain type; a slice's, a tuple's or a function type's part takes the
+(`Box<T>`, or a generic struct's `Pair<A, B>`). A by-value or `inout` `T`, `T?` or `T ! E`
+parameter takes a `shared` argument's form (`twice(s)` with `s: shared Node` is `twice<shared Node>`,
+and `pass(x)` with `fn pass<T>(x: T ! E)` and `x: shared Node ! E` is `pass<shared Node>`,
+a result's form being its value's), and a `view` one the plain type; a slice's, a tuple's or a function type's part takes the
 part's form ([Qualifiers in a type](19-concurrency.md#qualifiers-in-a-type)). A `None` argument has no type of its own and
 carries no information about `T`: `unwrapOr(None, Node(3))` infers `T = Node` from the
 second argument, but `wrap(None)` alone cannot be inferred and needs
-`wrap<Node>(None)`. It is exact: a parameter that appears twice must be
-deduced as the same type, and no promotion or subtyping is applied. When inference is
-impossible or ambiguous the call is an error with a hint to write the arguments explicitly:
+`wrap<Node>(None)`. A literal of numbers (`5`, `2.5`, `(7, 8)`, `[3, 4]`) takes the
+type the other arguments give its parameter, as an operator's literal operand takes the
+other operand's: `mem::replace(xs[0], 5)` with `xs: u8[2]` is `mem::replace<u8>`, and
+`keep(p, (7, 8))` with `p: (i8, f32)` is `keep<(i8, f32)>`. So does one in a tuple beside
+other elements, which the rest of the arguments or the tuple's own elements give a type:
+`keep(p, (x, 5))` with `p: (i32, u8)` is `keep<(i32, u8)>`, and `both((y, 9))` with `fn
+both<T>(p: (T, T))` and `y: u8` is `both<u8>`. Where the parameter's type names no type
+parameter (`b: u8` of `fn k<T>(a: T, b: u8)`), the literal is of that type, as any call's
+argument is; so are the literals of a tuple or an array where their part names none
+(`first((7, 9))` with `fn first<U>(p: (u8, U))` gives a `(u8, int)`, and `[1, 2]` for an
+`xs: view u8[]` is a `u8[2]`). Otherwise it is exact: a
+parameter that appears twice must be deduced as the same type, and no promotion or
+subtyping is applied: two literals of different types are a conflict (`same(1, 2.0)`
+below), and a literal that does not fit the type the others give is an error (`keep(x,
+300)` with `x: u8` is `the literal 300 does not fit in 'u8' (0 to 255)`). When inference
+is impossible or ambiguous the call is an error with a hint to write the arguments
+explicitly:
 
 ```pkn
 fn mk<T>() -> int { return 1; }
@@ -838,6 +857,19 @@ s: Str? = none();                       // T = Str, from the variable
 p: (int, Str?) = paired(1);             // T = int from 1, U = Str from the variable
 x = none();               // error: cannot infer type parameter 'T' of 'none' from the call arguments
 ```
+
+A conversion's argument flows into no one type (`Str(x)` takes any `Showable`), so it
+gives a call in it nothing: `Str(none())` is the same error as `x = none()`, and
+`Str(first(vals))` takes `T` from `vals` alone.
+
+A cell a place names (`a: atomic int[2]`, `n: atomic int`), given to a bare `T`, gives `T`
+only where nothing else does. Then `T` is what the cell holds, which the call reads: `id(n)`
+with `fn id<T>(x: T) -> T` is `id<int>`, and `id(a)` is an error, a cell of an array being
+read by element only. Where the slot or another argument makes `T` the cell's type, the
+call is that instance, as written: `b: Bx<atomic int[2]> = Bx(move a)` is
+`Bx<atomic int[2]>(move a)`, and `two(freshArr(1), a)`, with `freshArr` returning an
+`atomic int[2]`, is `two<atomic int[2]>(freshArr(1), a)`, which refuses to copy `a`. A
+`move` of a cell hands the cell over, so `keep(move n)` is `keep<atomic int>`.
 
 A generic **class** may be constructed without type arguments when they can be
 inferred from its `__init__` parameters, or its fields' types when it has the

@@ -182,6 +182,61 @@ fn main() -> int {
         << r.Diagnostics;
 }
 
+// One arm of a conditional runs, so each is checked from the moves after
+// the condition, whichever is typed first (the true arm after the false
+// one where it takes its type from it), and what follows joins them as
+// after an `if` statement (#436): nested, inside `==`, both arms moving.
+// A move in the condition ends the variable for both arms, and one both
+// arms make is a move after the conditional.
+TEST(Move, AMoveOnOneArmOfAConditional) {
+  auto r = semaCheck(R"(class Job { n: int; }
+enum Pair<A, B> { Left(a: A), Right(b: B) }
+fn consume(j: Job) -> int { return j.n; }
+fn peek(j: view Job) -> int { return j.n; }
+fn left(j: view Job) -> Pair<int, Str> { return Pair::Left(j.n); }
+fn leftMove(j: Job) -> Pair<int, Str> { return Pair::Left(j.n); }
+fn main() -> int {
+  c = True;
+  d = False;
+  a = Job(1);
+  w = if c then consume(move a) else peek(a);
+  b = Job(2);
+  x = if c then peek(b) else consume(move b);
+  e = Job(3);
+  y = if c then Pair::Left(peek(e)) else leftMove(move e);
+  f = Job(4);
+  z = if c then Pair::Left(consume(move f)) else left(f);
+  g = Job(5);
+  r = (if c then consume(move g) else peek(g)) == 1;
+  h = Job(6);
+  s = if c then (if d then consume(move h) else peek(h)) else peek(h);
+  i = Job(7);
+  t = if c then consume(move i) else consume(move i) + 1;
+  j = Job(8);
+  u = if c then consume(move j) else 0;
+  let k1 = peek(j);
+  k = Job(9);
+  v = if consume(move k) > 0 then peek(k) else 0;
+  l = Job(10);
+  q = if c then consume(move l) else consume(move l);
+  let k2 = peek(l);
+  m = Job(11);
+  p = if c then Pair::Left(peek(m)) else leftMove(move m);
+  let k3 = peek(m);
+  return w + x;
+})");
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  expectErrors(
+      r, {":26:17: error: 'j' may have been moved (by the 'if' at 25:7, at "
+          "25:25); it cannot be used after a move",
+          ":28:40: error: 'k' was moved at 28:18; it cannot be used after the "
+          "move",
+          ":31:17: error: 'l' was moved at 30:25; it cannot be used after the "
+          "move",
+          ":34:17: error: 'm' may have been moved (by the 'if' at 33:7, at "
+          "33:51); it cannot be used after a move"});
+}
+
 // A loop checks every iteration's end, the body's end and each `continue`:
 // a variable of the enclosing function that the body moves is assigned
 // again before it, or the move is an error naming the loop (and the
@@ -536,8 +591,9 @@ fn bumpG<T>(c: atomic int, x: T) -> int { c += 1; return c; }
           "move",
           ":22:40: error: 'c' was moved at 22:23; it cannot be used after the "
           "move",
-          ":24:59: error: 'd' was moved at 24:27; it cannot be used after the "
-          "move",
+          // One arm moves it (#436).
+          ":24:59: error: 'd' may have been moved (by the 'if' at 24:8, at "
+          "24:27); it cannot be used after a move",
           ":26:44: error: 'e' was moved at 26:16; it cannot be used after the "
           "move",
           ":29:55: error: 'f' was moved at 29:17; it cannot be used after the "

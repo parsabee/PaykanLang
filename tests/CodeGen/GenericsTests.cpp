@@ -963,3 +963,82 @@ fn main() -> int {
   EXPECT_EQ(r.StdOut, "14\n1.5:5 x:5\n1two\n");
   g.expectNoLeaks("ImplMethodsTakeUntypedParameters");
 }
+
+// A literal argument has the type the other arguments give its parameter,
+// so it holds that type's value and its arithmetic is that type's: a `u8`
+// put by `mem::replace` wraps, a tuple literal's elements are the tuple's,
+// and a literal for an `atomic T` is the cell's contents.
+TEST(Generics, ALiteralArgumentHasTheOtherArgumentsType) {
+  LeakGuard g;
+  auto r = compileAndRun(R"pkn(import ::io;
+import ::memory as mem;
+fn keep<T>(a: T, b: T) -> T { return b; }
+fn k<T>(c: atomic T, t: T) -> T { return c + t; }
+fn main() -> int {
+  xs: u8[2] = [1, 2];
+  let old = mem::replace(xs[0], 255);
+  io::println(Str(old) + " " + Str(xs[0] + 1));
+  ps: (u8, i16)[1] = [(1, 2)];
+  let op = mem::replace(ps[0], (7, -8));
+  io::println(Str(op.0) + " " + Str(ps[0].0 + 250) + " " + Str(ps[0].1));
+  x: u8 = 1;
+  io::println(Str(keep(x, 200) + 100) + " " + Str(keep(250, x) + 255));
+  p: (i8, f32) = (1, 2.5);
+  let q = keep(p, (127, 0.1));
+  io::println(Str(q.0 + 1) + " " + Str(q.1));
+  io::println(Str(k(255, x)));
+  return 0;
+}
+)pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "1 0\n1 1 -8\n44 0\n-128 0.1\n0\n");
+  g.expectNoLeaks("ALiteralArgumentHasTheOtherArgumentsType");
+}
+
+// A literal in a tuple beside other elements has the type the rest gives
+// its part, so its arithmetic is that type's: the other arguments', the
+// tuple's own elements', an array of such tuples' and a part's that names
+// no type parameter (of a tuple or an array of literals alone too); the
+// rest of the tuple is evaluated once.
+TEST(Generics, ALiteralInATupleArgumentHasTheRestsType) {
+  LeakGuard g;
+  auto r = compileAndRun(R"pkn(import ::io;
+fn keep<T>(a: T, b: T) -> T { return b; }
+fn both<T is Copyable>(p: (T, T)) -> T { return p.1; }
+fn last<T is Copyable>(xs: view T[], y: T) -> T { return xs[xs.len() - 1]; }
+fn k<T>(a: T, b: u8) -> u8 { return b; }
+fn put<U>(xs: view u8[], u: U) -> u8 { return xs[xs.len() - 1]; }
+fn first<U>(p: (u8, U)) -> u8 { return p.0; }
+fn next() -> i32 { io::println("next"); return 4; }
+fn main() -> int {
+  x: i32 = 3;
+  y: u8 = 250;
+  p: (i32, u8) = (1, 2);
+  let a = keep(p, (next(), 255));
+  io::println(Str(a.0) + " " + Str(a.1 + 1));
+  io::println(Str(both((y, 10)) + 246));
+  q: (i8, (u8, i16)) = (1, (2, 3));
+  let c = keep(q, (i8(127), (255, -32768)));
+  io::println(Str(c.0 + 1) + " " + Str(c.1.0 + 1) + " " + Str(c.1.1 - 1));
+  let t = last([(x, 5), (x, 255)], p);
+  io::println(Str(t.1 + 1));
+  io::println(Str(k(1, 255) + 1));
+  io::println(Str(put([1, 255], 0) + 1) + " " + Str(put([254; 3], 0) + 2) +
+              " " + Str(first((255, 9)) + 1));
+  c8: atomic u8 = 1;
+  ct: (atomic u8, u8) = (1, 2);
+  let w8 = keep(move c8, 255);
+  let w = keep(move ct, (250, y));
+  ca: atomic u8[2] = [1, 2];
+  let wa = keep(move ca, [255, 254]);
+  w8 += 1;
+  w.0 += 6;
+  wa[1] += 2;
+  io::println(Str(w8) + " " + Str(w.0) + " " + Str(w.1 + 6) + " " + Str(wa[1]));
+  return 0;
+}
+)pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "next\n4 0\n0\n-128 0 32767\n0\n0\n0 0 0\n0 0 0 0\n");
+  g.expectNoLeaks("ALiteralInATupleArgumentHasTheRestsType");
+}

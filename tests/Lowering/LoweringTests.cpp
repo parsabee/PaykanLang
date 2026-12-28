@@ -6311,3 +6311,174 @@ fn main() -> int { return 0; }
                 .find("call @\".drop.(Str, Str, Str, Str, Str) ! A\"("),
             std::string::npos);
 }
+
+namespace {
+
+/// The first line where @p a and @p b differ, both shown, for a failure.
+std::string firstDifference(const std::string &a, const std::string &b) {
+  std::istringstream ia(a);
+  std::istringstream ib(b);
+  std::string la;
+  std::string lb;
+  for (int line = 1;; ++line) {
+    const bool moreA = static_cast<bool>(std::getline(ia, la));
+    const bool moreB = static_cast<bool>(std::getline(ib, lb));
+    if (!moreA && !moreB)
+      return "";
+    if (!moreA || !moreB || la != lb)
+      return "line " + std::to_string(line) +
+             ":\n  inferred: " + (moreA ? la : "<end>") +
+             "\n  written:  " + (moreB ? lb : "<end>");
+  }
+}
+
+} // namespace
+
+// A generic call whose type arguments are inferred does what it does with
+// them written (docs/language/13-generics.md, "Inference"), with a cell or
+// a fixed array among its arguments, or a cell for its result (#435,
+// #436): a moved cell is the cell, not a new one; a fixed array (in its
+// elements' form), a cell and an array value give T; a declared cell's
+// slot gives it to an
+// `atomic` result; a bare T is the cell where the slot or another argument
+// makes it one; `Str(...)` gives none; and a call whose T only a cell gives
+// is typed before the literal it is compared with.
+TEST(Lowering, AnInferredCallIsLoweredAsItsWrittenForm) {
+  const std::string decls = R"pkn(import ::io;
+class Bx<T> { v: T; }
+class O { k: int; }
+impl O {
+  view fn bumpM<U is Showable>(c: atomic int, by: view U) -> Str { c += 1; return by.toString(); }
+  static fn bumpS<U is Showable>(c: atomic int, by: view U) -> Str { c += 2; return by.toString(); }
+}
+fn fbump<U is Showable>(c: atomic int, by: view U) -> Str { c += 1000; return by.toString(); }
+fn f<T is Copyable>(x: T[2]) -> T { return x[0]; }
+fn firstS<T>(c: view atomic T) -> T { return c; }
+fn first<T>(c: view atomic T[2]) -> T { return c[0]; }
+fn mk<T>() -> atomic T[2] { x: atomic T[2] = [0; 2]; return move x; }
+fn mkS<T>() -> atomic T { x: atomic T = 0; return move x; }
+fn freshArr(v: int) -> atomic int[2] { return [v; 2]; }
+fn two<T>(x: T, y: T) -> int { y[0] += 5; return 1; }
+fn k<T>(c: atomic T, t: T) -> T { c += t; return c; }
+class Node { n: int; }
+fn g<T is Copyable>(x: view T[2]) -> T { return x[0]; }
+fn main() -> int {
+  m: atomic int = 1;
+  n: atomic int = 7;
+  a: atomic int[2] = [0; 2];
+  b: atomic u8[2] = [3, 4];
+  arr: int[2] = [3, 4];
+  o = O(1);
+  nodes: shared Node[2] = [Node(1), Node(2)];
+)pkn";
+  const std::vector<std::pair<std::string, std::string>> calls = {
+      {"io::println(fbump(move m, \"x\"));",
+       "io::println(fbump<Str>(move m, \"x\"));"},
+      {"io::println(o.bumpM(move m, \"x\"));",
+       "io::println(o.bumpM<Str>(move m, \"x\"));"},
+      {"io::println(O::bumpS(move m, \"x\"));",
+       "io::println(O::bumpS<Str>(move m, \"x\"));"},
+      {"let p = f(arr);", "let p = f<int>(arr);"},
+      {"let x = firstS(n);", "let x = firstS<int>(n);"},
+      {"let x = first(arr);", "let x = first<int>(arr);"},
+      {"c: atomic float[2] = mk();", "c: atomic float[2] = mk<float>();"},
+      {"s: atomic float = mkS();", "s: atomic float = mkS<float>();"},
+      {"b1: Bx<atomic int[2]> = Bx(move a);",
+       "b1: Bx<atomic int[2]> = Bx<atomic int[2]>(move a);"},
+      {"let e = two(freshArr(1), move a);",
+       "let e = two<atomic int[2]>(freshArr(1), move a);"},
+      {"io::println(Str(first(arr)) + Str(firstS(n)));",
+       "io::println(Str(first<int>(arr)) + Str(firstS<int>(n)));"},
+      {"let z = k(5, 2.5);", "let z = k<float>(5, 2.5);"},
+      {"let h = g(nodes);", "let h = g<shared Node>(nodes);"},
+      {"let r = first(b) == 3 and first(b) != 4;",
+       "let r = first<u8>(b) == 3 and first<u8>(b) != 4;"},
+  };
+  auto program = [&](const std::string &call) {
+    std::string src = decls;
+    src += "  " + call;
+    src += "\n  return 0;\n}\n";
+    return src;
+  };
+  for (const auto &[inferred, written] : calls) {
+    Lowered li = lower(program(inferred));
+    Lowered lw = lower(program(written));
+    ASSERT_TRUE(li.Ok) << inferred << "\n" << li.Error;
+    ASSERT_TRUE(lw.Ok) << written << "\n" << lw.Error;
+    EXPECT_TRUE(li.Text == lw.Text) << inferred << "\n"
+                                    << firstDifference(li.Text, lw.Text);
+  }
+}
+
+// A literal in a tuple beside other elements, in an array literal beside
+// other elements, or for a parameter that names no type parameter (a
+// tuple's or an array's of literals alone too, `u8[]` as written), is
+// lowered as the type the call's written form gives it.
+TEST(Lowering, ALiteralInATupleArgumentIsLoweredAsItsWrittenForm) {
+  const std::string decls = R"(fn keep<T>(a: T, b: T) -> T { return b; }
+fn both<T is Copyable>(p: (T, T)) -> T { return p.1; }
+fn last<T is Copyable>(xs: view T[], y: T) -> T { return y; }
+fn k<T>(a: T, b: u8) -> u8 { return b; }
+fn put<U>(xs: view u8[], u: U) -> U { return u; }
+fn first<U is Copyable>(p: (u8, U)) -> U { return p.1; }
+fn main() -> int {
+  x: i32 = 3;
+  y: u8 = 7;
+  p: (i32, u8) = (1, 2);
+  q: (i32, (u8, i16)) = (1, (2, 3));
+)";
+  const std::vector<std::pair<std::string, std::string>> calls = {
+      {"let a = keep(p, (x, 5));", "let a = keep<(i32, u8)>(p, (x, 5));"},
+      {"let a = keep((x, 5), p);", "let a = keep<(i32, u8)>((x, 5), p);"},
+      {"let a = keep(q, (x, (y, -0)));",
+       "let a = keep<(i32, (u8, i16))>(q, (x, (y, -0)));"},
+      {"let a = both((y, 9));", "let a = both<u8>((y, 9));"},
+      {"let a = last([(x, 5), (x, 6)], p);",
+       "let a = last<(i32, u8)>([(x, 5), (x, 6)], p);"},
+      {"let a = k(1, 7);", "let a = k<int>(1, 7);"},
+      {"let a = keep((x, 5), (1, 2));",
+       "let a = keep<(i32, int)>((x, 5), (1, 2));"},
+      {"let a = put([1, 200], 3);", "let a = put<int>([1, 200], 3);"},
+      {"let a = put([7; 3], 3);", "let a = put<int>([7; 3], 3);"},
+      {"let a = first((7, 9));", "let a = first<int>((7, 9));"},
+  };
+  auto program = [&](const std::string &call) {
+    return decls + "  " + call + "\n  return 0;\n}\n";
+  };
+  for (const auto &[inferred, written] : calls) {
+    Lowered li = lower(program(inferred));
+    Lowered lw = lower(program(written));
+    ASSERT_TRUE(li.Ok) << inferred << "\n" << li.Error;
+    ASSERT_TRUE(lw.Ok) << written << "\n" << lw.Error;
+    EXPECT_TRUE(li.Text == lw.Text) << inferred << "\n"
+                                    << firstDifference(li.Text, lw.Text);
+  }
+}
+
+// A cell a tuple's element holds, or a struct's field in a tuple's element,
+// changes by `+=` and `-=` in one atomic add, as a variable's does: never a
+// load, an add and a store, of which threads changing it at once would lose
+// counts.  One set from the tuple's other cell is a load and a store.
+TEST(Lowering, ATuplesCellChangesByOneAtomicAdd) {
+  Lowered l = lower(R"(struct Counter { hits: atomic int; id: int; }
+fn bump(t: inout (atomic int, int), ts: inout (atomic int, int)[2],
+        p: inout (Counter, int)) {
+  t.0 += t.1;
+  ts[1].0 -= 2;
+  p.0.hits += 3;
+}
+fn copy(t: inout (atomic int, atomic int)) {
+  t.0 = t.1 + 1;
+}
+fn main() -> int { return 0; }
+)");
+  ASSERT_TRUE(l.Ok) << l.Error;
+  const std::string f = function(l.Text, "bump");
+  EXPECT_EQ(count(f, "PaykanAtomic_add"), 3u) << f;
+  EXPECT_EQ(count(f, "PaykanAtomic_store"), 0u) << f;
+  EXPECT_EQ(count(f, "PaykanAtomic_load"), 0u) << f;
+  const std::string c = function(l.Text, "copy");
+  EXPECT_EQ(count(c, "PaykanAtomic_add"), 0u) << c;
+  EXPECT_EQ(count(c, "PaykanAtomic_store"), 1u) << c;
+  EXPECT_EQ(count(c, "PaykanAtomic_load"), 1u) << c;
+}

@@ -683,3 +683,97 @@ fn main() -> int {
        ":21:11: error: cannot move a conditional: write 'move' in each "
        "branch"});
 }
+
+// An array or a slice of results held in a form is spelled with the form
+// inside the parentheses, on the value it qualifies (#519):
+// `shared (Node ! Status)[]` was the form of the slice, which no source
+// may write.  Every spelling a message shows is the type it names.
+TEST(QualifiedPart, AnArrayOfResultsIsSpelledAsWritten) {
+  auto r = semaCheck(R"(import ::error as err;
+class Node { id: int; }
+fn count(xs: view (shared Node ! err::Status)[]) -> int { return 0; }
+fn grid(xs: view (shared mutable Node ! err::Status)[2][3]) -> int { return 0; }
+fn main() -> int {
+  a = [1, 2];
+  return count(a) + count([3]) + grid(a);
+}
+)");
+  expectErrors(
+      r, {":7:16: error: argument 1 of 'count' has type 'int[2]', expected "
+          "'(shared Node ! Status)[]' (a slice takes a fixed-size array of "
+          "exactly its element type)",
+          ":7:28: error: array literal element of type 'int' does not match "
+          "the element type 'Node ! Status' of '(shared Node ! Status)[1]'",
+          ":7:39: error: argument 1 of 'grid' has type 'int[2]', expected "
+          "'(shared mutable Node ! Status)[2][3]'"});
+  // As shown, it compiles.
+  auto ok = semaCheck(R"(
+class Node { id: int; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "d"; }
+fn count(xs: view (shared Node ! D)[]) -> int { return xs.len(); }
+fn grid(xs: view (shared mutable Node ! D)[2][3]) -> int { return 0; }
+fn main() -> int {
+  s: shared Node = Node(1);
+  r: shared Node ! D = s;
+  return count([r, r]);
+}
+)");
+  EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
+}
+
+// A result's form is its value's, and inference takes it as it takes a
+// plain argument's (#546): a `T ! E` given a `shared Node ! E` binds T to
+// `shared Node`, through a function, a generic method, a struct's and a
+// variant's field and a `T? ! E`.  The plain `Node` gave the shared object
+// back as a unique one, which a `mutable` local then wrote.
+TEST(QualifiedPart, AResultArgumentBindsItsValuesForm) {
+  auto r = semaCheck(R"(
+class Node { id: int; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "d"; }
+struct Bx<T> { r: T ! D; }
+enum Ev<T> { Has(r: T ! D), Not }
+class H { id: int; }
+impl H { view fn pass<T>(x: T ! D) -> T ! D { return x; } }
+fn pass<T>(x: T ! D) -> T ! D { return x; }
+fn opt<T>(x: T? ! D) -> T? ! D { return x; }
+fn main() -> int {
+  s: shared Node = Node(1);
+  x: shared Node ! D = s;
+  o: shared Node? ! D = s;
+  h = H(1);
+  match pass(x) { n: Node { k: Node = move n; } ! e: D { } }
+  match h.pass(x) { n: Node { k: Node = move n; } ! e: D { } }
+  match opt(o) { n: Node? { k: Node? = move n; } ! e: D { } }
+  let b: int = Bx(x);
+  let v: int = Ev::Has(x);
+  return 0;
+}
+)");
+  expectErrors(
+      r,
+      {":16:29: error: cannot store a 'shared Node' in variable 'k'",
+       "'k', a unique reference: a 'shared' reference is stored only as",
+       ":17:31: error: cannot store a 'shared Node' in variable 'k'",
+       ":18:29: error: cannot store a 'shared Node?' in variable 'k'",
+       ":19:3: error: initializer of type 'Bx<shared Node>' does not match",
+       ":20:3: error: initializer of type 'Ev<shared Node>' does not match"});
+  EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
+  // A call that only reads the result compiles, and leaves it as it was.
+  auto ok = semaCheck(R"(
+class Node { id: int; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "d"; }
+fn pass<T>(x: T ! D) -> T ! D { return x; }
+fn main() -> int {
+  s: shared Node = Node(1);
+  x: shared Node ! D = s;
+  n = 0;
+  match pass(x) { v: shared Node { n = v.id; } ! e: D { } }
+  match x { v: view Node { n = n + v.id; } ! e: view D { } }
+  return n + s.id;
+}
+)");
+  EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
+}

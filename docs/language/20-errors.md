@@ -781,7 +781,8 @@ operand, a `try` unwraps:
 A type parameter that is still to be inferred from an argument is inferred from the success:
 `try io::println(parse(s))` prints the `int`, and `try id(parse(s))` gives it. An argument
 whose parameter is a result is passed as it is (`try keep(parse(s))` with `keep(r: int ! E) ->
-int ! B` hands the result to `keep` and covers `keep`'s own), and `xs.push(parse(s))` on a
+int ! B` hands the result to `keep` and covers `keep`'s own), a conditional's arms too (`try
+keep(if c then parse(a) else parse(b))`), and `xs.push(parse(s))` on a
 `cl::List<int ! E>` needs no `try` at all. Variables and fields inside the operand are not
 unwrapped: `try r` unwraps the variable `r`, but `try r.len()` on a result `r` that is not used
 again is `'try' does not unwrap the variable 'r' ('Str ! A') inside its operand: write '(try

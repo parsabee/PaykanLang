@@ -624,6 +624,10 @@ private:
         openAt("target", t.Loc);
         str(t.getName());
         optionalType(t.DeclType);
+        if (t.Weak) {
+          open("weak");
+          close();
+        }
         close();
       }
       close();

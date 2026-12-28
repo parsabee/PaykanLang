@@ -418,16 +418,21 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     }
     if (anyMode)
       return nullptr;
+    // A result in parentheses keeps its qualifier there, the elements' of
+    // the array suffix after it: `(shared Node ! E)[]` (#519).
     if (elems.size() == 1 &&
         (ast::isa<ast::FunctionType>(elems[0]) ||
          ast::isa<ast::FallibleType>(elems[0]) ||
          ast::isa<ast::ErrorSetType>(elems[0])) &&
-        quals[0].isUnique())
+        (quals[0].isUnique() || qual.isUnique())) {
       ty = elems[0];
-    else if (elems.size() < 2)
+      if (!quals[0].isUnique())
+        qual = quals[0];
+    } else if (elems.size() < 2) {
       return nullptr;
-    else
+    } else {
       ty = ctx.getTupleType(std::move(elems), std::move(quals));
+    }
   } else {
     const size_t start = pos;
     pos = exportedNameEnd(text, start);
@@ -1134,6 +1139,20 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
       ctx.registerEnumType(e.Name, ast::SourceLocation());
     for (const pkm::StructRec &st : iface.Structs)
       ctx.registerStructType(st.Name, ast::SourceLocation());
+    // A tagged union's variants with fields, so `atomic Shape` reads as
+    // the qualifier it is, not a cell (atExportedCell).
+    for (const pkm::EnumRec &e : iface.Enums) {
+      ast::EnumType *et = ctx.lookupEnumType(e.Name);
+      if (!et || e.PayloadVariants.empty())
+        continue;
+      for (const std::string &v : e.Variants)
+        et->addVariant(ctx.intern(v));
+      for (const std::string &v : e.PayloadVariants)
+        if (const int64_t i = et->findVariant(v); i >= 0)
+          if (ast::StructType *st =
+                  ctx.lookupStructType(names::variantStructName(e.Name, v)))
+            et->setPayload(static_cast<size_t>(i), st);
+    }
     // Superclass first (modules::checkInterface found each one described,
     // its ancestors ending at the root).
     std::vector<const pkm::ClassRec *> pending;
@@ -1180,21 +1199,98 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
     composite.insert(std::move(type));
     return false;
   };
-  auto unknownType = [](const std::string &what, const std::string &type) {
-    return Status::error(what + " has unknown type '" + type + "'");
+  // Why qualifier @p q may not be written on @p ty, a part of @p kind, or
+  // on one of its own parts; empty when the source writes them so.  A type
+  // argument's qualifier (`@shared Node`) is one a type argument may take.
+  auto misqualified = [](auto &self, ast::Qualifier q, ast::Type *ty,
+                         PartKind kind) -> std::string {
+    std::string why = partQualifierRefusal(q, kind);
+    if (why.empty() && q.FromArgument)
+      why = partQualifierRefusal(q, PartKind::TypeArgument);
+    if (!why.empty())
+      return why;
+    if (auto *tt = ast::dyn_cast<ast::TaskType>(ty)) {
+      // An `async fn`'s result is its value's, in its form, which is
+      // written over the task too (`atomic async Task<atomic Node>`).
+      ast::Type *value = tt->getInnerType();
+      ast::Qualifier own;
+      if (auto *qt = ast::dyn_cast<ast::QualifiedType>(value)) {
+        own = qt->getQualifier();
+        value = qt->getInnerType();
+      }
+      if (why = qualifierRefusal(q, value); !why.empty())
+        return why;
+      return self(self, own, value, PartKind::Whole);
+    }
+    if (why = qualifierRefusal(q, ty); !why.empty())
+      return why;
+    if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
+      return self(self, {}, ot->getInnerType(), PartKind::Whole);
+    if (auto *ft = ast::dyn_cast<ast::FallibleType>(ty))
+      return self(self, {}, ft->getSuccessType(), PartKind::Whole);
+    if (auto *st = ast::dyn_cast<ast::SliceType>(ty))
+      return self(self, st->getElemQual(), st->getElementType(),
+                  PartKind::Element);
+    if (auto *at = ast::dyn_cast<ast::FixedArrayType>(ty))
+      return self(self, at->getElemQual(), at->getElementType(),
+                  PartKind::Element);
+    if (auto *fnt = ast::dyn_cast<ast::FunctionType>(ty)) {
+      for (size_t i = 0; i < fnt->getNumParams(); ++i)
+        if (why = self(self, fnt->getParamQual(i), fnt->getParamType(i),
+                       PartKind::FunctionPart);
+            !why.empty())
+          return why;
+      return self(self, fnt->getResultQual(), fnt->getReturnType(),
+                  PartKind::FunctionPart);
+    }
+    if (auto *tt = ast::dyn_cast<ast::TupleType>(ty);
+        tt && !ast::isa<ast::StructType>(ty))
+      for (size_t i = 0; i < tt->getArity(); ++i)
+        if (why = self(self, tt->getElemQual(i), tt->getElementType(i),
+                       PartKind::Element);
+            !why.empty())
+          return why;
+    return why;
+  };
+  // The qualified names already found written as the source writes them.
+  std::unordered_set<std::string> qualified;
+  // What is wrong with the type named @p name, for a message after what
+  // has it: it is unknown, or a qualifier is where the source takes none
+  // (#419); empty when nothing is.
+  auto fault = [&](const std::string &name) -> std::string {
+    std::string unknownType = "has unknown type '" + name + "'";
+    if (unknown(name))
+      return unknownType;
+    if (name.find('@') == std::string::npos &&
+        name.find("shared ") == std::string::npos &&
+        name.find("mutex ") == std::string::npos &&
+        name.find("atomic ") == std::string::npos)
+      return {};
+    if (qualified.count(name))
+      return {};
+    ast::Qualifier q;
+    ast::Type *ty = resolveExportedType(context(), name, &q);
+    if (!ty)
+      return unknownType;
+    if (std::string why = misqualified(misqualified, q, ty, PartKind::Whole);
+        !why.empty())
+      return "is '" + name + "': " + why;
+    qualified.insert(name);
+    return {};
   };
   auto signature = [&](const auto &decl, const std::string &ret,
                        const std::vector<std::string> &params) {
-    if (unknown(ret))
-      return unknownType("return type of " + decl(), ret);
+    if (std::string why = fault(ret); !why.empty())
+      return Status::error("return type of " + decl() + " " + why);
     for (size_t i = 0; i < params.size(); ++i) {
-      const bool isVoid = params[i] == names::kTypeVoid;
-      if (!isVoid && !unknown(params[i]))
-        continue;
-      const std::string what =
-          "parameter " + std::to_string(i + 1) + " of " + decl();
-      return isVoid ? Status::error(what + " is void")
-                    : unknownType(what, params[i]);
+      const std::string why =
+          params[i] == names::kTypeVoid ? "is void" : fault(params[i]);
+      if (!why.empty()) {
+        std::string what = "parameter " + std::to_string(i + 1) + " of ";
+        what += decl();
+        what += " " + why;
+        return Status::error(what);
+      }
     }
     return Status::ok();
   };
@@ -1202,11 +1298,12 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
                      const std::vector<pkm::ClassRec::Field> &fields,
                      const std::vector<pkm::ClassRec::Method> &methods) {
     for (const pkm::ClassRec::Field &f : fields)
-      if (unknown(f.TypeName)) {
+      if (std::string why = fault(f.TypeName); !why.empty()) {
         std::string what = "field '" + f.FieldName + "' of ";
         what += kind;
-        what += " '" + owner + "'";
-        return unknownType(what, f.TypeName);
+        what += " '" + owner + "' ";
+        what += why;
+        return Status::error(what);
       }
     for (const pkm::ClassRec::Method &m : methods)
       if (Status s =

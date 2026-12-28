@@ -1990,6 +1990,8 @@ fn tup(s: shared Node) -> (int, shared Node ! err::Status) { return (1, r(s)); }
 fn fun() -> (shared Node) -> shared Node ! err::Status { return r; }
 fn bx(s: shared Node) -> Box<shared Node> { return Box<shared Node>(s); }
 fn apply(f: (shared Node ! err::Status) -> int, s: shared Node) -> int { return f(s); }
+fn many(xs: view (shared Node ! err::Status)[]) -> int { return 0; }
+fn arr(s: shared Node) -> (shared Node ! err::Status)[2] { return [r(s), r(s)]; }
 )";
 
 static const char *const kSharedResultsMain = R"(import ::error as err;
@@ -2044,7 +2046,12 @@ fn main() -> int {
     v: m::Node { let u: m::Node = move v; }
     ! e: err::Status { }
   }
-  return m::apply(h, s);
+  let ys = m::arr(s);
+  match ys[1] {
+    v: shared m::Node { let u: m::Node = v; }
+    ! e: view err::Status { }
+  }
+  return m::apply(h, s) + m::many(ys) + m::many(1);
 }
 
 fn id<T>(x: T) -> T { return x; }
@@ -2060,7 +2067,8 @@ TEST(Module, AnImportedResultKeepsItsValuesQualifier) {
   const std::string shared = "a 'shared' reference is stored only as 'shared'";
   const std::string toMutable = "in variable 'u', a unique reference: ";
   const std::string imported =
-      "main.pkn:5:3: error: override of 'Base.get() -> Node ! Status' takes "
+      "main.pkn:5:3: error: override of 'Base.get() -> shared Node ! Status' "
+      "takes "
       "and gives the forms it does: its result is 'Node ! Status', not "
       "'shared Node ! Status'\n"
       "main.pkn:14:18: error: cannot store a 'shared Node' " +
@@ -2091,8 +2099,16 @@ TEST(Module, AnImportedResultKeepsItsValuesQualifier) {
       "main.pkn:50:18: error: cannot store a 'shared Node' " +
       toMutable + shared +
       "\n"
-      "main.pkn:53:19: error: argument 1 of 'm::apply' has type '(Node ! "
-      "Status) -> int', expected '(shared Node ! Status) -> int'\n";
+      "main.pkn:55:25: error: cannot store a 'shared Node' in variable 'u', "
+      "a unique reference: " +
+      shared +
+      "\n"
+      "main.pkn:58:19: error: argument 1 of 'm::apply' has type '(Node ! "
+      "Status) -> int', expected '(shared Node ! Status) -> int'\n"
+      // An array of results is spelled with the value's form inside the
+      // parentheses (#519), as the source writes it.
+      "main.pkn:58:49: error: argument 1 of 'm::many' has type 'int', "
+      "expected '(shared Node ! Status)[]'\n";
   EXPECT_EQ(diagSummary(r.Diagnostics), imported);
 
   // The same with the module and the program in one file: the same errors,
@@ -2211,7 +2227,8 @@ TEST(Module, AnImportedResultWithSeveralErrorsKeepsItsValuesQualifier) {
   const std::string shared = "a 'shared' reference is stored only as 'shared'";
   const std::string toMutable = "in variable 'u', a unique reference: ";
   const std::string imported =
-      "main.pkn:5:3: error: override of 'Base.get() -> Node ! Status | Gone' "
+      "main.pkn:5:3: error: override of 'Base.get() -> shared Node ! Status | "
+      "Gone' "
       "takes and gives the forms it does: its result is 'Node ! Status | "
       "Gone', not 'shared Node ! Status | Gone'\n"
       "main.pkn:14:18: error: cannot store a 'shared Node' " +

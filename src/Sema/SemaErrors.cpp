@@ -198,8 +198,9 @@ bool Sema::resolveErrorMembers(const std::vector<ast::Type *> &written,
   for (ast::Type *w : written) {
     const ast::SourceLocation at =
         w->getLocation().isValid() && !forUse ? w->getLocation() : loc;
-    ast::Type *m = resolveType(w, at, context);
-    (void)takeQualifier(); // a member takes none (the parser's rule)
+    // A member takes no qualifier (the parser's rule): its slot's form is
+    // dropped, and the success's is the result's.
+    ast::Type *m = resolveSlot(w, at, context).Ty;
     if (!m) {
       ok = false;
       continue;
@@ -2990,11 +2991,7 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           // Only errors are left: the binding holds an error (bindArmName
           // reads the side).
           arm->setTakesError(!successLeft);
-          if (!bindArmName(arm, subject, bindTy, ast::Qualifier{})) {
-            ok = false;
-          } else if (!CurrentScope->declare(arm->getBinding(), bindTy)) {
-            error(arm->getLocation(),
-                  "redeclaration of '" + arm->getBinding() + "' in match arm");
+          if (!bindArmName(arm, subject, bindTy)) {
             ok = false;
           } else {
             arm->setBindType(bindTy);
@@ -3033,9 +3030,8 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       what.setFunction(enclosingFunction());
       // The arm's type as its template writes it, the binding's annotation.
       const ast::Type *annotation = arm->getArmType();
-      ast::Type *armTy =
-          resolveType(arm->getArmType(), arm->getLocation(), what);
-      const ast::Qualifier written = takeQualifier();
+      const auto [armTy, written] =
+          resolveSlot(arm->getArmType(), arm->getLocation(), what);
       arm->setArmType(armTy);
       ast::Type *bindTy = nullptr;
       // `! e: E`: the arm takes an error, never the value.
@@ -3243,10 +3239,6 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         if (!bindTy) {
           declarePoisoned(CurrentScope, arm->getBinding());
         } else if (!bound) {
-          ok = false;
-        } else if (!CurrentScope->declare(arm->getBinding(), bindTy)) {
-          error(arm->getLocation(),
-                "redeclaration of '" + arm->getBinding() + "' in match arm");
           ok = false;
         } else {
           arm->setBindType(bindTy);

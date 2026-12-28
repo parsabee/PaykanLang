@@ -64,6 +64,29 @@ void expectErrors(const SemaResult &r,
 
 // -- Sets and their canonical form
 
+// A call whose T only a `T ! E` parameter gives is typed before the other
+// operand of `==` or the other arm of a conditional, as a `T` parameter's
+// is: the call beside it takes its type from it (#436).
+TEST(ErrorResult, ACallTakingItsTFromAResultIsTypedFirst) {
+  auto r = semaCheck(R"(class Bad;
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad;
+fn zero<T>() -> T { x: T = 0; return x; }
+fn get<T>(r: T ! Bad) -> T {
+  match r { v: T { return v; } ! e: view Bad { return zero<T>(); } }
+}
+fn main() -> int {
+  r1: u8 ! Bad = u8(3);
+  r2: u8 ! Bad = u8(4);
+  let a = zero() == get(move r1);
+  let t = True;
+  let b = if t then zero() else get(move r2);
+  return 0;
+}
+)");
+  expectOk(r);
+}
+
 TEST(ErrorResult, SetsAreCanonical) {
   // `A | B` and `B | A` are one type.
   expectOk(check(R"pkn(fn one() -> int ! A | B { return 1; }

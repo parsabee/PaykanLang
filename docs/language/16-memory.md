@@ -395,7 +395,9 @@ read (`'n' is immutable (a 'shared Node'; write 'shared mutable Node' to change 
 assign to its field 'name'`).
 
 Storing makes a weak variable or field refer to an object without retaining it, and
-assigning `None` makes it refer to nothing. What is stored has exactly the weak reference's
+assigning `None` makes it refer to nothing. A destructuring stores in one too, and declares
+one as a target: `w: weak Node?, k = (a, 1);`, or `w: weak, k = (a, 1);` with the type the
+element's. What is stored has exactly the weak reference's
 form: a `shared T` (or `shared T?`) in a `weak` one, a `shared mutable T` in a `weak mutable` one,
 and `None` in either. Anything else is an error, and so is passing it to the parameter of a
 generated `__init__` that fills a weak field:

@@ -379,6 +379,112 @@ TEST(Weak, IsOtherwiseAnOptional) {
   EXPECT_EQ(bad.ErrorCount, 3u) << bad.Diagnostics;
 }
 
+// A destructuring declares a weak variable as a target (`w: weak Node?`, or
+// `w: weak` with the element's class), as `w: weak Node? = e;` does: its
+// element is held in the weak reference's form, or is a literal's None.
+TEST(Weak, ADestructuringTargetDeclaresAWeakVariable) {
+  auto good = semaCheck(R"(
+    class Point { x: int; }
+    fn pair(p: shared Point) -> (shared Point?, int) { return (p, 2); }
+    fn main() -> int {
+      x: shared Point = Point(1);
+      m: shared mutable Point = Point(2);
+      w: weak Point?, n = (x, 1);
+      v: weak, k = (x, 2);
+      u: weak mutable Point?, j = (m, 3);
+      t: weak mutable, i = (m, 4);
+      s: weak Point?, h = pair(x);
+      w = None;
+      v = x;
+      match u { p: shared mutable Point { p.x = 5; } None { } }
+      match t { p: view Point { n = n + p.x; } None { } }
+      match s { p: view Point { n = n + p.x; } None { } }
+      return n + k + j + i + h;
+    }
+  )");
+  EXPECT_TRUE(good.Ok) << good.Diagnostics;
+  auto bad = semaCheck(R"(
+    class Point { x: int; }
+    class Other { y: int; }
+    fn pair() -> (Point?, int) { return (Point(1), 2); }
+    fn main() -> int {
+      x: shared Point = Point(1);
+      m: shared mutable Point = Point(3);
+      w: weak Point?, a = (Point(2), 1);
+      v: weak, b = pair();
+      u: weak Point?, c = (m, 1);
+      t: weak mutable Point?, d = (x, 1);
+      s: weak Other?, e = (x, 1);
+      r: weak int?, f = (1, 2);
+      q: weak, g = (1, 2);
+      return 0;
+    }
+  )");
+  EXPECT_FALSE(bad.Ok);
+  for (const char *d :
+       {":8:7: error: cannot store element 0 of the tuple (a 'Point') in "
+        "variable 'w', a 'weak Point?': a 'weak' reference names a 'shared' "
+        "object",
+        ":9:7: error: cannot store element 0 of the tuple (a 'Point?') in "
+        "variable 'v', a 'weak Point?'",
+        ":10:7: error: cannot store element 0 of the tuple (a 'shared mutable "
+        "Point') in variable 'u', a 'weak Point?'",
+        ":11:7: error: cannot store element 0 of the tuple (a 'shared Point') "
+        "in variable 't', a 'weak mutable Point?': a 'weak mutable' reference "
+        "names a 'shared mutable' object",
+        ":12:7: error: element 0 of type 'Point' does not match declared type "
+        "'weak Other?' for target 's'",
+        ":13:7: error: ", ":14:7: error: "})
+    EXPECT_NE(bad.Diagnostics.find(d), std::string::npos) << d << "\n"
+                                                          << bad.Diagnostics;
+  EXPECT_EQ(bad.ErrorCount, 7u) << bad.Diagnostics;
+  // A target refused is still declared weak: its later uses are not
+  // reported again.
+  auto after = semaCheck(R"(
+    class Point { x: int; }
+    fn main() -> int {
+      w: weak Point?, a = (Point(2), 1);
+      x: shared Point = Point(1);
+      w = x;
+      match w { p: view Point { a = a + p.x; } None { } }
+      return a;
+    }
+  )");
+  EXPECT_EQ(after.ErrorCount, 1u) << after.Diagnostics;
+  // A destructuring that fails as a whole binds its weak targets too.
+  auto whole = semaCheck(R"(
+    class Point { x: int; }
+    fn main() -> int {
+      w: weak Point?, k, z = (1, 2);
+      x: shared Point = Point(1);
+      w = x;
+      return k;
+    }
+  )");
+  EXPECT_EQ(whole.ErrorCount, 1u) << whole.Diagnostics;
+  EXPECT_NE(whole.Diagnostics.find("into 3 targets"), std::string::npos)
+      << whole.Diagnostics;
+  // Either way a weak target is a weak variable: no `inout` place.
+  auto place = semaCheck(R"(
+    class Point { x: int; }
+    fn f(p: inout Point?) { p = None; }
+    fn main() -> int {
+      x: shared Point = Point(1);
+      w: weak Point?, n = (x, 1);
+      v: weak Point?, k, z = (1, 2);
+      f(w);
+      f(v);
+      return n;
+    }
+  )");
+  expectAll(place, {"into 3 targets",
+                    ":8:9: error: 'w' is a 'weak' reference and cannot be "
+                    "passed to 'inout' parameter 'p'",
+                    ":9:9: error: 'v' is a 'weak' reference and cannot be "
+                    "passed to 'inout' parameter 'p'"});
+  EXPECT_EQ(place.ErrorCount, 3u) << place.Diagnostics;
+}
+
 // A local starts with a value, and only a `weak` one may leave out its
 // initializer (it starts as None).  No parser builds another, but a frontend
 // could hand one over: a `Str` local was then a null reference at run time.

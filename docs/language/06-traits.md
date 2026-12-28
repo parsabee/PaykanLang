@@ -187,7 +187,11 @@ impl Same for A {
 
 A requirement is met by the method of the same name. Its signature must be the trait's,
 with `Self` and the trait's type parameters replaced. That covers the parameter and
-result types, the `view` / `inout` modes, and whether it is a `view fn`. An `impl ... for`
+result types and their forms, the `view` / `inout` modes, and whether it is a `view fn`.
+A call through a bound hands and holds each part as the requirement declares it, so a
+method meets `fn take(x: shared Node)` only with a `shared Node` parameter, as an
+[override](19-concurrency.md#qualifiers-in-a-type) takes its base's forms (`'fn take(Node)
+-> void' of class 'K' does not match 'fn take(shared Node) -> void' of trait 'T'`). An `impl ... for`
 block holds only the methods its trait requires, and no `static fn`. No requirement has
 type parameters of its own, so a [generic method](13-generics.md#generic-methods) meets
 none, and none goes in an `impl ... for` block.
