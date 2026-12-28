@@ -309,6 +309,85 @@ TEST(Tuple, NestedRefElementCovariance) {
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
+// An array literal's elements and a conditional's arms join part by part:
+// a class and a subclass of an ancestor of it join to that ancestor inside
+// tuples and arrays as at the top (#538).
+TEST(Tuple, ClassPartsJoinToTheirCommonAncestor) {
+  const std::string classes = R"(
+    class Base;
+    impl Base { fn __init__() {} }
+    class Sub extn Base;
+    impl Sub { fn __init__() { __super__(); } }
+    class Sub2 extn Base;
+    impl Sub2 { fn __init__() { __super__(); } }
+  )";
+  auto ok = semaCheck(classes + R"(
+    fn pick(c: bool) -> int {
+      t = if c then (Base(), 1) else (Sub(), 2);
+      u: (Base, int) = if c then (Sub(), 1) else (Sub2(), 2);
+      return t.1 + u.1;
+    }
+    fn rows(c: bool) -> Base[2] {
+      a = if c then [Sub(), Sub()] else [Base(), Sub2()];
+      b = if c then [[Sub()]] else [[Base()]];
+      d = if c then [Sub()] else if c then [Sub2()] else [Base()];
+      e = if c then [(Sub(), 1)] else [(Sub2(), 2)];
+      f = if c then ([Sub()], 1) else ([Sub2()], 2);
+      return move a;
+    }
+    fn main() -> int {
+      pairs = [(Base(), 1), (Sub(), 2)];
+      grid = [[Base(), Sub()], [Sub(), Sub()]];
+      mixed = [(Sub(), "a"), (Sub2(), "b")];
+      opt: (Base, int)? = None;
+      r = if True then move opt else (Sub(), 3);
+      return 0;
+    }
+  )");
+  EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
+  // The joined types, as a mismatch names them.
+  for (auto [body, type] :
+       std::initializer_list<std::pair<const char *, const char *>>{
+           {"x = [(Base(), 1), (Sub(), 2)]; bad: int = x;", "(Base, int)[2]"},
+           {"x = [[Sub(), Sub()], [Sub2(), Sub2()]]; bad: int = x;",
+            "Base[2][2]"},
+           {"x = if True then (Sub(), 1) else (Sub2(), 2); bad: int = x;",
+            "(Base, int)"},
+           {"x = if True then [Sub()] else [Sub2()]; bad: int = x;", "Base[1]"},
+           {"x = if True then [Base(), Sub()] else [Sub(), Sub()]; bad: int "
+            "= x;",
+            "Base[2]"}}) {
+    auto r = semaCheck(classes + wrapMain(body));
+    EXPECT_NE(r.Diagnostics.find("initializer of type '" + std::string(type) +
+                                 "' does not match declared type 'int'"),
+              std::string::npos)
+        << body << "\n"
+        << r.Diagnostics;
+  }
+  // Parts with no common type stay refused.
+  for (auto [body, msg] :
+       std::initializer_list<std::pair<const char *, const char *>>{
+           {"x = if True then (Base(), 1) else (Sub(), \"a\");",
+            "ternary branches have incompatible types '(Base, int)' and "
+            "'(Sub, Str)'"},
+           {"x = [(Base(), 1), (Sub(), \"a\")];",
+            "array literal has inconsistent element types: '(Base, int)' and "
+            "'(Sub, Str)'"},
+           {"x = if True then [Sub()] else [1];",
+            "array literal element of type 'int' does not match the element "
+            "type 'Sub' of 'Sub[1]'"},
+           {"x = if True then [Sub(), Sub()] else [Base()];",
+            "array literal has 1 element(s), but 'Sub[2]' has 2"},
+           {"y = [Sub()]; x = if True then move y else [Base()];",
+            "ternary branches have incompatible types 'Sub[1]' and 'Base[1]'"},
+           {"y = [Sub()]; x = if True then y else [Sub()];",
+            "cannot copy 'y'"}}) {
+    auto r = semaCheck(classes + wrapMain(body));
+    EXPECT_NE(r.Diagnostics.find(msg), std::string::npos) << body << "\n"
+                                                          << r.Diagnostics;
+  }
+}
+
 // A value element of a nested tuple must match exactly: no int -> float.
 TEST(Tuple, NestedValueElementsMustMatch) {
   auto r = semaCheck(wrapMain(R"(

@@ -1935,6 +1935,46 @@ fn main() -> int {
             "D d1\ndrop d1\nD d1\ndrop d1\n");
 }
 
+// A `None` beside a result is the result's optional (#551): a conditional's
+// arm and an array literal's element.
+TEST(ErrorResultCodeGen, ANoneBesideAResultIsItsOptional) {
+  EXPECT_EQ(run(R"pkn(class Node { v: int; }
+fn fa(k: int) -> int ! A { if k < 0 { raise A(); } return k; }
+fn mopt(k: int) -> Node? ! A { if k > 0 { return Node(k); } return None; }
+fn show(r: view (int ! A)?) -> Str {
+  match r {
+    v: view int ! A { match v { x: int { return Str(x); } ! e: view A { return e.message(); } } }
+    None { return "none"; }
+  }
+}
+fn showN(r: view (Node? ! A)?) -> Str {
+  match r {
+    v: view Node? ! A {
+      match v {
+        n: view Node? { match n { m: view Node { return Str(m.v); } None { return "nil"; } } }
+        ! e: view A { return e.message(); }
+      }
+    }
+    None { return "none"; }
+  }
+}
+fn main() -> int {
+  let x = if True then None else fa(1);
+  let y = if False then None else fa(2);
+  let z = if False then None else fa(-1);
+  let xs = [None, fa(3)];
+  r: (int ! A)? = if False then None else fa(4);
+  let ns = [mopt(5), None, mopt(0)];
+  io::println(show(x) + " " + show(y) + " " + show(z) + " " + show(xs[0]) +
+              " " + show(xs[1]) + " " + show(r));
+  io::println(showN(ns[0]) + " " + showN(ns[1]) + " " + showN(ns[2]));
+  return 0;
+}
+)pkn",
+                "NoneBesideAResult"),
+            "none 2 A none 3 4\n5 none nil\n");
+}
+
 TEST(ErrorResultCodeGen, AValueAssignedToAResultVariable) {
   // A value assigned to a variable, a field or an element of a result type
   // is converted, as an initializer is.

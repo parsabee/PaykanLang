@@ -842,6 +842,48 @@ TEST(FixedArray, Conditionals) {
   g.expectNoLeaks("Conditionals");
 }
 
+// Elements and arms join part by part (#538): a class and a subclass of an
+// ancestor of it join to that ancestor inside tuples and arrays, and an arm
+// of an array literal widens the other arm's array to the join.
+TEST(FixedArray, ClassPartsJoinToTheirAncestor) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    class Base { view fn name() -> Str => "base"; }
+    class Sub extn Base { view fn name() -> Str => "sub"; }
+    class Sub2 extn Base { view fn name() -> Str => "sub2"; }
+    fn pick(c: bool) -> Str {
+      let t = if c then (Base(), 1) else (Sub(), 2);
+      return t.0.name();
+    }
+    fn arms(c: bool) -> Str {
+      let a = if c then [Sub(), Sub()] else [Base(), Sub2()];
+      let b = if c then [Base(), Sub2()] else [Sub(), Sub()];
+      let n = if c then [[Sub()]] else [[Base()]];
+      let e = if c then [(Sub(), 1)] else [(Sub2(), 2)];
+      x: Sub? = Sub();
+      let m = if c then [move x, None] else [Base(), Sub2()];
+      return a[1].name() + b[1].name() + n[0][0].name() + e[0].0.name() +
+             name(m[1]);
+    }
+    fn name(b: view Base?) -> Str {
+      match b { x: view Base { return x.name(); } None { return "none"; } }
+    }
+    fn main() -> int {
+      let pairs = [(Base(), 1), (Sub(), 2)];
+      let rows = [[Base(), Sub()], [Sub(), Sub2()]];
+      io::println(pairs[1].0.name() + " " + rows[1][1].name() + " " +
+                  pick(False) + " " + pick(True));
+      io::println(arms(True) + " " + arms(False));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut,
+            "sub sub2 sub base\nsubsub2subsubnone sub2subbasesub2sub2\n");
+  g.expectNoLeaks("ClassPartsJoinToTheirAncestor");
+}
+
 // A `view` or `inout` result of an array (#524): part of a `view` or `inout`
 // parameter (a struct's field, a row) or of `self`, read and written
 // through it, and passed on to a slice.

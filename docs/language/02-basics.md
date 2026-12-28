@@ -985,8 +985,9 @@ grade: B
 
 - Condition must be `bool`.
 - Both branches must have the same type, with two exceptions: class types unify to their
-  nearest common ancestor, and a `None` branch makes the result the other branch's optional
-  (`if c then 1 else None` is an `int?`). `int` and `float` do not promote here:
+  nearest common ancestor, as parts of tuples and fixed-size arrays too (`if c then (Dog(), 1)
+  else (Cat(), 2)` is an `(Animal, int)`), and a `None` branch makes the result the other
+  branch's optional (`if c then 1 else None` is an `int?`). `int` and `float` do not promote here:
   `if c then 1 else 2.5` is an error (`ternary branches have incompatible types 'int' and
   'float'`).
 - Right-associative; can be nested. A nested one is written `else if`, not `elif` (`elif`

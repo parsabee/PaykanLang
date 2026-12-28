@@ -1425,7 +1425,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
                            ast::SourceLocation loc);
   /// Whether `T?` of the value type @p ty is what a `None` beside a value
   /// of it means (`if c then x else None`, `[None, x]`): a reference, a
-  /// function value, an enum, a tuple or a struct, a primitive.
+  /// function value, an enum, a tuple or a struct, a fixed-size array, a
+  /// result or a set value (#551), a primitive.
   bool makesOptional(const ast::Type *ty) const;
   /// The error for `None` where a value alone is due (@p what: "call
   /// 'clone' on", "move"): it is no value until a slot types it.
@@ -1952,22 +1953,27 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// (docs/design/sized-types.md).  A generic enum's variant written
     /// without type arguments takes the slot's (`Maybe::Nothing` into a
     /// `Maybe<int>`), in a conditional expression's arms too.
-    ast::Type *visitExpecting(ast::Expr *e, ast::Type *expected) {
+    ast::Type *visitExpecting(ast::Expr *e, ast::Type *expected,
+                              bool soft = false) {
       // A `try` passes a call into a result-typed slot as it is.
       if (expected || !S.TryStack.empty())
         S.noteExpectation(e, expected);
-      return visitInto(e, expected);
+      return visitInto(e, expected, soft);
     }
     /// visitExpecting's typing of @p e by @p expected, without the note a
     /// `try` or a lambda takes of the slot: a conditional expression's arm,
     /// which a `try` around the conditional covers, takes the slot's type,
     /// or the other arm's, this way.
-    ast::Type *visitInto(ast::Expr *e, ast::Type *expected) {
+    ast::Type *visitInto(ast::Expr *e, ast::Type *expected, bool soft = false) {
       // A literal flowing into a cell makes a new one holding it, so it
       // takes the contents' type (#434), as a declaration's initializer
       // does: `[0; 4]` into an `atomic u8[4]` is a `u8[4]`.
       if (ast::isa<ast::ArrayLiteralExpr>(e) || isNumericLiteral(e))
         expected = S.cellContents(expected);
+      S.SoftExpectation =
+          soft && expected &&
+          (ast::isa<ast::ArrayLiteralExpr>(e) ||
+           ast::isa<ast::TupleLiteralExpr>(e) || ast::isa<ast::TernaryExpr>(e));
       if (expected && (ast::isa<ast::ArrayLiteralExpr>(e) ||
                        ast::isa<ast::TupleLiteralExpr>(e)))
         S.LiteralExpectation = expected;
@@ -2060,9 +2066,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     OtherSide needsOtherSide(const ast::Expr *e) const;
 
     /// A literal flowing into a fixed-size array slot: exactly its length
-    /// of elements, each of its element type.
+    /// of elements, each of its element type, or with a @p soft expectation
+    /// of the join of it and the elements' types.
     ast::Type *checkFixedArrayLiteral(ast::ArrayLiteralExpr *node,
-                                      ast::FixedArrayType *fixed);
+                                      ast::FixedArrayType *fixed,
+                                      bool soft = false);
     /// `E::V(a, b)`: variant @p variant of @p enumTy made with its fields,
     /// the arguments, as a struct's constructor takes them; the enum.
     /// @p argTypes: the arguments' types when they were visited already.
@@ -2103,6 +2111,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// The slot type the array / tuple literal about to be visited flows into
   /// (set by visitExpecting, taken by the literal's visitor).
   ast::Type *LiteralExpectation = nullptr;
+  /// Set with the expectation of the array literal, tuple literal or
+  /// conditional about to be visited when it is soft: a conditional's other
+  /// arm's type, not a slot's.  An array literal's element that does not
+  /// convert into it widens the array to their join (#538).
+  bool SoftExpectation = false;
 
   /// The places (file, line, column) of the literal shift counts warned
   /// about (ExprChecker::visitShift): once each, though several
@@ -2678,18 +2691,11 @@ private:
   /// Why @p e is a `view` (frozenPlace, or a conditional with such a
   /// branch), as the start of a diagnostic; "" when it is not.
   std::string viewOf(const ast::Expr *e, bool borrows = true);
-  /// A `view` can only be passed on to a `view` parameter, as it is (no
-  /// conversion to the optional of a `view T?`): each of @p args against
-  /// the parameters' @p modes and types @p paramTys of a call of @p callee.
+  /// A `view` can only be passed on to a `view` parameter: each of @p args
+  /// against the parameters' @p modes of a call of @p callee.
   bool checkViewArgs(const ast::ParamModes &modes,
-                     const std::vector<ast::Type *> &paramTys,
                      const std::vector<ast::Expr *> &args,
                      const std::string &callee);
-  /// A `view` local @p name of type @p declTy whose initializer @p init (of
-  /// type @p initTy) is a `view`: it names it as it is, so it cannot be its
-  /// optional.
-  bool checkViewLocalNotConverted(const std::string &name, ast::Type *declTy,
-                                  const ast::Expr *init, ast::Type *initTy);
   /// @p e, of type @p ty, is being stored (assigned, put in an array or
   /// tuple, pushed): not a `view` that shares what it holds.
   bool checkViewNotStored(const ast::Expr *e, const ast::Type *ty);
@@ -5697,8 +5703,12 @@ private:
   /// @p a and @p b, types that differ in their parts' forms only (#368), as
   /// the one whose parts are the stronger of each pair (a unique part and a
   /// `shared` one join to the `shared` one); nullptr when they differ
-  /// otherwise.
-  ast::Type *joinPartForms(ast::Type *a, ast::Type *b);
+  /// otherwise.  With @p values, as two elements of an array literal or two
+  /// arms of a conditional, at the top or as parts: two classes join to
+  /// their nearest common ancestor (`(Base, int)` of `(Base, int)` and
+  /// `(Sub, int)`, #538), and a `None` beside a `T`, or a `T?` beside a `U`,
+  /// to the optional of the join (`Base?` of `Sub?` and `Base`, #551).
+  ast::Type *joinPartForms(ast::Type *a, ast::Type *b, bool values = false);
   /// Infer the type arguments of a generic call from its argument types.
   /// @p paramTypes are the template's declared parameter types; on success
   /// @p out holds one canonical type per type parameter, in order.  The

@@ -748,6 +748,24 @@ ast::Type *Sema::adoptLiteralElements(ast::Type *dst, ast::Type *srcTy,
     lit->setResolvedType(retyped);
     return retyped;
   }
+  // An array literal typed on its own takes the slot's element type when
+  // each element converts into it: `[Sub()]` into a `Base[1]` (a
+  // conditional's arm, #538), `[1, 2]` into an `int?[2]`.
+  if (auto *lit = ast::dyn_cast<ast::ArrayLiteralExpr>(src)) {
+    auto *dstFT = ast::dyn_cast<ast::FixedArrayType>(ast::stripOptional(dst));
+    auto *litFT = ast::dyn_cast<ast::FixedArrayType>(srcTy);
+    if (!dstFT || !litFT || dstFT->getLength() != litFT->getLength() ||
+        dstFT->getElementType() == litFT->getElementType())
+      return srcTy;
+    ast::Type *d = dstFT->getElementType();
+    for (ast::Expr *e : lit->getElements())
+      if (ast::Type *t = adoptOperand(d, e); !t || !isAssignable(d, t))
+        return srcTy;
+    auto *retyped =
+        Ctx.getFixedArrayType(d, litFT->getLength(), litFT->getElemQual());
+    lit->setResolvedType(retyped);
+    return retyped;
+  }
   return srcTy;
 }
 
@@ -858,6 +876,7 @@ bool Sema::makesOptional(const ast::Type *ty) const {
   return ty &&
          (ast::isRefType(ty) || ast::isFunctionValue(ty) ||
           ast::isa<ast::EnumType>(ty) || ast::isa<ast::TupleType>(ty) ||
+          ast::isa<ast::FixedArrayType>(ty) || ast::isTaggedUnion(ty) ||
           (ast::isa<ast::BuiltinType>(ty) && ty != Ctx.getVoidTy())) &&
          !ast::isa<ast::OptionalType>(ty);
 }
@@ -2968,7 +2987,7 @@ Sema::ExprChecker::checkVariantCall(ast::CallExpr *node, ast::EnumType *enumTy,
     }
   }
   // A `view` is never stored: the fields are values.
-  if (!ok || !S.checkViewArgs({}, fieldTys, args, callee))
+  if (!ok || !S.checkViewArgs({}, args, callee))
     return nullptr;
   // Each field owns what it is given (#369): its qualifier, and the copy
   // rule.
@@ -3216,6 +3235,25 @@ bool Sema::inferableFrom(const std::vector<const std::string *> &params,
                      [&](const std::string *p) { return named.count(*p); });
 }
 
+/// Whether the literal @p e holds a `None` that its own type leaves untyped:
+/// a tuple literal's element (`(None, 1)`), at any depth, or every element of
+/// an array literal (`[None]`).
+static bool holdsOpenNone(const ast::Expr *e) {
+  const auto none = [](const ast::Expr *x) {
+    return ast::isa<ast::NoneLiteral>(x);
+  };
+  if (const auto *tl = ast::dyn_cast<ast::TupleLiteralExpr>(e))
+    return std::any_of(
+        tl->getElements().begin(), tl->getElements().end(),
+        [&](const ast::Expr *x) { return none(x) || holdsOpenNone(x); });
+  if (const auto *al = ast::dyn_cast<ast::ArrayLiteralExpr>(e))
+    return std::all_of(al->getElements().begin(), al->getElements().end(),
+                       none) ||
+           std::any_of(al->getElements().begin(), al->getElements().end(),
+                       [](const ast::Expr *x) { return holdsOpenNone(x); });
+  return false;
+}
+
 Sema::ExprChecker::OtherSide
 Sema::ExprChecker::needsOtherSide(const ast::Expr *e) const {
   if (const auto *t = ast::dyn_cast<ast::TernaryExpr>(e))
@@ -3223,10 +3261,12 @@ Sema::ExprChecker::needsOtherSide(const ast::Expr *e) const {
                     needsOtherSide(t->getFalseExpr()));
   // A literal takes the other side's element types and forms (#368: `if c
   // then (1, Node(3)) else (2, s)` holds a `shared` element), and a number
-  // literal its sized type (`if c then 5 else x` with `x: u8`).
+  // literal its sized type (`if c then 5 else x` with `x: u8`).  One with a
+  // `None` its own type leaves open has none without it (`if c then [(None,
+  // 1)] else [(Base(), 3)]`).
   if (ast::isa<ast::TupleLiteralExpr>(e) ||
       ast::isa<ast::ArrayLiteralExpr>(e) || isNumericLiteral(e))
-    return OtherSide::Helps;
+    return holdsOpenNone(e) ? OtherSide::Needed : OtherSide::Helps;
   if (const auto *ev = ast::dyn_cast<ast::EnumValueExpr>(e))
     return S.EnumTemplates.count(ev->getEnumName()) && !ev->hasTypeArgs()
                ? OtherSide::Needed
@@ -3931,8 +3971,8 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
                                node->getArguments()[i]->getLocation());
       S.checkInoutArgs(node, superInit->getParamModes(), expectedParams,
                        node->getArguments(), names::kMethodSuper);
-      S.checkViewArgs(superInit->getParamModes(), expectedParams,
-                      node->getArguments(), names::kMethodSuper);
+      S.checkViewArgs(superInit->getParamModes(), node->getArguments(),
+                      names::kMethodSuper);
     }
     return S.Ctx.getVoidTy();
   }
@@ -4123,7 +4163,7 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
     return nullptr;
   S.checkInoutArgs(node, sig->Modes, sig->ParamTypes, node->getArguments(),
                    callee);
-  S.checkViewArgs(sig->Modes, sig->ParamTypes, node->getArguments(), callee);
+  S.checkViewArgs(sig->Modes, node->getArguments(), callee);
   S.noteBorrowResult(node, callee, sig->Modes, sig->ParamTypes, sig->ReturnType,
                      node->getArguments(), nullptr);
 
@@ -4669,8 +4709,8 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
   // A builtin method reads its arguments; `equals`, like `==`, only
   // compares.
   if (!(ct && ct->isBuiltin()) && node->getMethodName() != names::kMethodEquals)
-    S.checkViewArgs(method->getParamModes(), method->getParamTypes(),
-                    node->getArguments(), node->getMethodName());
+    S.checkViewArgs(method->getParamModes(), node->getArguments(),
+                    node->getMethodName());
   S.noteBorrowResult(node, node->getMethodName(), method->getParamModes(),
                      paramTys, method->getReturnType(), node->getArguments(),
                      node->getReceiver());
@@ -4785,8 +4825,9 @@ ast::Type *
 Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
   // The slot this literal flows into, if known (see visitExpecting).
   ast::Type *expected = std::exchange(S.LiteralExpectation, nullptr);
+  const bool soft = std::exchange(S.SoftExpectation, false);
   if (auto *fixed = ast::dyn_cast<ast::FixedArrayType>(expected))
-    return checkFixedArrayLiteral(node, fixed);
+    return checkFixedArrayLiteral(node, fixed, soft);
   if (node->isEmpty()) {
     S.error(node->getLocation(), "an empty array literal has no type: an "
                                  "array has at least one element");
@@ -4895,19 +4936,13 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
       } else if (elemTy == S.Ctx.getFloatTy() && ty == S.Ctx.getIntTy()) {
         // keep elemTy = float
       } else {
-        // For class types try the lowest common ancestor.
-        auto *eCT = ast::dyn_cast<ast::ClassType>(elemTy);
-        auto *tCT = ast::dyn_cast<ast::ClassType>(ty);
-        if (eCT && tCT) {
-          if (auto *lca = S.findLowestCommonAncestor(eCT, tCT)) {
-            elemTy = lca;
-            continue;
-          }
-        }
-        // Values whose parts differ only in their forms join to the
-        // stronger (#368): `[(1, s), (2, Node(2))]` holds `shared` parts,
-        // which each element then converts into (checkAssignable).
-        if (ast::Type *joined = S.joinPartForms(elemTy, ty)) {
+        // Classes join to their nearest common ancestor, at the top or as
+        // parts (#538): `[(Base(), 1), (Sub(), 2)]` is a `(Base, int)[2]`,
+        // and `[move m, Base()]` with `m: Sub?` a `Base?[2]`.  Values whose
+        // parts differ only in their forms join to the stronger (#368):
+        // `[(1, s), (2, Node(2))]` holds `shared` parts.  Each element then
+        // converts into the join (checkAssignable).
+        if (ast::Type *joined = S.joinPartForms(elemTy, ty, /*values=*/true)) {
           elemTy = joined;
           continue;
         }
@@ -4961,6 +4996,10 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
                 std::to_string(n) + "] = ...'");
     return nullptr;
   }
+  if (ast::isa<ast::SliceType>(elemTy)) {
+    S.errorSliceHere(node->getLocation(), elemTy, "an array element");
+    return nullptr;
+  }
   if (anyNone && !ast::isa<ast::OptionalType>(elemTy)) {
     if (!S.makesOptional(elemTy)) {
       S.error(node->getLocation(),
@@ -4977,10 +5016,6 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
             "cannot infer the array's element type from '" + typeName(elemTy) +
                 "': a None takes the type of the optional it flows into, so "
                 "write the array's type");
-    return nullptr;
-  }
-  if (ast::isa<ast::SliceType>(elemTy)) {
-    S.errorSliceHere(node->getLocation(), elemTy, "an array element");
     return nullptr;
   }
   if (fixedElementBytes(elemTy) < 0) {
@@ -5015,9 +5050,20 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
     return nullptr;
   }
   // Each element takes the common type (`[1, 2.5]` is a `float[2]`), and
-  // the array holds it: a `view` that shares what it holds is not one.
+  // the array holds it: a `view` that shares what it holds is not one.  A
+  // place whose parts the join made optional does not convert (`[t, (nb,
+  // "b")]` with `t: (int, Str)`); one of unique parts into `shared` ones is
+  // checkQualifiedFlow's.
   for (size_t i = 0; i < elemTys.size(); ++i) {
-    S.checkAssignable(elemTy, elemTys[i], node->getElements()[i]);
+    ast::Expr *e = node->getElements()[i];
+    if (!S.checkAssignable(elemTy, elemTys[i], e) &&
+        !S.isAssignable(elemTy, e->getResolvedType())) {
+      S.error(e->getLocation(),
+              "array literal element of type '" + typeName(elemTys[i]) +
+                  "' does not match the element type '" + typeName(elemTy) +
+                  "' of '" + typeName(fixed) + "'");
+      return nullptr;
+    }
     S.checkViewNotStored(node->getElements()[i], elemTys[i]);
     // The array owns its elements: a move-only one moves in (#369), and
     // each converts into the elements' form (#368).  A `[v; n]` of a place
@@ -5035,9 +5081,8 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
   return fixed;
 }
 
-ast::Type *
-Sema::ExprChecker::checkFixedArrayLiteral(ast::ArrayLiteralExpr *node,
-                                          ast::FixedArrayType *fixed) {
+ast::Type *Sema::ExprChecker::checkFixedArrayLiteral(
+    ast::ArrayLiteralExpr *node, ast::FixedArrayType *fixed, bool soft) {
   // A `_` length (a variable declaration's) is the literal's length; an
   // element's `_` lengths are the first element's.
   if (fixed->isInferred()) {
@@ -5062,12 +5107,37 @@ Sema::ExprChecker::checkFixedArrayLiteral(ast::ArrayLiteralExpr *node,
   bool ok = true;
   const MovedMap movedBefore =
       node->isRepeat() ? S.MovedVars : MovedMap{}; // checkRepeatValue's
+  // An element that does not convert into the elements' type.
+  const auto errorElement = [&](ast::Expr *elem, ast::Type *ty) {
+    // A None where the elements are no optionals says so (#394).
+    if (ty != S.Ctx.getNoneTy() ||
+        !S.diagnoseOptionalNarrowing(elem->getLocation(), elemTy, ty))
+      S.error(elem->getLocation(),
+              "array literal element of type '" + typeName(ty) +
+                  "' does not match the element type '" + typeName(elemTy) +
+                  "' of '" + typeName(fixed) + "'");
+  };
+  // The elements converted so far, with their own types.
+  std::vector<std::pair<ast::Expr *, ast::Type *>> typed;
   for (ast::Expr *elem : node->getElements()) {
-    auto *ty = visitExpecting(elem, elemTy);
+    auto *ty = visitExpecting(elem, elemTy, soft);
     if (!ty) {
       ok = false;
       continue;
     }
+    // A soft expectation gives way to the join of it and an element that
+    // does not convert into it, which the elements before then convert
+    // into (`[Base()]` beside a `Sub[1]` is a `Base[1]`).
+    if (soft && !S.isAssignable(elemTy, ty))
+      if (ast::Type *joined = S.joinPartForms(elemTy, ty, /*values=*/true)) {
+        elemTy = joined;
+        fixed = S.Ctx.getFixedArrayType(elemTy, fixed->getLength(), elemQual);
+        for (auto &[before, beforeTy] : typed)
+          if (!S.checkAssignable(elemTy, beforeTy, before)) {
+            errorElement(before, beforeTy);
+            ok = false;
+          }
+      }
     // The array owns its elements: a move-only one moves in (#369), and
     // each converts into the elements' form (#368).  A `[v; n]` of a place
     // that is not Copyable is checkRepeatValue's.
@@ -5086,16 +5156,12 @@ Sema::ExprChecker::checkFixedArrayLiteral(ast::ArrayLiteralExpr *node,
       fixed = S.Ctx.getFixedArrayType(elemTy, fixed->getLength(), elemQual);
     }
     if (!S.checkAssignable(elemTy, ty, elem)) {
-      // A None where the elements are no optionals says so (#394).
-      if (ty != S.Ctx.getNoneTy() ||
-          !S.diagnoseOptionalNarrowing(elem->getLocation(), elemTy, ty))
-        S.error(elem->getLocation(),
-                "array literal element of type '" + typeName(ty) +
-                    "' does not match the element type '" + typeName(elemTy) +
-                    "' of '" + typeName(fixed) + "'");
+      errorElement(elem, ty);
       ok = false;
     } else if (!S.checkViewNotStored(elem, ty)) {
       ok = false;
+    } else {
+      typed.emplace_back(elem, ty);
     }
   }
   if (!ok)
@@ -5205,6 +5271,8 @@ ast::Type *Sema::ExprChecker::visitTernaryExpr(ast::TernaryExpr *node) {
   // Maybe::Just(1) else Maybe::Nothing`, `if c then Maybe::Nothing else
   // Maybe::Just(1)`, `if c then none() else Maybe::Just(1)`).
   ast::Type *expected = std::exchange(S.VariantExpectation, nullptr);
+  // A soft expectation (an outer conditional's other arm) is each arm's.
+  const bool softSlot = std::exchange(S.SoftExpectation, false);
   // Inside a `try`, the slot the conditional is passed to is each arm's:
   // into a result-typed parameter its calls go as they are (`try keep(if c
   // then parse(a) else parse(b))`), as a call alone does (coverResult).
@@ -5213,7 +5281,7 @@ ast::Type *Sema::ExprChecker::visitTernaryExpr(ast::TernaryExpr *node) {
     cover = x->second;
     S.CoverExpectations.erase(x);
   }
-  auto visitArm = [&](ast::Expr *arm, ast::Type *want) {
+  auto visitArm = [&](ast::Expr *arm, ast::Type *want, bool soft) {
     struct OnSomePaths {
       unsigned &Depth;
       explicit OnSomePaths(unsigned &d) : Depth(d) { ++Depth; }
@@ -5224,7 +5292,9 @@ ast::Type *Sema::ExprChecker::visitTernaryExpr(ast::TernaryExpr *node) {
     // An arm takes the slot's (or the other arm's) type as a value flowing
     // into it does: a literal's elements their types and forms (#368), a
     // number literal its sized type (`if c then x else 5` with `x: i32`).
-    return visitInto(arm, want);
+    // The other arm's is soft: an array literal's elements may widen it to
+    // a join of the two (#538).
+    return visitInto(arm, want, soft);
   };
   auto *condTy = visit(node->getCondition());
   ast::Type *trueTy = nullptr;
@@ -5236,13 +5306,14 @@ ast::Type *Sema::ExprChecker::visitTernaryExpr(ast::TernaryExpr *node) {
   std::vector<MovedMap> arms;
   if (!expected && needsOtherSide(node->getTrueExpr()) >
                        needsOtherSide(node->getFalseExpr())) {
-    falseTy = visitArm(node->getFalseExpr(), nullptr);
+    falseTy = visitArm(node->getFalseExpr(), nullptr, false);
     arms.push_back(std::exchange(S.MovedVars, before));
-    trueTy = visitArm(node->getTrueExpr(), falseTy);
+    trueTy = visitArm(node->getTrueExpr(), falseTy, true);
   } else {
-    trueTy = visitArm(node->getTrueExpr(), expected);
+    trueTy = visitArm(node->getTrueExpr(), expected, softSlot);
     arms.push_back(std::exchange(S.MovedVars, before));
-    falseTy = visitArm(node->getFalseExpr(), expected ? expected : trueTy);
+    falseTy = visitArm(node->getFalseExpr(), expected ? expected : trueTy,
+                       !expected || softSlot);
   }
   arms.push_back(std::move(S.MovedVars));
   S.joinMoves(arms, "if", node->getLocation());
@@ -5264,65 +5335,29 @@ ast::Type *Sema::ExprChecker::visitTernaryExpr(ast::TernaryExpr *node) {
     return trueTy;
   }
 
-  // Optional unification (issue #5):
-  //   if c then x else None   — `T?` when x is a reference type T (or T?);
-  //   if c then a else b      — `T?` when either side is optional and the
-  //                             wrapped types unify (equal, or class LCA).
-  // A `None` branch (or a conditional of Nones) takes the optional result
-  // as its type (giveNoneType), which the lowering emits its absent value
-  // for.  Two None branches have no type yet (the test above): the slot the
+  // The arms join (joinPartForms): classes to their nearest common
+  // ancestor, at the top or as parts (#538); a `None` beside a `T`, or a
+  // `T?` beside a `U`, to the optional (issue #5, #551); values whose parts
+  // differ only in their forms to the stronger (#368).  A class is its
+  // ancestor as it is, and any other arm converts into the join as a value
+  // into a slot (checkAssignable): a `None` takes it as its type, for the
+  // lowering's absent value, a plain value is the optional's present one, a
+  // literal takes its parts' types, and a place's unique parts stay its
+  // own.  Two `None` arms have no type yet (the test above): the slot the
   // conditional flows into gives it.
-  {
-    ast::Expr *trueExpr = node->getTrueExpr();
-    ast::Expr *falseExpr = node->getFalseExpr();
-    bool trueNone = trueTy == S.Ctx.getNoneTy();
-    bool falseNone = falseTy == S.Ctx.getNoneTy();
-    ast::Type *result = nullptr;
-    if (trueNone != falseNone) {
-      ast::Type *valueTy = trueNone ? falseTy : trueTy;
-      // `x` a `T?` already, a reference `T`, a function value, or a
-      // primitive (`int` -> `int?`).
-      if (ast::isa<ast::OptionalType>(valueTy))
-        result = valueTy;
-      else if (S.makesOptional(valueTy))
-        result = S.Ctx.getOptionalType(valueTy);
-    } else if (ast::isa<ast::OptionalType>(trueTy) ||
-               ast::isa<ast::OptionalType>(falseTy)) {
-      ast::Type *a = ast::stripOptional(trueTy);
-      ast::Type *b = ast::stripOptional(falseTy);
-      ast::Type *inner = nullptr;
-      if (typesEqual(a, b))
-        inner = a;
-      else if (auto *ac = ast::dyn_cast<ast::ClassType>(a))
-        if (auto *bc = ast::dyn_cast<ast::ClassType>(b))
-          inner = S.findLowestCommonAncestor(ac, bc);
-      if (inner)
-        result = S.Ctx.getOptionalType(inner);
+  if (ast::Type *joined = S.joinPartForms(trueTy, falseTy, /*values=*/true)) {
+    bool ok = true;
+    for (auto [arm, armTy] : {std::pair(node->getTrueExpr(), trueTy),
+                              std::pair(node->getFalseExpr(), falseTy)})
+      ok = (armTy == joined ||
+            (ast::isa<ast::ClassType>(armTy) &&
+             ast::isa<ast::ClassType>(joined)) ||
+            S.checkAssignable(joined, armTy, arm)) &&
+           ok;
+    if (ok) {
+      node->setResolvedType(joined);
+      return joined;
     }
-    if (result) {
-      if (trueNone)
-        S.giveNoneType(trueExpr, result);
-      if (falseNone)
-        S.giveNoneType(falseExpr, result);
-      // A plain primitive branch of an optional primitive result is its
-      // present value.
-      if (ast::wrapsInOptional(result, trueTy))
-        trueExpr->setCoercedType(result);
-      if (ast::wrapsInOptional(result, falseTy))
-        falseExpr->setCoercedType(result);
-      node->setResolvedType(result);
-      return result;
-    }
-  }
-
-  // Values whose parts differ only in their forms join to the stronger
-  // (#368), when the arm that converts into it is a fresh value: a place's
-  // unique parts stay its own.
-  if (ast::Type *joined = S.joinPartForms(trueTy, falseTy);
-      joined && (joined == trueTy || S.isFreshValue(node->getTrueExpr())) &&
-      (joined == falseTy || S.isFreshValue(node->getFalseExpr()))) {
-    node->setResolvedType(joined);
-    return joined;
   }
 
   // A result or a set value takes the other arm when it converts into it.
@@ -5333,16 +5368,6 @@ ast::Type *Sema::ExprChecker::visitTernaryExpr(ast::TernaryExpr *node) {
         arm->setResultCoercion(joined);
     node->setResolvedType(joined);
     return joined;
-  }
-
-  // For class types, find the lowest common ancestor in the hierarchy.
-  auto *trueCT = ast::dyn_cast<ast::ClassType>(trueTy);
-  auto *falseCT = ast::dyn_cast<ast::ClassType>(falseTy);
-  if (trueCT && falseCT) {
-    if (auto *lca = S.findLowestCommonAncestor(trueCT, falseCT)) {
-      node->setResolvedType(lca);
-      return lca;
-    }
   }
 
   S.error(node->getLocation(), "ternary branches have incompatible types '" +
@@ -5363,6 +5388,7 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
   // element types are the expectations of the elements.  The literal's own
   // type is still its elements' (checkAssignable adopts the slot's types).
   ast::Type *expected = std::exchange(S.LiteralExpectation, nullptr);
+  const bool soft = std::exchange(S.SoftExpectation, false);
   auto *expectedTT =
       expected ? ast::dyn_cast<ast::TupleType>(ast::stripOptional(expected))
                : nullptr;
@@ -5382,7 +5408,7 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
     // (givesCell): `(move c, 1)` holds `c`'s cell, and `(c, 1)` would copy
     // it.
     S.WantAtomicHandle = Sema::givesCell(want, elem);
-    auto *ty = visitExpecting(elem, want);
+    auto *ty = visitExpecting(elem, want, soft);
     S.WantAtomicHandle = false;
     if (!ty) {
       ok = false;
@@ -8410,10 +8436,6 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
         CurrentScope->set(node->getName(), declTy, qual);
         return false;
       }
-      if (node->getMode() == ast::ParamMode::View &&
-          !checkViewLocalNotConverted(node->getName(), declTy,
-                                      node->getInitExpr(), initTy))
-        viewOk = false;
     } else {
       if (ast::isa<ast::SliceType>(initTy)) {
         errorSliceHere(node->getLocation(), initTy,

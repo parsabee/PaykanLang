@@ -42,7 +42,8 @@ The length is part of the type: an `int[4]` is not an `int[3]`, and a literal fo
 has exactly `n` elements (`names: Str[2] = ["Ada"]` is an error). Write `_` for a length to
 take it from the initializer, as `sizes` does. An array has at least one element, so `[]` is
 an error. The elements of a literal must have a common type: `int`s and `float`s mix into
-`float`s, and objects of different classes give their nearest common ancestor.
+`float`s, and objects of different classes give their nearest common ancestor, as parts of
+tuples and arrays too.
 
 `[v; n]` is an array of `n` elements of value `v`, where `n` is a number written out, at
 least 1 (`[0; n]` with a variable `n` is an error). It is how you make an array that the
@@ -413,7 +414,9 @@ other elements takes their type, as an operator's literal operand takes the othe
 operand's (`[y, 5]` with `y: u8` is a `u8[2]`, and `[p, (x, 5)]` with `p: (i32, u8)` a
 `(i32, u8)[2]`), `int` and `float` give
 `float`, objects of different classes give their nearest common ancestor
-(`[Dog(), Cat()]` is an `Animal[2]`), and results give the one the others convert into
+(`[Dog(), Cat()]` is an `Animal[2]`), part by part inside tuples and arrays
+(`[(Dog(), 1), (Cat(), 2)]` is an `(Animal, int)[2]`, and `[[Dog()], [Cat()]]` an
+`Animal[2][1]`), and results give the one the others convert into
 (`[h(), g()]` of an `int ! Base` and an `int ! Sub` is an `(int ! Base)[2]`, see
 [Errors](20-errors.md#conversions)). Elements without one are an error: `array literal has
 inconsistent element types: 'int' and 'Str'`.

@@ -811,6 +811,37 @@ TEST(Tuple, InoutTupleParameter) {
   g.expectNoLeaks("InoutTupleParameter");
 }
 
+// Elements and arms join part by part (#538, #551): a `None` part beside a
+// `T` part is a `T?` part, a literal's element taking it as its type.
+TEST(Tuple, PartsJoinIntoOptionals) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    class Base { view fn name() -> Str => "base"; }
+    fn sh(t: view (int?, Str)) -> Str {
+      match t.0 { v: int { return Str(v) + t.1; } None { return "none" + t.1; } }
+    }
+    fn shb(t: view (Base?, int)) -> Str {
+      match t.0 { v: view Base { return v.name() + Str(t.1); } None { return "none" + Str(t.1); } }
+    }
+    fn f(c: bool) -> Str {
+      nb: int? = None;
+      let a = if c then (1, "a") else (move nb, "b");
+      let b = if c then (None, "c") else (5, "d");
+      let xs = [(None, 1), (Base(), 2)];
+      let ys = [(7, "e"), (None, "f")];
+      let zs = if c then [(None, 1)] else [(Base(), 3)];
+      return sh(a) + sh(b) + shb(xs[0]) + shb(xs[1]) + sh(ys[0]) + sh(ys[1]) +
+             shb(zs[0]);
+    }
+    fn main() -> int { io::println(f(True)); io::println(f(False)); return 0; }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "1anonecnone1base27enonefnone1\n"
+                      "noneb5dnone1base27enonefbase3\n");
+  g.expectNoLeaks("PartsJoinIntoOptionals");
+}
+
 TEST(Tuple, ReturnedFromAMethod) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;

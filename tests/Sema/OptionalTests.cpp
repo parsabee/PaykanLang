@@ -570,6 +570,8 @@ TEST(OptionalNone, ArrayLiteralTakesTheOthersOptional) {
       match ss[1] { s: view Str { } None { } }
       ts = [(1, "a"), None];
       match ts[0] { t: view (int, Str) { } None { } }
+      ar = [None, [1, 2]];
+      match ar[1] { a: view int[2] { } None { } }
       return 0;
     }
   )");
@@ -580,12 +582,19 @@ TEST(OptionalNone, ArrayLiteralTakesTheOthersOptional) {
   expectError(withNode("xs = [1, None]; bad: Str = xs;"),
               "initializer of type 'int?[2]' does not match declared type "
               "'Str'");
-  // Elements that are a `T` and a `T?` still disagree, a None aside.
-  expectError(withNode("n: Node? = None; xs = [None, move n, Node(1)];"),
-              "array literal has inconsistent element types: 'Node?' and "
-              "'Node'");
-  // A type with no optional has no None element.
-  expectError(withNode("xs = [None, [1, 2]];"), "'int[2]'");
+  // A `T?` beside a `T` is the optional, as a conditional's arms are.
+  expectError(withNode("n: Node? = None; xs = [None, move n, Leaf(1)]; bad: "
+                       "int = xs;"),
+              "initializer of type 'Node?[3]' does not match declared type "
+              "'int'");
+  expectError(withNode("k: int? = 1; xs = [2, move k]; bad: Str = xs;"),
+              "initializer of type 'int?[2]' does not match declared type "
+              "'Str'");
+  // A slice is no element, a None beside it or not.
+  expectError(std::string(kNodeClass) +
+                  "fn f(s: view int[]) { xs = [None, s]; }\n"
+                  "fn main() -> int { return 0; }",
+              "an array element: a slice ('int[]') can only be indexed");
 }
 
 // `Obj?` is an optional like any other: an `Obj` converts to a present one,
@@ -1158,6 +1167,50 @@ TEST(OptionalTuple, ArrayLiteralElementsTakeTheDeclaredElementType) {
   )");
 }
 
+// Elements and arms join part by part: a `None` part beside a `T` part is a
+// `T?` part, and a `T?` part beside a `T` one too (#551, #538).  A place
+// whose parts the join makes optional does not convert.
+TEST(OptionalTuple, APartsNoneJoinsTheOtherPart) {
+  expectOk(std::string(kNodeClass) + R"(
+    fn f(c: bool) -> int {
+      nb: int? = None;
+      let a = if c then (1, "a") else (move nb, "b");
+      let b = if c then (None, "c") else (5, "d");
+      let xs = [(None, 1), (Node(1), 2)];
+      let ys = [(7, "e"), (None, "f")];
+      let zs = if c then [(None, 1)] else [(Node(2), 3)];
+      return 0;
+    }
+    fn main() -> int { return f(True); }
+  )");
+  for (auto [body, type] :
+       std::initializer_list<std::pair<const char *, const char *>>{
+           {"xs = [(None, 1), (Node(1), 2)]; bad: int = xs;",
+            "(Node?, int)[2]"},
+           {"x = if True then (None, \"c\") else (5, \"d\"); bad: int = x;",
+            "(int?, Str)"},
+           {"x = if True then [(None, 1)] else [(Node(2), 3)]; bad: int = x;",
+            "(Node?, int)[1]"}})
+    expectError(withNode(body), "initializer of type '" + std::string(type) +
+                                    "' does not match declared type 'int'");
+  expectError(withNode("t = (1, \"a\"); nb: int? = None; x = if True then "
+                       "move t else (move nb, \"b\");"),
+              "ternary branches have incompatible types '(int, Str)' and "
+              "'(int?, Str)'");
+  expectError(withNode("t = (1, \"a\"); nb: int? = None; xs = [move t, (move "
+                       "nb, \"b\")];"),
+              "array literal element of type '(int, Str)' does not match the "
+              "element type '(int?, Str)' of '(int?, Str)[2]'");
+  // So does one before an element that widens a conditional's other arm.
+  expectError(withNode("t = (3, \"t\"); x = if True then [(1, \"a\"), (2, "
+                       "\"b\")] else [move t, (None, \"c\")];"),
+              "array literal element of type '(int, Str)' does not match the "
+              "element type '(int?, Str)' of '(int?, Str)[2]'");
+  // A tuple literal's None alone still has no type.
+  expectError(withNode("x = [(None, 1)];"),
+              "cannot infer the array's element type from '(None, int)'");
+}
+
 TEST(OptionalTuple, ArrayLiteralElementThatDoesNotFitIsReported) {
   expectError("fn main() -> int { nb: int? = None; "
               "t: (Str, int?)[3] = [(\"a\", 1), (\"b\", nb), (1, 2)]; "
@@ -1168,9 +1221,12 @@ TEST(OptionalTuple, ArrayLiteralElementThatDoesNotFitIsReported) {
               "t: (Str, int)[2] = [(\"a\", 1), (\"b\", nb)]; return 0; }",
               "array literal element of type '(Str, int?)' does not match "
               "the element type '(Str, int)' of '(Str, int)[2]'");
-  // No destination: the elements must agree on their own.
+  // No destination: the elements join on their own, part by part.
   expectError("fn main() -> int { nb: int? = None; "
-              "x = [(1, \"a\"), (nb, \"b\")]; return 0; }",
+              "x = [(1, \"a\"), (nb, \"b\")]; bad: int = x; return 0; }",
+              "initializer of type '(int?, Str)[2]' does not match declared "
+              "type 'int'");
+  expectError("fn main() -> int { x = [(1, \"a\"), (\"b\", 2)]; return 0; }",
               "array literal has inconsistent element types");
   // No promotion inside a tuple literal, contextual or not.
   expectError("fn main() -> int { t: (float, int)[1] = [(1, 2)]; return 0; }",
