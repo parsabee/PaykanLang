@@ -150,6 +150,157 @@ fn main() -> int { return take(make(), 1).len(); }
       << r.Diagnostics;
 }
 
+// A template's public members are checked where they are written (#544):
+// a generic function's parameters, result and error set, a generic class's
+// or struct's public fields, its methods and its blocks' methods and
+// `static fn`s, once each.  A result an instance's body gives is checked
+// with the instance, once for the template, the private types its
+// arguments hold being whoever's made it; a type parameter is no private
+// type, whatever its name.  Each was accepted, and an importer's instance
+// failed inside the module's source.
+TEST(Visibility, ATemplatesPublicSurfaceIsCheckedWhereItIsWritten) {
+  auto r = semaCheck(
+      R"(class Root is Raisable { view fn message() -> Str => "root"; }
+class _Leaf extn Root;
+class _Secret { v: int; }
+class _Mine { v: int; }
+fn _fail() -> int ! _Leaf { raise _Leaf(); }
+fn gen<T>(t: T) -> int ! _Leaf { return try _fail(); }
+fn make<T>(t: T) -> _Secret { return _Secret(1); }
+fn mk<T>(t: T) => _Secret(1);
+fn get<T>(t: T) => t;
+fn id<_T>(x: _T) -> _T { return x; }
+fn _own<T>(t: T) -> _Secret { return _Secret(1); }
+class Box<T> {
+  v: T;
+  s: _Secret;
+  _s: _Secret;
+  view fn m() -> int ! _Leaf { return try _fail(); }
+  view fn secret() -> _Secret { return _Secret(2); }
+  view fn _ok() -> _Secret { return _Secret(3); }
+}
+impl Box<T> {
+  view fn n(x: _Secret) -> int { return x.v; }
+  view fn sec() => _Secret(2);
+  view fn wrap<U>(u: U) => u;
+  static fn of(x: _Secret) -> int { return x.v; }
+  static fn made() => _Secret(4);
+  static fn _fine() -> _Secret { return _Secret(5); }
+}
+struct Pair<T> { v: T; s: _Secret; }
+class _Hidden<T> { s: _Secret; view fn m() -> _Secret { return _Secret(6); } }
+fn main() -> int {
+  a = mk(1).v + mk(2.0).v + get(_Mine(2)).v + id(_Mine(3)).v;
+  b = Box<_Mine>(_Mine(1), _Secret(1), _Secret(1));
+  c = Box<int>(1, _Secret(1), _Secret(1));
+  d = Box<f64>(1.0, _Secret(1), _Secret(1));
+  return a + b.wrap(_Mine(5)).v + c.sec().v + d.sec().v + Box<bool>::made().v;
+}
+)");
+  auto pub = [](const char *at, const std::string &who, const std::string &part,
+                const char *type, const char *fix) {
+    return std::string(at) + ": error: " + who + " is public but " + part +
+           " names the private type '" + type + "'; make the " + fix +
+           " private or the type public";
+  };
+  const std::string errors[] = {
+      pub(":6:1", "'gen'", "its error set", "_Leaf", "function"),
+      pub(":7:1", "'make'", "its result", "_Secret", "function"),
+      pub(":8:1", "'mk'", "its result", "_Secret", "function"),
+      pub(":14:3", "field 's' of 'Box'", "it", "_Secret", "field"),
+      pub(":16:3", "method 'm' of 'Box'", "its error set", "_Leaf", "method"),
+      pub(":17:3", "method 'secret' of 'Box'", "its result", "_Secret",
+          "method"),
+      pub(":21:3", "method 'n' of 'Box'", "parameter 'x'", "_Secret", "method"),
+      pub(":22:3", "method 'sec' of 'Box'", "its result", "_Secret", "method"),
+      pub(":24:10", "'Box::of'", "parameter 'x'", "_Secret", "function"),
+      pub(":25:10", "'Box::made'", "its result", "_Secret", "function"),
+      pub(":28:24", "field 's' of 'Pair'", "it", "_Secret", "field"),
+  };
+  for (const std::string &e : errors)
+    EXPECT_NE(r.Diagnostics.find(e), std::string::npos) << e << "\n"
+                                                        << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, std::size(errors)) << r.Diagnostics;
+  // An instance's inferred result may name what its type's arguments
+  // hold, and a private type's method its own type.
+  auto owner = semaCheck(R"(class _Mine { v: int; }
+impl Cloneable for _Mine;
+class Box<T> { v: T; }
+impl Box<T> { view fn wrap2<U>(u: U) => Box<T>(self.v.clone()); }
+class _Hidden<T> { v: T; }
+impl _Hidden<T is Copyable> { view fn me() => _Hidden<T>(self.v); }
+fn main() -> int {
+  b = Box<_Mine>(_Mine(1));
+  h = _Hidden<int>(2);
+  return b.wrap2(5).v.v + h.me().v;
+}
+)");
+  EXPECT_EQ(owner.ErrorCount, 0u) << owner.Diagnostics;
+}
+
+// A type's `static fn _f` or `static fn __f` is private by its own name, as
+// a method is (#555): it may name a private type, and was refused as
+// public, and an error it does not declare is advised as a private
+// function's.  A public one still may not.
+TEST(Visibility, APrivateStaticFunctionIsNotPublic) {
+  auto r = semaCheck(R"(class _Solo { n: int; }
+class Pub { n: int; }
+impl Pub {
+  static fn _st(s: _Solo) -> int { return s.n; }
+  view fn _im(s: _Solo) -> int { return s.n; }
+  static fn _make() -> _Solo { return _Solo(1); }
+  static fn _make2() => _Solo(1);
+  static fn __dd(s: _Solo) -> int { return s.n; }
+  static fn st(s: _Solo) -> int { return s.n; }
+}
+struct PS { n: int; }
+impl PS { static fn _st(s: _Solo) -> int { return s.n; } }
+fn main() -> int { return Pub::_st(Pub::_make2()) + PS::_st(Pub::_make()); }
+)");
+  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+  expectAll(r, {":9:10: error: 'Pub::st' is public but parameter 's' names "
+                "the private type '_Solo'; make the function private or the "
+                "type public"});
+  // And an error it does not declare is advised as a private function's.
+  auto raised = semaCheck(R"(class Root is Raisable {
+  view fn message() -> Str => "root";
+}
+class _Leaf extn Root;
+class Pub { n: int; }
+impl Pub {
+  static fn _st() -> int { raise _Leaf(); }
+  static fn st() -> int { raise _Leaf(); }
+}
+fn main() -> int { return 0; }
+)");
+  EXPECT_EQ(raised.ErrorCount, 2u) << raised.Diagnostics;
+  expectAll(raised, {":7:28: error: 'raise' leaves 'Pub::_st' with a '_Leaf', "
+                     "which it does not return ('-> int'): declare it ('-> "
+                     "int ! _Leaf')",
+                     ":8:27: error: 'raise' leaves 'Pub::st' with a '_Leaf', "
+                     "which it does not return ('-> int'): declare a base "
+                     "class of it ('-> int ! Root')"});
+  // A generic one too, whatever its type arguments' names hold.
+  auto generic = semaCheck(R"(import ::collections as cl;
+class Root is Raisable { view fn message() -> Str => "root"; }
+class _Leaf extn Root;
+class _Solo { n: int; }
+class Pub { n: int; }
+impl Pub {
+  static fn _mk<U>(u: view U) => _Solo(1);
+  static fn _st<U>(u: view U) -> int { raise _Leaf(); }
+}
+fn main() -> int {
+  l = cl::List<int>();
+  return Pub::_mk<cl::List<int>>(l).n + Pub::_st<cl::List<int>>(l);
+}
+)");
+  EXPECT_EQ(generic.ErrorCount, 1u) << generic.Diagnostics;
+  expectAll(generic, {":8:40: error: 'raise' leaves 'Pub::_st' with a "
+                      "'_Leaf', which it does not return ('-> int'): declare "
+                      "it ('-> int ! _Leaf')"});
+}
+
 TEST(Visibility, ReservedNamesAreNotPrivateAndUnderscoreMembersAreTheModules) {
   // `_x` is reachable anywhere in its module: a subclass, a free function.
   auto r = semaCheck(R"(

@@ -1749,7 +1749,8 @@ ast::Type *Sema::resolveFunctionAnnotation(ast::FunctionType *fnt,
     }
     // A borrow is written with no qualifier, as a function's parameter
     // is; a template's `view T` keeps T's.
-    if (!checkBorrowQualifier(q, fnt->getMode(i), what.str(), loc) ||
+    if (!checkBorrowQualifier(q, fnt->getParamType(i), fnt->getMode(i),
+                              what.str(), loc) ||
         !checkNoInoutCell(fnt->getMode(i), pty, what.str(), loc))
       return nullptr;
     params.push_back(pty);
@@ -6461,10 +6462,15 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
                    });
   for (const ast::Decl *tmpl : templates)
     checkTemplateFieldNames(tmpl);
+  // And what their public members are written with.
+  if (!checkTemplateSurfaces(node))
+    ok = false;
   // Then the traits' signatures, which may name the classes, and the
   // `impl` blocks, which record what implements a trait; only then can a
   // template's bounds be checked (SemaTraits.cpp).
   if (!checkTraitDecls(node))
+    ok = false;
+  if (!checkBlockTraits())
     ok = false;
   if (!checkImplDecls(node))
     ok = false;
@@ -7638,7 +7644,7 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
       return false;
     }
     if (ast::Qualifier q = ret.Qual; !q.isUnique()) {
-      if (!checkBorrowQualifier(q, node->getResultMode(),
+      if (!checkBorrowQualifier(q, node->getReturnType(), node->getResultMode(),
                                 "the result of '" + node->getName() + "'",
                                 node->getLocation())) {
         ErroneousNames.insert(node->getName());
@@ -7678,8 +7684,8 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
       return false;
     }
     if (!q.isUnique()) {
-      if (!checkBorrowQualifier(q, p.Mode, "parameter '" + p.getName() + "'",
-                                p.Loc)) {
+      if (!checkBorrowQualifier(q, p.ParamType, p.Mode,
+                                "parameter '" + p.getName() + "'", p.Loc)) {
         ErroneousNames.insert(node->getName());
         return false;
       }
@@ -7690,7 +7696,7 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
   }
 
   // A public function cannot hand an importer a type it could not name.
-  if (!isModuleOwnName(node->getName()) &&
+  if (isPublicFunction(node->getName()) &&
       node->getName().find('<') == std::string::npos) {
     const std::string who =
         "'" + displayName(node->getName()) + "' is public but ";
@@ -8038,23 +8044,20 @@ ast::Type *Sema::returnedType(ast::CompoundStmt *body,
   return ty;
 }
 
-/// How a diagnostic names the function shown as @p shown: an
-/// instantiation by its template's name, as it was written.
-static std::string writtenName(const std::string &shown) {
-  return shown.substr(0, shown.find('<'));
-}
-
 ast::Type *Sema::inferredResultOf(ast::FuncDecl *node) {
-  const std::string shown = writtenName(displayName(node->getName()));
+  const std::string shown = detail::writtenName(displayName(node->getName()));
   ast::Type *ty = returnedType(node->getBody(), "the result of '" + shown + "'",
                                "fn " + shown + "(...) { ...; }");
   if (!ty || !checkFixedResult(ty, node->getResultMode(), node->getLocation()))
     return nullptr;
-  // What declareFunctionSignature checks of a written result.
-  if (!isModuleOwnName(node->getName()) &&
-      node->getName().find('<') == std::string::npos &&
-      !checkPublicSurface("'" + shown + "' is public but its result",
-                          "function", ty, node->getLocation()))
+  // What declareFunctionSignature checks of a written result, and
+  // checkTemplateSurfaces of a template's.
+  const std::string what = "'" + shown + "' is public but its result";
+  if (isPublicFunction(node->getName()) &&
+      (node->getName().find('<') == std::string::npos
+           ? !checkPublicSurface(what, "function", ty, node->getLocation())
+           : !checkInferredSurface(node->getName(), what, "function", ty,
+                                   node->getLocation())))
     return nullptr;
   node->setReturnType(ty);
   FunctionTable[node->getName()].ReturnType = ty;
@@ -8168,7 +8171,7 @@ bool Sema::inferNow(InferredFunction &fn, ast::SourceLocation loc) {
   case Inference::InProgress: {
     const std::string shown =
         fn.Method ? fn.Decl->getName()
-                  : writtenName(displayName(fn.Decl->getName()));
+                  : detail::writtenName(displayName(fn.Decl->getName()));
     error(loc, "the result type of '" + shown +
                    "' is inferred from its expression, which uses '" + shown +
                    "' itself: write the result type, 'fn " + shown +
@@ -8332,7 +8335,7 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     bareQual = true;
     node->setType(nullptr);
     // As an annotation's qualifier is checked below: a borrow carries none.
-    if (!checkBorrowQualifier(qual, node->getMode(),
+    if (!checkBorrowQualifier(qual, qt, node->getMode(),
                               "local '" + node->getName() + "'",
                               node->getLocation())) {
       declarePoisoned(CurrentScope, node->getName());
@@ -8347,6 +8350,7 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     ResolvingWeakDecl = node->isWeak();
     TypeContext what("variable '" + node->getName() + "'");
     what.setFunction(enclosingFunction());
+    const ast::Type *written = node->getType();
     const SlotType decl =
         resolveValueSlot(node->getType(), node->getLocation(), what);
     declTy = decl.Ty;
@@ -8358,7 +8362,7 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     node->setType(declTy); // canonical write-back (see VarDecl::setType)
     qual = decl.Qual;
     qualified = true;
-    if (!checkBorrowQualifier(qual, node->getMode(),
+    if (!checkBorrowQualifier(qual, written, node->getMode(),
                               "local '" + node->getName() + "'",
                               node->getLocation())) {
       declarePoisoned(CurrentScope, node->getName());

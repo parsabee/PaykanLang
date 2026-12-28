@@ -1237,13 +1237,13 @@ TEST(Module, DeferredBoundErrorNamesTheTemplatesFile) {
   writeFile(own, "lib.pkn", R"(class Set<K is Hashable> { k: K; }
 struct _F { a: float; }
 class Holder<T> {
-  s: Set<_F>;
+  _s: Set<_F>;
 }
 )");
   writeFile(viaStdDir, "lib.pkn", R"(import ::collections;
 struct _F { a: float; }
 class Holder<T> {
-  s: collections::HashSet<_F>;
+  _s: collections::HashSet<_F>;
 }
 )");
   const std::string kMain =
@@ -2327,5 +2327,92 @@ TEST(Module, AnImportedResultWithSeveralErrorsIsStoredAsItsValue) {
   EXPECT_EQ(
       oneFileMessages(tmp, kStoredSetResultsModule, kStoredSetResultsMain),
       withoutLocations(imported));
+  std::filesystem::remove_all(tmp);
+}
+
+// An error that came into a template through a type argument, or that is
+// the importer's own in another module's template, gets no declaration
+// advice (#558): the template's module cannot name the importer's type,
+// and no set it can write holds every instance's argument.  An error the
+// template's module names is still advised.
+TEST(Module, NoDeclarationIsAdvisedThatTheTemplateCannotWrite) {
+  auto tmp = paykan::test::tempDir() / "pkn_ms_template_advice";
+  std::filesystem::remove_all(tmp);
+  const std::string dir = tmp.string();
+  writeFile(dir, "lib.pkn",
+            R"(class LErr is Raisable { view fn message() -> Str => "l"; }
+fn fail<T is Raisable>(t: T) -> int { raise move t; }
+fn run<T>(t: T) -> int { return try t.go(); }
+fn own<T>(t: T) -> int { raise LErr(); }
+)");
+  auto r = semaCheckFile(writeFile(dir, "main.pkn",
+                                   R"(import lib;
+class Mine is Raisable { view fn message() -> Str => "mine"; }
+class Job { view fn go() -> int ! Mine { raise Mine(); } }
+fn here<T is Raisable>(t: T) -> int { raise move t; }
+fn main() -> int {
+  return lib::fail(Mine()) + lib::run(Job()) + lib::own(1) + here(Mine());
+}
+)"),
+                         dir);
+  EXPECT_EQ(diagSummary(r.Diagnostics),
+            "lib.pkn:2:39: error: 'raise' leaves 'lib::fail' with a 'Mine', "
+            "which it does not return ('-> int')\n"
+            "main.pkn:6:10: note: in instantiation of 'lib::fail<Mine>' "
+            "requested here\n"
+            "lib.pkn:3:37: error: 'Mine' from 'go' is not handled, and "
+            "'lib::run' does not return it ('-> int'): handle it with "
+            "'match'\n"
+            "main.pkn:6:30: note: in instantiation of 'lib::run<Job>' "
+            "requested here\n"
+            "lib.pkn:4:26: error: 'raise' leaves 'lib::own' with an 'LErr', "
+            "which it does not return ('-> int'): declare it ('-> int ! "
+            "LErr')\n"
+            "main.pkn:6:48: note: in instantiation of 'lib::own<int>' "
+            "requested here\n"
+            "main.pkn:4:39: error: 'raise' leaves 'here' with a 'Mine', which "
+            "it does not return ('-> int')\n"
+            "main.pkn:6:62: note: in instantiation of 'here<Mine>' requested "
+            "here\n")
+      << r.Diagnostics;
+  // An argument's qualifier is no other error: `shared Mine` gives 'Mine'.
+  auto q = semaCheckFile(writeFile(dir, "q.pkn",
+                                   R"(class Mine is Raisable {
+  view fn message() -> Str => "mine";
+  view fn go() -> int ! Mine { raise Mine(); }
+}
+fn run<T>(t: T) -> int { return try t.go(); }
+fn main() -> int { m: shared Mine = Mine(); return run<shared Mine>(m); }
+)"),
+                         dir);
+  EXPECT_EQ(diagSummary(q.Diagnostics),
+            "q.pkn:5:37: error: 'Mine' from 'go' is not handled, and 'run' "
+            "does not return it ('-> int'): handle it with 'match'\n"
+            "q.pkn:6:52: note: in instantiation of 'run<shared Mine>' "
+            "requested here\n")
+      << q.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}
+
+// Another module's private type written in a template is refused where it
+// resolves, in an instance, and is no private type of the template's own
+// public surface: one error, not two.
+TEST(Module, AnotherModulesPrivateTypeInATemplateIsReportedOnce) {
+  auto tmp = paykan::test::tempDir() / "pkn_ms_template_private";
+  std::filesystem::remove_all(tmp);
+  const std::string dir = tmp.string();
+  writeFile(dir, "a.pkn", "class _T { n: int; }\n");
+  auto r = semaCheckFile(writeFile(dir, "main.pkn",
+                                   R"(import a;
+class Bx<T> { v: a::_T?; w: T; }
+fn f<T>(x: view a::_T, y: T) -> int { return 1; }
+fn main() -> int { b = Bx<int>(None, 1); return b.w; }
+)"),
+                         dir);
+  EXPECT_EQ(diagSummary(r.Diagnostics),
+            "main.pkn:2:15: error: 'a::_T' is private to module 'a'\n"
+            "main.pkn:4:24: note: in instantiation of 'Bx<int>' requested "
+            "here\n")
+      << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }

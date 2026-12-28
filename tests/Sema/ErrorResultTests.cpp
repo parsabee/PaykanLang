@@ -497,6 +497,41 @@ fn main() -> int {
 )pkn"));
 }
 
+// A generic trait's requirement is quoted as the block meets it (#545),
+// with the trait's arguments put in, an instance's block by its copy: the
+// message said `'Source.read' ('-> T ! A')`.  And a set the trait's
+// parameter is takes what the block's argument is: `A` was refused.
+TEST(ErrorResult, AGenericTraitsRequirementIsQuotedAsTheBlockMeetsIt) {
+  expectErrors(check(R"pkn(trait Src<T> { view fn read() -> T ! A; }
+trait Of<E> { view fn read() -> int ! E; }
+class H;
+impl Src<int> for H {
+  view fn read() -> int { try fb(); return 1; }
+}
+class Bx<T> { v: T; }
+impl Src<T> for Bx<T> {
+  view fn read() -> T { try fb(); return self.v.clone(); }
+}
+class J;
+impl Of<A> for J {
+  view fn read() -> int { try fa(); try fb(); return 1; }
+}
+fn main() -> int { b = Bx<bool>(True); return 0; }
+)pkn"),
+               {":22:31: error: 'B' from 'fb' is not handled, and 'read' "
+                "cannot return it: it implements 'Src<int>.read' ('-> int ! "
+                "A'): handle it with 'match'",
+                ":26:29: error: 'B' from 'fb' is not handled, and 'read' "
+                "cannot return it: it implements 'Src<bool>.read' ('-> bool "
+                "! A'): handle it with 'match'",
+                ":30:31: error: 'A' from 'fa' is not handled, and 'read' does "
+                "not return it ('-> int'): handle it with 'match', or declare "
+                "it ('-> int ! A')",
+                ":30:41: error: 'B' from 'fb' is not handled, and 'read' "
+                "cannot return it: it implements 'Of<A>.read' ('-> int ! A'): "
+                "handle it with 'match'"});
+}
+
 TEST(ErrorResult, ComparisonAdviceTakesValuesOnlyWhereTheyCompare) {
   // The advice takes the values out of the operands only where the values
   // compare, and says 'try' only where a 'try' compiles: never while a task

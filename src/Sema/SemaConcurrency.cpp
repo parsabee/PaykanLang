@@ -1985,10 +1985,15 @@ bool Sema::checkSendArgs(ast::SourceLocation loc,
   return ok;
 }
 
-bool Sema::checkBorrowQualifier(ast::Qualifier q, ast::ParamMode mode,
-                                const std::string &what,
+bool Sema::checkBorrowQualifier(ast::Qualifier q, const ast::Type *written,
+                                ast::ParamMode mode, const std::string &what,
                                 ast::SourceLocation loc) {
-  if (mode == ast::ParamMode::Value || q.isUnique() || q.FromArgument)
+  // By what is written on the borrow: a qualifier only a type argument
+  // gives (a canonical QualifiedType put in) is the object's form.
+  const auto *qt =
+      written ? ast::dyn_cast<ast::QualifiedType>(written) : nullptr;
+  if (mode == ast::ParamMode::Value || q.isUnique() || !qt ||
+      qt->isCanonical() || qt->getQualifier().isUnique())
     return true;
   // A borrow is written with no qualifier: it borrows the object whatever
   // its qualifier and counts nothing.  A `view` is read-only already, and

@@ -298,8 +298,8 @@ fn main() -> int { return 0; }
                 "add 'view fn clone() -> S' in an 'impl S' block"});
 }
 
-// A trait declared both ways is declared once; named twice in one list, it
-// is an error.
+// A trait declared both ways is declared once, by a class, a struct or an
+// enum; named twice in one list, it is an error.
 TEST(TraitList, BothWaysOnceButNotTwiceInAList) {
   expectOk(semaCheck(R"(trait Named { view fn name() -> Str; }
 class A is Named & Cloneable { n: int; }
@@ -307,7 +307,16 @@ impl Named for A { view fn name() -> Str => "a"; }
 impl Cloneable for A { view fn clone() -> A => A(self.n); }
 struct S is Raisable { n: int; }
 impl Raisable for S { view fn message() -> Str => "s"; }
-fn main() -> int { return A(1).clone().name().len(); }
+enum F is Named { X, Y }
+impl Named for F { view fn name() -> Str => "f"; }
+trait Conv<Q> { view fn cv() -> int; }
+enum E<T> is Conv<T> { P(v: T), Q }
+impl Conv<T> for E<T> { view fn cv() -> int => 1; }
+fn main() -> int {
+  let e = E<int>::Q;
+  let g = E<bool>::Q;
+  return A(1).clone().name().len() + F::X.name().len() + e.cv();
+}
 )"));
   auto r = semaCheck(R"(trait Named { view fn name() -> Str; }
 class A is Named & Showable & Named { view fn name() -> Str => "a"; }
@@ -324,8 +333,9 @@ fn main() -> int { return 0; }
 // An entry whose trait a bounded `impl ... for` block of the type also
 // declares is an error at the entry: the entry declares it for every
 // instance, the block only for some, and neither is dropped silently.  (The
-// entry won: `Box<Node>` was told it cannot derive a `clone`.)  An
-// unbounded block still means the trait once.
+// entry won: `Box<Node>` was told it cannot derive a `clone`.)  An enum's
+// too, which an instance whose argument breaks the bound does not report
+// again.  An unbounded block still means the trait once.
 TEST(TraitList, AnEntryAndABoundedBlockOfItsTraitIsAnError) {
   auto r = semaCheck(R"(class Node { v: int; }
 class Box<T> is Cloneable { v: T; }
@@ -343,12 +353,17 @@ impl Named for Box<T> { view fn name() -> Str => "box"; }
 impl Conv<U> for Box<U is Copyable> { view fn cv() -> int => 1; }
 struct S<T> is Cloneable { v: T; }
 impl Cloneable for S<T is Copyable>;
-fn main() -> int { return 0; }
+enum E<T> is Conv<T> { A(v: T), B }
+impl Conv<U> for E<U is Copyable> { view fn cv() -> int => 1; }
+class Node { n: int; }
+fn main() -> int { let a = E<int>::B; let b = E<Node>::B; return 0; }
 )");
-  expectErrors(r, 2);
+  expectErrors(r, 3);
   expectAll(r, {":2:25: error: class 'Box' lists 'Conv<T>' and also has a "
                 "bounded block for it: drop one",
                 ":6:16: error: struct 'S' lists 'Cloneable' and also has a "
+                "bounded block for it: drop one",
+                ":8:14: error: enum 'E' lists 'Conv<T>' and also has a "
                 "bounded block for it: drop one"});
   expectOk(semaCheck(R"(class Box<T> is Cloneable { v: T; }
 impl Cloneable for Box<T>;

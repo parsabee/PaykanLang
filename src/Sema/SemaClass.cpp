@@ -1129,7 +1129,8 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
                                     method->getLocation()))
       return nullptr;
     if (ast::Qualifier q = ret.Qual; !q.isUnique()) {
-      if (!checkBorrowQualifier(q, method->getResultMode(),
+      if (!checkBorrowQualifier(q, method->getReturnType(),
+                                method->getResultMode(),
                                 "the result of '" + method->getName() + "'",
                                 method->getLocation()))
         return nullptr;
@@ -1166,8 +1167,8 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
     if (!pty)
       return nullptr;
     if (!q.isUnique()) {
-      if (!checkBorrowQualifier(q, p.Mode, "parameter '" + p.getName() + "'",
-                                p.Loc))
+      if (!checkBorrowQualifier(q, p.ParamType, p.Mode,
+                                "parameter '" + p.getName() + "'", p.Loc))
         return nullptr;
       p.Qual = q;
     }
@@ -2378,8 +2379,7 @@ bool Sema::joinLateImpls() {
     std::vector<std::pair<const ast::Type *, TraitRef>> assumed;
     const auto assume = [&](size_t i) {
       const ast::Type *ty = targetOf(LateImpls[i]).type();
-      if (std::optional<TraitRef> tr = saidTrait(
-              LateImpls[i].Impl, ty, LateImpls[i].Origin != nullptr)) {
+      if (std::optional<TraitRef> tr = saidTrait(LateImpls[i].Impl, ty)) {
         assumed.emplace_back(ty, *tr);
         TraitImpls[ty].push_back(*tr);
       }
@@ -2678,14 +2678,18 @@ ast::Type *Sema::inferredMethodResult(ast::FuncDecl *method, ast::Type *owner) {
   if (!ty ||
       !checkFixedResult(ty, method->getResultMode(), method->getLocation()))
     return nullptr;
-  // What declareMethod checks of a written result.
+  // What declareMethod checks of a written result, and
+  // checkTemplateSurfaces of a template's.
   const std::string className = typeName(owner);
+  const std::string what = "method '" + name + "' of '" +
+                           detail::writtenName(className) +
+                           "' is public but its result";
   if (!names::isPrivateName(name) && !isModuleOwnName(className) &&
-      className.find('<') == std::string::npos &&
-      name.find('<') == std::string::npos &&
-      !checkPublicSurface("method '" + name + "' of '" + className +
-                              "' is public but its result",
-                          "method", ty, method->getLocation()))
+      (className.find('<') == std::string::npos &&
+               name.find('<') == std::string::npos
+           ? !checkPublicSurface(what, "method", ty, method->getLocation())
+           : !checkInferredSurface(className + names::kQualSep + name, what,
+                                   "method", ty, method->getLocation())))
     return nullptr;
   // Written back, with the form its `return` gave it (visitReturnStmt).
   ast::MethodDecl *md = methodOf(owner, name);
@@ -2888,6 +2892,7 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
   // instantiation gets a copy (instantiateClass, instantiateStruct,
   // instantiateEnum).  One of another module's is checkImplDecls's to
   // reject.
+  std::vector<std::pair<const ast::Decl *, const ast::ImplDecl *>> blocks;
   for (auto *im : tu->getImplDecls()) {
     const std::string &name = im->getTypeName();
     const ast::Decl *tmpl = nullptr;
@@ -2908,6 +2913,7 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
     }
     if (!tmpl || foreignOrigin(tmpl))
       continue;
+    blocks.emplace_back(tmpl, im);
     const auto &params = im->getTypeParams();
     ast::SourceLocation loc = im->getLocation();
     std::string why;
@@ -2991,28 +2997,10 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
     // Every instance is destroyed one way: whether a value has a
     // `__deinit__` is its layout's, and a block that only some instances
     // have is decided after the first of them are laid out (#378).
-    const bool conditional = std::any_of(
-        im->getTypeParamBounds().begin(), im->getTypeParamBounds().end(),
-        [](const auto &bs) { return !bs.empty(); });
-    if (conditional) {
-      bool deinit = false;
-      for (const ast::FuncDecl *fn : im->getMethods())
-        if (fn->getName() == names::kMethodDeinit && !fn->isStatic()) {
-          std::string plain = name;
-          for (size_t i = 0; i < params.size(); ++i)
-            (plain += i ? ", " : "<") += *params[i];
-          plain += ">";
-          std::string msg = "'";
-          msg += names::kMethodDeinit;
-          msg += "' cannot be in a conditional 'impl' block: every '";
-          msg += plain;
-          msg += "' is destroyed the same way; declare it in 'impl ";
-          msg += plain;
-          msg += "'";
-          error(fn->getLocation(), msg);
-          deinit = true;
-        }
-      if (deinit) {
+    {
+      const ast::FuncDecl *deinit = nullptr;
+      if (std::string why = conditionalDeinitError(im, deinit); !why.empty()) {
+        error(deinit->getLocation(), why);
         ok = false;
         continue;
       }
@@ -3060,6 +3048,12 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
       TemplateMethodTemplates[tmpl].push_back({fn, im});
     }
   }
+  // A block refused above is named where what it has is asked for
+  // (unmetBlockOf, refusedBlockReason).
+  for (const auto &[tmpl, im] : blocks)
+    if (const auto &kept = TemplateImpls[tmpl];
+        std::find(kept.begin(), kept.end(), im) == kept.end())
+      RejectedBlocks[tmpl].push_back(im);
   return ok;
 }
 

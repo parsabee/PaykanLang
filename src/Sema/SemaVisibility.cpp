@@ -152,11 +152,14 @@ std::string Sema::privateTypeIn(ast::Type *ty) {
     return "";
   // A module's type keeps its module (`$lib::_Node`), so that whose it is
   // can be told (isOthersPrivateType); error() shows it as written.
-  auto named = [](const std::string &name) {
+  auto named = [&](const std::string &name) {
     const std::string seg = lastSegment(name);
     if (!names::isModulePrivateName(seg))
       return std::string();
-    return !name.empty() && name.front() == '$' ? name : seg;
+    if (name.front() != '$' && name.find(names::kQualSep) != std::string::npos)
+      return std::string();
+    std::string p = name.front() == '$' ? name : seg;
+    return SurfaceSkip.count(p) ? std::string() : p;
   };
   if (auto *ct = ast::dyn_cast<ast::ClassType>(ty)) {
     if (std::string p = named(ct->getName()); !p.empty())
@@ -233,6 +236,99 @@ std::string Sema::privateTypeIn(ast::Type *ty) {
         return p;
   }
   return "";
+}
+
+bool Sema::checkInferredSurface(const std::string &name,
+                                const std::string &what, const std::string &fix,
+                                ast::Type *ty, ast::SourceLocation loc) {
+  if (CurrentInstanceArgs)
+    for (ast::Type *arg : *CurrentInstanceArgs)
+      for (std::string p = privateTypeIn(arg); !p.empty();
+           p = privateTypeIn(arg))
+        SurfaceSkip.insert(std::move(p));
+  const std::string key = detail::writtenName(name);
+  const bool hidden = !privateTypeIn(ty).empty();
+  const bool ok = !hidden || (InferredSurfaceReported.count(key) == 0 &&
+                              checkPublicSurface(what, fix, ty, loc));
+  if (!ok)
+    InferredSurfaceReported.insert(key);
+  SurfaceSkip.clear();
+  return ok;
+}
+
+bool Sema::checkTemplateSurfaces(ast::TranslationUnit *node) {
+  // Not under an instantiation: the template's own error.
+  std::vector<InstantiationFrame> frames =
+      std::exchange(InstantiationStack, {});
+  bool ok = true;
+  auto check = [&](const std::vector<const std::string *> &params,
+                   ast::Type *ty, const std::string &what, const char *fix,
+                   ast::SourceLocation loc) {
+    for (const std::string *p : params)
+      SurfaceSkip.insert(*p);
+    if (ty && !checkPublicSurface(what, fix, ty, loc))
+      ok = false;
+    SurfaceSkip.clear();
+  };
+  // A function's parameters and written result.
+  auto signature = [&](const std::vector<const std::string *> &params,
+                       const ast::FuncDecl *fn, const std::string &who,
+                       const char *fix) {
+    check(params, fn->getReturnType(), who + "its result", fix,
+          fn->getLocation());
+    for (const ast::Param &p : fn->getParams())
+      check(params, p.ParamType, who + "parameter '" + p.getName() + "'", fix,
+            fn->getLocation());
+  };
+  for (const ast::FuncDecl *fn : node->getGenericFuncDecls())
+    if (isPublicFunction(fn->getName()))
+      signature(fn->getTypeParams(), fn,
+                "'" + displayName(fn->getName()) + "' is public but ",
+                "function");
+  // A public type's public fields and methods, and its blocks' (a generic
+  // method's are checkMethodTemplate's).
+  auto members = [&](const ast::Decl *tmpl, const std::string &name,
+                     const std::vector<const std::string *> &params,
+                     const std::vector<ast::VarDecl *> &fields,
+                     const std::vector<ast::FuncDecl *> &methods) {
+    if (isModuleOwnName(name))
+      return;
+    for (const ast::VarDecl *f : fields)
+      if (!names::isPrivateName(f->getName()))
+        check(params, f->getType(),
+              "field '" + f->getName() + "' of '" + name + "' is public but it",
+              "field", f->getLocation());
+    auto method = [&](const std::vector<const std::string *> &ps,
+                      const ast::FuncDecl *fn) {
+      if (names::isPrivateName(fn->getName()) || !fn->getTypeParams().empty())
+        return;
+      if (fn->isStatic())
+        signature(ps, fn,
+                  "'" + name + names::kQualSep + fn->getName() +
+                      "' is public but ",
+                  "function");
+      else
+        signature(ps, fn,
+                  "method '" + fn->getName() + "' of '" + name +
+                      "' is public but ",
+                  "method");
+    };
+    for (const ast::FuncDecl *fn : methods)
+      method(params, fn);
+    if (auto it = TemplateImpls.find(tmpl); it != TemplateImpls.end())
+      for (const ast::ImplDecl *im : it->second)
+        for (const ast::FuncDecl *fn : im->getMethods())
+          method(im->getTypeParams(), fn);
+  };
+  for (const ast::ClassDecl *cd : node->getGenericClassDecls())
+    members(cd, cd->getName(), cd->getTypeParams(), cd->getFields(),
+            cd->getMethods());
+  for (const ast::StructDecl *sd : node->getGenericStructDecls())
+    members(sd, sd->getName(), sd->getTypeParams(), sd->getFields(), {});
+  for (const ast::EnumDecl *ed : node->getGenericEnumDecls())
+    members(ed, ed->getName(), ed->getTypeParams(), {}, {});
+  InstantiationStack = std::move(frames);
+  return ok;
 }
 
 bool Sema::checkPublicSurface(const std::string &what, const std::string &fix,
@@ -324,6 +420,24 @@ bool Sema::isModuleOwnName(const std::string &name) const {
   const size_t sep = base.find(names::kQualSep);
   return names::isModulePrivateName(
       sep == std::string::npos ? base : base.substr(0, sep));
+}
+
+bool Sema::isPublicFunction(const std::string &name) const {
+  if (isModuleOwnName(name))
+    return false;
+  // The last segment outside any type arguments (`Box<lib::X>::make`).
+  const std::string shown = shortTypeName(name);
+  size_t depth = 0, at = std::string::npos;
+  for (size_t i = 0; i < shown.size(); ++i) {
+    if (shown[i] == '<')
+      ++depth;
+    else if (shown[i] == '>' && depth)
+      --depth;
+    else if (!depth && shown.compare(i, 2, names::kQualSep) == 0)
+      at = i + 2;
+  }
+  return at == std::string::npos ||
+         !names::isPrivateName(baseName(shown.substr(at)));
 }
 
 bool Sema::rejectTopLevelTypePrivate(ast::TranslationUnit *tu) {

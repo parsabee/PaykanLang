@@ -459,11 +459,10 @@ bool Sema::checkImplTrait(const ast::ImplDecl *im) {
   const auto *gt = ast::dyn_cast<ast::GenericType>(im->getTrait());
   if (!gt)
     return true;
-  // Its type arguments by their names: what they are as types is each
-  // instance's (checkTraitImpl), as `Conv<T[]>` or `Conv<Other<T>>` (of an
-  // `Other<W is Copyable>`) is for `Box<int>`.  Nothing is resolved here, so
-  // nothing is instantiated, and the module's classes, which are declared
-  // after its templates, are known by their names.
+  // Its type arguments by their names: the module's classes are declared
+  // after its templates, so nothing is resolved here (checkBlockTraits,
+  // once they are; and each instance, checkTraitImpl, for what its
+  // arguments make `Conv<Other<T>>` of an `Other<W is Copyable>`).
   StringSet params;
   for (const std::string *p : im->getTypeParams())
     params.insert(*p);
@@ -475,6 +474,44 @@ bool Sema::checkImplTrait(const ast::ImplDecl *im) {
       return false;
   }
   return true;
+}
+
+bool Sema::checkBlockTraits() {
+  // The module's own templates' blocks that passed checkImplTrait, an `is`
+  // entry's too, in the order they are written.
+  std::vector<const ast::ImplDecl *> blocks;
+  for (const auto &[tmpl, impls] : TemplateImpls)
+    if (!foreignOrigin(tmpl))
+      for (const ast::ImplDecl *im : impls)
+        if (im->getTrait() && ast::isa<ast::GenericType>(im->getTrait()))
+          blocks.push_back(im);
+  // By position, never by address.
+  // NOLINTNEXTLINE(bugprone-nondeterministic-pointer-iteration-order)
+  std::sort(blocks.begin(), blocks.end(),
+            [](const ast::ImplDecl *a, const ast::ImplDecl *b) {
+              return std::pair(a->getLocation().getLineStart(),
+                               a->getLocation().getColumnStart()) <
+                     std::pair(b->getLocation().getLineStart(),
+                               b->getLocation().getColumnStart());
+            });
+  bool ok = true;
+  for (const ast::ImplDecl *im : blocks) {
+    StringSet params;
+    for (const std::string *p : im->getTypeParams())
+      params.insert(*p);
+    // Its trait's arguments as a bound's are: what names no parameter
+    // resolved, and what does looked at for what no argument changes
+    // (`Conv<T[]>`).  A block that fails is no instance's conformance, and
+    // one whose check waits for the conformances fails there
+    // (checkPendingBounds).
+    const ast::Decl *const savedOf = std::exchange(CheckingBoundsOf, im);
+    if (!checkBoundTrait(im->getTrait(), params, im->getLocation(), im)) {
+      RefusedImpls.insert(im);
+      ok = false;
+    }
+    CheckingBoundsOf = savedOf;
+  }
+  return ok;
 }
 
 bool Sema::checkBoundTrait(ast::Type *b, const StringSet &params,
@@ -701,7 +738,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
         const BoundShape shape =
             qt ? boundShape(qt->getInnerType()) : BoundShape::Other;
         if ((shape == BoundShape::Object || shape == BoundShape::Param) &&
-            !checkBorrowQualifier(qt->getQualifier(), mode, what.str(), loc))
+            !checkBorrowQualifier(qt->getQualifier(), p, mode, what.str(), loc))
           return false;
         continue;
       }
@@ -714,7 +751,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
         error(loc, what.str() + " cannot have type 'void'");
         return false;
       }
-      if (!checkBorrowQualifier(q, mode, what.str(), loc))
+      if (!checkBorrowQualifier(q, p, mode, what.str(), loc))
         return false;
     }
     const TypeContext result(context, {" result"});
@@ -1401,8 +1438,7 @@ void Sema::recordConformances(const ast::TranslationUnit *tu) {
 }
 
 std::optional<Sema::TraitRef> Sema::saidTrait(const ast::ImplDecl *im,
-                                              const ast::Type *ty,
-                                              bool foreign) const {
+                                              const ast::Type *ty) const {
   // A trait that takes no type arguments, written bare: one with them is
   // resolved where the block is checked, which may make an instance.
   const auto *ref =
@@ -1414,11 +1450,7 @@ std::optional<Sema::TraitRef> Sema::saidTrait(const ast::ImplDecl *im,
   auto trait = Traits.find(ref->getName());
   if (trait == Traits.end() || !trait->second.Decl->getTypeParams().empty())
     return std::nullopt;
-  // Another module's template's block implements that module's trait,
-  // recorded nowhere (checkTraitImpl).
   const bool builtin = trait->second.IsBuiltin;
-  if (foreign && !builtin)
-    return std::nullopt;
   // The built-in traits a type has by what it is: what it holds, and its
   // kind; a value's `Cloneable` is its fields' (hasBuiltinTraitImpl looks
   // ahead for its block).
@@ -1440,7 +1472,7 @@ void Sema::recordAhead(const ast::ImplDecl *im, const ast::Type *ty) {
       recordOptOut(ty, traitAnnotationName(im->getTrait()));
     return;
   }
-  std::optional<TraitRef> tr = saidTrait(im, ty, CurrentOrigin != nullptr);
+  std::optional<TraitRef> tr = saidTrait(im, ty);
   if (!tr)
     return;
   // The first block of each trait, which is checked first.
@@ -1466,14 +1498,6 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
       impls.erase(it);
     EarlyConformances.erase(early);
   }
-  // A block of another module's template (CurrentOrigin: its instantiation
-  // is being checked) whose trait is not built in implements that module's
-  // own trait, which no importer can name or resolve (#147).  Its methods
-  // joined the instantiation (populateImplMethods); its conformance is not
-  // recorded here.  Resolving the name here would find this module's trait
-  // of the same name: another trait.
-  if (CurrentOrigin && !namesBuiltinTrait(im->getTrait()))
-    return true;
   // One reported already.
   if (auto of = ImplCopyOf.find(im);
       RefusedImpls.count(im) ||
@@ -1481,7 +1505,15 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
     ++SuppressedFollowOns;
     return false;
   }
+  // A copy of a block of the module's own template asks for what its
+  // trait names as the block (checkBlockTraits): a check that waits is
+  // the block's, reported once.
+  const auto of = ImplCopyOf.find(im);
+  const ast::Decl *const savedOf = std::exchange(
+      CheckingBoundsOf,
+      of != ImplCopyOf.end() && !CurrentOrigin ? of->second : CheckingBoundsOf);
   auto tr = resolveTraitRef(im->getTrait(), {}, im->getLocation(), im);
+  CheckingBoundsOf = savedOf;
   if (!tr)
     return false;
   const std::string trait = traitRefName(*tr);
@@ -1580,6 +1612,7 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
   // the bounds it satisfies are not reported again.
   if (!declaredTwice)
     TraitImpls[ty].push_back(*tr);
+  BlockTraits.insert_or_assign(im, std::pair(ty, *tr));
   if (listed)
     ListedConformances.push_back({ty, *tr, writtenTrait(im)});
   if (tr->Trait->Erroneous || BadBounds.count(tr->Trait->Decl)) {
@@ -1945,8 +1978,11 @@ std::string Sema::optOutReason(const ast::Type *ty,
          "' opts out of 'Cloneable', and every Copyable type is Cloneable";
 }
 
-bool Sema::checkImplForm(const ast::ImplDecl *im, const std::string &trait,
-                         bool builtin, const std::string &what) {
+std::string Sema::implFormError(const ast::ImplDecl *im,
+                                const std::string &trait, bool builtin,
+                                const std::string &what,
+                                ast::SourceLocation &at) {
+  at = im->getLocation();
   // `impl !Copyable for T;`, or a `!Copyable` entry of its `is` list: the
   // type opts out of a trait its structure would give it.
   if (im->isNegative()) {
@@ -1959,44 +1995,73 @@ bool Sema::checkImplForm(const ast::ImplDecl *im, const std::string &trait,
                 "and every class is"
               : "a type implements it only by saying so, so there is nothing "
                 "to opt out of";
-      error(im->getLocation(),
-            what + " cannot opt out of '" + trait + "': " + why);
-      return false;
+      return what + " cannot opt out of '" + trait + "': " + why;
     }
     if (!im->getMethods().empty()) {
-      error(im->getMethods().front()->getLocation(),
-            "'impl !" + trait + " for' takes no methods");
-      return false;
+      at = im->getMethods().front()->getLocation();
+      return "'impl !" + trait + " for' takes no methods";
     }
-    return true;
+    return "";
   }
   // Copyable follows from what a type holds (the concurrency prototype).
-  if (builtin && trait == names::kTraitCopyable) {
-    error(im->getLocation(),
-          "'Copyable' is built in: a type is Copyable by what it holds, and "
-          "cannot be implemented");
-    return false;
-  }
+  if (builtin && trait == names::kTraitCopyable)
+    return "'Copyable' is built in: a type is Copyable by what it holds, and "
+           "cannot be implemented";
   // Deinitializable follows from what a type is (#378): `__deinit__` is
   // declared in the class, and no block gives the trait.
-  if (builtin && trait == names::kTraitDeinitializable) {
-    error(im->getLocation(),
-          "'Deinitializable' is built in: every class is Deinitializable, "
-          "by the '__deinit__' it declares or by none, and a struct that "
-          "declares one; it cannot be implemented");
-    return false;
-  }
+  if (builtin && trait == names::kTraitDeinitializable)
+    return "'Deinitializable' is built in: every class is Deinitializable, "
+           "by the '__deinit__' it declares or by none, and a struct that "
+           "declares one; it cannot be implemented";
   // So does Sendable (#378).  A class whose `shared` and `weak` links stay
   // inside it could say that it crosses, once the compiler can check that
   // they do (#377).
-  if (builtin && trait == names::kTraitSendable) {
-    error(im->getLocation(),
-          "'Sendable' is built in: a type is Sendable by what it holds, and "
-          "cannot be implemented (a class whose 'shared' links stay inside "
-          "it cannot say so yet)");
-    return false;
-  }
-  return true;
+  if (builtin && trait == names::kTraitSendable)
+    return "'Sendable' is built in: a type is Sendable by what it holds, and "
+           "cannot be implemented (a class whose 'shared' links stay inside "
+           "it cannot say so yet)";
+  return "";
+}
+
+bool Sema::checkImplForm(const ast::ImplDecl *im, const std::string &trait,
+                         bool builtin, const std::string &what) {
+  ast::SourceLocation at;
+  const std::string why = implFormError(im, trait, builtin, what, at);
+  if (why.empty())
+    return true;
+  error(at, why);
+  return false;
+}
+
+std::string Sema::notBuiltinBoundError(const std::string &name) {
+  return "the bounds of an 'impl' block name built-in traits ('" +
+         std::string(names::kTraitCloneable) + "', '" + names::kTraitCopyable +
+         "', ...), not '" + name + "'";
+}
+
+std::string Sema::conditionalDeinitError(const ast::ImplDecl *im,
+                                         const ast::FuncDecl *&at) {
+  const auto &bounds = im->getTypeParamBounds();
+  if (std::all_of(bounds.begin(), bounds.end(),
+                  [](const auto &bs) { return bs.empty(); }))
+    return "";
+  for (const ast::FuncDecl *fn : im->getMethods())
+    if (fn->getName() == names::kMethodDeinit && !fn->isStatic()) {
+      std::string plain = im->getTypeName();
+      for (size_t i = 0; i < im->getTypeParams().size(); ++i)
+        (plain += i ? ", " : "<") += *im->getTypeParams()[i];
+      plain += ">";
+      at = fn;
+      std::string msg = "'";
+      msg += names::kMethodDeinit;
+      msg += "' cannot be in a conditional 'impl' block: every '";
+      msg += plain;
+      msg += "' is destroyed the same way; declare it in 'impl ";
+      msg += plain;
+      msg += "'";
+      return msg;
+    }
+  return "";
 }
 
 bool Sema::checkImplBounds(const ast::ImplDecl *im) {
@@ -2030,9 +2095,7 @@ bool Sema::checkImplBounds(const ast::ImplDecl *im) {
         // as in a template's bounds (lookUpTrait).
         if (reportRenamedTrait(name, loc))
           continue;
-        error(loc, "the bounds of an 'impl' block name built-in traits ('" +
-                       std::string(names::kTraitCloneable) + "', '" +
-                       names::kTraitCopyable + "', ...), not '" + name + "'");
+        error(loc, notBuiltinBoundError(name));
         continue;
       }
       // And as the trait is written: `Copyable<int>` names none.  A built-in
@@ -2077,12 +2140,30 @@ std::string Sema::unmetBlockOf(const std::string &instName,
   auto site = InstantiationSites.find(instName);
   if (site == InstantiationSites.end() || !site->second.Template)
     return "";
+  static const std::vector<ast::ImplDecl *> none;
   auto blocks = TemplateImpls.find(site->second.Template);
+  auto refused = RejectedBlocks.find(site->second.Template);
   std::string base;
   std::vector<ast::Type *> args;
-  if (blocks == TemplateImpls.end() ||
+  if ((blocks == TemplateImpls.end() && refused == RejectedBlocks.end()) ||
       !parseInstantiationName(instName, base, args))
     return "";
+  // The methods a block writes, and the `clone` an `impl Cloneable for`
+  // block derives when it writes none.  (A trait's other requirements are
+  // the block's to write: one it does not write is not in it.)
+  const auto has = [&](const ast::ImplDecl *im) {
+    const auto &methods = im->getMethods();
+    const bool cloneable =
+        im->getTrait() && !im->isNegative() &&
+        namesBuiltinTrait(im->getTrait()) &&
+        traitAnnotationName(im->getTrait()) == names::kTraitCloneable;
+    return std::any_of(methods.begin(), methods.end(),
+                       [&](const ast::FuncDecl *f) {
+                         return f->getName() == member &&
+                                f->isStatic() == statics;
+                       }) ||
+           (cloneable && !statics && member == names::kMethodClone);
+  };
   // A bound that does not resolve was reported with its block: looking it
   // up again here reports nothing (and nothing twice).
   const bool muted = Diags.isMuted();
@@ -2093,7 +2174,8 @@ std::string Sema::unmetBlockOf(const std::string &instName,
   std::string reasons;
   const std::string first = ": '" + member + "' is in 'impl ";
   bool known = true;
-  for (const ast::ImplDecl *im : blocks->second) {
+  for (const ast::ImplDecl *im :
+       blocks == TemplateImpls.end() ? none : blocks->second) {
     if (!known)
       break;
     const auto &params = im->getTypeParams();
@@ -2101,23 +2183,9 @@ std::string Sema::unmetBlockOf(const std::string &instName,
     Subst subst;
     for (size_t i = 0; i < params.size() && i < args.size(); ++i)
       subst[*params[i]] = args[i];
-    // The methods the block writes, and the `clone` an `impl Cloneable for`
-    // block derives when it writes none.  (A trait's other requirements are
-    // the block's to write: one it does not write is not in it.  The
-    // block's trait is not resolved: its type arguments, under the
-    // instance's, may name instances nobody asked for, and a trait of
-    // another module's template is not this module's of that name.)
-    const auto &methods = im->getMethods();
-    const bool cloneable =
-        im->getTrait() && namesBuiltinTrait(im->getTrait()) &&
-        traitAnnotationName(im->getTrait()) == names::kTraitCloneable;
-    const bool has =
-        std::any_of(methods.begin(), methods.end(),
-                    [&](const ast::FuncDecl *f) {
-                      return f->getName() == member && f->isStatic() == statics;
-                    }) ||
-        (cloneable && !statics && member == names::kMethodClone);
-    if (!has)
+    // (The block's trait is not resolved: its type arguments, under the
+    // instance's, may name instances nobody asked for.)
+    if (!has(im))
       continue;
     // A block of a trait this module does not know is an error of its own.
     if (im->getTrait() && !foreignOrigin(site->second.Template) &&
@@ -2158,9 +2226,69 @@ std::string Sema::unmetBlockOf(const std::string &instName,
         .append(">', and ")
         .append(unmet);
   }
+  // A block refused where it is written has an error of its own.
+  if (known && refused != RejectedBlocks.end())
+    for (const ast::ImplDecl *im : refused->second)
+      if (has(im))
+        reasons
+            .append(reasons.empty() ? ": '" + member + "' is in '"
+                                    : "; and in '")
+            .append(writtenBlock(im))
+            .append("', which has an error");
   if (!muted)
     Diags.unmute(mark);
   return known ? reasons : "";
+}
+
+std::string Sema::writtenBlock(const ast::ImplDecl *im) const {
+  auto *trait = const_cast<ast::Type *>(im->getTrait());
+  const std::string negated = im->isNegative() ? "!" : "";
+  if (im->isListEntry())
+    return "is " + negated + typeName(trait);
+  std::string text = "impl ";
+  if (trait)
+    text += negated + typeName(trait) + " for ";
+  text += im->getTypeName();
+  const auto &params = im->getTypeParams();
+  const auto &bounds = im->getTypeParamBounds();
+  for (size_t i = 0; i < params.size(); ++i) {
+    (text += i ? ", " : "<") += *params[i];
+    if (i < bounds.size())
+      for (size_t j = 0; j < bounds[i].size(); ++j)
+        (text += j ? " & " : " is ") += typeName(bounds[i][j]);
+  }
+  return params.empty() ? text : text + ">";
+}
+
+std::string Sema::refusedBlockReason(const ast::Type *ty,
+                                     const std::string &trait) {
+  if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(ty))
+    ty = qt->getInnerType();
+  const auto *ct = ast::dyn_cast<ast::ClassType>(ty);
+  const auto *st = ast::dyn_cast<ast::StructType>(ty);
+  const auto *et = ast::dyn_cast<ast::EnumType>(ty);
+  if (!ct && !st && !et)
+    return "";
+  auto site = InstantiationSites.find(ct   ? ct->getName()
+                                      : st ? st->getName()
+                                           : et->getName());
+  if (site == InstantiationSites.end() || !site->second.Template)
+    return "";
+  const auto gives = [&](const ast::ImplDecl *im) {
+    return im->getTrait() && !im->isNegative() &&
+           traitAnnotationName(im->getTrait()) == trait;
+  };
+  if (auto r = RejectedBlocks.find(site->second.Template);
+      r != RejectedBlocks.end())
+    for (const ast::ImplDecl *im : r->second)
+      if (gives(im))
+        return "'" + writtenBlock(im) + "' has an error";
+  if (auto t = TemplateImpls.find(site->second.Template);
+      t != TemplateImpls.end())
+    for (const ast::ImplDecl *im : t->second)
+      if (RefusedImpls.count(im) && gives(im))
+        return "'" + writtenBlock(im) + "' has an error";
+  return "";
 }
 
 bool Sema::archetypeMeets(const ast::Type *arg, const TraitRef &tr) const {
@@ -2413,6 +2541,11 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
                             "for '" + displayName(name) + "', which needs it");
           why = notSendableReason(args[i]);
         }
+        // A block that would give it has an error of its own.
+        if (std::string refused =
+                refusedBlockReason(args[i], tr->Trait->Decl->getName());
+            !refused.empty())
+          why = refused;
         error(loc, unmetBoundError(typeName(args[i]), traitRefName(*tr), name,
                                    *params[i], why));
         noteSameNamedTrait(*tr, args[i]);
@@ -2506,6 +2639,25 @@ bool Sema::checkPendingBounds() {
           .append(f.File);
     if (!made.insert(std::move(asked)).second)
       continue;
+    // A block's trait asks for its checks itself (checkBlockTraits), and
+    // one that fails there is wrong for every instance: refused, and an
+    // instance's copy that asks again is a follow-on.  (What a copy's
+    // arguments make wrong is that instance's.)
+    const auto *block =
+        pc.BoundOf ? ast::dyn_cast<ast::ImplDecl>(pc.BoundOf) : nullptr;
+    const auto failed = [&] {
+      FailedBoundInstances.insert(instName);
+      ok = false;
+      if (block && pc.Frames.empty())
+        RefusedImpls.insert(block);
+      else if (!block && pc.BoundOf)
+        BadBounds.insert(pc.BoundOf);
+    };
+    if (block && !pc.Frames.empty() && RefusedImpls.count(block)) {
+      ++SuppressedFollowOns;
+      ok = false;
+      continue;
+    }
     // Asked for by a requirement for a block, of a trait whose own checks
     // failed: the error is the trait's, reported where it is written.
     if (pc.OwnRequirement && BadBounds.count(pc.Requirement.Trait)) {
@@ -2519,11 +2671,8 @@ bool Sema::checkPendingBounds() {
                     [&](const InstantiationFrame &f) {
                       return FailedBoundInstances.count(f.Name) != 0;
                     })) {
-      FailedBoundInstances.insert(instName);
       ++SuppressedFollowOns;
-      ok = false;
-      if (pc.BoundOf)
-        BadBounds.insert(pc.BoundOf);
+      failed();
       continue;
     }
     // Checked as where it was asked for: in that module's file, under the
@@ -2535,12 +2684,8 @@ bool Sema::checkPendingBounds() {
     {
       OriginSource inOrigin(*this, pc.Origin);
       if (!checkBounds(pc.Template, pc.Name, *pc.Params, *pc.Bounds, pc.Args,
-                       pc.Loc)) {
-        FailedBoundInstances.insert(instName);
-        ok = false;
-        if (pc.BoundOf)
-          BadBounds.insert(pc.BoundOf);
-      }
+                       pc.Loc))
+        failed();
     }
     ResolvingRequirement = savedRequirement;
     InstantiationStack = std::move(savedStack);

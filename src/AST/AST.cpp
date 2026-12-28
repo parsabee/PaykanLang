@@ -711,6 +711,10 @@ Type *ASTCloner::cloneType(Type *ty) {
   }
   if (auto *qt = dyn_cast<QualifiedType>(ty)) {
     Type *inner = qt->getInnerType() ? cloneType(qt->getInnerType()) : nullptr;
+    // A type argument put in (or a resolved type) stays one: its qualifier
+    // is the argument's, not one the copy writes.
+    if (qt->isCanonical())
+      return Ctx.getQualifiedType(qt->getQualifier(), inner);
     return Ctx.make<QualifiedType>(qt->getLocation(), qt->getQualifier(),
                                    inner);
   }
