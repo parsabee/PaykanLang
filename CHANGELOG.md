@@ -1040,6 +1040,11 @@ samples/concurrency/README.md.
   a parameter or an error set, an unknown type, or a `self` parameter. A refused override
   was compared through the superclass's method instead. The refused signature is the
   error, for a trait in the `is` list or a block, of the type or a superclass.
+- An enum's `is` entry beside a block for the same trait was refused as listing the trait
+  twice (`enum E<T> is Conv<T>` with `impl Conv<T> for E<T>`), for each instance of a
+  generic enum, where a class's or a struct's entry and block declare the trait once. An
+  enum's entry beside a bounded block for its trait is now the error a class's is ("lists
+  'Conv<T>' and also has a bounded block for it: drop one"), once, at the enum.
 - An importer's instance of another module's template was not checked against the trait its
   module's `impl` blocks give it (#418): the block's trait arguments (`impl Conv<shared T>
   for B1<T>` with `B1<int>`) and the trait's requirements (`take(q: view T)` against
