@@ -385,6 +385,18 @@ void ClassType::addMethod(MethodDecl *m) {
   VTable.push_back(m);
 }
 
+void ClassType::refreshVTable(const std::vector<MethodDecl *> &parentBefore) {
+  std::vector<MethodDecl *> own;
+  for (size_t i = 0; i < VTable.size(); ++i)
+    if (i >= parentBefore.size() || VTable[i] != parentBefore[i])
+      own.push_back(VTable[i]);
+  VTable = SuperClass->VTable;
+  rebuildVTableIndex();
+  for (MethodDecl *m : own)
+    addMethod(m);
+  updateAbstract();
+}
+
 void ClassType::updateAbstract() { Abstract = !pureSlots().empty(); }
 
 std::vector<const MethodDecl *> ClassType::pureSlots() const {

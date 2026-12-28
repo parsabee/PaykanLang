@@ -1374,7 +1374,98 @@ bool Sema::checkPendingHashables() {
   return ok;
 }
 
+void Sema::recordConformances(const ast::TranslationUnit *tu) {
+  // The module's own types, each declared once (a dropped one's name is in
+  // ErroneousNames).  A generic one's blocks join each instance.
+  StringSet local;
+  for (const auto *cd : tu->getClassDecls())
+    local.insert(cd->getName());
+  for (const auto *sd : tu->getStructDecls())
+    local.insert(sd->getName());
+  for (const auto *ed : tu->getEnumDecls())
+    local.insert(ed->getName());
+  for (const ast::ImplDecl *im : tu->getImplDecls()) {
+    const std::string &name = im->getTypeName();
+    if (!im->getTypeParams().empty() || !local.count(name) ||
+        ErroneousNames.count(name))
+      continue;
+    const ast::Type *ty = Ctx.lookupClassType(name);
+    if (!ty)
+      ty = Ctx.lookupStructType(name);
+    if (!ty)
+      ty = Ctx.lookupEnumType(name);
+    if (ty)
+      recordAhead(im, ty);
+  }
+  ConformancesRecorded = true;
+}
+
+std::optional<Sema::TraitRef> Sema::saidTrait(const ast::ImplDecl *im,
+                                              const ast::Type *ty,
+                                              bool foreign) const {
+  // A trait that takes no type arguments, written bare: one with them is
+  // resolved where the block is checked, which may make an instance.
+  const auto *ref =
+      im->getTrait() ? ast::dyn_cast<ast::ClassType>(im->getTrait()) : nullptr;
+  if (auto of = ImplCopyOf.find(im);
+      !ref || im->isNegative() || RefusedImpls.count(im) ||
+      (of != ImplCopyOf.end() && RefusedImpls.count(of->second)))
+    return std::nullopt;
+  auto trait = Traits.find(ref->getName());
+  if (trait == Traits.end() || !trait->second.Decl->getTypeParams().empty())
+    return std::nullopt;
+  // Another module's template's block implements that module's trait,
+  // recorded nowhere (checkTraitImpl).
+  const bool builtin = trait->second.IsBuiltin;
+  if (foreign && !builtin)
+    return std::nullopt;
+  // The built-in traits a type has by what it is: what it holds, and its
+  // kind; a value's `Cloneable` is its fields' (hasBuiltinTraitImpl looks
+  // ahead for its block).
+  const std::string &which = trait->second.Decl->getName();
+  if (builtin &&
+      (which == names::kTraitCopyable || which == names::kTraitSendable ||
+       which == names::kTraitDeinitializable ||
+       which == names::kTraitValueType ||
+       (which == names::kTraitCloneable && !ast::isa<ast::ClassType>(ty))))
+    return std::nullopt;
+  return TraitRef{&trait->second, {}};
+}
+
+void Sema::recordAhead(const ast::ImplDecl *im, const ast::Type *ty) {
+  // What a type opts out of, too (checkOptOut records it again).
+  if (im->isNegative()) {
+    if (im->getTrait() && namesBuiltinTrait(im->getTrait()) &&
+        names::isOptOutTrait(traitAnnotationName(im->getTrait())))
+      recordOptOut(ty, traitAnnotationName(im->getTrait()));
+    return;
+  }
+  std::optional<TraitRef> tr = saidTrait(im, ty, CurrentOrigin != nullptr);
+  if (!tr)
+    return;
+  // The first block of each trait, which is checked first.
+  std::vector<TraitRef> &impls = TraitImpls[ty];
+  if (std::none_of(impls.begin(), impls.end(),
+                   [&](const TraitRef &t) { return sameTraitRef(t, *tr); })) {
+    impls.push_back(*tr);
+    EarlyConformances.try_emplace(im, ty, *tr);
+  }
+}
+
 bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
+  // A block recorded ahead (recordConformances) is checked as any other:
+  // what it implements is recorded again below, once it is.
+  if (auto early = EarlyConformances.find(im);
+      early != EarlyConformances.end()) {
+    std::vector<TraitRef> &impls = TraitImpls[early->second.first];
+    if (auto it = std::find_if(impls.begin(), impls.end(),
+                               [&](const TraitRef &t) {
+                                 return sameTraitRef(t, early->second.second);
+                               });
+        it != impls.end())
+      impls.erase(it);
+    EarlyConformances.erase(early);
+  }
   // A block of another module's template (CurrentOrigin: its instantiation
   // is being checked) whose trait is not built in implements that module's
   // own trait, which no importer can name or resolve (#147).  Its methods
@@ -1383,10 +1474,10 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
   // of the same name: another trait.
   if (CurrentOrigin && !namesBuiltinTrait(im->getTrait()))
     return true;
-  // One its type also opts out of, reported (checkOptOutConflicts), and of
-  // a template's instance too.
+  // One reported already.
   if (auto of = ImplCopyOf.find(im);
-      ContradictedImpls.count(of != ImplCopyOf.end() ? of->second : im)) {
+      RefusedImpls.count(im) ||
+      (of != ImplCopyOf.end() && RefusedImpls.count(of->second))) {
     ++SuppressedFollowOns;
     return false;
   }
@@ -1560,7 +1651,11 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
       ok = false;
       continue;
     }
-    if (!sameSignature(m, req, sig)) {
+    auto meets = [this, m, req, sig, want, kind, name, trait,
+                  at = m->getLocation().isValid() ? m->getLocation()
+                                                  : im->getLocation()] {
+      if (sameSignature(m, req, sig))
+        return true;
       std::string msg = "'";
       msg += spellSignature(m->isAsync(), m->isShared(), m->isView(),
                             m->getName(), m->getParamTypes(),
@@ -1584,10 +1679,15 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
             msg += ": an implementation may leave errors out of the trait's "
                    "set, not add any (" +
                    quotedList(added) + ")";
-      error(m->getLocation().isValid() ? m->getLocation() : im->getLocation(),
-            msg);
+      error(at, msg);
+      return false;
+    };
+    // A result still to be inferred is compared once it is (#480).
+    if (resultPending(m))
+      PendingInferredChecks.push_back(
+          {{m}, std::move(meets), CurrentOrigin, InstantiationStack});
+    else if (!meets())
       ok = false;
-    }
   }
   for (auto *fn : im->getMethods())
     if (!required.count(fn->getName())) {
@@ -1671,7 +1771,9 @@ bool Sema::sameSignature(const ast::MethodDecl *m, const ast::FuncDecl *req,
   return same;
 }
 
-std::string Sema::unmetRequirement(ast::Type *ty, const TraitRef &tr) {
+std::string
+Sema::unmetRequirement(ast::Type *ty, const TraitRef &tr,
+                       std::vector<const ast::MethodDecl *> *waits) {
   Subst subst{{std::string(names::kSelfType), ty}};
   const auto &params = tr.Trait->Decl->getTypeParams();
   for (size_t i = 0; i < params.size() && i < tr.Args.size(); ++i)
@@ -1692,6 +1794,11 @@ std::string Sema::unmetRequirement(ast::Type *ty, const TraitRef &tr) {
              "' is generic, and a generic method meets no requirement";
     if (!m)
       return "it has no method '" + want + "'";
+    // (One whose result is still to be inferred is compared once it is.)
+    if (waits && resultPending(m)) {
+      waits->push_back(m);
+      continue;
+    }
     if (!sameSignature(m, req, sig))
       return "its '" +
              spellSignature(m->isAsync(), m->isShared(), m->isView(),

@@ -98,7 +98,9 @@ bool Sema::addListImpls(ast::TranslationUnit *tu) {
       }
       if (ast::isa<ast::EnumDecl>(d))
         continue; // an enum has no blocks
-      if (blocks.declares(nameOf(d), params.size(),
+      // (`is !Cloneable` beside a block for it: checkOptOutConflicts.)
+      if (!ast::traitEntryNegated(d, i) &&
+          blocks.declares(nameOf(d), params.size(),
                           ast::traitSpelling(Ctx, list[i], params), true)) {
         error(list[i]->getLocation(),
               std::string(declKindWord(d)) + " '" + nameOf(d) + "' lists '" +
@@ -183,7 +185,7 @@ bool Sema::checkOptOutConflicts(const ast::TranslationUnit *tu,
                                             ": drop one");
       // The trait it says it implements is not checked as well.
       if (yes.Block)
-        ContradictedImpls.insert(yes.Block);
+        RefusedImpls.insert(yes.Block);
       if (yes.Entry)
         BadEnumEntries.insert(yes.Entry);
       ok = false;
@@ -480,6 +482,33 @@ const ast::Decl *Sema::ownTypeDecl(const std::string &type) const {
   return nullptr;
 }
 
+std::string Sema::blockType(const std::string &type) const {
+  const size_t lt = type.find('<');
+  const ast::Decl *tmpl =
+      lt == std::string::npos ? nullptr : typeTemplate(type.substr(0, lt));
+  if (!tmpl)
+    return shortTypeName(type);
+  std::string written = shortTypeName(nameOf(tmpl));
+  const std::vector<const std::string *> &params = typeParamsOf(tmpl);
+  for (size_t i = 0; i < params.size(); ++i)
+    written += (i ? ", " : "<") + *params[i];
+  return written + ">";
+}
+
+std::string Sema::declaringModule(const std::string &type) const {
+  // (An instance of another module's template is that module's too.)
+  auto it = ImportedTypeOrigins.find(type);
+  return it == ImportedTypeOrigins.end() ? "" : it->second;
+}
+
+std::string Sema::blockFor(const std::string &type,
+                           const std::string &trait) const {
+  std::string s = "an 'impl " + trait + " for " + blockType(type) + "' block";
+  if (std::string module = declaringModule(type); !module.empty())
+    s += " in module '" + module + "'";
+  return s;
+}
+
 std::string Sema::isListFix(const std::string &type,
                             const std::string &trait) const {
   const ast::Decl *d = ownTypeDecl(type);
@@ -601,15 +630,27 @@ bool Sema::checkEnumTraits(const ast::EnumDecl *ed, ast::EnumType *et,
           why += ": add it in an 'impl " + where + "' block";
           break;
         }
+      auto report = [this, et, loc, tr = *tr](const std::string &unmet) {
+        if (!unmet.empty())
+          error(loc, "'" + typeName(et) + "' is '" + traitRefName(tr) +
+                         "' but " + unmet);
+        return unmet.empty();
+      };
+      std::vector<const ast::MethodDecl *> waits;
       if (why.empty())
-        if (std::string unmet = unmetRequirement(et, *tr); !unmet.empty())
-          why = unmet;
-      if (!why.empty()) {
-        error(loc, "'" + typeName(et) + "' is '" + traitRefName(*tr) +
-                       "' but " + why);
+        why = unmetRequirement(et, *tr, &waits);
+      if (!report(why)) {
         ok = false;
         continue;
       }
+      // A result still to be inferred is compared once it is (#480).
+      if (!waits.empty())
+        PendingInferredChecks.push_back({std::move(waits),
+                                         [this, report, et, tr = *tr] {
+                                           return report(
+                                               unmetRequirement(et, tr));
+                                         },
+                                         CurrentOrigin, InstantiationStack});
     }
     // The enum implements it.
     TraitImpls[et].push_back(*tr);

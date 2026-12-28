@@ -980,7 +980,7 @@ fn twice<T>(x: T) => x + x;                // inferred for each type it is used 
 struct Size { w: int; h: int; }
 impl Size {
   static fn square(n: int) => Size(n, n);
-  view fn area() -> int => self.w * self.h;  // a method writes its result type
+  view fn area() => self.w * self.h;         // an `impl` block's method infers too
 }
 
 fn main() -> int {
@@ -1008,10 +1008,13 @@ area 12, half 6
   two functions that use each other.
 - The expression must have a value: `fn say() => io::println("x");` is an error (`the result
   of 'say' is the value of its expression, which has none`); write a body in braces.
-- A method takes the `=>` form with its result type written (`view fn area() -> int =>
-  self.w * self.h;`): its signature is part of its class before any body is checked, so
-  `fn area() => ...` in a class or an `impl` block is an error (`the result type of method
-  'area' is not inferred: write it`). A `static fn` is a function, and infers.
+- A method of an `impl` block infers its result type as a `static fn` does: it is called
+  directly, so its result is known once its body is checked, wherever it is used. What it
+  infers meets a trait's requirement as a written result would. A class body's method is
+  virtual, and its signature is its vtable slot's: it writes its result type (`fn area() =>
+  ...` in a class is an error, `the result type of method 'area' is not inferred: write
+  it`), and so does a class's `clone`, `equals` or `toString` in a block, which overrides
+  its superclass's.
 - Everything else is a body's: the expression is the one `return`, checked as one, and a
   public function's inferred result must be a type an importer can name, as a written one.
 - Lambdas take the same forms ([Expression-bodied lambdas](14-function-types.md#expression-bodied-lambdas)).

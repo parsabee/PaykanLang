@@ -396,7 +396,8 @@ impl S { view fn a2() => self.a * 2; }
 fn main() -> int {
   d = deep(1);
   b = twice(True);
-  c = C(1).get() + G<int>(1).get() + G<Str>("x").get().len() + fact(3);
+  c = C(1).get() + G<int>(1).get() + G<Str>("x").get().len() + fact(3) +
+      S(1).a2();
   return 0;
 }
 )");
@@ -415,13 +416,14 @@ fn main() -> int {
         "operator '+' is not defined for types 'bool' and 'bool'",
         "in instantiation of 'twice<bool>' requested here",
         "the result type of method 'get' is not inferred: write it, 'fn "
-        "get(...) -> T => ...'",
-        "the result type of method 'a2' is not inferred"})
+        "get(...) -> T => ...'"})
     EXPECT_NE(r.Diagnostics.find(e), std::string::npos) << e << "\n"
                                                         << r.Diagnostics;
   // One error each: `get` is reported for C and once for the template G,
-  // and no use of a function in error is reported again.
-  EXPECT_EQ(r.ErrorCount, 8u) << r.Diagnostics;
+  // and no use of a function in error is reported again.  A method of an
+  // `impl` block infers (#480): `a2` is an int.
+  EXPECT_EQ(r.Diagnostics.find("'a2'"), std::string::npos) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 7u) << r.Diagnostics;
 }
 
 // An untyped parameter makes the function generic: each call instantiates it

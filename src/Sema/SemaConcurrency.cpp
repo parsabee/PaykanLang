@@ -1216,7 +1216,8 @@ bool Sema::hasBuiltinTraitImpl(const ast::Type *ty, const char *trait) {
     if (it == ImplsByClass.end())
       return false;
     for (const ast::ImplDecl *im : it->second)
-      if (im->getTrait() && namesBuiltinTrait(im->getTrait()) &&
+      if (im->getTrait() && !im->isNegative() &&
+          namesBuiltinTrait(im->getTrait()) &&
           traitAnnotationName(im->getTrait()) == trait &&
           // A struct's `Cloneable` entry is a claim when its parts are
           // Cloneable, which it adds nothing to (checkListClaim): it counts
@@ -1280,9 +1281,14 @@ bool Sema::isCloneable(ast::Type *ty, std::string *why) {
       std::string fix = isListFix(ct->getName(), names::kTraitCloneable);
       if (!underivableField(ct).empty())
         fix.clear(); // declared so, it could not derive its `clone`
+      // (Another module's class is declared so there.)
+      const std::string module = declaringModule(ct->getName());
       *why = !unmet.empty() ? unmet.substr(2) // past its ": "
-                            : "a class is Cloneable only when declared so" +
-                                  (fix.empty() ? "" : ": " + fix);
+             : !fix.empty()
+                 ? "a class is Cloneable only when declared so: " + fix
+                 : "a class is Cloneable only when declared so" +
+                       (module.empty() ? ""
+                                       : ", in its module ('" + module + "')");
     }
     return false;
   }
@@ -1301,10 +1307,16 @@ bool Sema::isCloneable(ast::Type *ty, std::string *why) {
     // fields is a second value to destroy, which only its own code can say
     // how to make (#378).
     if (st->getDeinitMethod()) {
-      if (why && why->empty())
-        *why = "a struct with a '__deinit__' is Cloneable only with an 'impl "
-               "Cloneable for " +
-               st->getName() + "' block";
+      // (An instance whose template's block has a bound it does not meet
+      // says so.)
+      if (why && why->empty()) {
+        const std::string unmet =
+            unmetBlockOf(st->getName(), names::kMethodClone);
+        *why = !unmet.empty()
+                   ? unmet.substr(2) // past its ": "
+                   : "a struct with a '__deinit__' is Cloneable only with " +
+                         blockFor(st->getName(), names::kTraitCloneable);
+      }
       return false;
     }
     const auto &types = st->getElementTypes();

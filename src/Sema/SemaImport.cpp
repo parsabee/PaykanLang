@@ -1929,7 +1929,7 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
     // present, superclass before subclass.  All stubs exist before any
     // signature is resolved, so a method or field may name any class of the
     // module regardless of the (unordered) serialisation order — this is
-    // the same two-phase scheme checkClassDecls uses for a single file.
+    // the same two-phase scheme declareClasses uses for a single file.
     std::vector<const ModuleInfo::ClassInfo *> pending, created;
     for (auto &ci : info.ExportedClasses) {
       recordOrigin(ci.Name, ci.OriginModule);

@@ -1227,16 +1227,23 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   // that one first, with the context of a body of its own; one whose
   // expression depends on itself is an error.  An instantiation of a
   // generic one is inferred where it is first used, as its body would be
-  // checked at the end (checkPendingInstantiations).
+  // checked at the end (checkPendingInstantiations).  So is a method of an
+  // `impl` block, which is called directly (#480): with its type's other
+  // bodies, or first where a body calls it.
   enum class Inference : uint8_t { Pending, InProgress, Done, Failed };
   struct PendingInstantiation;
   struct InferredFunction {
     ast::FuncDecl *Decl = nullptr;
     Inference State = Inference::Pending;
-    /// An instantiation's: how its body is checked (null otherwise).
+    /// An instantiation's: how its body is checked (null otherwise; a
+    /// method's is found when it is inferred, inferNow).
     std::shared_ptr<PendingInstantiation> Instance;
+    /// A method's: its declaration and its type (null for a function).
+    ast::MethodDecl *Method = nullptr;
+    ast::Type *Owner = nullptr;
   };
   StringMap<InferredFunction> InferredFunctions;
+  std::unordered_map<const ast::MethodDecl *, InferredFunction> InferredMethods;
   /// Set once every free function's signature is registered: inference can
   /// start.
   bool InferenceReady = false;
@@ -1247,6 +1254,18 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// failed (reported) or depends on itself (reported here).  Infers it
   /// first when it has not been yet.
   bool inferResultOf(const std::string &name, ast::SourceLocation loc);
+  /// The same of the method @p md.
+  bool inferMethodResult(const ast::MethodDecl *md, ast::SourceLocation loc);
+  /// Infer @p fn's result now, its body checked as a body of its own.
+  bool inferNow(InferredFunction &fn, ast::SourceLocation loc);
+  /// Whether @p fn's body can be checked now: a function's, or a method of
+  /// the module's own types, always; a method of an instance once the
+  /// instance waits for its bodies (its PendingInstantiation, which this
+  /// finds: fn.Instance).
+  bool bodyReady(InferredFunction &fn);
+  /// Whether @p md's result is still to be inferred: a comparison with it
+  /// waits until it is (PendingInferredChecks).
+  bool resultPending(const ast::MethodDecl *md) const;
   /// The type of the value the one `return` of @p body returns, for a
   /// function or a lambda written `=> expression`; nullptr after an error
   /// (an expression with no value: @p subject is what its result is, and
@@ -1257,9 +1276,9 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// written one is and written back (to the declaration and its
   /// signature); nullptr after an error.
   ast::Type *inferredResultOf(ast::FuncDecl *node);
-  /// A method, or a generic function, written `=> expression` needs its
-  /// result type: report one with none (and give it the poison type, so its
-  /// uses are not reported again).
+  /// A method of a class body, which is virtual, written `=> expression`
+  /// needs its result type: report one with none (and give it the poison
+  /// type, so its uses are not reported again).
   bool rejectInferredMethods(ast::TranslationUnit *tu);
   void reportInferredMethod(const ast::FuncDecl *fn);
   /// Queue the instantiation @p p for its body to be checked (last, or next
@@ -2956,14 +2975,18 @@ private:
   /// conditional both branches, a borrowed result what its call borrowed.
   void borrowedPaths(const ast::Expr *e, std::vector<std::string> &out);
 
-  /// Register classes: names, hierarchy, field types, method signatures, and
-  /// constructors (phases 1–4b).  Method bodies are deferred to
+  /// Register classes: names and hierarchy, as stubs (phases 1–3).  Stores
+  /// the topological class order in SortedClasses.
+  bool declareClasses(const std::vector<ast::ClassDecl *> &classDecls);
+  /// Lay the classes out: field types, method signatures and constructors
+  /// (phases 4–4b), once what each type implements is recorded
+  /// (recordConformances).  Method bodies are deferred to
   /// checkClassBodies() so that free functions can be forward-declared in
-  /// between.  Stores the topological class order in SortedClasses.
-  bool checkClassDecls(const std::vector<ast::ClassDecl *> &classDecls);
+  /// between.
+  bool populateClasses();
 
   /// Type-check class method bodies (phase 5) over SortedClasses.  Run after
-  /// checkClassDecls and after free-function signatures are registered.
+  /// populateClasses and after free-function signatures are registered.
   bool checkClassBodies();
 
   /// Definite-assignment check for a constructor body: verify every own
@@ -2978,7 +3001,7 @@ private:
       const std::string &kind, const std::string &typeName);
 
   /// Topologically-sorted class decls (superclass before subclass), populated
-  /// by checkClassDecls and consumed by checkClassBodies.
+  /// by declareClasses and consumed by populateClasses and checkClassBodies.
   std::vector<ast::ClassDecl *> SortedClasses;
 
   /// Error recovery for rejected class declarations.  A class whose name is
@@ -3181,6 +3204,22 @@ private:
   /// The templates checkTemplateFieldNames looked at.
   std::unordered_set<const ast::Decl *> TemplateFieldsChecked;
 
+  /// What each of the module's own types implements by an `impl Trait for`
+  /// block or an `is` entry, recorded before any type is laid out: so a
+  /// bound that an instance named in a field asks of a type is answered by
+  /// what the type declares, wherever either is declared (#417).  A bare
+  /// trait only: one with type arguments is recorded where its block is
+  /// checked, as their resolution may make an instance.  checkTraitImpl
+  /// takes a block's record back while it checks the block.
+  void recordConformances(const ast::TranslationUnit *tu);
+  /// Records ahead what the block @p im says @p ty implements, when that
+  /// is a trait the type has by saying so, or opts out of
+  /// (recordConformances, and an instance's blocks before the module's are
+  /// checked).
+  void recordAhead(const ast::ImplDecl *im, const ast::Type *ty);
+  /// Set once recordConformances has run: what a type of the module says
+  /// it implements is recorded from then on.
+  bool ConformancesRecorded = false;
   /// Check that every `impl` block names a class or a struct of this
   /// module, and make its `static fn`s the module's functions `Type::name`.
   bool checkImplDecls(ast::TranslationUnit *tu);
@@ -3216,13 +3255,20 @@ private:
                           bool again = false);
   /// Phase 5: the method bodies, over SortedStructs.
   bool checkStructBodies();
-  /// The method bodies of a value type: @p owner is its type, @p name its
-  /// name, @p methods the methods its `impl` blocks gave it, and @p st the
-  /// type again when it is a struct (null for an enum, which has no fields
-  /// and no `__init__`).
-  bool checkValueBodies(ast::Type *owner, const std::string &name,
-                        const std::vector<ast::FuncDecl *> &methods,
-                        ast::StructType *st);
+  /// The method bodies of a value type: @p owner is its type, @p methods
+  /// the methods its `impl` blocks gave it.
+  bool checkValueBodies(ast::Type *owner,
+                        const std::vector<ast::FuncDecl *> &methods);
+  /// The body of @p method, a method of the class, struct or enum @p owner,
+  /// checked as one of its own.  One whose result is inferred (#480) takes
+  /// the type of its expression (inferredMethodResult).
+  bool checkMethodBody(ast::FuncDecl *method, ast::Type *owner);
+  /// The same, where its type's bodies are checked: once, for one whose
+  /// result is inferred (a call may have checked it first).
+  bool checkMethodBodyOnce(ast::FuncDecl *method, ast::Type *owner);
+  /// The checked @p method's inferred result type, checked as a written one
+  /// is and written back (to it and its MethodDecl); nullptr after an error.
+  ast::Type *inferredMethodResult(ast::FuncDecl *method, ast::Type *owner);
   /// Report a `static fn` of an enum named like one of its variants: the
   /// function `E::name` is how the variant is written (#578).
   void errorStaticNamedLikeVariant(const ast::FuncDecl *fn,
@@ -3430,6 +3476,16 @@ private:
   /// The traits each type implements itself (a class also implements its
   /// superclasses'), by canonical type.
   std::unordered_map<const ast::Type *, std::vector<TraitRef>> TraitImpls;
+  /// The trait the block @p im says @p ty has by saying so, when it can be
+  /// told without resolving anything: a trait of the program's, or one
+  /// built in that a type has by its declaration, taking no type
+  /// arguments.  None for another module's (@p foreign) template's trait.
+  std::optional<TraitRef> saidTrait(const ast::ImplDecl *im,
+                                    const ast::Type *ty, bool foreign) const;
+  /// The conformances recorded ahead (recordAhead), by block.
+  std::unordered_map<const ast::ImplDecl *,
+                     std::pair<const ast::Type *, TraitRef>>
+      EarlyConformances;
   /// The type `Self` names while a method's signature is resolved (in its
   /// body, the class or struct being checked), and while a free function or
   /// a `static fn` is declared or checked (its type, none for a free
@@ -4034,9 +4090,11 @@ private:
   /// of `Cloneable`, and `Hashable` of `Equatable`.
   bool checkOptOutConflicts(const ast::TranslationUnit *tu,
                             const std::vector<const ast::Decl *> &decls);
-  /// The blocks that implement a trait their type opts out of
-  /// (checkOptOutConflicts reported them): not checked again.
-  std::unordered_set<const ast::ImplDecl *> ContradictedImpls;
+  /// The blocks reported already, not checked again: one that implements a
+  /// trait its type opts out of (checkOptOutConflicts), a template's for
+  /// each instance too, and one whose derived `clone` is a second
+  /// (populateImplMethods).
+  std::unordered_set<const ast::ImplDecl *> RefusedImpls;
   bool checkImplForm(const ast::ImplDecl *im, const std::string &trait,
                      bool builtin, const std::string &what);
   /// Check the trait of @p im, an `impl Trait for` block of a template
@@ -4165,7 +4223,11 @@ private:
   /// "" when @p ty has every method @p tr requires, with its signature;
   /// otherwise why not: "it has no method 'view fn hash() -> int'", "its
   /// 'view fn hash() -> Str' does not match 'view fn hash() -> int'".
-  std::string unmetRequirement(ast::Type *ty, const TraitRef &tr);
+  /// With @p waits, a method whose result is still to be inferred is added
+  /// to it instead of compared.
+  std::string
+  unmetRequirement(ast::Type *ty, const TraitRef &tr,
+                   std::vector<const ast::MethodDecl *> *waits = nullptr);
 
   // -- `is` lists (SemaTraitLists.cpp)
 
@@ -4229,6 +4291,16 @@ private:
   /// generic one whose instance it is (`Box<int>`); null for another
   /// module's type or one the compiler declares.
   const ast::Decl *ownTypeDecl(const std::string &type) const;
+  /// @p type as an `impl` block's header writes it: an instance of a
+  /// template by the template's name and parameters (`Pair<A, B>` for
+  /// `Pair<int, Str>`), as its module writes them.
+  std::string blockType(const std::string &type) const;
+  /// The module that declares @p type, or its template, when it is another
+  /// module's ("" for this module's and the compiler's).
+  std::string declaringModule(const std::string &type) const;
+  /// "an 'impl Cloneable for Bx<T>' block", with "in module 'lib'" when
+  /// another module would write it.
+  std::string blockFor(const std::string &type, const std::string &trait) const;
   /// How to declare that @p type implements @p trait, advice that compiles
   /// when applied literally: "declare it 'class B extn A is Cloneable'", or
   /// "add 'Cloneable' to B's 'is' list" when it has a list; empty when it is
@@ -4950,6 +5022,24 @@ private:
   /// so their bodies are not checked, and a bound check of an instantiation
   /// made in one of them is a follow-on.  By instantiation name.
   StringSet FailedBoundInstances;
+  /// The instances one of whose `impl` blocks was found wrong after they
+  /// were made (dropInstance): their bodies are not checked.  The ones
+  /// their fields made are made all the same, as where an instance fails
+  /// when it is made.  By instantiation name.
+  StringSet DroppedInstances;
+  /// The vtable of the class @p ct changed from @p before, or its
+  /// `__init__` (@p init), after classes derived from it were laid out:
+  /// each takes the new slots and a default `__init__` made again, and its
+  /// `clone` is checked again (checkOwnClone).
+  bool refreshSubclasses(ast::ClassType *ct,
+                         const std::vector<ast::MethodDecl *> &before,
+                         bool init);
+  /// The declaration of the class @p ct, the module's or an instance's.
+  ast::ClassDecl *classDeclOf(const ast::ClassType *ct) const;
+  /// @p ty, an instance, is found wrong after it was made: it is dropped as
+  /// one that fails where it is made is, and its uses from here on are
+  /// follow-ons.  Nothing for another type.
+  void dropInstance(const ast::Type *ty);
   /// Who asked for each instantiation before the bounds could be checked
   /// (TraitImplsKnown false): the innermost instantiation in progress at
   /// the request, or "" outside one.  By instantiation name.
@@ -4994,8 +5084,10 @@ private:
       frames += f.NotesOnly ? 0 : 1;
     return CurrentInstantiationDepth + frames;
   }
-  /// The `impl Trait for` copies of instantiations made before the module's
-  /// `impl` blocks are checked (ImplsChecked): checked with them.
+  /// The `impl Trait for` blocks checked once their types are whole: the
+  /// copies of instantiations made before the module's `impl` blocks are
+  /// checked (ImplsChecked), or while a block that may join a part waits,
+  /// and the module's own blocks of such types (checkPendingTraitImpls).
   struct PendingTraitImpl {
     ast::ImplDecl *Impl;
     ast::Type *Type; // the class (or struct) implementing the trait
@@ -5008,6 +5100,18 @@ private:
     size_t Depth = 0;
   };
   std::vector<PendingTraitImpl> PendingTraitImpls;
+  /// A comparison of a trait's requirement with methods whose results are
+  /// not inferred yet, made again once they are, where it was asked.
+  struct PendingInferredCheck {
+    std::vector<const ast::MethodDecl *> Methods;
+    std::function<bool()> Check;
+    const ModuleTemplates *Origin = nullptr;
+    std::vector<InstantiationFrame> Frames;
+  };
+  std::vector<PendingInferredCheck> PendingInferredChecks;
+  /// Make the waiting comparisons whose methods can be inferred now (with
+  /// @p all, every one: those whose inference failed are passed over).
+  bool checkPendingInferredChecks(bool all);
   /// The block of an `is` entry whose claim waited (claimsWait), checked
   /// again once the claim can be told (checkListClaim).
   struct PendingClaim {
@@ -5066,6 +5170,8 @@ private:
     /// The instance's own entry (its declaration, its templates): none
     /// when the instance was not made.
     std::optional<PendingInstantiation> Base;
+    /// Decided (joinLateImpls).
+    bool Done = false;
   };
   std::vector<LateImpl> LateImpls;
 
@@ -5085,8 +5191,7 @@ private:
   /// block bounded on its parameters (`impl List<T is Cloneable>`) joins
   /// only the instances whose arguments meet the bounds (#369): now, or
   /// once what the bounds ask can be told (LateImpls, asked for by
-  /// @p request, joinLateImpls).  One that lays a class or a struct out
-  /// joins now if they hold already.  Returns where its LateImpls start.
+  /// @p request, joinLateImpls).  Returns where its LateImpls start.
   size_t joinTemplateImpls(const ast::Decl *tmpl,
                            const std::vector<const std::string *> &typeParams,
                            const std::string &instName,
@@ -5132,28 +5237,24 @@ private:
   bool checkCloneDerive(const std::string &name, const ast::ClassType *ct,
                         ast::SourceLocation loc, bool listed);
   bool checkPendingCloneDerives();
-  /// How many of LateImpls joinLateImpls has done.
-  size_t LateImplsDone = 0;
   bool JoiningLateImpls = false;
   /// The instances whose fields are being resolved.
   std::unordered_set<const ast::Type *> HalfMade;
-  /// Whether what @p ty holds and implements can be told: not when it is,
-  /// or names, a type of this module or an instance before the module's
-  /// `impl` blocks are recorded (ConformancesKnown), an instance being
-  /// made, or one a block of LateImpls may still join.
-  bool isWhole(const ast::Type *ty) const;
+  /// The module's structs, a variant's fields too, whose fields are not
+  /// resolved yet (populateStructs).
+  std::unordered_set<const ast::Type *> UnlaidStructs;
+  /// Whether what @p ty holds and implements can be told, and stays so: not
+  /// before the module's `impl` blocks are recorded (recordConformances),
+  /// for a struct of the module not laid out yet, an instance being made
+  /// or one a block of LateImpls may still join, or a value or a class
+  /// that holds one or derives from one.  @p made, an instance whose
+  /// fields are all resolved, is taken as made.
+  bool isWhole(const ast::Type *ty, const ast::Type *made = nullptr) const;
   /// Whether the bounded block @p im of an instance asked for with @p args
-  /// waits in LateImpls when its bounds do not hold yet: when an argument is
-  /// not whole.
+  /// waits in LateImpls: when an argument is not whole, or a bound is
+  /// `Sendable` before every type is laid out (ConformancesKnown).
   bool joinsLater(const ast::ImplDecl *im,
                   const std::vector<ast::Type *> &args) const;
-  /// Whether the block @p im lays out the instance it joins (of a class
-  /// when @p ofClass): a class's `impl Cloneable for`, whose `clone` is
-  /// virtual, and a block that declares `__init__`, which replaces the
-  /// default one and so the constructor.  One joins where the instance is
-  /// made when its bounds hold there, among the instance's other members;
-  /// else it waits, like any other (joinLateImpls).
-  bool laysOut(const ast::ImplDecl *im, bool ofClass) const;
   /// Whether @p im is an `impl Cloneable for` block.
   bool isCloneableBlock(const ast::ImplDecl *im) const;
   /// Whether the `clone` of @p ct (declared by @p cd) is its own when its
@@ -5173,8 +5274,12 @@ private:
   bool joinLateImpls();
   /// The outermost instance being made is whole, and so is every instance
   /// it asked for: what waited for that is done (joinLateImpls,
-  /// checkPendingAsyncResults).
+  /// checkPendingTraitImpls, checkPendingAsyncResults).
   void instancesMade();
+  /// Check the blocks of PendingTraitImpls whose types are whole, or every
+  /// one when @p all: after a type's first that fails, its others are not
+  /// checked, and an instance is dropped (dropInstance).
+  bool checkPendingTraitImpls(bool all);
   static constexpr size_t kMaxInstantiationDepth = 16;
   /// The longest name an instantiation made inside an instantiation of its
   /// own template that would make it again with ever deeper type arguments

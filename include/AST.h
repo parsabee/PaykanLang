@@ -1755,6 +1755,9 @@ public:
 
   const std::string &getName() const { return *Name; }
   Type *getReturnType() const { return ReturnType; }
+  /// An `impl` block's method written `=> expression` gets its result type
+  /// once its body is checked (Sema::inferMethodResult).
+  void setReturnType(Type *ty) { ReturnType = ty; }
   const std::vector<Type *> &getParamTypes() const { return ParamTypes; }
   size_t getNumParams() const { return ParamTypes.size(); }
   const ParamModes &getParamModes() const { return Modes; }
@@ -2005,6 +2008,13 @@ public:
   /// Take back the `__init__` addMethod set: the default one, which a
   /// bounded block that joins later replaces (Sema::joinLateImpls).
   void dropInitMethod() { Methods.dropInit(); }
+
+  /// The superclass's vtable changed after this class copied it, from
+  /// @p parentBefore (a block joined an instance late,
+  /// Sema::joinLateImpls): this class's is the superclass's again, with its
+  /// own methods in it, each in the slot the superclass has for its name or
+  /// in a new one.
+  void refreshVTable(const std::vector<MethodDecl *> &parentBefore);
 
   /// Reset the vtable to start with the parent's slots (re-inherit).
   /// Call this after the parent's methods are fully populated.
