@@ -3317,17 +3317,17 @@ std::string Sema::partQualifierRefusal(ast::Qualifier q, PartKind kind) {
                        "are reached in a 'lock' block, which a template's code "
                        "does not write";
     return {};
-  case PartKind::Element:
+  case PartKind::ArrayElement:
+    // (An array's type says no more than one form, the elements': the
+    // array syntax that tells them apart is still to come.)
     if (q.Form != ast::QualForm::Shared)
-      return spelled + " cannot qualify an element yet: a tuple's or an "
-                       "array's element is 'shared' or 'shared mutable' (a "
-                       "frozen object or a cell goes in a struct's field)";
+      return spelled + " cannot qualify an array's element yet: an array's "
+                       "element is 'shared' or 'shared mutable' (a frozen "
+                       "object or a cell goes in a tuple's element or a "
+                       "struct's field)";
     return {};
+  case PartKind::TupleElement:
   case PartKind::FunctionPart:
-    if (q.Form == ast::QualForm::Atomic || q.Form == ast::QualForm::Mutex)
-      return spelled + " cannot qualify a function type's parameter or result "
-                       "yet: it takes 'shared' or 'shared mutable'";
-    return {};
   case PartKind::Whole:
     return {}; // the declaration's (qualifierRefusal)
   }
@@ -3347,7 +3347,7 @@ ast::Type *Sema::qualifyElements(ast::Qualifier q, ast::Type *ty,
     if (!ast::isRefType(elem))
       return false;
     if (joinQualifiers(q, held, out) &&
-        checkPartQualifier(out, PartKind::Element, loc))
+        checkPartQualifier(out, PartKind::ArrayElement, loc))
       return true;
     if (!failed)
       error(loc, std::string("'") + q.spelling() +

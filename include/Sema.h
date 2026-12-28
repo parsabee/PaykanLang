@@ -1527,7 +1527,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// The kinds of part of a type a qualifier may be written on (#368).
   enum class PartKind {
     TypeArgument, // `List<shared Node>`
-    Element,      // `(int, shared Node)`, `shared Node[4]`, `shared Node[]`
+    TupleElement, // `(int, shared Node)`, `(mutex Node, int)`
+    ArrayElement, // `shared Node[4]`, `shared Node[]`
     FunctionPart, // `(shared Node) -> shared mutable Node`
     // No part: a whole place's type, a trait requirement's parameter or
     // result, as checkBoundArgument looks at it (checkRequirement).  Its

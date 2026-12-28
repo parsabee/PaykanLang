@@ -898,9 +898,6 @@ convert to `Obj`, so it is not a `match` arm's type but an optional's (`v: int[3
 - An array is not printed and has no `toString`; print its elements.
 - `len()` and `equals` are its only methods (`'int[2]' has no method 'toString' with these
   arguments (a fixed-size array has 'len()' and 'equals')`), and `len()` a slice's.
-- A slice's element cannot be named by an `inout` local or passed to an `inout` parameter
-  yet (`an element of a slice cannot be passed to 'inout' parameter 'n' yet`); a fixed-size
-  array's can.
 
 ---
 

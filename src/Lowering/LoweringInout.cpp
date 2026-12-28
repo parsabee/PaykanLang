@@ -538,7 +538,8 @@ Val ModuleLowering::emitInoutArg(ast::Expr *arg, std::vector<Val> &keep,
   }
   // An element of a fixed-size array: its address in the array's bytes,
   // which are a place of their own as a struct's are (Sema takes no
-  // temporary's and no slice's), after the index's bounds check.
+  // temporary's); of a slice, in the array its caller lent (#523).  Either
+  // after the index's bounds check.
   if (auto *se = ast::dyn_cast<ast::SubscriptExpr>(arg)) {
     Val base = emitInoutArg(se->getArray(), keep, keepObject);
     if (!base)

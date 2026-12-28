@@ -417,7 +417,10 @@ The argument must be one of:
   `self.f`, or a chain such as `a.b.f`;
 - an element of a fixed-size array that is one of these, or a field of one: `xs[i]`,
   `self.grid[i][j]`, `ps[1].n`. The element is in the array's own bytes, so its address is
-  passed, after the index's bounds check.
+  passed, after the index's bounds check;
+- an element of an `inout` slice, or a field of one: `xs[i]`, `ps[0].n`. The element is in
+  the array the caller lent for the call, so its address is passed the same way, and an
+  element of a `view` slice is refused as the `view` parameter is.
 
 It must have exactly the parameter's type: an `int` variable does not go to an
 `x: inout float` (`argument 1 of 'scale' has type 'int', but 'inout' parameter 'x' has
@@ -430,7 +433,6 @@ it. Anything else is an error:
 | a literal or another expression (`bump(3)`, `bump(k + 1)`) | `argument 1 of 'bump' must be a variable or a field: parameter 'n' is 'inout'` |
 | a `view` parameter | `'v' is a 'view' parameter; it cannot be passed to 'inout' parameter 'n'` |
 | a variable holding an object or a string that is not `mutable`, or a field of such an object (`swap(x, y)` with `x = "left";`, `hit(c.hits, c)` with `let c = Counter();`) | `'x' is immutable (a 'Str'; write 'mutable Str' to change it); it cannot be passed to 'inout' parameter 'a'`, `'c' is immutable (a 'Counter'; write 'mutable Counter' to change it); it cannot be passed to 'inout' parameter 'n'` |
-| an element of a slice (`bump(xs[0])` with `xs: inout int[]`) | `an element of a slice cannot be passed to 'inout' parameter 'n' yet` |
 | an element of an array that is a temporary (`bump(make()[0])`) | `an element of an array that is not a variable or a field (a temporary, which dies with the statement) cannot be passed to 'inout' parameter 'n'` |
 | a character of a string (`next(s[0])`) | `a character of a string cannot be passed to 'inout' parameter 'c'` |
 | `self` (`reset(self)`) | `'self' cannot be passed to 'inout' parameter 'c': the method would no longer know its object` |

@@ -379,11 +379,13 @@ Output:
 ```
 
 - **What a part takes.** A type argument takes every form but `mutex`, whose contents are
-  reached in a `lock` block, which a template's code does not write. A tuple's or an
-  array's element takes the bare type, `shared` or `shared mutable`, and a frozen object or a
-  cell as an element is not in this version (a struct's field holds one). A function type's
-  parameter or result takes the bare type, `shared` or `shared mutable`, and the type is what
-  a caller sees: the `shared` forms of a by-value parameter and of the result. A `view` or
+  reached in a `lock` block, which a template's code does not write. A tuple's element takes
+  every form a variable takes: `(mutex Node, int)` holds a cell, reached in `lock t.0 as x:
+  view { }`, and `(m, 1)` with `m: mutex Node` is one. An array's element takes the bare
+  type, `shared` or `shared mutable`; a frozen object or a cell as an array's element is not
+  in this version (a tuple's element or a struct's field holds one). A function type's
+  parameter or result takes every form a function's does, and the type is what a caller
+  sees: `read` with `fn read(n: mutex Node) -> int` is a `(mutex Node) -> int`. A `view` or
   `inout` parameter takes none, as a function's does.
 - **Values** of the same type but for their parts' forms are distinct types: a tuple's or an
   array's unique elements convert into `shared` ones only out of a fresh value (a literal, a
@@ -2183,9 +2185,10 @@ that the finished feature needs; what `parallel for` costs, and why, is in
   reference, an object counted atomically, whose ordinary fields are read and whose
   `atomic` fields are its cells), `mutex T` (a cell holding an object written under its mutex). A
   struct, a tuple or an array takes none, and so does a number; `mem::Box<T>` does. A part of a type takes one, as part of the type: a type argument
-  (`List<shared Node>`, every form but `mutex`), a tuple's or an array's element (the bare
-  type, `shared` or `shared mutable`: `shared Node[4]` is four shared references) and a
-  function type's parameter or result (the bare type, `shared`, `shared mutable`). A
+  (`List<shared Node>`, every form but `mutex`), a tuple's element (every form: `(mutex
+  Node, int)`), an array's element (the bare type, `shared` or `shared mutable`: `shared
+  Node[4]` is four shared references) and a function type's parameter or result (every
+  form: `(mutex Node) -> int`). A
   `shared` argument binds a by-value or `inout` `T` to its form, which is Copyable.
 - A unique reference converts into every form, and becomes a `mutex` cell only by `move` or
   as a temporary; a `shared` reference, an `atomic` object and a cell
@@ -2504,10 +2507,9 @@ one.
   call is written. The contents of a `mutex` object are reached only in a `lock` block, where
   `await` is not allowed, so no async method runs on them.
 - A part of a type takes some forms only ([Qualifiers in a type](#qualifiers-in-a-type)):
-  a `mutex` type argument, an `atomic` or `mutex` element of a tuple or an array,
-  and an `atomic` or `mutex` parameter or result of a function type are errors
-  (`'atomic' cannot qualify an element yet`); a struct's field holds a frozen object
-  or a cell. A cell itself is held by a field, an element or an optional
+  a `mutex` type argument and an `atomic` or `mutex` element of an array are errors
+  (`'atomic' cannot qualify an array's element yet`); a tuple's element or a struct's
+  field holds a frozen object or a cell. A cell itself is held by a field, an element or an optional
   ([Cells in a struct, a variant or a tuple](#cells-in-a-struct-a-variant-or-a-tuple)).
 - An enum holding a cell is not Cloneable, as no enum whose payloads are not Copyable is.
 - A task is held by a variable: not in a tuple or an array, and not as a type argument.

@@ -413,18 +413,23 @@ TEST(FixedArray, ElementsOfReferenceTypes) {
   expectBodyError("  let xs: int[2] = [1, 2];\n  r: inout = xs[1];",
                   "'xs' is declared with 'let' and cannot be named by "
                   "'inout' local 'r'");
-  expectError("fn f(xs: inout int[]) { r: inout = xs[0]; }\n"
+  // A slice's element is in the array its caller lent: a place where the
+  // slice is an `inout` one (#523), and refused as a `view` one is.
+  EXPECT_TRUE(semaCheck("fn f(xs: inout int[]) { r: inout = xs[0]; r = 2; }\n"
+                        "fn main() -> int { return 0; }")
+                  .Ok);
+  expectError("fn f(xs: view int[]) { r: inout = xs[0]; }\n"
               "fn main() -> int { return 0; }",
-              "an element of a slice cannot be named by 'inout' local 'r' "
-              "yet");
+              "'xs' is a 'view' parameter; it cannot be named by 'inout' "
+              "local 'r'");
 }
 
 // A fixed-size array's element is in the array's bytes, as a struct's field
 // is in the struct's: an `inout` place where the array is one (a variable,
 // a field, another element, an `inout` result), and so is a field of it.
 // Elements at different literal indexes are different places; at any other
-// index, an element may be any of them.  A slice's elements are another
-// array's, and a temporary's die with the statement.
+// index, an element may be any of them.  A temporary's die with the
+// statement.
 TEST(FixedArray, AnElementIsAnInoutPlace) {
   auto ok = semaCheck(R"(import ::memory as mem;
 struct P { s: Str; n: int; }
@@ -487,6 +492,68 @@ fn main() -> int {
     EXPECT_NE(bad.Diagnostics.find(d), std::string::npos) << d << "\n"
                                                           << bad.Diagnostics;
   EXPECT_EQ(bad.ErrorCount, 5u) << bad.Diagnostics;
+}
+
+// A slice's element is in the array its caller lent for the call, as a
+// fixed-size array's is in the array's bytes (#523): an `inout` place where
+// the slice is an `inout` parameter, for an argument, an `inout` local, an
+// `inout` arm and an `inout` result, and so is a field of it.  The same
+// literal-index rule tells two elements apart.  A `view` slice's element is
+// refused as the `view` parameter is, and a `shared` element as it is in a
+// fixed-size array.
+TEST(FixedArray, ASlicesElementIsAnInoutPlace) {
+  auto ok = semaCheck(R"(import ::memory as mem;
+struct P { s: Str; n: int; }
+class Node { v: int; }
+fn bump(n: inout int) { n = n + 1; }
+fn ints(xs: inout int[]) { bump(xs[0]); r: inout = xs[1]; r = 2; }
+fn first(xs: inout int[]) -> inout int { return xs[0]; }
+fn nodes(xs: inout Node[]) { mem::swap(xs[0], xs[1]); }
+fn take(xs: inout Node?[]) -> Node? { return mem::take(xs[0]); }
+fn arm(xs: inout Node?[]) {
+  match xs[0] { n: inout Node { n = Node(n.v + 1); } None { } }
+}
+fn parts(ps: inout P[]) {
+  bump(ps[0].n);
+  mem::swap(ps[0].s, ps[1].s);
+}
+fn rows(m: inout int[3][]) { bump(m[1][2]); }
+fn two(xs: inout Str[], ys: inout Str[]) { mem::swap(xs[0], ys[0]); }
+fn mutables(xs: inout shared mutable Node[]) { mem::swap(xs[0], xs[1]); }
+fn main() -> int { return 0; }
+)");
+  EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
+  auto bad = semaCheck(R"(import ::memory as mem;
+class Node { v: int; }
+fn bump(n: inout int) { n = n + 1; }
+fn a(xs: view int[]) { bump(xs[0]); }
+fn b(xs: view int[]) { r: inout = xs[0]; }
+fn c(xs: view int[]) -> inout int { return xs[0]; }
+fn d(xs: view Node?[]) { match xs[0] { n: inout Node { } None { } } }
+fn e(xs: inout Str[], i: int) { mem::swap(xs[i], xs[0]); }
+fn f(xs: inout Str[]) { mem::swap(xs[1], xs[1]); }
+fn g(xs: inout shared Node[]) { mem::swap(xs[0], xs[1]); }
+fn main() -> int { return 0; }
+)");
+  EXPECT_FALSE(bad.Ok);
+  for (const char *d :
+       {":4:29: error: 'xs' is a 'view' parameter; it cannot be passed to "
+        "'inout' parameter 'n'",
+        ":5:35: error: 'xs' is a 'view' parameter; it cannot be named by "
+        "'inout' local 'r'",
+        ":6:44: error: 'xs' is a 'view' parameter; it cannot be returned "
+        "'inout'",
+        ":7:32: error: 'xs' is a 'view' parameter; it cannot be bound by "
+        "'inout' arm 'n'",
+        ":8:50: error: 'xs[0]' is part of 'xs', passed to 'inout' parameter "
+        "'a'; it cannot also be passed to 'inout' parameter 'b'",
+        ":9:42: error: 'xs[1]' is passed to two 'inout' parameters ('a' and "
+        "'b')",
+        ":10:43: error: element 'xs[0]' is a 'shared Node', which nothing "
+        "changes, so it cannot be passed to 'inout' parameter 'a'"})
+    EXPECT_NE(bad.Diagnostics.find(d), std::string::npos) << d << "\n"
+                                                          << bad.Diagnostics;
+  EXPECT_EQ(bad.Diagnostics.find("yet"), std::string::npos) << bad.Diagnostics;
 }
 
 // An optional value takes a presence flag padded to its value's alignment

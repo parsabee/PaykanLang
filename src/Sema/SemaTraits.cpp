@@ -643,7 +643,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     }
     const TypeContext element(context, {" element"});
     return checkBoundArgument(st->getElementType(), params, loc, element,
-                              PartKind::Element, none);
+                              PartKind::ArrayElement, none);
   }
   if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ann)) {
     // resolveFixedArrayAnnotation: an array of arrays is one, its innermost
@@ -666,7 +666,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     }
     const TypeContext element(context, {" element"});
     if (!checkBoundArgument(Ctx.getQualifiedType(held, elem), params, loc,
-                            element, PartKind::Element, none))
+                            element, PartKind::ArrayElement, none))
       return false;
     if (hasInferredLength(ft)) {
       if (flags.Inferred)
@@ -769,14 +769,14 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
       ast::Type *e =
           Ctx.getQualifiedType(tt->getElemQual(i), tt->getElementType(i));
       if (namesParam(e, params)) {
-        if (!checkBoundArgument(e, params, loc, element, PartKind::Element,
+        if (!checkBoundArgument(e, params, loc, element, PartKind::TupleElement,
                                 none))
           return false;
         continue;
       }
       ast::Qualifier q;
       ast::Type *t =
-          resolveBoundPart(e, loc, element, PartKind::Element, none, q);
+          resolveBoundPart(e, loc, element, PartKind::TupleElement, none, q);
       if (!t)
         return false;
       if (t == Ctx.getVoidTy()) {

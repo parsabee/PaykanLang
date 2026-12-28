@@ -2242,7 +2242,9 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
             "      f: (shared Node) -> shared mutable Node) -> int {\n"
             "  return 0;\n"
             "}\n"
-            "async fn q2(a: atomic Node) -> atomic Node { return a; }\n");
+            "async fn q2(a: atomic Node) -> atomic Node { return a; }\n"
+            "fn q3(t: (mutex Node, int), u: (atomic Node, int),\n"
+            "      f: (atomic Node) -> mutex Node) -> int { return 0; }\n");
   writeFile(dir / "use" / "main.pkn",
             "import hq;\n"
             "fn main() -> int { return hq::p0((3, 4)); }\n");
@@ -2319,29 +2321,26 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
                 "yet: a cell's contents are reached in a 'lock' block, which "
                 "a template's code does not write");
   // A part takes the forms the source lets a part take: a tuple's element
-  // and a function type's parameter are no `mutex`, which a whole type may
-  // be.
+  // and a function type's parameter take a cell of an object (#522), not of
+  // a number.
   writeFile(dir / "pre" / "hq.pkm", pristine);
   rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
     std::string &name = named(i.Functions, "q1").ParamTypeNames[0];
-    ASSERT_TRUE(name.starts_with("(shared ")) << name;
-    name = "(mutex " + name.substr(8);
+    ASSERT_TRUE(name.starts_with("(shared $hq::Node")) << name;
+    name = "(mutex int" + name.substr(17);
   });
   expectRefused("has a bad IFACE section: parameter 1 of function 'q1' is "
-                "'(mutex hq::Node, int)': 'mutex' cannot qualify an element "
-                "yet: a tuple's or an array's element is 'shared' or 'shared "
-                "mutable' (a frozen object or a cell goes in a struct's "
-                "field)");
+                "'(mutex int, int)': 'mutex' holds an object, not 'int': "
+                "share it as 'atomic int'");
   writeFile(dir / "pre" / "hq.pkm", pristine);
   rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
     std::string &name = named(i.Functions, "q1").ParamTypeNames[2];
-    ASSERT_TRUE(name.starts_with("(shared ")) << name;
-    name = "(mutex " + name.substr(8);
+    ASSERT_TRUE(name.starts_with("(shared $hq::Node")) << name;
+    name = "(mutex int" + name.substr(17);
   });
   expectRefused("has a bad IFACE section: parameter 3 of function 'q1' is "
-                "'(mutex hq::Node) -> shared mutable hq::Node': 'mutex' cannot "
-                "qualify a function type's parameter or result yet: it takes "
-                "'shared' or 'shared mutable'");
+                "'(mutex int) -> shared mutable hq::Node': 'mutex' holds an "
+                "object, not 'int': share it as 'atomic int'");
   // A result, a task's value, a result's value and a field are read so
   // too.
   writeFile(dir / "pre" / "hq.pkm", pristine);
