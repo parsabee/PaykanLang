@@ -678,6 +678,37 @@ Status checkSlotTargets(const CodeIndex &index, const pir::Class &cls) {
 } // namespace
 
 Status checkInterface(const pkm::Interface &iface) {
+  // An instance is named by its template's key and its arguments,
+  // `$lib::a::Box<int>` for module `lib::a`'s `Box` (Sema::templateKey): of
+  // the module the record says it is of, which an importer reads its
+  // template from (#419).  (A variant's struct of an instance enum,
+  // `$m::Opt<int>.Some`, too.)
+  auto misnamed = [&](const char *kind, const auto &r) {
+    const size_t open = r.Name.find('<');
+    if (open == std::string::npos)
+      return Status::ok();
+    const std::string &origin =
+        r.IsLocal || r.OriginModule.empty() ? iface.Module : r.OriginModule;
+    const std::string head =
+        names::kHiddenQualPrefix + origin + names::kQualSep;
+    if (r.Name.starts_with(head) && open > head.size() &&
+        std::string_view(r.Name)
+                .substr(head.size(), open - head.size())
+                .find(names::kQualSep) == std::string_view::npos)
+      return Status::ok();
+    return Status::error(std::string(kind) + " '" + r.Name +
+                         "' is named as no instance of a template of module '" +
+                         origin + "'");
+  };
+  for (const pkm::ClassRec &c : iface.Classes)
+    if (Status s = misnamed("class", c); !s)
+      return s;
+  for (const pkm::StructRec &s : iface.Structs)
+    if (Status st = misnamed("struct", s); !st)
+      return st;
+  for (const pkm::EnumRec &e : iface.Enums)
+    if (Status s = misnamed("enum", e); !s)
+      return s;
   auto initializes = [](const std::vector<pkm::ClassRec::Method> &methods) {
     return std::any_of(methods.begin(), methods.end(),
                        [](const pkm::ClassRec::Method &m) {

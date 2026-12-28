@@ -378,14 +378,10 @@ may carry two modules' errors of one name, `int ! a::NotFound | b::NotFound`, an
 `match` tells them apart by the arms `! e: a::NotFound` and `! e: b::NotFound`
 ([Errors](20-errors.md)).
 
-The instances of generic types are not per module yet. A file's generic function `Box<T>`
-and `m::Box`, both instantiated as `Box<int>`, are an error for now, reported where the
-second is asked for (`instantiation 'Box<int>' of 'm::Box' conflicts with the
-instantiation 'Box<int>' of the generic function 'Box'`); so are a file's own generic
-`Box<T>` and `m::Box` instantiated with the same arguments, and two imported modules'
-instances of one name: `m::Box<int>` and `other::Box<int>` make the second import an error
-(`import of module 'other': instantiation 'Box<int>' of 'other::Box' conflicts with the
-instantiation 'Box<int>' of 'm::Box'`) ([Generics](13-generics.md#modules)).
+The instances of generic types are their templates' too: a file's own generic `Box<T>`,
+`m::Box` and `other::Box`, each instantiated as `Box<int>`, are three types, and a file's
+generic function `Box<T>` has instances of its own beside them
+([Generics](13-generics.md#modules)).
 
 ## Circular Imports
 

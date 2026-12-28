@@ -975,10 +975,6 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   ast::Type *readCellArg(ast::Expr *arg, ast::AtomicType *at);
   bool checkAtomicElementAssign(ast::SubscriptAssignStmt *node,
                                 ast::FixedArrayType *ft);
-  /// Whether `::memory` declares the class or struct named @p name: the
-  /// origin of the type where it is imported or instantiated from a
-  /// template, the module being checked where it is that module's own.
-  bool isMemoryType(const std::string &name) const;
   /// `T` when @p ty is the standard library's `mem::Buffer<T>` (a struct of
   /// one field, `__data`, the runtime's buffer object as an `Obj`, declared
   /// by `::memory`); nullptr otherwise.
@@ -2473,8 +2469,7 @@ public:
   /// See OpenWorld.
   void setOpenWorld(bool open) { OpenWorld = open; }
   /// The canonical name of the module being checked (`::io`, `a::util`, a
-  /// program's main module's): see SystemModule, MemoryModule and
-  /// OwnTypeQualifier.
+  /// program's main module's): see SystemModule and OwnTypeQualifier.
   void setModuleName(std::string_view canonical);
 
 private:
@@ -2512,6 +2507,15 @@ private:
                                const LocatedModule &located,
                                ast::SourceLocation loc,
                                bool importedHere = true);
+  /// What is wrong with the first instance @p iface, the interface of a
+  /// module file of @p canonical, describes that is not one of a template
+  /// its module has with an argument for each of the template's parameters
+  /// (#419), for a message after the file's name; empty when each is.  The
+  /// template's module is @p info's or one loaded before it, from @p loc.
+  std::string instanceWithoutTemplate(const pkm::Interface &iface,
+                                      const ModuleInfo &info,
+                                      const std::string &canonical,
+                                      ast::SourceLocation loc);
   /// Make a module's exports visible under @p qualifier (and
   /// @p fullModulePath): reconstruct its types in Ctx and declare its
   /// functions.  An @p aliased import's functions under the full path yield
@@ -4409,6 +4413,9 @@ private:
   std::string OwnTypeQualifier;
   /// The canonical name of the module's own type @p name as written.
   std::string canonicalTypeName(const std::string &name) const;
+  /// The generic class, struct or enum whose key (templateKey) is @p key,
+  /// or nullptr.
+  const ast::Decl *typeTemplate(std::string_view key) const;
   /// The canonical name @p name of a type without its module's hidden
   /// qualifier, as its module writes it (`Node` for `$lib::tree::Node`);
   /// any other name as it is.
@@ -4437,9 +4444,6 @@ private:
   /// module it spells by its path because no import of this file names it.
   std::string shownText(const std::string &msg, bool code = false,
                         std::vector<std::string> *unimported = nullptr) const;
-  /// Whether it is `::memory`, whose `Buffer<T>` and `Box<T>` are the ones
-  /// read in place (isMemoryType).
-  bool MemoryModule = false;
   /// In the archetype check, @p ty does not cross at @p loc because it
   /// holds such an archetype, of a type parameter `T`: recorded as "'T' is
   /// not 'Sendable': declare 'T is Sendable' " + @p what.
@@ -4568,6 +4572,13 @@ private:
   /// imported module made of a template this module sees.  nullptr for any
   /// other class.
   const InstantiationInfo *instantiationInfo(ast::ClassType *ct);
+  /// What @p ty was instantiated from, as recorded in @p infos, or, for an
+  /// instance an imported module made, the template of @p templates its
+  /// name gives, which it records there.
+  template <typename Info, typename Ty, typename Decl>
+  const Info *importedInstanceInfo(Ty *ty,
+                                   std::unordered_map<Ty *, Info> &infos,
+                                   const StringMap<Decl *> &templates);
 
   // -- Generic methods (#353): a method or a `static fn` of an `impl` block
   // with type parameters of its own.  It is a template of its owner: of the
@@ -4827,10 +4838,7 @@ private:
       InstanceFrames;
   /// Where each class, struct and enum instantiation made here was first
   /// requested, by instantiation name: its template, the request, and the
-  /// instantiations it was requested in (InstantiationStack then).  An
-  /// instantiation is named by its template's short name, so another
-  /// template's instantiation of the name clashes with it (OD-9, #428), and
-  /// the clash is shown at both (SW-28).
+  /// instantiations it was requested in (InstantiationStack then).
   struct InstantiationSite {
     const ast::Decl *Template = nullptr;
     InstantiationFrame Request;
@@ -4841,27 +4849,6 @@ private:
   /// InstantiationSites.
   void recordInstantiationSite(const ast::Decl *tmpl,
                                const InstantiationFrame &request);
-  /// The instantiation names whose clash was reported: once per name.
-  StringSet ReportedInstantiationClashes;
-  /// Reports that @p instName, the instantiation of @p tmpl requested at
-  /// @p loc, has the name of another template's instantiation or of an
-  /// imported type, once per name (a later clash of the name is a suppressed
-  /// follow-on).  The error is at the request this module's own code made
-  /// (the other instantiation's, when only it is one), with notes at the
-  /// other template's declaration and its instantiation's request; for an
-  /// imported type, at the import it came in through.
-  void reportInstantiationClash(const ast::Decl *tmpl,
-                                const std::string &instName,
-                                ast::SourceLocation loc);
-  /// Reports that @p instName, the instantiation of @p tmpl, a generic
-  /// class, struct or enum, requested at @p loc, has the name of a function
-  /// of this module: its instance of its own generic function of the
-  /// template's name (`fn Buffer<T>` and `mem::Buffer<int>`), made first.
-  /// Once per name, as reportInstantiationClash.
-  void reportFunctionClash(const ast::Decl *tmpl, const std::string &instName,
-                           ast::SourceLocation loc);
-  /// The import of this module each imported type came in through, by name.
-  StringMap<ast::SourceLocation> ImportedTypeImports;
   /// A bound check waiting for TraitImplsKnown.
   struct PendingBoundCheck {
     const ast::Decl *Template;
@@ -5416,12 +5403,32 @@ private:
   /// Canonical name of an instantiation: `Name<arg1, arg2>`.
   static std::string instantiationName(const std::string &templateName,
                                        const std::vector<ast::Type *> &args);
-  /// The name of the instance of the class, struct or enum template
-  /// @p templateName with @p args: instantiationName's, but the archetype
-  /// check's own (`%::Box<int>`) where one of the module's function
-  /// instances has that name.
-  std::string typeInstanceName(const std::string &templateName,
+  /// The name of the class, struct or enum template @p tmpl in every module:
+  /// its module's type name (canonicalTypeName, `$lib::tree::Box` for a
+  /// module's, `Box` for the program's own), so no two templates share one.
+  std::string templateKey(const ast::Decl *tmpl) const;
+  /// The name of the instance of the class, struct or enum template @p tmpl
+  /// with @p args, `$lib::tree::Box<int>`: the template's key and the
+  /// arguments, so an instance belongs to its template's module as the
+  /// module's types do, and the instances of two templates never share a
+  /// name.
+  std::string typeInstanceName(const ast::Decl *tmpl,
                                const std::vector<ast::Type *> &args) const;
+  /// The instance @p instName of template @p tmpl with @p args that this
+  /// module has already, recorded in @p made: one made here, nullptr for
+  /// one refused (reported at its first request), or the one an imported
+  /// module made, which it takes; std::nullopt for none.
+  template <typename T>
+  std::optional<T *>
+  knownInstance(const ast::Decl *tmpl, const std::string &instName,
+                const std::vector<ast::Type *> &args, StringMap<T *> &made,
+                ast::SourceLocation loc);
+  /// Declare the `static fn`s of template @p tmpl's blocks for @p type, its
+  /// instance @p instName with @p args that an imported module made.
+  void declareImportedStatics(const ast::Decl *tmpl,
+                              const std::string &instName,
+                              const std::vector<ast::Type *> &args,
+                              ast::Type *type, ast::SourceLocation loc);
 
   /// Instantiate class template @p name with canonical @p args, or return the
   /// cached instantiation.  Registers the class (stub, fields, methods,

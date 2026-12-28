@@ -1452,10 +1452,10 @@ fn main() -> int {
   std::filesystem::remove_all(tmp);
 }
 
-// Two modules' templates of one name make instances of one name (#428), so
-// a program that imports both modules' `Box<int>` is rejected at the
-// second import, not given one of them for both.
-TEST(Module, TwoModulesInstancesOfOneNameAreReportedAtTheImport) {
+// Two modules' templates of one name make two types (#428): each instance is
+// its template's, whichever modules a program imports, and one is not the
+// other.
+TEST(Module, TwoModulesInstancesOfOneNameAreTwoTypes) {
   auto tmp =
       (paykan::test::tempDir() / "pkn_ms_instances_two_modules").string();
   std::filesystem::remove_all(tmp);
@@ -1471,24 +1471,139 @@ TEST(Module, TwoModulesInstancesOfOneNameAreReportedAtTheImport) {
             "struct Pair<T> { s: Str; a: T; }\n"
             "fn pair() -> Pair<int> { return Pair<int>(\"x\", 7); }\n");
   auto main = writeFile(tmp, "main.pkn",
-                        "import m;\nimport other;\n"
-                        "fn main() -> int { return 0; }\n");
-  expectOneError(semaCheckFile(main, tmp),
-                 "main.pkn:2:1: error: import of module 'other': "
-                 "instantiation 'Box<int>' of 'other::Box' conflicts with "
-                 "the instantiation 'Box<int>' of 'm::Box'",
-                 tmp);
-  auto structs = writeFile(tmp, "main2.pkn",
-                           "import m;\nimport pairs;\n"
-                           "fn main() -> int { return pairs::pair().a; }\n");
-  auto r = semaCheckFile(structs, tmp);
-  EXPECT_NE(r.Diagnostics.find(
-                "main2.pkn:2:1: error: import of module 'pairs': "
-                "instantiation 'Pair<int>' of 'pairs::Pair' conflicts with "
-                "the instantiation 'Pair<int>' of 'm::Pair'"),
+                        "import m;\nimport other;\nimport pairs;\n"
+                        "fn main() -> int {\n"
+                        "  let a: m::Box<int> = m::mk();\n"
+                        "  let b: other::Box<int> = other::mk();\n"
+                        "  let s: Str = a.tag() + b.tag() + pairs::pair().s;\n"
+                        "  return m::pair().b + pairs::pair().a;\n"
+                        "}\n");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
+  auto mixed = writeFile(tmp, "main2.pkn",
+                         "import m;\nimport other;\n"
+                         "fn main() -> int {\n"
+                         "  let a: m::Box<int> = other::mk();\n"
+                         "  return 0;\n"
+                         "}\n");
+  r = semaCheckFile(mixed, tmp);
+  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("main2.pkn:4:3: error: initializer of type "
+                               "'other::Box<int>' does not match declared "
+                               "type 'm::Box<int>'"),
             std::string::npos)
       << r.Diagnostics;
-  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}
+
+// An instance an import gives is constructed as its module constructs it.
+// Here `use` has the instances of `hold`'s templates and `hold` none, so
+// no interface has their constructors and the importer declares them: they
+// take their arguments as their `__init__`s do, a `shared` parameter a
+// shared reference, and an owning one a unique value only by `move` (a
+// unique `Str` passed without it was accepted, and used after).
+TEST(Module, AnImportedInstancesConstructorTakesWhatItsInitTakes) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_imported_ctor").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "hold.pkn",
+            "class Holder<T> { v: shared T; }\n"
+            "impl Holder<T> { fn __init__(v: shared T) { self.v = v; } }\n"
+            "class Cell<T> { v: T; }\n");
+  writeFile(tmp, "use.pkn",
+            "import hold;\n"
+            "fn len(h: view hold::Holder<Str>) -> int => h.v.len();\n"
+            "fn size(c: view hold::Cell<Str>) -> int => c.v.len();\n");
+  auto shared = writeFile(tmp, "main.pkn",
+                          "import hold;\n"
+                          "import use;\n"
+                          "fn g(t: shared Str) -> int {\n"
+                          "  let h = hold::Holder<Str>(t);\n"
+                          "  return use::len(h) + t.len();\n"
+                          "}\n"
+                          "fn main() -> int {\n"
+                          "  let s: shared Str = \"a\" + \"b\";\n"
+                          "  let u = \"c\" + \"d\";\n"
+                          "  let c = hold::Cell<Str>(move u);\n"
+                          "  return g(s) + use::size(c);\n"
+                          "}\n");
+  auto r = semaCheckFile(shared, tmp);
+  EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
+  auto unique = writeFile(tmp, "main2.pkn",
+                          "import hold;\n"
+                          "import use;\n"
+                          "fn main() -> int {\n"
+                          "  let s = \"a\" + \"b\";\n"
+                          "  let c = hold::Cell<Str>(s);\n"
+                          "  return use::size(c) + s.len();\n"
+                          "}\n");
+  expectOneError(semaCheckFile(unique, tmp),
+                 "main2.pkn:5:27: error: cannot copy 's' (a unique 'Str'); "
+                 "write 'move s' to transfer it, 's.clone()' to copy it, or "
+                 "declare it 'shared Str'",
+                 tmp);
+  std::filesystem::remove_all(tmp);
+}
+
+// The advice for a generic type's `toString` names the block by its
+// template, `Pair<A, B>`, in a module as in a program.
+TEST(Module, AGenericTypesTextIsAdvisedByItsTemplate) {
+  const std::string decls =
+      "struct Pair<A, B> { a: A; b: B; }\n"
+      "impl Pair<A, B> { view fn toString() -> Str { return \"p\"; } }\n"
+      "enum Opt<T> { S(v: T), N }\n"
+      "impl Opt<T> { view fn toString() -> Str { return \"o\"; } }\n"
+      "fn mk() -> int {\n"
+      "  let p = Pair(1, \"x\");\n"
+      "  let o = Opt<int>::S(2);\n"
+      "  return p.a;\n"
+      "}\n";
+  const std::vector<std::string> messages = {
+      "2:19: error: 'toString' of struct 'Pair<int, Str>' is its text: write "
+      "it in an 'impl Showable for Pair<A, B>' block",
+      "4:15: error: 'toString' of enum 'Opt<int>' is its text: write it in "
+      "an 'impl Showable for Opt<T>' block"};
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_generic_text").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/pr.pkn", decls);
+  auto own =
+      writeFile(tmp, "own.pkn", decls + "fn main() -> int { return mk(); }\n");
+  auto main = writeFile(tmp, "main.pkn",
+                        "import lib::pr;\n"
+                        "fn main() -> int { return pr::mk(); }\n");
+  for (const auto &[file, shown] :
+       {std::pair{own, "own.pkn:"}, std::pair{main, "pr.pkn:"}}) {
+    auto r = semaCheckFile(file, tmp);
+    EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
+    for (const std::string &m : messages)
+      EXPECT_NE(r.Diagnostics.find(shown + m), std::string::npos)
+          << r.Diagnostics;
+  }
+  std::filesystem::remove_all(tmp);
+}
+
+// An instance an import gives is read by its template however its
+// arguments are written: a function type's `->` ends none of them
+// (names::instanceArgs), so `Pair<(int) -> int, Str>` has its template's
+// generic method.
+TEST(Module, AnImportedInstanceOfAFunctionTypeHasItsTemplatesMethods) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_fn_type_instance").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/a.pkn",
+            "class Pair<A, B> { f: A; b: B; }\n"
+            "impl Pair<A, B> {\n"
+            "  view fn second() -> view B => self.b;\n"
+            "  view fn pick<C>(c: C) -> C => c;\n"
+            "}\n"
+            "fn mk() -> Pair<(int) -> int, Str> => "
+            "Pair(fn(x: int) -> int => x + 1, \"s\");\n");
+  auto main = writeFile(tmp, "main.pkn",
+                        "import lib::a;\n"
+                        "fn main() -> int {\n"
+                        "  let p = a::mk();\n"
+                        "  return p.second().len() + p.f(2) + p.pick(4);\n"
+                        "}\n");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
 

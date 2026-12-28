@@ -2045,7 +2045,7 @@ std::string Sema::unmetBlockOf(const std::string &instName,
     reasons.append(reasons.empty() ? first : "; and in 'impl ");
     if (im->getTrait())
       reasons.append(typeName(im->getTrait())).append(" for ");
-    reasons.append(displayName(base))
+    reasons.append(detail::templateDeclName(site->second.Template))
         .append("<")
         .append(header)
         .append(">', and ")

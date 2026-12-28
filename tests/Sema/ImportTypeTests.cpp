@@ -1437,7 +1437,7 @@ fn main() -> int {
       "main.pkn:8:11: error: no method 'get' on type 'Box<Node>': 'get' "
       "is in 'impl Box<T is Copyable>', and 'Node' is not 'Copyable'\n"
       "main.pkn:9:11: error: no method 'into2' on type 'Box<Node>': "
-      "'into2' is in 'impl widgets::Into2<widgets::Wrap<T>> for Box<T is "
+      "'into2' is in 'impl widgets::Into2<Wrap<T>> for Box<T is "
       "Copyable>', and 'Node' is not 'Copyable'\n"
       "main.pkn:10:10: error: no method 'nosuch' on type 'Box<Node>'\n")
       << r.Diagnostics;

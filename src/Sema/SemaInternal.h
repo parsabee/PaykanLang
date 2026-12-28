@@ -74,6 +74,30 @@ inline constexpr size_t kFreshStack = size_t{64} << 20;
 /// is named, and not made of its fields.
 bool namesParam(const ast::Type *ann, const StringSet &params);
 
+/// The type parameters of template @p d, a generic function, class, struct
+/// or enum; nullptr for any other declaration.
+inline const std::vector<const std::string *> *
+typeParamsOf(const ast::Decl *d) {
+  if (const auto *f = ast::dyn_cast<ast::FuncDecl>(d))
+    return &f->getTypeParams();
+  if (const auto *c = ast::dyn_cast<ast::ClassDecl>(d))
+    return &c->getTypeParams();
+  if (const auto *s = ast::dyn_cast<ast::StructDecl>(d))
+    return &s->getTypeParams();
+  if (const auto *e = ast::dyn_cast<ast::EnumDecl>(d))
+    return &e->getTypeParams();
+  return nullptr;
+}
+
+/// The name template @p tmpl, a generic class, struct or enum, declares.
+inline const std::string &templateDeclName(const ast::Decl *tmpl) {
+  if (const auto *cd = ast::dyn_cast<ast::ClassDecl>(tmpl))
+    return cd->getName();
+  if (const auto *sd = ast::dyn_cast<ast::StructDecl>(tmpl))
+    return sd->getName();
+  return ast::cast<ast::EnumDecl>(tmpl)->getName();
+}
+
 } // namespace detail
 } // namespace sema
 } // namespace paykan

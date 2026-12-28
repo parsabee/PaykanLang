@@ -536,7 +536,8 @@ Status ModuleResolver::checkImportedTypes(const pkm::Interface &iface) const {
   // A record of another module's type, against the one that module
   // describes (as it was built or loaded): the same but for whose it is.
   // An instantiation of the module's template made elsewhere (in this
-  // module, or another it imports) may be one it does not describe.
+  // module, or another it imports) may be one it does not describe: the
+  // import checks it against the template (Sema::instancesHaveTemplates).
   auto check = [&](const char *kind, const auto &records, auto theirs,
                    auto same) -> Status {
     for (const auto &r : records) {
@@ -670,15 +671,23 @@ void ModuleResolver::failed(const std::string &canonical) {
 
 bool ModuleResolver::buildFromSource(const std::string &canonical,
                                      const std::string &why) {
-  // Only a cache entry is pending with a source next to it: a prebuilt
-  // file is looked for when there is none.
-  if (!Pendings.count(canonical) || Entries.count(canonical))
+  // Only a cache entry is pending with a source next to it, or loaded with
+  // one (that its importer found unusable): a prebuilt file is looked for
+  // when there is none.
+  std::filesystem::path source;
+  if (auto it = Entries.find(canonical); it != Entries.end()) {
+    if (it->second->State != Entry::State::Loaded || it->second->Source.empty())
+      return false;
+    source = it->second->Source;
+  } else if (Pendings.count(canonical)) {
+    source = module_utils::moduleFile(Opts.ProjectRoot, isSystemName(canonical),
+                                      modulePathOf(canonical));
+    std::error_code ec;
+    if (!std::filesystem::exists(source, ec))
+      return false;
+  } else {
     return false;
-  std::filesystem::path source = module_utils::moduleFile(
-      Opts.ProjectRoot, isSystemName(canonical), modulePathOf(canonical));
-  std::error_code ec;
-  if (!std::filesystem::exists(source, ec))
-    return false;
+  }
   fromSource(canonical, source,
              "cache " + shownPath(cachePath(canonical)) + " " + why);
   return true;

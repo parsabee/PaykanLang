@@ -451,9 +451,10 @@ std::string Sema::missingListMethod(const ast::ImplDecl *im, ast::Type *ty,
 }
 
 const ast::Decl *Sema::ownTypeDecl(const std::string &type) const {
-  // An instance, `Box<int>`, is declared by its generic type (whatever
-  // module its arguments' types are of).  A type of the module's own is
-  // named by its canonical name, as its declaration is (qualifyOwnTypes).
+  // An instance, `Box<int>`, is declared by the generic type its name starts
+  // with, by that type's key (whatever module its arguments' types are of).
+  // A type of the module's own is named by its canonical name, as its
+  // declaration is (qualifyOwnTypes).
   const size_t lt = type.find('<');
   const std::string name = type.substr(0, lt);
   if (!Unit ||
@@ -471,10 +472,10 @@ const ast::Decl *Sema::ownTypeDecl(const std::string &type) const {
     return nullptr;
   }
   for (const ast::ClassDecl *cd : Unit->getGenericClassDecls())
-    if (cd->getName() == name)
+    if (templateKey(cd) == name)
       return cd;
   for (const ast::StructDecl *sd : Unit->getGenericStructDecls())
-    if (sd->getName() == name)
+    if (templateKey(sd) == name)
       return sd;
   return nullptr;
 }
