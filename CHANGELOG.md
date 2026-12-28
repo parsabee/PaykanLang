@@ -1043,6 +1043,16 @@ samples/concurrency/README.md.
   module is a bad IFACE section, which `pkm check` sees too; one its module has no
   template for is refused at the import, naming the file, and a cache entry is built from
   its source instead.
+- An importer's instance of another module's template was resolved with the importer's
+  names (#437): a name the module does not declare bound to the importer's own function,
+  class or import (`mainOnly()`, `lib::g::R::No`), and another module's private name
+  (`o::_priv`) compiled. Both are now the errors the module's own instance gets, from
+  sources and from module files. Advice in such an error is the module's code, with its
+  import aliases (`write 'cl::List<...>'`, `'R::No'`, `'<T is Named>'`), where it named
+  the module's own declarations by its path. A module file's `TMPL` section records the
+  module's import qualifiers for this. The box a qualifier's or a buffer's error advises
+  holds its type as the file writes it, in any code (`'mem::Box<other::Pt>'`, where it
+  said `'mem::Box<Pt>'`).
 - A lambda written after a `move` of a variable could still capture it, and the program
   compiled: with a `shared` reference it then read through the null reference the move left
   and died of SIGSEGV. A capture is a use of the variable where the lambda is written, so it

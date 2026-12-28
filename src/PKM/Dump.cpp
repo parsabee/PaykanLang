@@ -267,6 +267,9 @@ void dumpTmpl(const File &f, std::ostream &os, bool text) {
   os << "  file " << quoted(t->File) << "\n  uses " << t->Uses.size() << "\n";
   for (const std::string &u : t->Uses)
     os << "    " << u << "\n";
+  os << "  qualifiers " << t->Qualifiers.size() << "\n";
+  for (const auto &[qualifier, module] : t->Qualifiers)
+    os << "    " << qualifier << " " << module << "\n";
   os << "  impls " << t->Impls.size() << "\n";
   for (const Templates::Impl &im : t->Impls) {
     if (im.Kind == Templates::OwnerKind::Type) {

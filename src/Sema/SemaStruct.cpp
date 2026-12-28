@@ -620,6 +620,7 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
   InstantiationStack.push_back(request);
   InstantiatingTemplates.push_back({tmpl, &clone->getName(), argParams});
   std::optional<MakingInstance> making(std::in_place, *this, tmpl, args);
+  const ModuleTemplates *asker = CurrentOrigin;
   OriginSource inOrigin(*this, origin);
 
   ast::StructType *st = Ctx.registerStructType(instName, loc);
@@ -659,7 +660,7 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
 
   queueInstantiation(pending);
   if (ast::Type *elem = bufferElementType(st)) {
-    BufferElementChecks.push_back({elem, InstantiationStack});
+    BufferElementChecks.push_back({elem, InstantiationStack, asker});
     BufferElementChecks.back().Frames.push_back(request);
   }
   (origin ? ForeignInstantiatedStructDecls : InstantiatedStructDecls)

@@ -3158,7 +3158,7 @@ std::string Sema::functionValueQualifierError(ast::Qualifier q,
 bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
                                  ast::SourceLocation loc, bool isValue) {
   const std::string why =
-      qualifierRefusal(q, inner, isValue, ResolvingWeakDecl);
+      qualifierRefusal(q, inner, isValue, ResolvingWeakDecl, this);
   if (why.empty())
     return true;
   error(loc, why);
@@ -3166,7 +3166,8 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
 }
 
 std::string Sema::qualifierRefusal(ast::Qualifier q, ast::Type *inner,
-                                   bool isValue, bool weakDecl) {
+                                   bool isValue, bool weakDecl,
+                                   const Sema *code) {
   if (q.isUnique() || !inner)
     return {};
   // A result's qualifier is its value's: `shared Node ! E` keeps `shared` in
@@ -3176,7 +3177,7 @@ std::string Sema::qualifierRefusal(ast::Qualifier q, ast::Type *inner,
   if (const auto *ft = ast::dyn_cast<ast::FallibleType>(inner)) {
     const auto *bt = ast::dyn_cast<ast::BuiltinType>(ft->getSuccessType());
     if (!bt || bt->getTypeKind() != ast::BuiltinType::Void)
-      return qualifierRefusal(q, ft->getSuccessType(), false, weakDecl);
+      return qualifierRefusal(q, ft->getSuccessType(), false, weakDecl, code);
   }
   // A struct, a tuple or an array is a value wherever it is, whatever it
   // holds: it takes no qualifier.  One to share, or to freeze for every
@@ -3193,13 +3194,16 @@ std::string Sema::qualifierRefusal(ast::Qualifier q, ast::Type *inner,
   if (ast::isFunctionValue(inner))
     return functionValueQualifierError(q, typeName(inner));
   // (No box holds a fixed-size array or a task yet.)
+  const std::string boxed = "mem::Box<" +
+                            (code ? code->adviceName(typeName(inner))
+                                  : plainAdviceName(typeName(inner))) +
+                            ">";
   const std::string value =
       "'" + typeName(inner) + "' is a value" +
       (!sharesStorage(inner) || ast::isa<ast::TaskType>(inner) ? ""
        : ast::isa<ast::FixedArrayType>(inner)
            ? ": hold it in a class to share what it holds"
-           : ": box it ('mem::Box<" + typeName(inner) +
-                 ">') to share what it holds");
+           : ": box it ('" + boxed + "') to share what it holds");
   // A tagged union is no cell's contents, as an enum without fields is: a
   // cell holds one number, and a variant's fields are more than its tag.
   // (So is an array of one, and `atomic Shape?` is the optional of a cell.)
@@ -3239,7 +3243,7 @@ std::string Sema::qualifierRefusal(ast::Qualifier q, ast::Type *inner,
               : ast::isa<ast::FixedArrayType>(inner) ||
                       ast::isa<ast::TaskType>(inner)
                   ? std::string("hold it in a class, and lock that")
-                  : "lock a 'mem::Box<" + name + ">'");
+                  : "lock a '" + boxed + "'");
     }
     return {};
   }
