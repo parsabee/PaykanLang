@@ -1269,12 +1269,46 @@ void ModuleLowering::emitClassVarRebind(const std::string &name,
       newBox = emitSharedNew(val, "new.box");
   }
 
-  // Release the old box (null-safe) and store the new one; a `weak`
-  // variable takes a weak reference to what the new box names.
-  if (CurrentScope->isWeak(name))
-    storeWeakVar(name, newBox);
-  else
-    storeVarBox(name, newBox);
+  // Release the old box (null-safe) and store the new one.
+  storeVarBox(name, newBox);
+}
+
+Val ModuleLowering::emitWeakOf(ast::Expr *e, const std::string &name) {
+  if (!e || isNoneForOptional(e))
+    return B.weakNew(Val::null(Type::Box), name);
+  if (auto *t = ast::dyn_cast<ast::TernaryExpr>(e)) {
+    Val cond = emitExpr(t->getCondition());
+    if (!cond)
+      return Val();
+    pir::LocalId local = B.addLocal(name, Type::Weak);
+    pir::If *s = B.openIf(cond, true);
+    B.enter(*s->Then);
+    Val then = emitWeakOf(t->getTrueExpr(), name);
+    if (!then)
+      return Val();
+    B.store(local, then);
+    B.leave();
+    B.enter(*s->Else);
+    Val other = emitWeakOf(t->getFalseExpr(), name);
+    if (!other)
+      return Val();
+    B.store(local, other);
+    B.leave();
+    return B.load(local, name);
+  }
+  // A variable's own reference, which it keeps.
+  if (auto *id = ast::dyn_cast<ast::Identifier>(e);
+      id && holdsBox(id->getName()))
+    return B.weakNew(loadVarBox(id->getName()), name);
+  // Anything else is a +1 box, handed over and dropped once the weak
+  // reference is made: a new object dies here, if nothing else holds it.
+  Val box = emitAsShared(e);
+  if (!box)
+    return Val();
+  Val weak = B.weakNew(box, name);
+  if (!box.isNull())
+    emitRelease(box);
+  return weak;
 }
 
 Val ModuleLowering::visitAssignStmt(ast::AssignStmt *node) {
@@ -1292,6 +1326,19 @@ Val ModuleLowering::visitAssignStmt(ast::AssignStmt *node) {
     pir::LocalId local = B.addLocal(node->getVarName(), Type::Box);
     B.store(local, cell);
     CurrentScope->declare(node->getVarName(), local, vt);
+    return Val();
+  }
+  // A `weak` variable takes a weak reference to what the value names, and
+  // drops the one it held (null-safe).
+  if (CurrentScope->findOwner(node->getVarName()) &&
+      CurrentScope->isWeak(node->getVarName())) {
+    const std::string &name = node->getVarName();
+    Val weak = emitWeakOf(node->getValue(), name + ".weak");
+    if (!weak)
+      return Val();
+    pir::LocalId local = CurrentScope->lookup(name);
+    B.weakRelease(B.load(local, "old.weak"));
+    B.store(local, weak);
     return Val();
   }
   // A value held in memory: a new variable holding a copy, or its bytes
@@ -1352,12 +1399,11 @@ Val ModuleLowering::visitAssignStmt(ast::AssignStmt *node) {
   auto *astTy = CurrentScope->lookupASTType(node->getVarName());
   if (astTy && ast::isCountedRef(astTy)) {
     ast::ClassType *rhsCT = resolveExprClassType(node->getValue());
-    // Every assignable ref-typed variable owns its box (match-arm bindings
-    // included), holds a weak reference, or is an `inout` parameter, a
+    // Every assignable ref-typed variable but a `weak` one (above) owns its
+    // box (match-arm bindings included), or is an `inout` parameter, a
     // reference to the caller's; only `self` is unowned, and Sema rejects
     // assigning to it.
-    if (!holdsBox(node->getVarName()) &&
-        !CurrentScope->isWeak(node->getVarName())) {
+    if (!holdsBox(node->getVarName())) {
       reportInternalError("assignment to unowned variable '" +
                           node->getVarName() + "'");
       return val;
@@ -2171,13 +2217,9 @@ Val ModuleLowering::visitVarDecl(ast::VarDecl *node) {
   // `y: weak T? = e;`: a weak reference to what the initializer names
   // (none for a missing initializer or `None`), in a `weak` local.
   if (node->isWeak()) {
-    Val box = node->getInitExpr() ? emitAsShared(node->getInitExpr())
-                                  : Val::null(Type::Box);
-    if (!box)
+    Val weak = emitWeakOf(node->getInitExpr(), node->getName() + ".weak");
+    if (!weak)
       return Val();
-    Val weak = B.weakNew(box, node->getName() + ".weak");
-    if (!box.isNull())
-      emitRelease(box); // the +1 the initializer handed over
     pir::LocalId local = B.addLocal(node->getName(), Type::Weak);
     B.store(local, weak);
     CurrentScope->declareWeak(node->getName(), local, declTy);

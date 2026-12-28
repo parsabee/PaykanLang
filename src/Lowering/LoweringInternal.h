@@ -596,11 +596,13 @@ private:
   /// Note the reads among statement @p s's own expressions (not those of
   /// the statements in it) that a later part of the statement may replace
   /// while their value is in use: of a variable that holds a reference, in
-  /// a statement that also passes it to an `inout` parameter or calls a
-  /// method of its struct that may change it (ast::Expr::isChangedByCall).
-  /// Such a read takes a reference of its own, released once it is used: a
-  /// box, retained (exprProducesFreshBox), or a value held in memory,
-  /// copied into a temporary (emitMemValue).
+  /// a statement that also passes it to an `inout` parameter, calls a
+  /// method of its struct that may change it (ast::Expr::isChangedByCall)
+  /// or moves it (#425).  Such a read takes a reference of its own,
+  /// released once it is used: a box, retained (exprProducesFreshBox), or
+  /// a value held in memory, copied into a temporary (emitMemValue).  A
+  /// string read from a variable the statement moves is a string of its
+  /// own (DetachedReads).
   void noteHeldReads(ast::Stmt *s);
   /// Note the reads among statement @p s's own expressions of storage the
   /// function does not own (an object's, or what an `inout` parameter, a
@@ -640,6 +642,19 @@ private:
     const ast::Expr *Writer;
   };
   std::unordered_map<const ast::Expr *, SnapshotRead> SnapshotReads;
+  /// The reads of a string (`Str`, `Str?`) used once a later operand of
+  /// their statement has moved what they were read from (`b + f(move b)`,
+  /// `j.name + f(move j)`; noteHeldReads, noteBorrowedReads): each is a
+  /// string of its own, a copy made where it is read (ExprEmitter::visit),
+  /// as the callee owns the moved string and may change it in place
+  /// (#425).  The left operand keeps the value it read
+  /// (docs/language/02-basics.md, "Evaluation order").
+  std::unordered_set<const ast::Expr *> DetachedReads;
+  /// The elements of a tuple literal being destructured whose targets are
+  /// `weak` variables (visitDestructureStmt), each with the local its weak
+  /// reference goes in: emitElementInit makes it (emitWeakOf) and leaves
+  /// the tuple's slot null.
+  std::unordered_map<const ast::Expr *, pir::LocalId> WeakElements;
   /// Whether the box read @p e, an argument of a lending callee (or the
   /// argument `Str(e)` is), may be lent: in LentReads, of none of whose
   /// calls in use it is NotLendable, and not held (isHeldRead).
@@ -904,6 +919,12 @@ private:
   /// of a struct, `t.0`, `a[i]` of a fixed-size array), or null (a field of
   /// an object, a call's result).
   ast::Identifier *storageRoot(ast::Expr *place);
+  /// The variable a read is a part of the storage of, or reached through
+  /// (`h` of `h.b.s`, `xs` of `xs[i]`), or null (a call's result).
+  static const ast::Identifier *rootOf(const ast::Expr *e);
+  /// Whether @p e reads a string (`Str` or `Str?`) from a variable, or
+  /// from what one reaches: a read DetachedReads may copy.
+  bool isStringRead(const ast::Expr *e) const;
   /// @p val, the box of @p expr, as a reference of its own: a fresh +1 box
   /// as it is, a borrowed one retained, by a `retain lend` when @p lend
   /// and isLentRead(@p expr).
@@ -1835,8 +1856,12 @@ private:
   ast::Type *argType(ast::Expr *e) const {
     return isResultWrap(e) ? e->getResultCoercion() : e->getResolvedType();
   }
-  /// Whether an argument @p e is passed as a value held in memory.
-  bool isMemArg(ast::Expr *e) const { return ast::isMemType(argType(e)); }
+  /// Whether an argument @p e is passed as a value held in memory: not one
+  /// that becomes a new `atomic` cell where it is passed (a box), as a
+  /// plain array given to an `atomic T[n]` parameter does.
+  bool isMemArg(ast::Expr *e) const {
+    return !e->getNewAtomicCell() && ast::isMemType(argType(e));
+  }
   /// Write @p e converted into the result or set value @p dstTy at @p dst,
   /// fresh storage: a value as the success, an error as its member, a
   /// result or a set value widened; @p raised, an error or a set value
@@ -2028,6 +2053,14 @@ private:
   /// Make the `weak` variable @p name refer to what the +1 box @p box names
   /// (consuming @p box), dropping the weak reference it held.
   void storeWeakVar(const std::string &name, const Val &box);
+  /// A new weak reference to what @p e names, for a `weak` local or field
+  /// (null for no @p e or `None`).  A variable's is made from the variable's
+  /// own box, and a conditional's in the branch taken, so no copy of a
+  /// variable is made for it: the move-at-last-use pass would make such a
+  /// copy a transfer at the variable's last use, and the weak reference
+  /// would then hold the object's only reference (#423).  Any other value is
+  /// a +1 box, released once the weak reference is made.
+  Val emitWeakOf(ast::Expr *e, const std::string &name);
   /// Whether @p e reads a `weak` field of a class (`obj.next` with `weak
   /// next: Node?`): such a read is a fresh +1 box, like a call's result.
   bool isWeakFieldAccess(const ast::Expr *e) const;

@@ -1044,11 +1044,14 @@ impl _Heap<T> {
     return self.__priorities.at(0);
   }
 
+  // The priorities and sequence numbers go first: dropping a value runs its
+  // `__deinit__`, which may push onto this heap, and what it pushes must be
+  // in step with them.
   fn clear() {
     let n = self.__values.len();
-    _check(self.__values.shrink(n));
     _check(self.__priorities.shrink(n));
     _check(self.__order.shrink(n));
+    _check(self.__values.shrink(n));
   }
 
   // True when node `i` pops before node `j`.

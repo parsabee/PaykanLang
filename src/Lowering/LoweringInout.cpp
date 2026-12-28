@@ -183,23 +183,38 @@ void ModuleLowering::noteHeldReads(ast::Stmt *s) {
   std::erase(exprs, nullptr);
   // The variables a call of the statement may change, and the places
   // through which it does, which are no reads; nor is the place the
-  // statement assigns to in place (a struct's field, an element).
+  // statement assigns to in place (a struct's field, an element).  A `move`
+  // takes its variable's value away from what an earlier operand read: a
+  // value held in memory its bytes, a reference the reference, which the
+  // callee given it may let go of, and with it what it holds (#425).  (A
+  // part of what a reference reaches, `move a.b`, is noteBorrowedReads'.)
   std::unordered_set<std::string> changed;
+  std::unordered_set<std::string> moved;
   std::unordered_set<const ast::Expr *> places;
   auto findChanges = [&](ast::Expr *e) {
-    // A `move` of a value held in memory takes its bytes away from what an
-    // earlier operand read (a reference has the lending pass's copy).
-    const auto *moved = ast::dyn_cast<ast::UnaryExpr>(e);
-    if (moved && (moved->getOpcode() != ast::UnaryOpcode::Move ||
-                  !ast::isMemType(moved->getOperand()->getResolvedType()) ||
-                  !movesBytes(moved)))
-      moved = nullptr;
-    if (e->isChangedByCall() || moved)
-      if (ast::Identifier *root =
-              storageRoot(moved ? moved->getOperand() : e)) {
-        changed.insert(root->getName());
-        places.insert(root);
+    ast::Identifier *root = nullptr;
+    const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
+    if (u && u->getOpcode() == ast::UnaryOpcode::Move && !u->moveIsCopy()) {
+      ast::Expr *operand = u->getOperand();
+      ast::Type *ty = operand->getResolvedType();
+      if (ast::isMemType(ty)) {
+        root = movesBytes(u) ? storageRoot(operand) : nullptr;
+      } else if (auto *id = ast::dyn_cast<ast::Identifier>(operand);
+                 id && ast::isCountedRef(ty) &&
+                 !ast::isa<ast::AtomicType>(ty) && holdsBox(id->getName())) {
+        // (An `atomic` variable's read is its handle or its number,
+        // ExprEmitter::visitIdentifier, never a reference of its own.)
+        root = id;
       }
+      if (root)
+        moved.insert(root->getName());
+    } else if (e->isChangedByCall()) {
+      root = storageRoot(e);
+    }
+    if (root) {
+      changed.insert(root->getName());
+      places.insert(root);
+    }
   };
   for (ast::Expr *e : exprs)
     forEachEvaluated(e, findChanges);
@@ -238,6 +253,39 @@ void ModuleLowering::noteHeldReads(ast::Stmt *s) {
   };
   for (ast::Expr *e : exprs)
     forEachEvaluated(e, findReads);
+  if (moved.empty())
+    return;
+  // A string read from a variable the statement moves, whose value its
+  // user takes once the move is made (an operand, an argument, an indexed
+  // string; not a method's receiver, which is used where it is), is a
+  // string of its own: the callee given the moved value owns the string
+  // and may change it in place (#425).
+  std::vector<ast::Expr *> work(exprs.begin(), exprs.end());
+  while (!work.empty()) {
+    ast::Expr *x = work.back();
+    work.pop_back();
+    const auto *u = ast::dyn_cast<ast::UnaryExpr>(x);
+    const bool moves = u && u->getOpcode() == ast::UnaryOpcode::Move;
+    const auto *mc = ast::dyn_cast<ast::MethodCallExpr>(x);
+    forEachOperand(x, [&](ast::Expr *operand) {
+      work.push_back(operand);
+      if (moves || ast::isa<ast::MemberAccessExpr>(x) ||
+          (mc && operand == mc->getReceiver()) || !isStringRead(operand))
+        return;
+      const ast::Identifier *root = rootOf(operand);
+      if (root && moved.count(root->getName()))
+        DetachedReads.insert(operand);
+    });
+  }
+}
+
+bool ModuleLowering::isStringRead(const ast::Expr *e) const {
+  if (!ast::isa<ast::Identifier>(e) && !ast::isa<ast::MemberAccessExpr>(e) &&
+      !ast::isa<ast::SubscriptExpr>(e) && !ast::isa<ast::TupleIndexExpr>(e))
+    return false;
+  const ast::Type *ty = const_cast<ast::Expr *>(e)->getResolvedType();
+  return ty &&
+         ast::stripOptional(const_cast<ast::Type *>(ty)) == ASTCtx.getStrTy();
 }
 
 void ModuleLowering::Scope::declareInout(const std::string &name,

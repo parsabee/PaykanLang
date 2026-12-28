@@ -1143,9 +1143,13 @@ CodeGen enforced, now in one place.
   assignment of the default `__init__` is one.
 * **Weak references** (docs/language/16-memory.md): a `weak` local is
   a `local` of type `weak`, a `weak` field a field of type `weak`.  A
-  declaration or an assignment takes the value as a +1 box (as a variable's
-  initializer is taken), stores `weak.new` of it and releases the box; an
-  assignment `weak.release`s the old value first (a field's too).  A read
+  declaration or an assignment stores `weak.new` of the value: of a
+  variable's own box, which it keeps (so the weak local is an alias of the
+  variable, §12), of a null box for `None`, and of any other value taken as
+  a +1 box (as a variable's initializer is taken) and released once the
+  weak reference is made.  A conditional makes it in the branch taken, of
+  that branch's value.  An assignment then `weak.release`s the old value (a
+  field's too, but at a field's first store in `__init__`).  A read
   (`load` or `field.load`, then `weak.load`) is a fresh +1 box, or null:
   it is owned like a call's result (released after a print or a comparison,
   pending for a `match`, stored as-is in a variable or a field, passed as

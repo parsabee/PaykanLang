@@ -958,6 +958,15 @@ void ModuleLowering::emitElementInit(ast::Expr *e, ast::Type *ty,
     return;
   }
   if (ast::isCountedRef(ty)) { // the slot owns a reference
+    // An element destructured into a `weak` variable: its weak reference,
+    // made here (emitWeakOf), and none in the slot.
+    if (auto it = WeakElements.find(e); it != WeakElements.end()) {
+      if (Val weak = emitWeakOf(e, "elem.weak")) {
+        B.store(it->second, weak);
+        B.ptrStore(dst, Val::null(Type::Box));
+      }
+      return;
+    }
     if (Val box = emitAsShared(e))
       B.ptrStore(dst, box);
     return;

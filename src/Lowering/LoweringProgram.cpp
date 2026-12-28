@@ -12,6 +12,7 @@
 #include "ModuleName.h"
 #include "Names.h"
 #include "paykan/lowering/Lowering.h"
+#include "paykan/modules/ModuleCode.h"
 #include "paykan/pir/Verifier.h"
 
 #include <string_view>
@@ -132,6 +133,15 @@ pir::Module *ProgramLowering::lowerImport(const std::string &name) {
     return nullptr; // its importer reports it
 
   Modules.push_back(ml.takeModule());
+  // A module built from source whose code a module file holds is what its
+  // file will hold, before an importer is lowered against it: an importer
+  // then emits what the file drops (a copy's method its module does not
+  // call) as it does when the module comes from its file, so a program and
+  // its cache entries are the same whether the module was built in this
+  // run, read from the cache or not cached at all.
+  if (Resolver && Resolver->isBuiltModule(name))
+    if (const pkm::Interface *iface = Resolver->builtInterface(name))
+      modules::trimModuleCode(Modules.back(), *iface);
   ByCanonical[name] = &Modules.back();
   ByName[Modules.back().Name] = &Modules.back();
   return &Modules.back();
@@ -154,6 +164,25 @@ bool ModuleLowering::processImports(ast::TranslationUnit *tu) {
     PL.ClassOrigins.try_emplace(ed->getName(), Mod.Name);
     OwnTypes.insert(ed->getName());
   }
+
+  // The imported modules come first, by name, as a module loaded from its
+  // file has its dependencies (ModuleResolver::built sorts them): the
+  // program's modules are in one order whether each was built from source
+  // in this run or read from its file.
+  std::vector<std::string> byName;
+  for (auto *imp : tu->getImports())
+    for (auto &m : imp->getModules())
+      byName.push_back(module_name::canonicalImportName(imp->modulePath(m),
+                                                        imp->isSystem()));
+  std::sort(byName.begin(), byName.end());
+  byName.erase(std::unique(byName.begin(), byName.end()), byName.end());
+  for (const std::string &canonical : byName)
+    if (!PL.lowerImport(canonical)) {
+      // Nothing of this module can be lowered without it.
+      reportInternalError("lowering failed for imported module '" + canonical +
+                          "'");
+      return false;
+    }
 
   for (auto *imp : tu->getImports()) {
     for (auto &m : imp->getModules()) {

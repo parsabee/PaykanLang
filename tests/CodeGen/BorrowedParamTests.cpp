@@ -168,7 +168,7 @@ fn main() -> int {
 
   x: shared = Node("x" + "name");
   wx = Watcher(x);
-  nameAndNode(x.name, move x, wx);   // x's last use
+  nameAndNode(x.name, x, wx);   // x's last use
   report(wx, "in main, after nameAndNode");
   return 0;
 }
@@ -218,7 +218,7 @@ fn main() -> int {
   x: shared = Node("x" + "name");
   wx = Watch(x);
   c = wx.target != None;
-  f(x.name, c and g(move x), wx);
+  f(x.name, c and g(x), wx);
   io::println("after f: x is " + state(wx));
   return 0;
 }
@@ -281,8 +281,9 @@ fn main() -> int {
   g.expectNoLeaks("c1b_andand_var");
 }
 
-// `f(x.name, g(x))` (crit/c3_alias_sibling): x is moved into g, which drops it
-// before f is called; f gets a copy of x.name, and x dies in g as before.
+// `f(x.name, g(x))` (crit/c3_alias_sibling): x goes to g at its last use, and
+// g drops it before f is called; f gets a copy of x.name, and x dies in g as
+// before.
 TEST(BorrowedParams, AMoveIntoASiblingArgumentKeepsTheCopy) {
   LeakGuard g;
   pir::Statistics stats;
@@ -310,7 +311,7 @@ fn f(s: shared Str, k: int) -> int { return s.len() + k; }
 fn main() -> int {
   x: shared = Node("x" + "name");
   wx = Watch(x);
-  r = f(x.name, g(move x));
+  r = f(x.name, g(x));
   io::println("after f: x is " + state(wx) + " (" + Str(r) + ")");
   io::println("end of main");
   return 0;

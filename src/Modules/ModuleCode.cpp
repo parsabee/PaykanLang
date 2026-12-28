@@ -297,6 +297,45 @@ struct Held {
   pir::Type Ty = pir::Type::Void; ///< a Value's
 };
 
+/// Where the name of what a cell holds ends in @p rest: at its length or a
+/// suffix, a type argument's brackets aside.
+size_t cellNameEnd(std::string_view rest) {
+  size_t depth = 0, i = 0;
+  for (; i < rest.size(); ++i) {
+    if (rest[i] == '<')
+      ++depth;
+    else if (rest[i] == '>' && depth > 0)
+      --depth;
+    else if (depth == 0 && (rest[i] == '[' || rest[i] == '?'))
+      break;
+  }
+  return i;
+}
+
+/// Whether @p rest starts with an `atomic` that names a cell: what follows
+/// is a builtin type or an enum without payloads, what a cell holds, where
+/// a reference's name makes it the qualifier of a frozen object (sema's
+/// exportedCellContents reads the two apart the same way).
+bool namesCell(std::string_view rest, const DescribedTypes &types) {
+  static constexpr std::string_view kAtomic = "atomic ";
+  if (!rest.starts_with(kAtomic))
+    return false;
+  rest.remove_prefix(kAtomic.size());
+  const std::string_view name = rest.substr(0, cellNameEnd(rest));
+  // What a cell holds (ast::builtinKindOfName, `void` aside, which no cell
+  // holds): read here by name, as this library sees no AST.
+  static constexpr std::string_view kContents[] = {
+      names::kTypeInt,      names::kTypeI8,    names::kTypeI16,
+      names::kTypeI32,      names::kTypeI64,   names::kTypeU8,
+      names::kTypeU16,      names::kTypeU32,   names::kTypeU64,
+      names::kTypeUnsigned, names::kTypeFloat, names::kTypeF16,
+      names::kTypeF32,      names::kTypeF64,   names::kTypeBool,
+      names::kTypeChar};
+  return std::find(std::begin(kContents), std::end(kContents), name) !=
+             std::end(kContents) ||
+         among(types.Enums, name);
+}
+
 /// Whether the IFACE type @p type is a cell and nothing more: `atomic` and
 /// the name of what it holds, then the one length of a cell of an array
 /// (`atomic int`, `atomic int[4]`, `atomic $m::Tag`), behind the qualifiers
@@ -306,41 +345,9 @@ struct Held {
 /// int?[2]` is an array, of optional handles.
 bool isCell(std::string_view type, const DescribedTypes &types) {
   static constexpr std::string_view kAtomic = "atomic ";
-  // Where the name of what a cell holds ends: at its length or a suffix,
-  // a type argument's brackets aside.
-  const auto nameEnd = [](std::string_view rest) {
-    size_t depth = 0, i = 0;
-    for (; i < rest.size(); ++i) {
-      if (rest[i] == '<')
-        ++depth;
-      else if (rest[i] == '>' && depth > 0)
-        --depth;
-      else if (depth == 0 && (rest[i] == '[' || rest[i] == '?'))
-        break;
-    }
-    return i;
-  };
-  // `atomic` names a cell when what follows is a builtin type or an enum
-  // without payloads, what a cell holds, and the qualifier of a frozen
-  // object when it is a reference's name (sema's exportedCellContents reads
-  // the two apart the same way).
+  const auto nameEnd = cellNameEnd;
   const auto names = [&](std::string_view rest) {
-    if (!rest.starts_with(kAtomic))
-      return false;
-    rest.remove_prefix(kAtomic.size());
-    const std::string_view name = rest.substr(0, nameEnd(rest));
-    // What a cell holds (ast::builtinKindOfName, `void` aside, which no
-    // cell holds): read here by name, as this library sees no AST.
-    static constexpr std::string_view kContents[] = {
-        names::kTypeInt,      names::kTypeI8,    names::kTypeI16,
-        names::kTypeI32,      names::kTypeI64,   names::kTypeU8,
-        names::kTypeU16,      names::kTypeU32,   names::kTypeU64,
-        names::kTypeUnsigned, names::kTypeFloat, names::kTypeF16,
-        names::kTypeF32,      names::kTypeF64,   names::kTypeBool,
-        names::kTypeChar};
-    return std::find(std::begin(kContents), std::end(kContents), name) !=
-               std::end(kContents) ||
-           among(types.Enums, name);
+    return namesCell(rest, types);
   };
   static constexpr std::string_view kQualifiers[] = {
       "atomic ", "shared mutable ", "mutex ", "shared "};
@@ -385,14 +392,32 @@ bool isCell(std::string_view type, const DescribedTypes &types) {
 /// a scalar in its optional (`opt_i64` ...); and a cell (`atomic int`,
 /// `atomic int[4]`, one cell of four elements) by its handle, a `box`, so
 /// its optional is one too, and an array or a slice of those what an array
-/// or a slice is.  Nothing for a name that is none of these (one the
-/// interface does not describe).
+/// or a slice is; a qualified type as its type is.  Nothing for a name that
+/// is none of these (one the interface does not describe).
 std::optional<Held> heldAs(std::string_view type, const DescribedTypes &types) {
   using pir::Type;
   // Before the suffixes: the length of `atomic int[4]` is the cell's, and
   // so is the one of `shared atomic int[4]`, which is no array of anything.
   if (isCell(type, types))
     return Held{Held::Value, Type::Box};
+  // A qualified type is held as its type is (`shared Node` as `Node`, a
+  // `box`; `shared Node[4]` as an array): the qualifier says who may write
+  // it, not how it is held.
+  for (bool qualified = true; qualified;) {
+    qualified = false;
+    if (type.starts_with('@'))
+      type.remove_prefix(1);
+    if (namesCell(type, types))
+      break; // the cell's own `atomic`, a suffix after it (`atomic int?`)
+    for (std::string_view q :
+         {std::string_view("atomic "), std::string_view("shared mutable "),
+          std::string_view("mutex "), std::string_view("shared ")})
+      if (type.starts_with(q)) {
+        type.remove_prefix(q.size());
+        qualified = true;
+        break;
+      }
+  }
   // A tuple's or a function type's name starts with its parenthesis: what
   // follows the matching one says which (` -> R` a function type's), and
   // whether the name is a slice or an array of it, or its optional.
@@ -415,6 +440,10 @@ std::optional<Held> heldAs(std::string_view type, const DescribedTypes &types) {
   if (type.ends_with(']')) // `T[N]`
     return Held{Held::Memory};
   if (type.ends_with('?')) {
+    // No optional is of an optional (Sema refuses `T??`): the type inside
+    // ends with no `?`, so this recurses once, whatever the name.
+    if (type.ends_with("??"))
+      return std::nullopt;
     std::optional<Held> inner = heldAs(type.substr(0, type.size() - 1), types);
     if (!inner || inner->How == Held::Slice)
       return std::nullopt;

@@ -29,6 +29,7 @@
 
 #include <array>
 #include <ostream>
+#include <span>
 
 namespace paykan::llvm_codegen {
 
@@ -43,7 +44,7 @@ linkModules(const pir::Program &program,
     if (llvm::Linker::linkModules(*main, std::move(parts[i])))
       return Status::error("failed to link module '" + program.Modules[i].Name +
                            "'");
-  return std::move(main);
+  return main;
 }
 
 // -- Bitcode cache
@@ -134,13 +135,25 @@ std::string cachePath(const std::string &projectRoot,
   return std::string(path);
 }
 
-/// Write @p mod, translated for @p key, atomically (temporary file +
-/// rename) to @p path; best effort, a failure just leaves the entry absent.
+/// Write @p mod, translated for @p key, to @p path as a module file's cache
+/// entry is written (pkm::writeFileAtomically: a temporary file in its
+/// directory, made with one open, and a rename over whatever is there).
+/// Best effort: a failure leaves the entry as it was, and is said on
+/// @p verbose when given.
 void writeCacheFile(const llvm::Module &mod, llvm::StringRef key,
-                    llvm::StringRef path) {
-  auto parentDir = llvm::sys::path::parent_path(path);
-  if (!parentDir.empty() && llvm::sys::fs::create_directories(parentDir))
-    return;
+                    const std::string &moduleName, const std::string &path,
+                    std::ostream *verbose) {
+  auto cannot = [&](const std::string &why) {
+    if (verbose)
+      *verbose << "module " << moduleName << ": cannot write " << path << ": "
+               << why << "\n";
+  };
+  if (auto parentDir = llvm::sys::path::parent_path(path); !parentDir.empty())
+    if (std::error_code ec = llvm::sys::fs::create_directories(parentDir)) {
+      cannot("cannot create directory '" + parentDir.str() +
+             "': " + ec.message());
+      return;
+    }
   std::string bitcode;
   {
     llvm::raw_string_ostream os(bitcode);
@@ -150,20 +163,11 @@ void writeCacheFile(const llvm::Module &mod, llvm::StringRef key,
     llvm::WriteBitcodeToFile(mod, os, /*ShouldPreserveUseListOrder=*/true);
   }
   std::string entry = encodeCacheEntry(key, bitcode);
-  int fd = -1;
-  llvm::SmallString<256> tmpPath;
-  if (llvm::sys::fs::createUniqueFile(path + ".%%%%%%%%.tmp", fd, tmpPath))
-    return;
-  bool written;
-  {
-    llvm::raw_fd_ostream out(fd, /*shouldClose=*/true);
-    out << entry;
-    out.close();
-    written = !out.has_error();
-    out.clear_error();
-  }
-  if (!written || llvm::sys::fs::rename(tmpPath, path))
-    (void)llvm::sys::fs::remove(tmpPath);
+  if (Status s = pkm::writeFileAtomically(
+          path, std::span(reinterpret_cast<const uint8_t *>(entry.data()),
+                          entry.size()));
+      !s)
+    cannot(s.message());
 }
 
 /// The cached translation at @p path, or why it is not used (Why: "" when
@@ -314,7 +318,7 @@ compileProgram(const pir::Program &program, llvm::LLVMContext &ctx,
       // As it is read back from the cache.
       dropDebugInfoVersion(**part);
       if (cache.Write)
-        writeCacheFile(**part, key, path);
+        writeCacheFile(**part, key, module.Name, path, verbose);
       parts.push_back(std::move(*part));
       continue;
     }

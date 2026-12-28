@@ -116,6 +116,7 @@ private:
       Input.opt_level = in.OptLevel;
       Input.read_cache = in.ReadCache ? 1u : 0u;
       Input.write_cache = in.WriteCache ? 1u : 0u;
+      Input.verbose = in.Verbose ? 1u : 0u;
     }
 
     /// The failure of a call that returned @p rc: its error diagnostics,

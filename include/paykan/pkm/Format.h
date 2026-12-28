@@ -48,6 +48,12 @@ inline constexpr uint64_t kMaxFileSize = uint64_t(1) << 40;
 inline constexpr size_t kMaxManifestSize = size_t(1) << 20;
 inline constexpr uint64_t kMaxString = uint64_t(1) << 16;
 inline constexpr uint64_t kMaxList = uint64_t(1) << 16;
+/// How deep an exported type name in a module file nests (§3.2): each
+/// tuple, function type, task and parenthesis is a level.  Twice the
+/// source's limit (frontend::kMaxNesting), since an instance's type is its
+/// template's with its arguments put in, deeper than any the source writes;
+/// a module whose types nest deeper still has no module file.
+inline constexpr unsigned kMaxTypeNesting = 1024;
 
 /// The name of a known kind ("MANIFEST", "IFACE", ...), nullptr otherwise.
 const char *kindName(uint32_t kind);

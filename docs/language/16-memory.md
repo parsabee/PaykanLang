@@ -824,8 +824,9 @@ of a reference (the one an assignment replaces, say) while it uses an object it 
 reference to: a field's value reached through another variable, or anything reached through
 `self`. Where one branch of an `if` or one arm of a `match` hands the variable on and
 another does not, the other releases it when its scope ends. A copy of the variable while a
-`weak` local made from it (`u: weak = n;`) is in scope stays a copy, whether or not that local
-is read again, so the local reads the object until the variable's scope ends. `self`, `inout`
+`weak` local made from it (`u: weak = n;`, or `u: weak = if c then n else m;`, made from
+either) is in scope stays a copy, whether or not that local is read again, so the local reads
+the object until the variable's scope ends. `self`, `inout`
 parameters and locals, fields, array elements and the members of a tuple or struct, and
 `view` parameters and variables, are never transferred, and a lambda's captures are always
 copies. The compiler's `--stats` option counts the transfers it made ([docs/pir.md

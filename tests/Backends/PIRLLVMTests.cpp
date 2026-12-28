@@ -63,7 +63,10 @@ int jitPIR(const std::string &text, const std::vector<std::string> &args,
     return -1;
   }
   auto ctx = std::make_unique<llvm::LLVMContext>();
-  auto module = mlir_backend::compileProgram(*program, *ctx, "t", "");
+  auto module =
+      mlir_backend::compileProgram(*program, *ctx, "t", "", {}, nullptr,
+                                   /*readCache=*/false,
+                                   /*writeCache=*/false);
   if (!module) {
     err = module.status().message();
     return -1;
@@ -103,7 +106,10 @@ std::string translatePIR(const std::string &text, std::string &err) {
     return "";
   }
   llvm::LLVMContext ctx;
-  auto module = mlir_backend::compileProgram(*program, ctx, "t", "");
+  auto module =
+      mlir_backend::compileProgram(*program, ctx, "t", "", {}, nullptr,
+                                   /*readCache=*/false,
+                                   /*writeCache=*/false);
   if (!module) {
     err = module.status().message();
     return "";

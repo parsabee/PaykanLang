@@ -217,6 +217,11 @@ typedef struct PaykanBackendInput {
    * input whose struct_size ends before them reads as both 1. */
   uint32_t read_cache;
   uint32_t write_cache;
+  /* --verbose: 1 when a backend with a cache of its own says, one line
+   * each, why it did not use an entry it found, or that it could not write
+   * one, through PaykanHost.log at PAYKAN_LOG_INFO.  Appended after
+   * write_cache: an input whose struct_size ends before it reads as 0. */
+  uint32_t verbose;
 } PaykanBackendInput;
 
 /* What run() is asked to do. */

@@ -1325,6 +1325,40 @@ TEST(Lowering, ACallHoldsOnlyTheReadsOfTheClassesItMayLetGo) {
   }
 }
 
+// A `move` takes its variable's value away from an operand that read it
+// earlier (#425): the read is held until it is used, and a string read is
+// a string of its own (`clone`).  A read through the moved field of an
+// object (`d.b.n = consume(move d.b)`) is held too.  A string a method is
+// called on is used where it is read, and is not copied.  A read of another
+// variable than the one moved is not held.
+TEST(Lowering, AReadBeforeAMoveOfWhatItReadsIsHeld) {
+  auto l = lower(R"(
+    class Job { name: Str; n: int; }
+    class Two { b: Job; c: Job; }
+    fn drop(s: Str) -> Str { return "|"; }
+    fn consume(j: Job) -> int { return j.n; }
+    fn same(s: Str) -> Str { return s + drop(move s); }
+    fn other(k: Job, s: Str) -> Str { return k.name + drop(move s); }
+    fn field(d: Two) -> int { d.b.n = consume(move d.b); return 0; }
+    fn length(s: Str) -> int { return s.len() + drop(move s).len(); }
+    fn nameLength(j: Job) -> int { return j.name.len() + consume(move j); }
+    fn main() -> int { return 0; }
+  )");
+  ASSERT_TRUE(l.Ok) << l.Error;
+  for (const char *fn : {"length", "nameLength"}) {
+    std::string f = function(l.Text, fn);
+    EXPECT_EQ(count(f, "clone"), 0u) << fn << "\n" << f;
+  }
+  std::string f = function(l.Text, "same");
+  EXPECT_EQ(count(f, "vcall %clone.obj."), 1u) << f;
+  EXPECT_LT(f.find("vcall %clone.obj."), f.find("call @drop(")) << f;
+  f = function(l.Text, "field");
+  EXPECT_TRUE(heldAcross(f, defined(f, ", Two.b"), "call @consume(")) << f;
+  f = function(l.Text, "other");
+  EXPECT_EQ(count(f, "clone"), 0u) << f;
+  EXPECT_EQ(count(f, "retain "), 0u) << f;
+}
+
 // An object that dies runs its `__deinit__`, the program's code: one that
 // stores through a `weak` reference replaces a slot the object does not
 // hold.  So a read is held across a call that is handed such an object for
@@ -5118,6 +5152,47 @@ TEST(LoweringMoves, AStableReadOfAContainersStateKeepsTheHandOff) {
     EXPECT_TRUE(stableLoad(f, "ptr.load box, %self.addr")) << fn << "\n" << f;
     EXPECT_EQ(count(f, "retain "), 0u) << fn << "\n" << f;
   }
+}
+
+// A weak reference stored from a conditional is made in the branch taken,
+// of the variable's own box (#423): no copy of the variable is made for
+// it, so none can become a transfer that leaves the weak reference the
+// object's last.  While the weak local is in scope, the calls given `a` and
+// `b` get copies.  A conditional stored in a strong variable still hands
+// its variable on at its last use.
+TEST(LoweringMoves, AWeakStoreOfAConditionalCopiesNoVariable) {
+  auto l = lowerMoved(R"(
+    class Holder { back: weak Node?; }
+    fn local(c: bool, a: shared Node, b: shared Node) -> int {
+      w: weak Node? = if c then a else b;
+      return take(a) + take(b);
+    }
+    fn field(c: bool, a: shared Node, b: shared Node,
+             h: shared mutable Holder) {
+      h.back = if c then a else b;
+    }
+    fn strong(c: bool, a: shared Node, b: shared Node) -> shared Node {
+      let s: shared = if c then a else b;
+      return s;
+    }
+    fn main() -> int { return 0; }
+  )");
+  ASSERT_TRUE(l.Ok) << l.Error;
+  for (const char *fn : {"local", "field"}) {
+    std::string f = function(l.Text, fn);
+    EXPECT_EQ(count(f, "weak.new %a."), 1u) << fn << "\n" << f;
+    EXPECT_EQ(count(f, "weak.new %b."), 1u) << fn << "\n" << f;
+    EXPECT_EQ(count(f, "null box"), 0u) << fn << "\n" << f;
+  }
+  std::string f = function(l.Text, "local");
+  EXPECT_EQ(count(f, "retain "), 2u) << f;
+  // The parameters' own releases, and the old weak reference's.
+  f = function(l.Text, "field");
+  EXPECT_EQ(count(f, "retain "), 0u) << f;
+  EXPECT_EQ(count(f, "  release "), 3u) << f;
+  EXPECT_EQ(count(f, "weak.release "), 1u) << f;
+  f = function(l.Text, "strong");
+  EXPECT_EQ(count(f, "null box"), 2u) << f;
 }
 
 // -- Box parameters (docs/pir.md §3) and the copies an argument may be lent

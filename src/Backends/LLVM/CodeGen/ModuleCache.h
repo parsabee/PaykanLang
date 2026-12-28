@@ -57,7 +57,8 @@ struct ModuleCache {
 /// Translate every module of @p program with @p translate into one linked
 /// module named @p moduleName, serving imported modules from the bitcode
 /// cache when what @p text gives for them is unchanged (and refreshing it
-/// otherwise; why an entry was not used goes to @p verbose, when given),
+/// otherwise; why an entry was not used, and an entry that could not be
+/// written, goes to @p verbose, when given),
 /// as far as @p cache is read and written.  The main module is never
 /// cached.  Then link the part of each module's @p compiled code the
 /// program uses: only what the program (or code linked before it)

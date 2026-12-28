@@ -66,7 +66,7 @@ struct ModuleResolver::Entry {
   /// Loaded: what ReadFrontend made of the file, until
   /// takeFrontendData() takes it.
   std::shared_ptr<void> Frontend;
-  bool KeepUncached = false; ///< Built: not cacheable()
+  bool KeepUncached = false; ///< Built: not one of builtModules()
   /// Built: the cache entry writeCacheEntry() wrote ("" before, or when it
   /// could not be written).
   std::filesystem::path Written;
@@ -107,6 +107,19 @@ bool definesMain(const pir::Module &m) {
       [&](const pir::Function &f) { return m.defines(f) && f.Name == "main"; });
 }
 
+/// The verifier's @p errors on one line, `; ` between them: a message that
+/// carries them is one line of --verbose, and what a caller adds after it
+/// (`; building from source`) stays on that line.
+std::string oneLine(const std::vector<pir::VerifyError> &errors) {
+  std::string out;
+  for (const pir::VerifyError &e : errors) {
+    if (!out.empty())
+      out += "; ";
+    out += e.str();
+  }
+  return out;
+}
+
 /// "<verb> <what>" with the manifest's toolchain numbers, the shape of the
 /// §8.2 error.
 std::string describeProducer(const pkm::File &f) {
@@ -125,6 +138,14 @@ StatusOr<ModuleContents> readModuleContents(const pkm::File &file,
                                             const ObjectCheck &checkObject,
                                             const FrontendRead &readFrontend) {
   ModuleContents out;
+  // The IFACE the file was written with: CODE is checked against the types
+  // of an interface only as far as it holds them differently.
+  const std::optional<support::Hash256> &written = file.manifest().Iface;
+  if (!written)
+    return Status::error("has no record of its IFACE section in its MANIFEST");
+  if (*written != file.ifaceHash())
+    return Status::error("has an IFACE section that is not the one it was "
+                         "written with");
   StatusOr<pkm::Interface> iface =
       pkm::readInterface(file.section(pkm::Kind::Iface), canonical);
   if (!iface)
@@ -150,9 +171,8 @@ StatusOr<ModuleContents> readModuleContents(const pkm::File &file,
     return Status::error("has a bad CODE section: it names module '" +
                          (*code).Name + "'");
   if (auto errors = pir::verify(*code); !errors.empty())
-    return Status::error(
-        "has a bad CODE section: it does not verify:\n" +
-        names::withoutHiddenPrefixes(pir::formatErrors(errors)));
+    return Status::error("has a bad CODE section: it does not verify: " +
+                         names::withoutHiddenPrefixes(oneLine(errors)));
   if (Status s = checkCodeMatchesInterface(*code, out.Iface); !s)
     return Status::error("has an IFACE section that does not match its CODE: " +
                          names::withoutHiddenPrefixes(s.message()));
@@ -589,8 +609,8 @@ Status ModuleResolver::checkLinks(const pir::Module &code) const {
   std::vector<pir::VerifyError> errors = pir::verifyLinks(code, resolved);
   if (errors.empty())
     return Status::ok();
-  return Status::error("it does not match the modules it names:\n" +
-                       names::withoutHiddenPrefixes(pir::formatErrors(errors)));
+  return Status::error("it does not match the modules it names: " +
+                       names::withoutHiddenPrefixes(oneLine(errors)));
 }
 
 // -- Sema's reports
@@ -801,12 +821,14 @@ StatusOr<std::vector<uint8_t>> ModuleResolver::encodeFile(
   m.Producer = {"paykan", kVersion};
   m.PluginApi = PAYKAN_PLUGIN_API_VERSION;
 
+  std::vector<uint8_t> ifaceBytes = pkm::writeInterface(iface);
+  m.Iface = support::sha256(ifaceBytes);
   std::vector<uint8_t> code = pir::binary::encode(module);
   std::vector<uint8_t> symidx =
       pir::binary::encodeSymbolIndex(pir::binary::index(code));
   pkm::Writer w;
   w.add(pkm::Kind::Manifest, pkm::kFlagRequired, pkm::encodeManifest(m));
-  w.add(pkm::Kind::Iface, pkm::kFlagRequired, pkm::writeInterface(iface));
+  w.add(pkm::Kind::Iface, pkm::kFlagRequired, std::move(ifaceBytes));
   if (!templates.empty())
     w.add(pkm::Kind::Tmpl, pkm::kFlagRequired,
           std::vector<uint8_t>(templates.begin(), templates.end()));
@@ -814,7 +836,23 @@ StatusOr<std::vector<uint8_t>> ModuleResolver::encodeFile(
   w.add(pkm::Kind::SymIdx, 0, std::move(symidx));
   if (object)
     w.add(pkm::Kind::Object, pkm::kFlagRequired, pkm::writeObject(*object));
-  return w.finish();
+  StatusOr<std::vector<uint8_t>> bytes = w.finish();
+  if (!bytes)
+    return bytes;
+  // No file is written that a reader would refuse: a name longer than a
+  // string of the file may be, or a type nested deeper than a reader
+  // follows (pkm::kMaxTypeNesting), which an instance's can be.  The module
+  // then has no cache entry, and --emit-pkm says why.
+  StatusOr<pkm::File> file = pkm::File::read(*bytes);
+  if (!file)
+    return Status::error("its module file would not be read back: " +
+                         file.status().message());
+  if (StatusOr<ModuleContents> back =
+          readModuleContents(*file, canonical, nullptr, Opts.ReadFrontend);
+      !back)
+    return Status::error("its module file would not be read back: it " +
+                         back.status().message());
+  return bytes;
 }
 
 void ModuleResolver::keepUncached(const std::string &canonical) {
@@ -822,14 +860,18 @@ void ModuleResolver::keepUncached(const std::string &canonical) {
     it->second->KeepUncached = true;
 }
 
-std::vector<std::string> ModuleResolver::cacheable() const {
+std::vector<std::string> ModuleResolver::builtModules() const {
   std::vector<std::string> names;
-  if (!Opts.WriteCache)
-    return names;
   for (const auto &[name, entry] : Entries)
     if (entry->State == Entry::State::Built && !entry->KeepUncached)
       names.push_back(name);
   return names;
+}
+
+bool ModuleResolver::isBuiltModule(const std::string &canonical) const {
+  auto it = Entries.find(canonical);
+  return it != Entries.end() && it->second->State == Entry::State::Built &&
+         !it->second->KeepUncached;
 }
 
 const pkm::Interface *
@@ -896,7 +938,7 @@ Status ModuleResolver::writeModuleFile(
       encodeFile(canonical, iface, deps, *sourceBytes, code, templates, object);
   if (!bytes)
     return bytes.status();
-  return pkm::writeFileAtomically(out, *bytes);
+  return pkm::writeOutputFile(out, *bytes);
 }
 
 } // namespace paykan::modules

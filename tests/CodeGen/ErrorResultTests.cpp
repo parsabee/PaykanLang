@@ -3757,3 +3757,61 @@ fn main() -> int {
                 "generic error set"),
             "5\nA\n1\nB\n2\n6\nheld bad 4\n9\n2\n");
 }
+
+// A set value's `message()` called through a part of what holds it (#525):
+// a field of a struct and of a class, the field of a field, a tuple's
+// element, an array's element, and a field read in a generic function,
+// with and without a bound.  Each is the member's message.
+TEST(ErrorResultCodeGen, ASetValuesMessageThroughAPartIsItsMembers) {
+  EXPECT_EQ(run(R"pkn(struct W<T> { v: T; }
+struct Two<T> { w: W<T>; }
+class H<T> { v: T; }
+fn show<T is Raisable>(w: view W<T>) -> Str => w.v.message();
+fn showAny<T>(w: view W<T>) -> Str => w.v.message();
+fn f(c: bool) -> int ! A | B {
+  if c { raise A(); }
+  raise B();
+}
+fn each(c: bool) {
+  match f(c) {
+    n: int { io::println(n); }
+    e: _ {
+      let w = W(move e);
+      io::println(w.v.message() + show(w) + showAny(w));
+    }
+  }
+  match f(c) {
+    n: int { io::println(n); }
+    e: _ { io::println(H(move e).v.message()); }
+  }
+  match f(c) {
+    n: int { io::println(n); }
+    e: _ {
+      let t = Two(W(move e));
+      io::println(t.w.v.message());
+    }
+  }
+  match f(c) {
+    n: int { io::println(n); }
+    e: _ {
+      let p = (move e, 1);
+      io::println(p.0.message() + Str(p.1));
+    }
+  }
+  match f(c) {
+    n: int { io::println(n); }
+    e: _ {
+      let xs = [move e];
+      io::println(xs[0].message() + Str(xs[0].message().len()));
+    }
+  }
+}
+fn main() -> int {
+  each(False);
+  each(True);
+  return 0;
+}
+)pkn",
+                "set value message"),
+            "BBB\nB\nB\nB1\nB1\nAAA\nA\nA\nA1\nA1\n");
+}
