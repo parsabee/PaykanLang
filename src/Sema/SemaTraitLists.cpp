@@ -96,8 +96,6 @@ bool Sema::addListImpls(ast::TranslationUnit *tu) {
         ok = false;
         continue;
       }
-      if (ast::isa<ast::EnumDecl>(d))
-        continue; // an enum has no blocks
       // (`is !Cloneable` beside a block for it: checkOptOutConflicts.)
       if (!ast::traitEntryNegated(d, i) &&
           blocks.declares(nameOf(d), params.size(),
@@ -107,6 +105,9 @@ bool Sema::addListImpls(ast::TranslationUnit *tu) {
                   typeName(list[i]) +
                   "' and also has a bounded block for it: drop one");
         ok = false;
+        // An enum's entry is checked of each instance (checkEnumTraits).
+        if (ast::isa<ast::EnumDecl>(d))
+          BadEnumEntries.insert(list[i]);
       }
     }
   }
@@ -597,14 +598,19 @@ bool Sema::checkEnumTraits(const ast::EnumDecl *ed, ast::EnumType *et,
       continue;
     }
     if (traitImplOwner(et, *tr)) {
-      const std::string *before = listedAs(et, *tr);
-      error(loc, "enum '" + typeName(et) + "' lists '" + traitRefName(*tr) +
-                     "' twice" +
-                     (before && *before != typeName(entry)
-                          ? " ('" + *before + "' and '" + typeName(entry) + "')"
-                          : "") +
-                     ": a trait is named once in an 'is' list");
-      ok = false;
+      // Another entry resolved to this trait (`Into<int>` and `Into<i64>`
+      // of one alias).  Declared by a block too: once, as a class's or a
+      // struct's entry is.
+      if (const std::string *before = listedAs(et, *tr)) {
+        error(loc,
+              "enum '" + typeName(et) + "' lists '" + traitRefName(*tr) +
+                  "' twice" +
+                  (*before != typeName(entry)
+                       ? " ('" + *before + "' and '" + typeName(entry) + "')"
+                       : "") +
+                  ": a trait is named once in an 'is' list");
+        ok = false;
+      }
       continue;
     }
     // A trait with methods: the enum's `impl` blocks have them (#578), as a

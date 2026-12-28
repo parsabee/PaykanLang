@@ -4655,14 +4655,14 @@ private:
                    const ast::TypeParamBounds &bounds,
                    const std::vector<ast::Type *> &args,
                    ast::SourceLocation loc);
-  /// The error for @p arg, given for @p param of template @p tmpl, which
-  /// does not implement @p trait, a bound of it, for the reason @p why
-  /// ("" for none) (checkBounds).
   /// A note for an unmet bound of another module's trait @p tr: that this
   /// module declares a trait of the same name, which @p arg implements and
   /// which is a different trait.  Nothing when it does not, or when the
   /// trait is this module's own or built in.
   void noteSameNamedTrait(const TraitRef &tr, ast::Type *arg);
+  /// The error for @p arg, given for @p param of template @p tmpl, which
+  /// does not implement @p trait, a bound of it, for the reason @p why
+  /// ("" for none) (checkBounds).
   static std::string unmetBoundError(const std::string &arg,
                                      const std::string &trait,
                                      const std::string &tmpl,
