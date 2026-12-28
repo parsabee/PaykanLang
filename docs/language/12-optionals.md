@@ -592,7 +592,8 @@ Assigning `None` to an optional field releases whatever it held.
 
 An **array of optionals**, `Node?[n]`, may hold `None` in any slot: `xs[i] = None` works,
 `xs[i]` is a `Node?`, and the array releases only its present elements. An array itself
-cannot be optional for now (`int[3]?` is an error).
+may be optional (`int[3]?`): held in place, as a tuple's optional is, and unwrapped by an
+arm naming the array's type (`v: int[3]`).
 
 ```pkn
 xs: Node?[2] = [None, Node(1)];
@@ -688,7 +689,6 @@ Retaining, releasing and destroying an absent optional are no-ops. See [Memory](
 |-------|---------|
 | `optional type 'void?' is not supported` | `void?` (at parse time, or a type argument `void`) |
 | `nested optional type 'T??' is not supported` | a written `T??`, or a template's `T?` instantiated with an optional `T` |
-| `a fixed-size array ('int[3]') can only be a local variable, a parameter, a result or a class field for now` | `int[3]?`: a fixed-size array cannot be optional |
 | `cannot use optional 'T?' as 'T' without unwrapping (use match)` | narrowing on declaration / assignment / return / argument / field or array store; member access, method call, subscript, operator or unary on a `T?`; a tuple index (`t.0`) on an optional tuple, or destructuring one (`a, b = t;`) |
 | `cannot compare optional 'T?' with non-optional 'U'; compare against None or unwrap it with match` | `opt == present` |
 | `operands of '==' have mismatched types 'A?' and 'B?'` | two optionals of unrelated types |

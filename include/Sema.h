@@ -1554,12 +1554,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     return t;
   }
   /// What resolveType was allowed for the annotation it resolves (the
-  /// one-shot flags FixedArrayAllowed and the like).
+  /// one-shot flags SliceAllowed and InferredLengthAllowed).
   struct TypeFlags {
-    bool Fixed;
     bool Inferred;
     bool Slice;
-    const char *NoArray;
   };
   /// Where the annotation being resolved leaves its qualifier: the part's
   /// frame, or the whole place's (SlotForms).
@@ -1658,22 +1656,15 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   bool checkNotVoidValue(ast::Type *ty, const std::string &name,
                          ast::SourceLocation loc);
 
-  // -- Fixed-size arrays (docs/language/09-arrays.md)
+  // -- Arrays (docs/language/09-arrays.md)
   //
-  // For now only a local variable, a parameter, a result and a class field
-  // have a `T[n]` type (set around the resolveType of its annotation, which
-  // takes the flag), of scalars, enums, references or other such arrays.
+  // A fixed-size array `T[n]` is a value, of scalars, enums, references,
+  // values or other such arrays; a slice `T[]` is a `view` or `inout`
+  // parameter's type only.
 
-  bool FixedArrayAllowed = false;
   /// Set around the resolveType of a `view` or `inout` parameter's type:
   /// only there is `T[]` (a slice) a type.
   bool SliceAllowed = false;
-  /// Set around the resolveType of a type that cannot be an array yet,
-  /// though a fixed-size array may parse there to be reported later (a
-  /// struct's or a variant's field) or is reported at once (a tuple's
-  /// element): what holds it, for the slice error's hint, which suggests
-  /// a fixed-size array only where one would do.
-  const char *NoArrayHolder = nullptr;
   /// Set around the resolveType of a variable declaration's annotation when
   /// it has an initializer: only there can a length be `_` (inferred).
   bool InferredLengthAllowed = false;
@@ -1683,8 +1674,6 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// The bytes @p ty takes inline in a fixed-size array; -1 when it cannot
   /// be an element (yet) or holds over kMaxFixedArrayElements elements.
   static int64_t fixedElementBytes(const ast::Type *ty);
-  /// True when @p ty is, or holds, a fixed-size array (or a slice).
-  bool holdsFixedArray(const ast::Type *ty);
   /// True when a length of the fixed-size array @p ty is `_`.
   static bool hasInferredLength(const ast::Type *ty);
   /// @p ty with each `_` length replaced by @p from's at the same depth;
@@ -1695,22 +1684,17 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// Why @p arg cannot be passed for the slice @p param, appended to the
   /// argument's error ("" when @p param is not a slice).
   static std::string sliceArgNote(const ast::Type *param, const ast::Type *arg);
-  /// Report a fixed-size array (@p ty) where only a local can have one yet,
-  /// @p where; returns false.
-  bool errorFixedArrayHere(ast::SourceLocation loc, ast::Type *ty,
-                           const std::string &where);
+  /// Report the slice @p ty as a value, @p where; returns false.
+  bool errorSliceHere(ast::SourceLocation loc, ast::Type *ty,
+                      const std::string &where);
   /// False (after reporting it) when a type argument of @p name can hold no
-  /// value of its own: a fixed-size array (not yet) or `void` (none).
+  /// value of its own: a slice or `void` (none).
   bool checkTypeArgs(const std::string &name,
                      const std::vector<ast::Type *> &args,
                      ast::SourceLocation loc);
   /// checkTypeArgs of @p arg, type argument @p i (from 0) of @p name.
   bool checkTypeArg(const std::string &name, size_t i, ast::Type *arg,
                     ast::SourceLocation loc);
-  /// False (after reporting it) for a `view` or `inout` result (@p mode) of
-  /// a fixed-size array @p retTy, which is not supported yet.
-  bool checkFixedResult(ast::Type *retTy, ast::ParamMode mode,
-                        ast::SourceLocation loc);
   /// The `let` local the place @p e is part of (its value): an element of a
   /// fixed-size array, a field of a struct, or a chain of those; "" when it
   /// is not one.
@@ -2257,14 +2241,6 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   std::shared_ptr<modules::ModuleResolver> OwnedResolver;
 
 public:
-  /// What a struct holds in place, found once its fields are all resolved
-  /// (settleStruct): they never change after.
-  struct StructFacts {
-    /// Every struct it holds in place is settled and closed too, so nothing
-    /// it holds can change; the other facts are final only then.
-    bool Closed = false;
-    bool HoldsFixedArray = false;
-  };
   struct ModuleTemplates;
 
   /// Info about an already-analyzed module.  Public (with ModuleCache) so
@@ -3370,11 +3346,12 @@ private:
   /// @p target is a struct being populated, which no settled and closed
   /// struct holds.
   bool holdsStruct(const ast::Type *ty, const ast::StructType *target);
-  /// Records the facts of @p st, whose fields are all resolved
-  /// (SettledStructs).
+  /// Records @p st, whose fields are all resolved (SettledStructs).
   void settleStruct(const ast::StructType *st);
-  /// The facts of the structs whose fields are all resolved, by struct.
-  std::unordered_map<const ast::StructType *, StructFacts> SettledStructs;
+  /// The structs whose fields are all resolved, each true when it is closed:
+  /// every struct it holds in place is settled and closed too, so nothing it
+  /// holds can change.
+  std::unordered_map<const ast::StructType *, bool> SettledStructs;
   /// Instantiated structs in creation order (injectInstantiations).
   std::vector<ast::StructDecl *> InstantiatedStructDecls;
   std::vector<ast::StructDecl *> ForeignInstantiatedStructDecls;

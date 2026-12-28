@@ -331,9 +331,7 @@ ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
     typeSlot() = {};
     success = Ctx.getVoidTy();
   } else {
-    // Held as a variant's field is (docs/language/07-enums.md): a fixed-size
-    // array is not one yet.
-    FixedArrayAllowed = true;
+    // Held as a variant's field is (docs/language/07-enums.md).
     success = resolveType(success, loc, context);
     if (!success)
       return nullptr;
@@ -343,11 +341,6 @@ ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
           typeName(Ctx.getFallibleType(Ctx.getVoidTy(), members)), imports);
       error(at, context.str() + " cannot have type 'void ! ...': " +
                     importsFirst(imports) + "write '" + code + "'");
-      return nullptr;
-    }
-    if (ast::isa<ast::FixedArrayType>(success)) {
-      error(at, "a result's value cannot be a fixed-size array ('" +
-                    typeName(ft) + "')");
       return nullptr;
     }
     // (A cell is allowed: it is move-only, so the result holding it is too,

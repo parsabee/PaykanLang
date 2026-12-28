@@ -703,3 +703,231 @@ TEST(FixedArray, RepeatLiteralsOfReferences) {
         << e.StdErr;
   }
 }
+
+// A struct's or a variant's field may be a fixed-size array (#521), held in
+// place: copied, cloned and moved with its struct, its elements places
+// (an `inout` argument, an `inout` arm's writes), released with it.
+TEST(FixedArray, StructAndVariantFields) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    import ::collections as cl;
+    class Node { v: int; }
+    struct P { a: int[3]; names: Str[2]; }
+    struct R { nodes: Node[2]; n: int; }
+    enum Sh { Tri(sides: int[3], tags: Str[2]), Dot }
+    fn bump(n: inout int) { n = n + 1; }
+    fn grow(p: inout P) { p.a[2] = p.a[2] * 10; }
+    fn main() -> int {
+      p = P([1, 2, 3], ["ab", "c"]);
+      q = p.clone();
+      q.a[0] = 9;
+      q.names[1] = "zz";
+      bump(p.a[1]);
+      grow(p);
+      io::println(Str(p.a[0]) + " " + Str(p.a[1]) + " " + Str(p.a[2]) + " " + p.names[1]);
+      io::println(Str(q.a[0]) + " " + q.names[1] + " " + Str(q.a == p.a) + " " + Str(q.names.len()));
+      r = move q;
+      io::println(r.names[0] + r.names[1]);
+      ps = cl::List<P>();
+      ps.push(move r);
+      io::println(ps.at(0).names[1]);
+      k = R([Node(1), Node(2)], 3);
+      k.nodes[1].v = 20;
+      m = move k;
+      io::println(Str(m.nodes[0].v + m.nodes[1].v + m.n));
+      s = Sh::Tri([3, 4, 5], ["x", "y"]);
+      match s { t: inout Tri { t.sides[0] = 30; t.tags[1] = "yy"; } Dot { } }
+      match s { t: view Tri { io::println(Str(t.sides[0] + t.sides[2]) + " " + t.tags[1]); } Dot { io::println("dot"); } }
+      u = Sh::Dot;
+      match u { t: view Tri { io::println(t.tags[0]); } Dot { io::println("dot"); } }
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "1 3 30 c\n9 zz False 2\nabzz\nzz\n24\n35 yy\ndot\n");
+  g.expectNoLeaks("StructAndVariantFields");
+}
+
+// An array is a tuple's element, an optional's value (a literal, a
+// variable, a call or None), a result's value and a type argument: a
+// generic class's field, a list's, a map's and a box's element (#521).
+TEST(FixedArray, TupleElementsOptionalsAndTypeArguments) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    import ::collections as cl;
+    import ::memory as mem;
+    class Bad is Raisable { view fn message() -> Str => "bad"; }
+    class Holder<T is Copyable> { v: T; view fn get() -> T => self.v; }
+    fn id<T>(x: T) -> T { return x; }
+    fn pick(c: bool) -> Str[2] ! Bad {
+      if c { return ["p", "q"]; }
+      raise Bad();
+    }
+    fn mk(n: int) -> int[2]? {
+      if n > 0 { return [n, n + 1]; }
+      return None;
+    }
+    fn show(o: view Str[2]?) {
+      match o { v: view Str[2] { io::println(v[0] + v[1]); } None { io::println("none"); } }
+    }
+    fn main() -> int {
+      t = (1, ["a", "b"]);
+      n, names = move t;
+      io::println(Str(n) + names[1]);
+      u: (int[2], Str) = ([4, 5], "u");
+      io::println(Str(u.0[1]) + u.1);
+      a = [7, 8];
+      o: int[2]? = a;
+      match o { v: int[2] { io::println(v[1]); } None { io::println(0); } }
+      match mk(3) { v: int[2] { io::println(v[0] + v[1]); } None { io::println(0); } }
+      match mk(0) { v: int[2] { io::println(v[0]); } None { io::println("none"); } }
+      so: Str[2]? = ["s", "t"];
+      show(so);
+      so = None;
+      show(so);
+      h = Holder([1, 2, 3]);
+      io::println(h.get()[2]);
+      l = cl::List<Str[2]>();
+      l.push(["x", "yy"]);
+      l.push(["zzz", "w"]);
+      io::println(l.at(1)[0] + Str(l.len()));
+      m = cl::HashMap<Str, int[2]>();
+      m.put("k", [10, 11]);
+      io::println(m.get("k")[1]);
+      let b = mem::Box(["p", "q"]);
+      io::println(b.get()[1]);
+      io::println(id([6, 7])[0]);
+      match pick(True) { v: Str[2] { io::println(v[1]); } !e: Bad { io::println(e.message()); } }
+      match pick(False) { v: Str[2] { io::println(v[1]); } !e: Bad { io::println(e.message()); } }
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut,
+            "1b\n5u\n8\n7\nnone\nst\nnone\n3\nzzz2\n11\nq\n6\nq\nbad\n");
+  g.expectNoLeaks("TupleElementsOptionalsAndTypeArguments");
+}
+
+// A conditional's arms may be arrays (#541): literals, variables, calls and
+// arrays of arrays, into a local, an annotated one and a result.
+TEST(FixedArray, Conditionals) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    fn pick(c: bool, a: int[2], b: int[2]) -> int[2] {
+      return if c then a else b;
+    }
+    fn mk(n: int) -> int[2] { return [n, n + 1]; }
+    fn main() -> int {
+      c = 2;
+      k = if c > 1 then [1, 2] else [3, 4];
+      io::println(Str(k[0]) + " " + Str(pick(c < 1, [1, 2], [3, 4])[0]));
+      j: int[2] = if c < 1 then mk(10) else mk(20);
+      io::println(j[1]);
+      a = ["p", "qq"];
+      b = ["rrr", "s"];
+      w = if c > 5 then a.clone() else move b;
+      io::println(w[0] + a[1]);
+      x = if c > 1 then ["m", "n"] else ["o", "p"];
+      io::println(x[1]);
+      g = if c > 1 then [[1, 2], [3, 4]] else [[0, 0], [0, 0]];
+      io::println(g[1][0]);
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "1 3\n21\nrrrqq\nn\n3\n");
+  g.expectNoLeaks("Conditionals");
+}
+
+// A `view` or `inout` result of an array (#524): part of a `view` or `inout`
+// parameter (a struct's field, a row) or of `self`, read and written
+// through it, and passed on to a slice.
+TEST(FixedArray, BorrowedResults) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    struct Pair { names: Str[2]; n: int; }
+    fn names(p: view Pair) -> view Str[2] { return p.names; }
+    fn namesMut(p: inout Pair) -> inout Str[2] { return p.names; }
+    fn row(m: view int[2][3], i: int) -> view int[3] { return m[i]; }
+    fn rowMut(m: inout int[2][3], i: int) -> inout int[3] { return m[i]; }
+    fn total(xs: view int[3]) -> int { return xs[0] + xs[1] + xs[2]; }
+    fn fill(xs: inout int[]) { xs[0] = 100; }
+    class Grid {
+      cells: int[3];
+      view fn r() -> view int[3] { return self.cells; }
+      fn w() -> inout int[3] { return self.cells; }
+    }
+    fn main() -> int {
+      p = Pair(["ab", "c"], 1);
+      n: view = names(p);
+      io::println(n[0] + names(p)[1]);
+      w: inout = namesMut(p);
+      w[1] = "zz";
+      io::println(p.names[1]);
+      m = [[1, 2, 3], [4, 5, 6]];
+      io::println(Str(total(row(m, 1))) + " " + Str(row(m, 0)[2]));
+      q: inout = rowMut(m, 0);
+      q[1] = 50;
+      fill(rowMut(m, 1));
+      io::println(Str(m[0][1]) + " " + Str(m[1][0]));
+      g = Grid([7, 8, 9]);
+      x: inout = g.w();
+      x[0] = 70;
+      io::println(Str(g.r()[0]) + " " + Str(total(g.r())));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "abc\nzz\n15 3\n50 100\n70 87\n");
+  g.expectNoLeaks("BorrowedResults");
+}
+
+// A requirement takes a slice and an array and returns an array or a borrow
+// of one (#513), called on the class and through a bound.
+TEST(FixedArray, TraitRequirements) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    trait Rows {
+      view fn sum(xs: view int[]) -> int;
+      view fn second(a: int[3]) -> int;
+      view fn made() -> int[3];
+      fn put(xs: inout int[]);
+      view fn r() -> view int[3];
+      fn w() -> inout int[3];
+    }
+    class C is Rows {
+      cells: int[3];
+      view fn sum(xs: view int[]) -> int {
+        t = 0;
+        for i in 0..xs.len() { t = t + xs[i]; }
+        return t;
+      }
+      view fn second(a: int[3]) -> int => a[1];
+      view fn made() -> int[3] => [1, 2, 3];
+      fn put(xs: inout int[]) { xs[0] = 42; }
+      view fn r() -> view int[3] { return self.cells; }
+      fn w() -> inout int[3] { return self.cells; }
+    }
+    fn through<T is Rows>(t: inout T) -> int {
+      a = t.made();
+      t.put(a);
+      x: inout = t.w();
+      x[2] = 5;
+      return t.sum(a) + t.second(t.made()) + t.r()[2];
+    }
+    fn main() -> int {
+      c = C([0, 0, 0]);
+      io::println(c.sum(c.made()) + c.second(c.made()));
+      io::println(through(c));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "8\n54\n");
+  g.expectNoLeaks("TraitRequirements");
+}

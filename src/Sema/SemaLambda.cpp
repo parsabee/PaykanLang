@@ -257,7 +257,6 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
   std::vector<ast::Qualifier> paramQuals;
   bool ok = true;
   for (ast::Param &p : node->getMutableParams()) {
-    FixedArrayAllowed = true;
     SliceAllowed = p.Mode != ast::ParamMode::Value;
     TypeContext what("parameter '" + p.getName() + "'");
     what.setFunction(enclosingFunction());
@@ -291,7 +290,6 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
   ast::Type *retTy = inferred ? nullptr : Ctx.getVoidTy();
   ast::Qualifier resultQual;
   if (!inferred && node->getReturnType()) {
-    FixedArrayAllowed = true; // a result may be a fixed-size array
     TypeContext what("the lambda's result");
     what.setFunction(enclosingFunction());
     // Its qualifier is its function type's (#368).

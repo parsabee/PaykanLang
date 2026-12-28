@@ -3456,12 +3456,13 @@ inline bool isValueOptional(const Type *ty) {
 }
 
 /// Returns true for an optional of a value held in memory, a tuple's, a
-/// struct's or a tagged union's (`(int, Str)?`, `Point?`): held in place as
-/// a presence flag and the value (laid out as the tuple `(bool, T)`), None
-/// all zeros.
+/// struct's, a tagged union's or a fixed-size array's (`(int, Str)?`,
+/// `Point?`, `int[3]?`): held in place as a presence flag and the value
+/// (laid out as the tuple `(bool, T)`), None all zeros.
 inline bool isMemOptional(const Type *ty) {
   auto *ot = dyn_cast<OptionalType>(ty);
   return ot && (isa<TupleType>(ot->getInnerType()) ||
+                isa<FixedArrayType>(ot->getInnerType()) ||
                 isTaggedUnion(ot->getInnerType()));
 }
 
@@ -3547,14 +3548,15 @@ inline bool mayBeStringLiteral(Type *ty, const Type *str, const Type *obj) {
 /// Returns true when a value of type @p src stored into a slot of type
 /// @p dst becomes the present value of an optional first: a plain primitive
 /// (`int`) or an enum flowing into an optional of one (`int?`, `float?`
-/// after int -> float promotion, `Suit?`), or a tuple or a struct into the
-/// optional of it.
+/// after int -> float promotion, `Suit?`), or a tuple, a struct, a fixed-size
+/// array or a tagged union into the optional of it.
 inline bool wrapsInOptional(const Type *dst, const Type *src) {
   if (!src)
     return false;
   if (isValueOptional(dst))
     return isa<BuiltinType>(src) || isa<EnumType>(src);
-  return isMemOptional(dst) && (isa<TupleType>(src) || isTaggedUnion(src));
+  return isMemOptional(dst) && (isa<TupleType>(src) ||
+                                isa<FixedArrayType>(src) || isTaggedUnion(src));
 }
 
 } // namespace ast

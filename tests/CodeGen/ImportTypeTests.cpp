@@ -277,3 +277,55 @@ fn main() -> int {
   EXPECT_EQ(r.ExitCode, 11);
   std::filesystem::remove_all(tmpDir);
 }
+
+// An imported module's struct and variant fields, optional and tuple results,
+// `inout` result and trait requirements of fixed-size arrays (#521, #524,
+// #513), used by an importer.
+TEST(Module, AnImportedModulesFixedSizeArrays) {
+  auto tmpDir = paykan::test::tempDir() / "pkn_cg_imported_arrays";
+  std::filesystem::remove_all(tmpDir);
+  writeTempFile(tmpDir.string(), "lib/geo.pkn",
+                R"(struct Tri { sides: int[3]; tags: Str[2]; }
+enum Shape { Poly(pts: int[4]), Dot }
+trait Rows { view fn r() -> view int[3]; fn put(xs: inout int[]); }
+class G is Rows {
+  cells: int[3];
+  view fn r() -> view int[3] { return self.cells; }
+  fn put(xs: inout int[]) { xs[0] = self.cells[0]; }
+}
+fn row(m: inout int[2][3], i: int) -> inout int[3] { return m[i]; }
+fn maybe(n: int) -> int[2]? { if n > 0 { return [n, n]; } return None; }
+fn pair(n: int) -> (int, int[2]) { return (n, [n, n + 1]); }
+fn sides<T is Rows>(t: view T) -> int { return t.r()[1]; }
+)");
+  auto mainPath = writeTempFile(tmpDir.string(), "main.pkn", R"(import ::io;
+import ::collections as cl;
+import lib::geo as g;
+fn main() -> int {
+  t = g::Tri([3, 4, 5], ["a", "b"]);
+  ts: g::Tri[2] = [t.clone(), g::Tri([6, 7, 8], ["c", "d"])];
+  ts[1].sides[0] = 60;
+  io::println(Str(ts[0].sides[2] + ts[1].sides[0]) + ts[1].tags[0]);
+  s = g::Shape::Poly([1, 2, 3, 4]);
+  match s { p: view Poly { io::println(p.pts[3]); } Dot { } }
+  c = g::G([9, 8, 7]);
+  a = [0, 0];
+  c.put(a);
+  io::println(Str(a[0]) + " " + Str(g::sides(c)));
+  m = [[1, 2, 3], [4, 5, 6]];
+  r: inout = g::row(m, 1);
+  r[2] = 66;
+  io::println(m[1][2]);
+  match g::maybe(4) { v: int[2] { io::println(v[1]); } None { } }
+  io::println(g::pair(5).1[1]);
+  return 0;
+}
+)");
+  LeakGuard g;
+  auto r = compileAndRunFile(mainPath);
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "65c\n4\n9 8\n66\n4\n6\n");
+  g.expectNoLeaks("AnImportedModulesFixedSizeArrays");
+  std::filesystem::remove_all(tmpDir);
+}

@@ -261,7 +261,7 @@ bool Sema::checkRequirement(const ast::FuncDecl *fn, const StringSet &params,
   // `Conv<Str>`, and `atomic Q` one for a `Conv<int>` and an error for a
   // `Conv<Node>`.  `atomic (Q, int)` is an error for every argument.
   ast::ASTCloner cloner(Ctx, {});
-  const TypeFlags none{false, false, false, nullptr};
+  const TypeFlags none{false, false};
   const std::string what =
       "method '" + fn->getName() + "' of trait '" + traitName + "'";
   if (ast::Type *ret = fn->getReturnType()) {
@@ -280,12 +280,16 @@ bool Sema::checkRequirement(const ast::FuncDecl *fn, const StringSet &params,
       return false;
     }
     const std::string param = "parameter '" + p.getName() + "' of " + what;
+    // A borrow may be a slice, as a method's parameter may.
+    const bool slice = p.Mode != ast::ParamMode::Value;
     if (namesParam(p.ParamType, params)) {
       if (!checkBoundArgument(p.ParamType, params, p.Loc, param,
-                              PartKind::Whole, none))
+                              PartKind::Whole, {false, slice}))
         return false;
-    } else if (!resolveValueType(cloner.cloneType(p.ParamType), p.Loc, param)) {
-      return false;
+    } else {
+      SliceAllowed = slice;
+      if (!resolveValueType(cloner.cloneType(p.ParamType), p.Loc, param))
+        return false;
     }
   }
   return true;
@@ -337,6 +341,7 @@ bool Sema::resolveRequirement(const ast::FuncDecl *fn, const Subst &subst,
     }
     here.Part = "parameter '" + p.getName() + "' of " + what;
     here.PartLoc = p.Loc;
+    SliceAllowed = p.Mode != ast::ParamMode::Value; // as declareMethod's
     const SlotType slot =
         resolveValueSlot(cloner.cloneType(p.ParamType),
                          block.isValid() ? block : p.Loc, here.Part);
@@ -549,7 +554,7 @@ bool Sema::checkBoundTrait(ast::Type *b, const StringSet &params,
     // changes: no stand-in is put for a parameter, and nothing is
     // instantiated for one.
     if (!checkBoundArgument(arg, params, loc, what, PartKind::TypeArgument,
-                            {false, false, false, nullptr}))
+                            {false, false}))
       return false;
   }
   return true;
@@ -562,7 +567,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
   // Looked at as resolveType looks at it, part by part (Sema.cpp), for
   // what it finds whatever the parameters are.  A part that names no
   // parameter is resolved as a use resolves it.
-  const TypeFlags none{false, false, false, nullptr};
+  const TypeFlags none{false, false};
   // A parameter: what each use gives.
   if (ast::isa<ast::ClassType>(ann))
     return true;
@@ -570,13 +575,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     // resolveQualifiedAnnotation: the inner type, then what the qualifier
     // qualifies, as checkQualifierApplies and checkPartQualifier say.
     ast::Type *inner = qt->getInnerType();
-    // A fixed array under `atomic` is the cell's contents, wherever the
-    // cell is (resolveQualifiedAnnotation).
-    TypeFlags innerFlags = flags;
-    if (qt->getQualifier().Form == ast::QualForm::Atomic &&
-        ast::isa<ast::FixedArrayType>(inner))
-      innerFlags.Fixed = true;
-    if (!checkBoundArgument(inner, params, loc, context, kind, innerFlags))
+    if (!checkBoundArgument(inner, params, loc, context, kind, flags))
       return false;
     const ast::Qualifier q = qt->getQualifier();
     switch (boundShape(inner)) {
@@ -614,9 +613,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     // cell's contents), then a number, a `bool` or a `char`, or a fixed
     // array of them.
     ast::Type *inner = at->getInnerType();
-    const TypeFlags contents{ast::isa<ast::FixedArrayType>(inner), false, false,
-                             nullptr};
-    if (!checkBoundArgument(inner, params, loc, context, kind, contents))
+    if (!checkBoundArgument(inner, params, loc, context, kind, none))
       return false;
     const ast::Type *element = inner;
     if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(inner))
@@ -646,7 +643,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     }
     const TypeContext element(context, {" element"});
     return checkBoundArgument(st->getElementType(), params, loc, element,
-                              PartKind::Element, {true, false, false, nullptr});
+                              PartKind::Element, none);
   }
   if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ann)) {
     // resolveFixedArrayAnnotation: an array of arrays is one, its innermost
@@ -671,8 +668,6 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     if (!checkBoundArgument(Ctx.getQualifiedType(held, elem), params, loc,
                             element, PartKind::Element, none))
       return false;
-    if (!flags.Fixed)
-      return errorFixedArrayHere(loc, ft, context.str());
     if (hasInferredLength(ft)) {
       if (flags.Inferred)
         return true; // its size is checked once its lengths are inferred
@@ -725,7 +720,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
       const std::string n = std::to_string(i + 1);
       const TypeContext what(context, {" parameter ", n});
       const ast::ParamMode mode = fnt->getMode(i);
-      const TypeFlags part{true, false, mode != ast::ParamMode::Value, nullptr};
+      const TypeFlags part{false, mode != ast::ParamMode::Value};
       ast::Type *p =
           Ctx.getQualifiedType(fnt->getParamQual(i), fnt->getParamType(i));
       if (namesParam(p, params)) {
@@ -756,20 +751,18 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
         return false;
     }
     const TypeContext result(context, {" result"});
-    const TypeFlags fixed{true, false, false, nullptr};
     ast::Type *r =
         Ctx.getQualifiedType(fnt->getResultQual(), fnt->getReturnType());
     if (namesParam(r, params))
       return checkBoundArgument(r, params, loc, result, PartKind::FunctionPart,
-                                fixed);
+                                none);
     ast::Qualifier q;
-    return resolveBoundPart(r, loc, result, PartKind::FunctionPart, fixed, q) !=
+    return resolveBoundPart(r, loc, result, PartKind::FunctionPart, none, q) !=
            nullptr;
   }
   if (auto *tt = ast::dyn_cast<ast::TupleType>(ann);
       tt && !ast::isa<ast::StructType>(ann)) {
-    // resolveTupleAnnotation: each element, none an array or `void`.
-    const TypeFlags part{false, false, false, "a tuple element"};
+    // resolveTupleAnnotation: each element, none `void`.
     for (size_t i = 0; i < tt->getArity(); ++i) {
       const std::string n = std::to_string(i);
       const TypeContext element(context, {" element ", n});
@@ -777,13 +770,13 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
           Ctx.getQualifiedType(tt->getElemQual(i), tt->getElementType(i));
       if (namesParam(e, params)) {
         if (!checkBoundArgument(e, params, loc, element, PartKind::Element,
-                                part))
+                                none))
           return false;
         continue;
       }
       ast::Qualifier q;
       ast::Type *t =
-          resolveBoundPart(e, loc, element, PartKind::Element, part, q);
+          resolveBoundPart(e, loc, element, PartKind::Element, none, q);
       if (!t)
         return false;
       if (t == Ctx.getVoidTy()) {
@@ -817,27 +810,15 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     ast::Type *success = rt->getSuccessType();
     if (!namesParam(success, params)) {
       ast::Qualifier q;
-      ast::Type *resolved = resolveBoundPart(success, loc, context, kind,
-                                             {true, false, false, nullptr}, q);
+      ast::Type *resolved =
+          resolveBoundPart(success, loc, context, kind, none, q);
       return resolved &&
              checkUnrelatedMembers(members, setText, resolved, at, named);
     }
-    if (!checkBoundArgument(success, params, loc, context, kind,
-                            {true, false, false, nullptr}))
+    if (!checkBoundArgument(success, params, loc, context, kind, none))
       return false;
-    // Then what no result holds yet, whatever its arguments are: a
-    // fixed-size array or a cell.  (Whether a parameter may be held in a
-    // result is each use's.)
-    const ast::Type *held = success;
-    while (const auto *qt = ast::dyn_cast<ast::QualifiedType>(held))
-      held = qt->getInnerType();
-    if (ast::isa<ast::FixedArrayType>(held)) {
-      error(at, "a result's value cannot be a fixed-size array ('" +
-                    typeName(rt) + "')");
-      return false;
-    }
-    // (A cell is allowed: it is move-only, so the result holding it is too.)
-    // Two related members are wrong whatever the arguments are.
+    // (Whether a parameter may be held in a result is each use's.)  Two
+    // related members are wrong whatever the arguments are.
     return checkUnrelatedMembers(members, setText, success, at, named);
   }
   return true; // a task: what it holds is each use's
@@ -870,10 +851,8 @@ ast::Type *Sema::resolveBoundPart(ast::Type *part, ast::SourceLocation loc,
   // caller gives the part (the one-shot flags it takes).
   ast::ASTCloner cloner(Ctx, {});
   ast::Type *copy = cloner.cloneType(part);
-  FixedArrayAllowed = flags.Fixed;
   InferredLengthAllowed = flags.Inferred;
   SliceAllowed = flags.Slice;
-  NoArrayHolder = flags.NoArray;
   return resolvePart(copy, loc, context, kind, qual);
 }
 

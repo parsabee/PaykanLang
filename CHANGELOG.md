@@ -1022,6 +1022,24 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- A fixed-size array was a value only as a local, a parameter, a result and a class's
+  field (#521): a struct's or a variant's field was refused as "cannot be a fixed-size
+  array yet", and a tuple element, an optional (`int[3]?`), a result's value (`int[3] !
+  E`) and a type argument (`mem::Box<int[3]>`, `cl::List<Str[2]>`, a generic function's
+  inferred `T`) with "can only be a local variable, a parameter, a result or a class field
+  for now". Each is now held in place as any value is: copied, cloned and moved with what
+  holds it, its elements places, released with it. An optional array is unwrapped by an
+  arm naming its type (`v: int[3]`). A slice written in any of these places is told that an
+  array has a length (`int[3]`).
+- A conditional whose arms are fixed-size arrays (`if c then [1, 2] else [3, 4]`) was
+  refused (#541).
+- A `view` or `inout` result of a fixed-size array (`-> view int[3]`, `-> inout int[3]`)
+  was refused as "not supported yet" (#524): it is a borrow as any type's is, of an array
+  that is part of `self` or of a `view` or `inout` parameter.
+- A trait's requirement could not take a slice (`xs: view int[]`) or a fixed-size array,
+  nor return one (#513): it was refused where the trait is declared, with messages that
+  were untrue of what was written. A requirement takes what a method takes, and a class
+  meets it and is called through a bound with those types.
 - A trait requirement that is wrong for every implementation was reported again for each
   `impl` block (#511, #512): an error type that is not Raisable (`-> int ! Node`) or a
   bound its own types break (`-> cl::HashSet<Self>` of a trait whose check waited) was the

@@ -186,10 +186,8 @@ fn main() -> int {
                 "variable 'q' names generic struct 'Pair' without type "
                 "arguments (write 'Pair<...>')",
                 "'Plain' is not a generic struct and takes no type arguments",
-                "'Plain' is not generic and takes no type arguments",
-                "type argument 1 of 'Bad': a fixed-size array ('int[2]') can "
-                "only be a local variable, a parameter, a result or a class "
-                "field for now"});
+                "'Plain' is not generic and takes no type arguments"});
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics; // `Bad<int[2]>` is fine
 }
 
 TEST(GenericStruct, Inference) {

@@ -308,25 +308,10 @@ bool Sema::populateStructType(ast::StructDecl *sd, ast::StructType *st) {
       ok = false;
       continue;
     }
-    // Resolved as a class field is (so a fixed-size array parses), then
-    // the array is reported: a struct cannot hold one yet, like a tuple.
-    FixedArrayAllowed = true;
-    NoArrayHolder =
-        st->getVariantEnum() ? "a variant's field" : "a struct field";
+    // As a class field is: a fixed-size array is held in place.
     const auto [fty, fieldQual] = // the prototype's
         resolveValueSlot(field->getType(), field->getLocation(), context);
     if (!fty) {
-      ok = false;
-      continue;
-    }
-    // (A cell field is allowed: the cell is move-only, so the struct holding
-    // it is too, and no copy of the struct shares it.)
-    if (holdsFixedArray(fty)) {
-      error(field->getLocation(),
-            context.str() + " has type '" + typeName(fty) +
-                (st->getVariantEnum()
-                     ? "': a variant's field cannot be a fixed-size array yet"
-                     : "': a struct field cannot be a fixed-size array yet"));
       ok = false;
       continue;
     }
