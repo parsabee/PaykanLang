@@ -1083,6 +1083,16 @@ static bool isSubclassType(const ast::Type *sub, const ast::Type *super) {
 ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
                                      const ast::MethodDecl *overridden,
                                      uint16_t flags, bool &ok) {
+  ast::MethodDecl *md = resolveMethodDecl(method, owner, overridden, flags, ok);
+  if (!md)
+    RefusedMethods.insert({owner, method->getName()});
+  return md;
+}
+
+ast::MethodDecl *Sema::resolveMethodDecl(ast::FuncDecl *method,
+                                         ast::Type *owner,
+                                         const ast::MethodDecl *overridden,
+                                         uint16_t flags, bool &ok) {
   const std::string className = typeName(owner);
   struct SelfGuard {
     ast::Type *&Slot, *Saved;

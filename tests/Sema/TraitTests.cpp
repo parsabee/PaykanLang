@@ -611,7 +611,9 @@ fn main() -> int {
 // requirement writes the part it is in: two blocks of one trait are two
 // errors, and two requirements one block breaks are two, each with its own
 // note.  Base reported a result's error at the requirement, with nothing
-// saying which block it was for.
+// saying which block it was for.  A method the block does not write is no
+// error of its own then: no method meets a requirement that is wrong
+// (#512).
 TEST(Traits, ARequirementsPartABlockBreaksIsNotedForTheBlock) {
   auto r = semaCheck(R"(import ::collections as cl;
 import ::error as err;
@@ -627,9 +629,9 @@ impl Conv<Node> for C;
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
-  // (And the four methods the two classes do not write, the waiting checks'
-  // blocks'.)
-  EXPECT_EQ(r.ErrorCount, 8u) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics, "does not implement 'view fn"), 0u)
+      << r.Diagnostics;
   const std::string cell = "error: 'atomic ";
   const std::string moveOnly =
       "' does not implement trait 'Copyable', which 'Other' requires of 'W': "
@@ -654,6 +656,257 @@ fn main() -> int { return 0; }
   }
   EXPECT_EQ(countOf(r.Diagnostics, ":5:29: error"), 0u) << r.Diagnostics;
   EXPECT_EQ(countOf(r.Diagnostics, ".pkn:6:"), 2u) << r.Diagnostics;
+}
+
+// A requirement wrong for every implementation is the trait's error, once,
+// where the requirement writes it and as it writes it: a block of the trait
+// gets no copy (#511), and no "does not implement" for a method no
+// signature could meet, whether the check failed at once or waited for the
+// blocks (#512), and a call through a bound of it is a follow-on.
+TEST(Traits, ARequirementWrongForEveryBlockIsTheTraitsErrorOnce) {
+  const std::string raisable =
+      "' does not implement trait 'Raisable': declare it 'class Node is "
+      "Raisable', and add 'view fn message() -> Str' in an 'impl Node' "
+      "block\n";
+  struct Case {
+    const char *Program;
+    std::string Errors;
+  };
+  const Case cases[] = {
+      {R"(class Node;
+trait Src { view fn read() -> int ! Node; }
+class C;
+impl Src for C { view fn read() -> int { return 1; } }
+class D;
+impl Src for D;
+fn main() -> int { return 0; }
+)",
+       ":2:37: error: 'Node' in 'int ! Node" + raisable},
+      {R"(class Node;
+trait R<U> { view fn r() -> U ! Node; }
+class C;
+impl R<int> for C { view fn r() -> int => 1; }
+class D;
+impl R<bool> for D { view fn r() -> bool => True; }
+fn main() -> int { return 0; }
+)",
+       ":2:33: error: 'Node' in 'U ! Node" + raisable},
+      // A call through a bound of it is a follow-on.
+      {R"(class Node;
+trait Src { view fn read() -> int ! Node; }
+class C is Src { view fn read() -> int => 1; }
+fn use<T is Src>(t: view T) -> int { return try t.read(); }
+fn main() -> int { return use(C()) + use(C()); }
+)",
+       ":2:37: error: 'Node' in 'int ! Node" + raisable},
+      {R"(class Node { v: int; }
+class Other<W is Copyable> { w: W; }
+trait Conv<Q> { view fn cv(o: view Other<Node>) -> Q; }
+class C;
+impl Conv<int> for C;
+class D;
+impl Conv<bool> for D;
+fn main() -> int { return 0; }
+)",
+       ":3:28: error: 'Node' does not implement trait 'Copyable', which "
+       "'Other' requires of 'W': a unique reference, a 'Str' or a task is "
+       "move-only\n"},
+      {R"(class Node { v: int; }
+class Other<W is Copyable> { w: W; }
+trait Conv { view fn cv(o: view Other<Node>) -> int; }
+class C;
+impl Conv for C;
+fn main() -> int { return 0; }
+)",
+       ":3:25: error: 'Node' does not implement trait 'Copyable', which "
+       "'Other' requires of 'W': a unique reference, a 'Str' or a task is "
+       "move-only\n"},
+  };
+  for (const Case &c : cases) {
+    auto r = semaCheck(c.Program);
+    EXPECT_EQ(errorsAndNotes(r.Diagnostics), c.Errors) << c.Program;
+  }
+}
+
+// A call through a bound is the requirement as the receiver's block meets
+// it, which that block resolved and reported: the calls report nothing of
+// it, two calls in one instance included, which reported it twice under one
+// note and stopped the compiler (#512).
+TEST(Traits, ACallThroughABoundReportsNothingOfItsRequirement) {
+  auto r = semaCheck(R"(import ::collections as cl;
+trait Keyed { view fn peers() -> cl::HashSet<Self>; }
+class C;
+impl Keyed for C {
+  view fn peers() -> cl::HashSet<C> { return cl::HashSet<C>(); }
+}
+fn use<T is Keyed>(t: view T) -> int {
+  let p = t.peers();
+  let q = t.peers();
+  return 0;
+}
+fn main() -> int { return use(C()); }
+)");
+  const std::string hashable = "error: 'C' does not implement trait "
+                               "'Hashable', which 'cl::HashSet' requires of "
+                               "'K'\n";
+  EXPECT_EQ(errorsAndNotes(r.Diagnostics),
+            ":5:3: " + hashable + ":4:1: " + hashable +
+                ":2:34: note: in the result of method 'peers' of trait "
+                "'Keyed'\n:5:46: " +
+                hashable)
+      << r.Diagnostics;
+
+  // The same through an `is` list and through a generic block's instance.
+  auto s = semaCheck(R"(import ::collections as cl;
+trait Keyed { view fn peers() -> cl::HashSet<Self>; }
+struct S is Keyed { n: int; }
+impl S { view fn peers() -> cl::HashSet<S> { return cl::HashSet<S>(); } }
+fn need<T is Keyed>(t: view T) -> int { let p = t.peers(); return 0; }
+class Bx<T> { v: T; }
+impl Keyed for Bx<T> { view fn peers() -> cl::HashSet<Bx<T>> { return cl::HashSet<Bx<T>>(); } }
+fn main() -> int { return need(S(1)) + need(S(2)) + need(Bx<int>(1)) + need(Bx<int>(2)); }
+)");
+  EXPECT_EQ(s.Diagnostics.find("of 'need<"), std::string::npos)
+      << s.Diagnostics;
+  EXPECT_EQ(countOf(s.Diagnostics, "error:"), 6u) << s.Diagnostics;
+
+  // A subclass's call, by its superclass's block.
+  auto sub = semaCheck(R"(import ::collections as cl;
+trait Keyed { view fn peers() -> cl::HashSet<Self>; }
+class Base;
+impl Keyed for Base { view fn peers() -> cl::HashSet<Base> { return cl::HashSet<Base>(); } }
+class Sub extn Base;
+fn use<T is Keyed>(t: view T) -> int { let p = t.peers(); return 0; }
+fn main() -> int { return use(Sub()); }
+)");
+  EXPECT_EQ(sub.Diagnostics.find("'Sub'"), std::string::npos)
+      << sub.Diagnostics;
+  EXPECT_EQ(countOf(sub.Diagnostics, "error:"), 3u) << sub.Diagnostics;
+
+  // And a trait wrong at once: its error alone, for every call.
+  auto wrong = semaCheck(R"(trait Keyed { view fn peers() -> Nope; }
+class C;
+impl Keyed for C { view fn peers() -> int => 1; }
+fn use<T is Keyed>(t: view T) -> int { let p = t.peers(); let q = t.peers(); return 0; }
+fn main() -> int { return use(C()); }
+)");
+  EXPECT_EQ(errorsAndNotes(wrong.Diagnostics),
+            ":1:15: error: method 'peers' of trait 'Keyed' has unknown class "
+            "type 'Nope'\n")
+      << wrong.Diagnostics;
+}
+
+// An instance a block fails is dropped: its other blocks are not checked,
+// of a class, a struct or an enum, a block or an `is` entry.  (An enum's
+// `is` entries are compared together, before the blocks.)
+TEST(Traits, AnInstanceABlockFailsHasNoOtherBlockChecked) {
+  auto r = semaCheck(R"(trait A { view fn a() -> int; }
+trait B { view fn b() -> int; }
+struct Sx<T> is A & B { v: T; }
+impl Sx<T> { view fn a() -> T? => None; view fn b() -> T? => None; }
+enum Ex<T> is A & B { P(v: T), Q }
+impl Ex<T> { view fn a() -> T? => None; view fn b() -> T? => None; }
+class Gx<T> { v: T; }
+impl A for Gx<T> { view fn a() -> T? => None; }
+impl B for Gx<T> { view fn b() -> T? => None; }
+struct Hx<T> { v: T; }
+impl A for Hx<T> { view fn a() -> T? => None; }
+impl B for Hx<T> { view fn b() -> T? => None; }
+enum Fx<T> { P(v: T), Q }
+impl A for Fx<T> { view fn a() -> T? => None; }
+impl B for Fx<T> { view fn b() -> T? => None; }
+class Holder { s: Sx<Str>?; e: Ex<Str>?; g: Gx<Str>?; h: Hx<Str>?; f: Fx<Str>?; }
+fn main() -> int { return 0; }
+)");
+  const auto at = [](const char *where, const char *kind, const char *type,
+                     const char *note) {
+    return std::string(where) + ": error: 'view fn a() -> Str?' of " + kind +
+           " '" + type + "' does not match 'view fn a() -> int' of trait " +
+           "'A'\n:16:" + note + ": note: in instantiation of '" + type +
+           "' requested here\n";
+  };
+  const std::string ex = "' requested here\n";
+  EXPECT_EQ(errorsAndNotes(r.Diagnostics),
+            ":5:15: error: 'Ex<Str>' is 'A' but its 'view fn a() -> Str?' "
+            "does not match 'view fn a() -> int'\n"
+            ":16:29: note: in instantiation of 'Ex<Str>" +
+                ex +
+                ":5:19: error: 'Ex<Str>' is 'B' but its 'view fn b() -> "
+                "Str?' does not match 'view fn b() -> int'\n"
+                ":16:29: note: in instantiation of 'Ex<Str>" +
+                ex + at(":4:14", "struct", "Sx<Str>", "16") +
+                at(":8:20", "class", "Gx<Str>", "42") +
+                at(":11:20", "struct", "Hx<Str>", "55") +
+                at(":14:20", "enum", "Fx<Str>", "68"))
+      << r.Diagnostics;
+}
+
+// A method whose signature is refused is that error alone: the trait it
+// would meet does not say the type lacks it (#556), in an `is` list or a
+// block, of the type or a superclass.
+TEST(Traits, ARefusedMethodIsNotMissingFromItsTrait) {
+  struct Case {
+    const char *Program;
+    const char *Errors;
+  };
+  const Case cases[] = {
+      {R"(class _P is Raisable { view fn message() -> Str => "p"; }
+trait Src { view fn read() -> Str ! _P; }
+class K is Src { view fn read() -> Str ! _P => "k"; }
+class L;
+impl Src for L { view fn read() -> Str ! _P => "l"; }
+fn main() -> int { return 0; }
+)",
+       ":3:18: error: method 'read' of 'K' is public but its error set names "
+       "the private type '_P'; make the method private or the type public\n"
+       ":5:18: error: method 'read' of 'L' is public but its error set names "
+       "the private type '_P'; make the method private or the type public\n"},
+      {R"(trait Src { view fn get() -> int; view fn put(q: int) -> int; }
+class K is Src {
+  view fn get() -> Nope => 1;
+  view fn put(self: int) -> int => 1;
+}
+fn main() -> int { return 0; }
+)",
+       ":3:3: error: method 'get' in 'K' has unknown class type 'Nope'\n"
+       ":4:15: error: 'self' cannot be used as a parameter name of method "
+       "'put' in class 'K'; it is the implicit receiver\n"},
+      {R"(class _Q { n: int; }
+trait Src { view fn get() -> int; view fn put(q: int) -> int; }
+class Base { view fn get() -> _Q => _Q(1); }
+class Sub extn Base is Src { view fn put(q: _Q) -> int => 1; }
+struct S is Src { n: int; }
+impl S { view fn get() -> Nope => 1; view fn put(q: int) -> int => 1; }
+fn main() -> int { return 0; }
+)",
+       ":3:14: error: method 'get' of 'Base' is public but its result names "
+       "the private type '_Q'; make the method private or the type public\n"
+       ":4:30: error: method 'put' of 'Sub' is public but parameter 'q' "
+       "names the private type '_Q'; make the method private or the type "
+       "public\n"
+       ":6:10: error: method 'get' in 'S' has unknown class type 'Nope'\n"},
+      // A refused override: the superclass's method does not stand in for
+      // it, for the class or one below it.  A method that overrides a
+      // refused one is the type's own.
+      {R"(trait Src { view fn read() -> int; }
+class Base { view fn read() -> Str => "b"; }
+class Sub extn Base is Src { view fn read() -> Nope => 1; }
+class Base2 { view fn read() -> Nope => 1; }
+class Sub2 extn Base2 is Src { view fn read() -> Str => "s"; }
+class Mid extn Base { view fn read() -> Nope => 1; }
+class Low extn Mid is Src { view fn other() -> int => 1; }
+fn main() -> int { return 0; }
+)",
+       ":3:30: error: method 'read' in 'Sub' has unknown class type 'Nope'\n"
+       ":4:15: error: method 'read' in 'Base2' has unknown class type 'Nope'\n"
+       ":6:23: error: method 'read' in 'Mid' has unknown class type 'Nope'\n"
+       ":5:32: error: 'view fn read() -> Str' of class 'Sub2' does not match "
+       "'view fn read() -> int' of trait 'Src'\n"},
+  };
+  for (const Case &c : cases) {
+    auto r = semaCheck(c.Program);
+    EXPECT_EQ(errorsAndNotes(r.Diagnostics), c.Errors) << c.Program;
+  }
 }
 
 // Two members of a requirement's error set that a block's arguments make

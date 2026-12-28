@@ -1022,6 +1022,24 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- A trait requirement that is wrong for every implementation was reported again for each
+  `impl` block (#511, #512): an error type that is not Raisable (`-> int ! Node`) or a
+  bound its own types break (`-> cl::HashSet<Self>` of a trait whose check waited) was the
+  trait's error and then each block's, and two identical copies stopped a debug build with
+  "the same diagnostic was reported twice"; an empty block was also told it lacked the
+  method. Each block is compared with the trait once the checks that wait for the `impl`
+  blocks are made, and a trait whose own checks failed is that error alone.
+- A call through a bound resolved its requirement again (#512): each call re-reported what
+  the receiver's block had already reported, and two calls in one instance stopped a debug
+  build. A call through a trait whose requirement names an unknown type did the same. A
+  call reads the requirement as the receiver's block met it, a subclass's by its
+  superclass's block, and a call through a trait whose own checks failed reports nothing
+  more.
+- A method whose signature is refused was then reported missing from its type's trait
+  (#556), with advice to add the method it already declares: a private type in its result,
+  a parameter or an error set, an unknown type, or a `self` parameter. A refused override
+  was compared through the superclass's method instead. The refused signature is the
+  error, for a trait in the `is` list or a block, of the type or a superclass.
 - An enum's `is` entry beside a block for the same trait was refused as listing the trait
   twice (`enum E<T> is Conv<T>` with `impl Conv<T> for E<T>`), for each instance of a
   generic enum, where a class's or a struct's entry and block declare the trait once. An

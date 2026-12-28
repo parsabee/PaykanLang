@@ -238,7 +238,8 @@ bool Sema::checkTraitDecls(ast::TranslationUnit *tu) {
             paramsOk && checkBinderName(p.getName(), p.Loc,
                                         /*binds=*/false, "a parameter name");
       // A check that waits for the `impl` blocks is the trait's, and
-      // fails for every implementation (checkPendingBounds).
+      // fails for every implementation (checkPendingBounds,
+      // checkPendingRaisables): the blocks are compared after it.
       const ast::Decl *const savedOf = std::exchange(CheckingBoundsOf, td);
       const bool sigOk =
           paramsOk && checkRequirement(fn, params, td->getName());
@@ -1628,20 +1629,88 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
     else if (!checkHashableEquatable(im, ty))
       return false;
   }
+  // What a requirement is waits for the blocks: compared with it once the
+  // checks that wait are made (checkWaitingBlocks).
+  if (!RequirementsDecided) {
+    WaitingBlocks.push_back(
+        {im, ty, InstantiationStack, CurrentOrigin, CurrentInstantiationDepth});
+    return true;
+  }
+  return checkBlockMeets(im, ty, *tr);
+}
 
+bool Sema::checkWaitingBlocks() {
+  RequirementsDecided = true;
+  bool ok = true;
+  // An instance dropped by a block that failed: its others are follow-ons.
+  const auto dropped = [&](const ast::Type *t) {
+    const auto *ct = ast::dyn_cast<ast::ClassType>(t);
+    const auto *st = ast::dyn_cast<ast::StructType>(t);
+    const auto *et = ast::dyn_cast<ast::EnumType>(t);
+    return DroppedInstances.count(ct   ? ct->getName()
+                                  : st ? st->getName()
+                                  : et ? et->getName()
+                                       : std::string()) != 0;
+  };
+  for (PendingTraitImpl &p : std::exchange(WaitingBlocks, {})) {
+    const TraitRef &tr = BlockTraits.at(p.Impl).second;
+    // A trait whose own checks failed: its requirements were reported
+    // with it, once.
+    if (BadBounds.count(tr.Trait->Decl) || dropped(p.Type)) {
+      ++SuppressedFollowOns;
+      ok = false;
+      continue;
+    }
+    std::vector<InstantiationFrame> saved =
+        std::exchange(InstantiationStack, std::move(p.Frames));
+    const size_t savedDepth = std::exchange(CurrentInstantiationDepth, p.Depth);
+    {
+      OriginSource inOrigin(*this, p.Origin);
+      if (!checkBlockMeets(p.Impl, p.Type, tr)) {
+        ok = false;
+        dropInstance(p.Type);
+      }
+    }
+    CurrentInstantiationDepth = savedDepth;
+    InstantiationStack = std::move(saved);
+  }
+  return ok;
+}
+
+const std::optional<Sema::RequiredSig> *
+Sema::requiredSigOf(const ast::Type *ty, const ast::FuncDecl *req,
+                    const std::vector<ast::Type *> &args) const {
+  while (ty) {
+    if (auto it = RequiredSigs.find({ty, req, args}); it != RequiredSigs.end())
+      return &it->second;
+    const auto *c = ast::dyn_cast<ast::ClassType>(ty);
+    ty = c ? c->getSuperClass() : nullptr;
+  }
+  return nullptr;
+}
+
+bool Sema::checkBlockMeets(ast::ImplDecl *im, ast::Type *ty,
+                           const TraitRef &tr) {
+  const std::string trait = traitRefName(tr);
+  const std::string kind = typeKindWord(ty);
+  const std::string name = typeName(ty);
+  const bool listed = im->isListEntry();
   Subst subst{{std::string(names::kSelfType), ty}};
-  const auto &params = tr->Trait->Decl->getTypeParams();
+  const auto &params = tr.Trait->Decl->getTypeParams();
   for (size_t i = 0; i < params.size(); ++i)
-    subst[*params[i]] = tr->Args[i];
+    subst[*params[i]] = tr.Args[i];
   bool ok = true;
   StringSet required;
-  for (auto *req : tr->Trait->Decl->getMethods()) {
+  for (auto *req : tr.Trait->Decl->getMethods()) {
     required.insert(req->getName());
     // What the requirement is for this `Self` and these arguments, which
     // checkTraitDecls left to each block: an error here is the block's.
     RequiredSig sig;
-    if (!resolveRequirement(req, subst, trait, sig, im->getLocation(),
-                            tr->Trait->Decl)) {
+    const bool resolved = resolveRequirement(req, subst, trait, sig,
+                                             im->getLocation(), tr.Trait->Decl);
+    RequiredSigs[{ty, req, tr.Args}] =
+        resolved ? std::optional(sig) : std::nullopt;
+    if (!resolved) {
       ok = false;
       continue;
     }
@@ -1649,6 +1718,24 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
         req->isAsync(), req->isShared(), req->isView(), req->getName(),
         sig.Params, sig.ParamQuals, sig.Modes, sig.Ret, sig.RetQual);
     ast::MethodDecl *m = methodOf(ty, req->getName());
+    // The nearest declaration, the type's or a superclass's, whose
+    // signature was refused: the error is that one (#556), and an inherited
+    // method it overrides does not stand in for it.
+    bool refused = false;
+    for (const ast::Type *t = ty; !refused && t;) {
+      refused = RefusedMethods.count({t, req->getName()}) != 0;
+      // Up while this class has no method of its own by the name.
+      const auto *c = ast::dyn_cast<ast::ClassType>(t);
+      const ast::ClassType *up = c ? c->getSuperClass() : nullptr;
+      t = up && c->findMethod(req->getName()) == up->findMethod(req->getName())
+              ? up
+              : nullptr;
+    }
+    if (refused) {
+      ++SuppressedFollowOns;
+      ok = false;
+      continue;
+    }
     // No requirement is generic, so a generic method (#353) meets none.
     if (FoundMethodTemplate generic;
         !m && findMethodTemplate(ast::dyn_cast<ast::ClassType>(ty),
@@ -1667,7 +1754,7 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
       continue;
     }
     if (!m && listed) {
-      error(im->getLocation(), missingListMethod(im, ty, *tr, req));
+      error(im->getLocation(), missingListMethod(im, ty, tr, req));
       ok = false;
       continue;
     }
@@ -2425,8 +2512,7 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
     PendingBoundChecks.push_back(
         {tmpl, &params, &bounds, name, args, loc, CurrentOrigin,
          InstantiationStack, CheckingBoundsOf,
-         ResolvingRequirement ? *ResolvingRequirement : BlockRequirement{},
-         inOwnRequirement()});
+         ResolvingRequirement ? *ResolvingRequirement : BlockRequirement{}});
     return true;
   }
   if (BadBounds.count(tmpl)) {
@@ -2654,13 +2740,6 @@ bool Sema::checkPendingBounds() {
         BadBounds.insert(pc.BoundOf);
     };
     if (block && !pc.Frames.empty() && RefusedImpls.count(block)) {
-      ++SuppressedFollowOns;
-      ok = false;
-      continue;
-    }
-    // Asked for by a requirement for a block, of a trait whose own checks
-    // failed: the error is the trait's, reported where it is written.
-    if (pc.OwnRequirement && BadBounds.count(pc.Requirement.Trait)) {
       ++SuppressedFollowOns;
       ok = false;
       continue;
