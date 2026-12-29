@@ -1064,6 +1064,13 @@ samples/concurrency/README.md.
   as x: view { }`, and `(m, 1)` with `m: mutex Node` is a `(mutex Node, int)`. A fresh
   object in a tuple literal becomes the cell where the join of a conditional's arms or of an
   array literal's elements holds one (`[(m, 1), (Node(2), 2)]`).
+- A struct or an enum holding a `mutex` compared the cell by identity under `==` and printed
+  it as `mutex` under `Str`, though `==` and `Str` on the cell itself are refused (its
+  contents are reached only in a `lock` block). A tuple, struct or enum holding a cell, at
+  any depth, now neither compares nor shows by its parts (`its field 'm' is a 'mutex Node',
+  which is not Equatable`), nor meets an `Equatable` or `Showable` bound; a struct's own
+  `impl` block gives it the trait. An unmet `Equatable` bound now names the part that does
+  not compare, as an unmet `Showable` one did.
 - A conditional whose arm typed second held a `shared` reference beside the first arm's
   unique one was refused (`if c then (Node(2), 2) else (s, 1)`: "cannot store a 'shared
   Node' in an element of the tuple, a unique reference"). The first arm's form is no slot's

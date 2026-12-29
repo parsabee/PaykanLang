@@ -1269,14 +1269,14 @@ bool Sema::partsMeet(ast::Type *ty, std::string *why, TextQuery &query,
   // does, None equal to None.
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
     return partsMeet(ot->getInnerType(), why, query, trait);
+  // A reference compares and shows as its object; what a mutex holds is
+  // reached only in a `lock` block.
+  if (auto *qt = ast::dyn_cast<ast::QualifiedType>(ty))
+    return qt->getQualifier().Form != ast::QualForm::Mutex &&
+           partsMeet(qt->getInnerType(), why, query, trait);
   if (!text) {
     if (ty == Ctx.getVoidTy())
       return true; // the success of `! E`, of which there is one
-    // A reference compares as its object: what a mutex holds is reached
-    // only in a `lock` block.
-    if (auto *qt = ast::dyn_cast<ast::QualifiedType>(ty))
-      return qt->getQualifier().Form != ast::QualForm::Mutex &&
-             partsMeet(qt->getInnerType(), why, query, trait);
     if (ast::isa<ast::ClassType>(ty) || ast::isa<ast::BuiltinType>(ty)) {
       const TraitRef eq{&Traits.find(names::kTraitEquatable)->second, {}};
       return traitImplOwner(ty, eq) != nullptr;
@@ -1304,11 +1304,17 @@ bool Sema::partsMeet(ast::Type *ty, std::string *why, TextQuery &query,
     return true;
   }
   const unsigned assumedBefore = query.Assumed;
-  // Whether @p part, named @p what in @p ty, meets the trait; if not, the
-  // reason says so, then why the part does not: "field 's' has type 'S',
-  // whose field 'f' has type '(int) -> int'".
+  // Whether @p part, named @p what in @p ty and held in form @p q, meets the
+  // trait; if not, the reason says so, then why the part does not: "field
+  // 's' has type 'S', whose field 'f' has type '(int) -> int'".  A `mutex`
+  // part meets neither: its contents are reached only in a `lock` block.
   std::string reason;
-  auto partHasText = [&](ast::Type *part, const std::string &what) {
+  auto partHasText = [&](ast::Type *part, const std::string &what,
+                         ast::Qualifier q = {}) {
+    if (q.Form == ast::QualForm::Mutex) {
+      reason = what + " is a '" + qualifiedName(q.form(), part) + "'";
+      return false;
+    }
     std::string inner;
     if (partsMeet(part, &inner, query, trait))
       return true;
@@ -1320,12 +1326,14 @@ bool Sema::partsMeet(ast::Type *ty, std::string *why, TextQuery &query,
   if (auto *st = ast::dyn_cast<ast::StructType>(ty)) {
     for (size_t i = 0; ok && i < st->getNumFields(); ++i)
       ok = partHasText(st->getElementType(i),
-                       "field '" + st->getFieldName(i) + "'");
+                       "field '" + st->getFieldName(i) + "'",
+                       st->findFieldQualifier(st->getFieldName(i)));
   } else if (auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     for (size_t i = 0; ok && i < tt->getArity(); ++i)
-      ok = partHasText(tt->getElementType(i), "element " + std::to_string(i));
+      ok = partHasText(tt->getElementType(i), "element " + std::to_string(i),
+                       tt->getElemQual(i));
   } else if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty)) {
-    ok = partHasText(ft->getElementType(), "element");
+    ok = partHasText(ft->getElementType(), "element", ft->getElemQual());
   } else if (auto *rt = ast::dyn_cast<ast::FallibleType>(ty)) {
     ok = partHasText(rt->getSuccessType(), "success");
     for (ast::Type *e : rt->getErrorTypes())
@@ -1340,7 +1348,8 @@ bool Sema::partsMeet(ast::Type *ty, std::string *why, TextQuery &query,
         for (size_t i = 0; ok && i < p->getNumFields(); ++i)
           ok = partHasText(p->getElementType(i),
                            "field '" + p->getFieldName(i) + "' of variant '" +
-                               *et->getVariants()[v] + "'");
+                               *et->getVariants()[v] + "'",
+                           p->findFieldQualifier(p->getFieldName(i)));
   }
   query.Open.erase(ty);
   // A missing trait is the parts', whatever the guard answered; the trait
@@ -2574,17 +2583,22 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
         continue;
       asked.push_back(*tr);
       if (!traitImplOwner(args[i], *tr) && !archetypeMeets(args[i], *tr)) {
-        // A tuple, struct, enum or optional that does not show itself names
-        // the part that does not.
+        // A tuple, struct, enum or optional that does not show itself, or
+        // compare, names the part that does not.
         std::string why;
+        std::string part;
         if (tr->Trait->IsBuiltin &&
             tr->Trait->Decl->getName() == names::kTraitShowable)
           why = noTextReason(args[i]);
         else if (tr->Trait->IsBuiltin &&
-                 tr->Trait->Decl->getName() == names::kTraitCopyable) {
+                 tr->Trait->Decl->getName() == names::kTraitEquatable) {
+          why = optOutReason(args[i], names::kTraitEquatable);
+          if (why.empty() && !isEquatable(args[i], &part) && !part.empty())
+            why = "its " + part + ", which is not Equatable";
+        } else if (tr->Trait->IsBuiltin &&
+                   tr->Trait->Decl->getName() == names::kTraitCopyable) {
           noteArchetypeCopy(loc, args[i],
                             "for '" + displayName(name) + "', which needs it");
-          std::string part;
           isCopyable(args[i], &part);
           if (ast::isa<ast::AtomicType>(args[i]))
             why = "an 'atomic' cell is move-only: it is the storage it names, "

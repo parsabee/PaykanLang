@@ -2005,3 +2005,48 @@ TEST(Concurrency, ATupleOrAFunctionTypeHoldsACell) {
   EXPECT_EQ(r.StdOut, "10 10 5 3 9 9 12 42 10\n12 2\n11 11 7\n12 20 7 12 8\n");
   g.expectNoLeaks("ATupleOrAFunctionTypeHoldsACell");
 }
+
+// A struct holding a mutex compares and shows only by its own blocks, which
+// reach the cell in a `lock` block; an `atomic` part compares and shows as
+// its object.
+TEST(Concurrency, WhatHoldsACellComparesByItsOwnBlocks) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    class Node {
+      v: int;
+      view fn toString() -> Str { return "N" + Str(self.v); }
+    }
+    struct S { m: mutex Node; n: int; }
+    impl Equatable for S {
+      view fn equals(other: view Self) -> bool { return self.n == other.n; }
+    }
+    impl Showable for S {
+      view fn toString() -> Str {
+        r = 0;
+        lock self.m as x: view { r = x.v; }
+        return "S" + Str(r) + "/" + Str(self.n);
+      }
+    }
+    struct A { a: atomic Node; n: int; }
+    fn same<T is Equatable>(a: view T, b: view T) -> bool { return a == b; }
+    fn main() -> int {
+      m: mutex Node = Node(1);
+      s = S(m, 2);
+      u = S(Node(5), 2);
+      v = S(Node(1), 3);
+      lock m as x: inout { x.v = 7; }
+      a = A(Node(4), 6);
+      t: (atomic Node, int) = (Node(8), 9);
+      io::println(Str(s == u) + " " + Str(s != v) + " " + Str(same(s, v)) +
+                  " " + Str(s) + " " + Str(u));
+      io::println(Str(a == a) + " " + Str(a) + " " + Str(t == t) + " " +
+                  Str(t));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "True True False S7/2 S5/2\nTrue A(a: N4, n: 6) True "
+                      "(N8, 9)\n");
+  g.expectNoLeaks("WhatHoldsACellComparesByItsOwnBlocks");
+}

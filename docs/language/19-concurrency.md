@@ -1337,6 +1337,40 @@ a 'lock' block cannot hold another 'lock'
 'mutex' holds an object, not 'int': share it as 'atomic int'
 ```
 
+A tuple, struct or enum that holds a cell does not compare or show by its parts either (`its
+field 'm' is a 'mutex Node', which is not Equatable`): a struct's own `impl Equatable` or
+`impl Showable` block gives it the trait, and reaches the cell in a `lock` block.
+
+```pkn
+class Counts {
+  total: int;
+}
+
+struct Shard {
+  counts: mutex Counts;
+  id: int;
+}
+
+impl Equatable for Shard {
+  view fn equals(other: view Self) -> bool { return self.id == other.id; }
+}
+
+fn main() -> int {
+  let a = Shard(Counts(1), 1);
+  let b = Shard(Counts(2), 1);
+  let same = a == b;
+  let t: (mutex Counts, int) = (Counts(3), 2);
+  let text = Str(t);
+  return 0;
+}
+```
+
+Error:
+
+```
+'Str' cannot convert a value of type '(mutex Counts, int)', which does not implement trait 'Showable': its element 0 is a 'mutex Counts', which does not implement it
+```
+
 A `mutex` holds an object: a class's, a `Str`, or the optional of one. A number, a `bool`, a
 `char` or a fixed array of them is shared as an `atomic` cell
 ([below](#atomic-cells)) instead, and any other value is locked in a box, an

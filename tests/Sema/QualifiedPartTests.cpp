@@ -222,6 +222,141 @@ fn read(n: mutex Node) -> int { return 0; }
   }
 }
 
+// A mutex's contents are reached only in a `lock` block, so a value that
+// holds one, a tuple, a struct or an enum, at any depth, neither compares
+// nor shows by its parts, as the cell itself does not: `==`, `!=`, `Str`,
+// `equals`, `toString` and a bound asking for either name the part.  Its own
+// `impl` block gives it the trait, and an `atomic` part compares and shows
+// as its object.
+TEST(QualifiedPart, WhatHoldsACellNeitherComparesNorShows) {
+  const std::string decls = R"(class Node { v: int; }
+struct S { m: mutex Node; n: int; }
+struct W { s: S; }
+enum E { A(m: mutex Node), B }
+fn same<T is Equatable>(a: view T, b: view T) -> bool { return a == b; }
+fn show<T is Showable>(a: view T) -> Str { return Str(a); }
+)";
+  const std::string locals =
+      "fn main() -> int { m: mutex Node = Node(1); s = S(m, 2); w = W(S(m, "
+      "2)); t: (mutex Node, int) = (Node(1), 2); o: (mutex Node, int)? = t; "
+      "e = E::A(m); ";
+  // What each refusal says before the part that holds the cell, and after.
+  struct Refused {
+    const char *Body, *Head, *Part, *Tail;
+  };
+  const char *inS = "its field 'm' is a 'mutex Node', which ";
+  const char *inT = "its element 0 is a 'mutex Node', which ";
+  const char *inW = "its field 's' has type 'S', whose field 'm' is a 'mutex "
+                    "Node', which ";
+  const char *inE = "its field 'm' of variant 'A' is a 'mutex Node', which ";
+  const char *notEq = "is not Equatable";
+  const char *noText = "does not implement it";
+  for (const Refused &c : std::initializer_list<Refused>{
+           {"b = s == s;", "operator '==' is not defined for type 'S': ", inS,
+            "is not Equatable; write its 'equals' in an 'impl Equatable for "
+            "S' block"},
+           {"b = s != s;", "operator '!=' is not defined for type 'S': ", inS,
+            notEq},
+           {"b = t == t;",
+            "operator '==' is not defined for type '(mutex Node, int)': ", inT,
+            notEq},
+           {"b = o == o;",
+            "operator '==' is not defined for type '(mutex Node, int)': ", inT,
+            notEq},
+           {"b = w == w;", "operator '==' is not defined for type 'W': ", inW,
+            notEq},
+           {"b = e == e;", "operator '==' is not defined for type 'E': ", inE,
+            notEq},
+           {"b = s.equals(s);", "'S' has no method 'equals': ", inS, notEq},
+           {"b = t.equals(t);",
+            "'(mutex Node, int)' has no method 'equals': ", inT, notEq},
+           {"x = Str(s);",
+            "'Str' cannot convert a value of type 'S', which does not "
+            "implement trait 'Showable': ",
+            inS, noText},
+           {"x = Str(t);",
+            "'Str' cannot convert a value of type '(mutex Node, int)', which "
+            "does not implement trait 'Showable': ",
+            inT, noText},
+           {"x = Str(o);",
+            "'Str' cannot convert a value of type '(mutex Node, int)?', which "
+            "does not implement trait 'Showable': ",
+            inT, noText},
+           {"x = Str(e);",
+            "'Str' cannot convert a value of type 'E', which does not "
+            "implement trait 'Showable': ",
+            inE, noText},
+           {"x = s.toString();",
+            "no method 'toString' on type 'S', which does not implement trait "
+            "'Showable': ",
+            inS, noText},
+           {"b = same(s, s);",
+            "'S' does not implement trait 'Equatable', which 'same' requires "
+            "of 'T': ",
+            inS, notEq},
+           {"b = same(t, t);",
+            "'(mutex Node, int)' does not implement trait 'Equatable', which "
+            "'same' requires of 'T': ",
+            inT, notEq},
+           {"x = show(w);",
+            "'W' does not implement trait 'Showable', which 'show' requires of "
+            "'T': ",
+            inW, noText}}) {
+    std::string msg = c.Head;
+    msg += c.Part;
+    msg += c.Tail;
+    std::string program = decls;
+    program += locals;
+    program += c.Body;
+    program += " return 0; }";
+    auto r = semaCheck(program);
+    EXPECT_NE(r.Diagnostics.find(msg), std::string::npos) << c.Body << "\n"
+                                                          << r.Diagnostics;
+    EXPECT_EQ(r.ErrorCount, 1u) << c.Body << "\n" << r.Diagnostics;
+  }
+  std::string hashedProgram = decls;
+  hashedProgram += R"(impl Hashable for S {
+  view fn hash() -> int { return 1; }
+}
+fn main() -> int { return 0; }
+)";
+  std::string hashedMsg = "7:1: error: struct 'S' cannot implement "
+                          "'Hashable': ";
+  hashedMsg += inS;
+  hashedMsg += "is not Equatable, and a Hashable type is Equatable";
+  auto hashed = semaCheck(hashedProgram);
+  EXPECT_NE(hashed.Diagnostics.find(hashedMsg), std::string::npos)
+      << hashed.Diagnostics;
+  EXPECT_EQ(hashed.ErrorCount, 1u) << hashed.Diagnostics;
+
+  auto fine = semaCheck(R"(class Node { v: int; }
+struct S { m: mutex Node; n: int; }
+impl Equatable for S {
+  view fn equals(other: view Self) -> bool { return self.n == other.n; }
+}
+impl Showable for S {
+  view fn toString() -> Str {
+    r = 0;
+    lock self.m as x: view { r = x.v; }
+    return Str(r);
+  }
+}
+struct A { a: atomic Node; s: shared Node; }
+fn same<T is Equatable>(a: view T, b: view T) -> bool { return a == b; }
+fn show<T is Showable>(a: view T) -> Str { return Str(a); }
+fn main() -> int {
+  m: mutex Node = Node(1);
+  s = S(m, 2);
+  a = A(Node(1), Node(2));
+  t: (atomic Node, shared Node) = (Node(1), Node(2));
+  b = s == s and s != s and same(s, s) and a == a and same(a, a) and t == t;
+  x = Str(s) + show(s) + Str(a) + show(a) + Str(t) + show(t);
+  return 0;
+}
+)");
+  EXPECT_TRUE(fine.Ok) << fine.Diagnostics;
+}
+
 // `shared` and `shared mutable` bind to the primary type: on an array of
 // references they qualify its elements, and an array of values takes none.
 TEST(QualifiedPart, SharedOnAnArrayIsItsElements) {
