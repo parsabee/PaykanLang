@@ -404,7 +404,7 @@ class Plain { n: int; }
 fn main() -> int { return 0; }
 )pkn",
             "2:16: error: 'LateS' does not implement trait 'Cloneable', which "
-            "'G' requires of 'T'\n"},
+            "'G' requires of 'T': its field 'p' ('Plain') is not Cloneable\n"},
        }) {
     auto r = semaCheck(c.Program);
     EXPECT_EQ(errorsOf(r.Diagnostics), c.Errors) << c.Name << "\n"

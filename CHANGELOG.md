@@ -1136,6 +1136,9 @@ samples/concurrency/README.md.
 - The advice for how a variant's arm binds named it by its enum (`write 'x: view
   Tag::Words'`), which no arm may write. It names the variant as the arm writes it
   (`'x: view Words'`).
+- A failed `T is Cloneable` bound gave no reason, unlike `Copyable` and `Sendable` ones. It
+  says why, as `clone()` on the type does (`a class is Cloneable only when declared so:
+  declare it 'class Node is Cloneable'`, `its field 'n' ('Node') is not Cloneable`).
 - A trait's requirement could not take a slice (`xs: view int[]`) or a fixed-size array,
   nor return one (#513): it was refused where the trait is declared, with messages that
   were untrue of what was written. A requirement takes what a method takes, and a class

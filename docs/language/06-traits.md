@@ -946,6 +946,10 @@ one owner, which a variable takes as it takes a temporary (`m = n.clone();`).
   `shared` and `weak` fields refer to the same objects, and whose `atomic` fields are new
   cells holding the original's current values. A block may write `clone` instead,
   `impl Cloneable for C { view fn clone() -> C { ... } }`, with that signature.
+- A `T is Cloneable` bound an argument does not meet says why, by the same rules:
+  `'Node' does not implement trait 'Cloneable', which 'twoOf' requires of 'T': a class is
+  Cloneable only when declared so: declare it 'class Node is Cloneable'`, or `... its field
+  'n' ('Node') is not Cloneable`.
 
 ```pkn
 import ::io;

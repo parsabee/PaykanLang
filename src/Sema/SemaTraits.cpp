@@ -2632,6 +2632,9 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
           noteArchetypeSend(loc, args[i],
                             "for '" + displayName(name) + "', which needs it");
           why = notSendableReason(args[i]);
+        } else if (tr->Trait->IsBuiltin &&
+                   tr->Trait->Decl->getName() == names::kTraitCloneable) {
+          isCloneable(args[i], &why);
         }
         // A block that would give it has an error of its own.
         if (std::string refused =

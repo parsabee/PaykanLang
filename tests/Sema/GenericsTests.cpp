@@ -4972,3 +4972,41 @@ fn main() -> int { let a = Box<int>(1); let b = Box<bool>(True); return 0; }
         ":3:42: error: trait 'Copyable' expects 0 type argument(s), got 1\n"})
     EXPECT_EQ(countOf(r.Diagnostics, want), 1u) << want << r.Diagnostics;
 }
+
+// A failed `Cloneable` bound says why, as a failed `Sendable` or
+// `Copyable` one does: a class not declared so, a part that is not, an
+// opt-out.
+TEST(Generics, AFailedCloneableBoundSaysWhy) {
+  const SemaResult r = semaCheck(R"(class Node { v: int; }
+struct S { n: Node; k: int; }
+struct W<T> { t: T; }
+struct Off is !Cloneable { k: int; }
+fn c<T is Cloneable>(x: view T) -> int { return 1; }
+fn main() -> int {
+  let a = c(Node(1));
+  let b = c(S(Node(1), 2));
+  let d = c(W(Node(1)));
+  let f = c((1, Node(2)));
+  let g = c(Off(1));
+  let h = c([Node(1)]);
+  return 0;
+}
+)");
+  const std::string unmet =
+      "does not implement trait 'Cloneable', which 'c' requires of 'T': ";
+  for (const std::string &want :
+       {":7:11: error: 'Node' " + unmet +
+            "a class is Cloneable only when declared so: declare it 'class "
+            "Node is Cloneable'\n",
+        ":8:11: error: 'S' " + unmet +
+            "its field 'n' ('Node') is not Cloneable\n",
+        ":9:11: error: 'W<Node>' " + unmet +
+            "its field 't' ('Node') is not Cloneable\n",
+        ":10:11: error: '(int, Node)' " + unmet +
+            "its element '.1' ('Node') is not Cloneable\n",
+        ":11:11: error: 'Off' " + unmet + "'Off' opts out of 'Cloneable'\n",
+        ":12:11: error: 'Node[1]' " + unmet +
+            "its elements ('Node') are not Cloneable\n"})
+    EXPECT_EQ(countOf(r.Diagnostics, want), 1u) << want << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 6u) << r.Diagnostics;
+}
