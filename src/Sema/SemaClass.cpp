@@ -1886,6 +1886,7 @@ std::string Sema::underivableField(const ast::ClassType *ct) {
         return "";
   // As checkCloneDerive asks, with the class itself Cloneable.
   const ast::ClassType *saved = std::exchange(AssumedCloneable, ct);
+  auto *found = std::exchange(CloneableFound, nullptr);
   std::string why;
   for (const ast::ClassType *c = ct; c && why.empty(); c = c->getSuperClass())
     for (const auto &[fname, fty] : c->getFields()) {
@@ -1900,6 +1901,7 @@ std::string Sema::underivableField(const ast::ClassType *ct) {
       }
     }
   AssumedCloneable = saved;
+  CloneableFound = found;
   return why;
 }
 

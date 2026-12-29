@@ -1270,6 +1270,25 @@ bool Sema::isResultCloneable(ast::Type *ty, ast::Qualifier q,
 }
 
 bool Sema::isCloneable(ast::Type *ty, std::string *why) {
+  if (!CloneableFound) {
+    std::unordered_set<const ast::Type *> found;
+    CloneableFound = &found;
+    const bool yes = isCloneableWalk(ty, why);
+    CloneableFound = nullptr;
+    return yes;
+  }
+  // (A question asked with a class assumed Cloneable has its own set while
+  // it is asked: underivableField.)
+  std::unordered_set<const ast::Type *> *found = CloneableFound;
+  if (found->count(ty))
+    return true;
+  const bool yes = isCloneableWalk(ty, why);
+  if (yes)
+    found->insert(ty);
+  return yes;
+}
+
+bool Sema::isCloneableWalk(ast::Type *ty, std::string *why) {
   auto part = [&](const std::string &what, ast::Type *t, ast::Qualifier q) {
     if (why && why->empty())
       *why = "its " + what + " ('" + qualifiedName(q, t) + "') " +

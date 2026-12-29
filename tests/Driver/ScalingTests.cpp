@@ -1010,6 +1010,29 @@ TEST(Scaling, AStructReachedByManyPathsIsLookedIntoOnce) {
   }
 }
 
+// Structs and enums 40 deep that each hold the next twice, the last a
+// `Str`: whether the first is Cloneable was asked down each of the 2^40
+// paths, and structs 14 deep that each held the next three times took 2.8 s.
+// One question looks into each type once.
+TEST(Scaling, AValueReachedByManyPathsIsAskedForItsCloneOnce) {
+  ScratchDir dir("clone-paths");
+  const int n = 40;
+  for (const bool isEnum : {false, true}) {
+    std::string src = numbered(
+        isEnum ? "enum S# { A(s: Str), Z }\n" : "struct S# { s: Str; }\n", n);
+    for (int k = n - 1; k >= 0; --k)
+      src += numbered(isEnum ? "enum S# { A(" : "struct S# { ", k) +
+             numbered(isEnum ? "a: S#, b: S#), Z }\n" : "a: S#; b: S#; }\n",
+                      k + 1);
+    src += "fn f(x: view S0) -> S0 { return x.clone(); }\n"
+           "fn main() -> int { return 0; }\n";
+    const std::string path = dir.write("paths.pkn", src);
+    Timed t = timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+    ASSERT_EQ(t.ExitCode, 0) << t.Out.substr(0, 2000);
+    EXPECT_LT(t.Seconds, 1 * slowdown()) << (isEnum ? "enum" : "struct");
+  }
+}
+
 // A call moving 8,000 strings in, each place compared with each one before
 // it for a conflict: quadratic, 1.9 s (#515).  The places are kept by the
 // variable each starts from, so each is compared with those of its own

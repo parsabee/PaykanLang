@@ -1150,6 +1150,9 @@ samples/concurrency/README.md.
   `k.b.s + f(h)`, with `f` calling such a method that assigns `h.k.b`, printed what the
   freed string's memory held. What the call does is what the method's body does, as for a
   struct's.
+- Whether a value was Cloneable was asked down every path to each of its parts: `clone()` of
+  a struct 14 deep, each level holding the next three times, took 2.8 s to check, and one
+  40 deep holding the next twice did not finish. One question looks into each type once.
 - A trait's requirement could not take a slice (`xs: view int[]`) or a fixed-size array,
   nor return one (#513): it was refused where the trait is declared, with messages that
   were untrue of what was written. A requirement takes what a method takes, and a class

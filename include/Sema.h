@@ -498,6 +498,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// parts, and a result or a set value whose every case is.  When not,
   /// @p why (if given) names the part that is not.
   bool isCloneable(ast::Type *ty, std::string *why = nullptr);
+  /// isCloneable's walk of @p ty's parts, each part asked of isCloneable.
+  bool isCloneableWalk(ast::Type *ty, std::string *why);
+  /// The types the isCloneable question being answered found Cloneable:
+  /// each is walked once, however many paths reach it.
+  std::unordered_set<const ast::Type *> *CloneableFound = nullptr;
   /// The class whose `clone` underivableField asks about, Cloneable while it
   /// asks: a field that holds the class itself has the clone being derived.
   const ast::ClassType *AssumedCloneable = nullptr;
