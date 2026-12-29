@@ -1410,7 +1410,8 @@ Val ModuleLowering::ExprEmitter::visitMethodCallExpr(
   if (node->isFieldCall())
     return emitFieldCall(node);
   // A set value's `message()`: its member's (LoweringErrors.cpp).
-  if (recvResolved && ast::isa<ast::ErrorSetType>(recvResolved))
+  if (recvResolved && ast::isa<ast::ErrorSetType>(recvResolved) &&
+      node->getMethodName() == kMethodMessage)
     return L.emitSetMessage(node);
   // A call through a bound, of an implementation with another result.
   if (ast::Type *own = L.implResultOf(node))

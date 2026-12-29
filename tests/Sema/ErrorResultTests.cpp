@@ -413,8 +413,59 @@ fn main() -> int { return 0; }
 )pkn"),
                {"'int ! A' does not implement trait 'Showable', which "
                 "'io::println' requires of 'T'",
-                "'int ! A | B' is not Cloneable: a result whose parts are not "
-                "Copyable is not Cloneable yet"});
+                "'int ! A | B' is not Cloneable: its error ('A') is not "
+                "Cloneable"});
+}
+
+TEST(ErrorResult, AResultIsCloneableWhenEveryCaseIs) {
+  // A result clones its value or its error, and a set value its error: it
+  // is Cloneable when every case is.  Held `shared`, its value is held so,
+  // the same object in the clone; an error is unique, and cloned.
+  const std::string decls = R"pkn(import ::error as err;
+class Node { k: int; }
+class Tag is Cloneable & Raisable { k: int; }
+impl Tag { view fn message() -> Str => "t"; }
+struct R { r: Str ! Tag; }
+fn mk() -> Str ! Tag | err::Status { return "s"; }
+fn twice<T is Cloneable>(x: view T) -> (T, T) {
+  return (x.clone(), x.clone());
+}
+)pkn";
+  expectOk(check(decls + R"pkn(fn main() -> int {
+  a = mk().clone();
+  b = R("r").clone();
+  c = twice(mk());
+  o: (Str ! Tag)? = "o";
+  p = o.clone();
+  x: shared Node ! Tag = Node(1);
+  y = x.clone();
+  match mk() {
+    s: Str { }
+    e: _ { f = e.clone(); }
+  }
+  return 0;
+}
+)pkn"));
+  expectErrors(check(decls + R"pkn(fn g() -> Node ! Tag { return Node(1); }
+fn main() -> int {
+  a = g().clone();
+  match fab() {
+    n: int { }
+    e: _ { f = e.clone(); }
+  }
+  t = twice(fa());
+  x: shared Node ! Tag | A = Node(1);
+  y = x.clone();
+  return 0;
+}
+)pkn"),
+               {"'Node ! Tag' is not Cloneable: its value ('Node') is not "
+                "Cloneable",
+                "'A | B' is not Cloneable: its error ('A') is not Cloneable",
+                "'int ! A' does not implement trait 'Cloneable', which "
+                "'twice' requires of 'T': its error ('A') is not Cloneable",
+                "'shared Node ! A | Tag' is not Cloneable: its error ('A') is "
+                "not Cloneable"});
 }
 
 TEST(ErrorResult, ResultsCompareWithTheirOwnType) {
@@ -5408,25 +5459,32 @@ fn main() -> int { return 0; }
 
 TEST(ErrorResult, AResultInAnotherFormIsNamedWithIt) {
   // A result held `shared` is named with its value's form, the qualifier on
-  // the value: when it cannot be cloned or captured.
+  // the value: when it cannot be cloned or captured.  (Its `Status`, a
+  // struct of Cloneable parts, is cloned; a `Lost` holds a unique `Node`.)
   expectErrors(check(R"pkn(import ::error as err;
 class Node { id: int; }
+struct Lost is Raisable { n: Node; }
+impl Lost { view fn message() -> Str => "lost"; }
 fn take(o: (shared Node ! err::Status)?) { }
 fn main() -> int {
   x: shared Node ! err::Status = Node(1);
   y = x.clone();
   o: (shared Node ! err::Status)? = Node(2);
   p = o.clone();
+  l: shared Node ! Lost = Node(4);
+  m = l.clone();
+  ol: (shared Node ! Lost)? = Node(5);
+  q = ol.clone();
   f = fn() { take(o); };
   n: Node = Node(3);
   g = fn() -> int { return n.id; };
   return 0;
 }
 )pkn"),
-               {"'shared Node ! Status' is not Cloneable: a result whose parts "
-                "are not Copyable is not Cloneable yet",
-                "'(shared Node ! Status)?' is not Cloneable: a result whose "
-                "parts are not Copyable is not Cloneable yet",
+               {"'shared Node ! Lost' is not Cloneable: its error ('Lost') is "
+                "not Cloneable",
+                "'(shared Node ! Lost)?' is not Cloneable: its error ('Lost') "
+                "is not Cloneable",
                 "cannot capture 'o' (a move-only '(shared Node ! Status)?'): a "
                 "function captures by copy",
                 "cannot capture 'n' (a unique 'Node'): a function "
@@ -5492,10 +5550,10 @@ fn main() -> int { return 0; }
 
 TEST(ErrorResult, AResultWithSeveralErrorsKeepsAUniqueErrorMoveOnly) {
   // One unique error among several (a `Status`, a class) makes the result
-  // move-only in any form of its value, named with that form; a `shared`
-  // one never crosses to a task.  One held `atomic` is a frozen
-  // object's handle, cloned and copied into a task (#494,
-  // AResultHeldAsAHandleCopiesAsItself).
+  // move-only in any form of its value, named with that form, and its clone
+  // clones that error; a `shared` one never crosses to a task.  One held
+  // `atomic` is a frozen object's handle, cloned and copied into a task
+  // (#494, AResultHeldAsAHandleCopiesAsItself).
   expectErrors(check(R"pkn(import ::error as err;
 class Node { id: int; view fn get() -> int => self.id; }
 struct D is Raisable { code: int; }
@@ -5543,8 +5601,6 @@ fn main() -> int { return 0; }
                 "field 'msg' ('Str?'); write 'move x' to transfer it",
                 "cannot capture 'x' (a move-only 'shared Node ! Status | D'): "
                 "a function captures by copy",
-                "'shared Node ! Status | D' is not Cloneable: a result whose "
-                "parts are not Copyable is not Cloneable yet",
                 "cannot copy 'a' (a 'shared Node ! A | D'); write 'move a' to "
                 "transfer it",
                 "cannot copy 'm' (a 'mutex Node ! Status | D' holding field "

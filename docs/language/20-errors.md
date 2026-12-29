@@ -587,7 +587,7 @@ What a result can do is what such an enum can do:
 | | A result `T ! E` (and an error set value) |
 |---|---|
 | Copyable | when the success, in its form, and every error are (a result of `int` and a Copyable struct error is, and so is a `shared Node ! E` or a `mutex Node ! E` with one: a copy is another owner of the `Node`; of a `Str`, a unique `Node` or a class error, it is move-only, and moves as a tagged union does) |
-| Cloneable | when it is Copyable: `r.clone()` compiles exactly then, is the copy, held as `r` is (the clone of a `shared Node ! E` is a `shared Node ! E` naming the same `Node`), and is its one method (`'Str ! E' is not Cloneable: a result whose parts are not Copyable is not Cloneable yet`) |
+| Cloneable | when the success, in its form, and every error are: `r.clone()` clones the value or the error `r` holds, held as `r` is (the clone of a `shared Node ! err::Status` is a `shared Node ! err::Status` naming the same `Node`, or holding a clone of the `Status`), and is its one method (`'Node ! E' is not Cloneable: its value ('Node') is not Cloneable`, `'A \| B' is not Cloneable: its error ('A') is not Cloneable` for a set value) |
 | Sendable | when the success and every error are |
 | In a `parallel for` body | read, as an array's element too, when the success and every error are values (numbers, `bool`, `char`, enums, and structs, tuples and optionals of them): `xs: (int ! E)[4]` with a struct `E` is bound `inout` at the loop's variable, `match xs[i] { n: inout int { ... } ... }` |
 | Hashable | no |
@@ -1463,7 +1463,7 @@ cannot grow panics (`out of memory: ...`).
 | `cannot compare error set value 'A \| B' with result 'int ! A \| B': a result compares only with a result of the same type, and a set value only with a value of the same set` | `==` or `!=` of a set value and a result |
 | `cannot compare error set value 'A \| B' with 'A': a set value compares only with a value of the same set; take its member with 'match', then compare that` (`nor does any of its members compare with an 'int'` where none does) | `==` or `!=` of a set value and another type |
 | `operator '<' is not defined for types 'int ! A' and 'int ! A' (a result has no order, only '==' and '!='; take its value with 'match' to order it)` | `<`, `<=`, `>` or `>=` on results (`a set value has no order, ...` on set values) |
-| `'int ! A \| B' is not Cloneable: a result whose parts are not Copyable is not Cloneable yet` | `clone()` of a move-only result |
+| `'int ! A \| B' is not Cloneable: its error ('A') is not Cloneable` (`its value ('Node')`) | `clone()` of a result, or a set value, with a case that is not Cloneable |
 | `task 't' is not awaited before this 'raise': ...`; `task 't' is not awaited before this 'try', which may pass an error up: ...` | a task still running at a `raise` or a `try` |
 | `the result of 'async fn' 'f' (an 'int ! Bad') cannot cross to the task's awaiter: ...` | an `async fn`'s result that is not Sendable |
 

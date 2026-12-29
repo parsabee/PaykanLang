@@ -975,3 +975,73 @@ TEST(Enum, ImplMethodsMeetATrait) {
                 wrapMain("m = Maybe::Just(1); s = m.name();"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
+
+TEST(Enum, AnEnumIsCloneableWhenEveryVariantsFieldsAre) {
+  // An enum clones as the fields of its value's variant do, as a struct
+  // does: one whose every field is Cloneable has its `clone` built in, and
+  // one with a part that has none may write its own, in an `impl Cloneable
+  // for` block or by listing the trait.
+  const std::string decls =
+      "class Node { k: int; }\n"
+      "class Tag is Cloneable { k: int; }\n"
+      "enum Item { Name(s: Str), Of(t: Tag), N }\n"
+      "enum Maybe<T> { Just(v: T), Nothing }\n"
+      "enum Held { A(n: Node), B }\n"
+      "impl Cloneable for Held { view fn clone() -> Held { return Held::B; } "
+      "}\n"
+      "enum Listed is Cloneable { A(n: Node), B }\n"
+      "impl Listed { view fn clone() -> Listed { return Listed::B; } }\n"
+      "struct H { i: Item; h: Held; l: Listed; }\n"
+      "class C is Cloneable { i: Item; m: Maybe<Str>; h: Held; }\n"
+      "fn twice<T is Cloneable>(x: view T) -> (T, T) "
+      "{ return (x.clone(), x.clone()); }\n";
+  auto r = semaCheck(decls + wrapMain("a = Item::Name(\"x\").clone();\n"
+                                      "b = Maybe::Just(\"y\").clone();\n"
+                                      "c = Held::A(Node(1)).clone();\n"
+                                      "d = H(Item::N, Held::B, Listed::B)"
+                                      ".clone();\n"
+                                      "e = twice(Item::N);\n"
+                                      "f = twice(Listed::A(Node(2)));\n"
+                                      "o: Item? = Item::N;\n"
+                                      "p = o.clone();\n"
+                                      "g = (Item::N, [Held::B; 2]).clone();"));
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  // A part with no clone is named, by its variant, wherever the clone is
+  // asked for; a block that writes what is built in, or writes nothing for
+  // a part that has none, is an error.
+  r = semaCheck(
+      decls +
+      "enum E { A(n: Node), B(s: Str) }\n"
+      "enum F { S(s: Str), N }\n"
+      "impl Cloneable for F { view fn clone() -> F { return F::N; } }\n"
+      "enum G { A(n: Node) }\n"
+      "impl Cloneable for G;\n"
+      "enum W is Cloneable { A(n: Node) }\n"
+      "impl W { view fn clone() -> int { return 1; } }\n"
+      "struct H2 { e: E; }\n"
+      "class C2 is Cloneable { e: E; }\n" +
+      wrapMain("x = E::B(\"x\").clone();\n"
+               "y = H2(E::B(\"y\")).clone();\n"
+               "z = twice(E::B(\"z\"));\n"
+               "w = Maybe::Just(Node(1)).clone();"));
+  EXPECT_EQ(r.ErrorCount, 8u) << r.Diagnostics;
+  for (const char *diag :
+       {"enum 'F' already implements 'Cloneable': each of its variants' fields "
+        "is Cloneable, so its 'clone' is built in",
+        "enum 'G' does not implement 'view fn clone() -> G' of trait "
+        "'Cloneable'",
+        "'W' is 'Cloneable' but its 'view fn clone() -> int' does not match "
+        "'view fn clone() -> W'",
+        "class 'C2' cannot derive 'clone': its field 'e' ('E') has no clone: "
+        "its field 'n' of variant 'A' ('Node') is not Cloneable; write the "
+        "'clone' instead",
+        "'E' is not Cloneable: its field 'n' of variant 'A' ('Node') is not "
+        "Cloneable",
+        "'H2' is not Cloneable: its field 'e' ('E') is not Cloneable",
+        "'E' does not implement trait 'Cloneable', which 'twice' requires of "
+        "'T': its field 'n' of variant 'A' ('Node') is not Cloneable",
+        "'Maybe<Node>' is not Cloneable: its field 'v' of variant 'Just' "
+        "('Node') is not Cloneable"})
+    EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
+                                                           << r.Diagnostics;
+}

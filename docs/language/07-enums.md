@@ -466,7 +466,8 @@ A tagged union is a value held in place, like a struct ([Structs](11-structs.md)
 current variant's set. So a value is as large as the tag and all its variants' fields
 together, and assigning one copies those bytes when every variant's fields are Copyable;
 one whose fields may hold a `Str` or an object is move-only, and moves, as a struct holding
-one does ([Copyable](06-traits.md#copyable)). A tagged union can be a variable, a parameter or a
+one does ([Copyable](06-traits.md#copyable)), and its `clone()` clones the fields of its
+variant when they are Cloneable ([Cloneable](06-traits.md#cloneable)). A tagged union can be a variable, a parameter or a
 result, a field of a class or a struct, a tuple or array element, the value of an optional
 (`Shape?`) and the element of a container (`List<Shape>`), and a lambda can capture one
 whose fields are Copyable (a lambda captures by copy: [Captures](14-function-types.md#captures)).
@@ -795,7 +796,7 @@ False Nothing
 | Non-exhaustive `match` | Enum `match` that covers neither all variants nor a wildcard, on a path that must yield a value |
 | Unknown method | A method call on an enum that its `impl` block does not declare and that is not `toString()` (`no method 'g' on type 'E'`) |
 | What an enum's `impl` block cannot declare | `__init__` (`an enum has no '__init__': a variant makes its value ('E::A')`), `__deinit__`, a `shared fn` or an `atomic fn` (`an enum's method cannot be a 'shared fn': ...`), a method the enum already has (`enum 'E' already has a method 'toString'`), a `static fn` named like a variant (`a 'static fn' of an enum cannot be named like a variant: 'Tag::A' is variant 'A' of enum 'Tag'`), or a block for an enum of another module |
-| A listed trait the enum does not have | A built-in trait of its `is` list that is not true (`enum 'Shape' is not 'Copyable': ...`, `enum 'E' is not 'Cloneable': an enum whose payloads are not Copyable is not Cloneable yet`), or a trait whose methods its `impl` block does not declare (`'Color' is 'Named' but has no method 'name': add it in an 'impl Color' block`); a trait named twice (`enum 'E' lists 'Copyable' twice: a trait is named once in an 'is' list`) |
+| A listed trait the enum does not have | A built-in trait of its `is` list that is not true (`enum 'Shape' is not 'Copyable': ...`, `enum 'E' is not 'Cloneable': its field 'n' of variant 'X' ('Node') is not Cloneable`, unless the enum writes its `clone`), or a trait whose methods its `impl` block does not declare (`'Color' is 'Named' but has no method 'name': add it in an 'impl Color' block`); a trait named twice (`enum 'E' lists 'Copyable' twice: a trait is named once in an 'is' list`) |
 | Variant made the wrong way | A variant with fields written without arguments, a variant without fields called, or the wrong number or types of arguments (`field 'w' of 'Shape::Rect' has type 'int', got 'Str'`) |
 | Binding a variant without fields | `x: Empty { … }` where the variant `Empty` has no fields |
 | Unknown field | `r.z` where the variant's fields have no `z` (`no field 'z' in variant 'Rect' of enum 'Shape'`) |

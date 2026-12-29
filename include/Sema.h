@@ -493,10 +493,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
                       std::string *why = nullptr);
   /// Whether a value of @p ty has a `clone()` (the built-in `Cloneable`,
   /// #369): every Copyable type, `Str`, a class with an `impl Cloneable
-  /// for` block (its own or a superclass's), a struct with one, and a
-  /// struct, tuple, fixed array or optional of Cloneable parts.  An enum
-  /// whose payloads are not Copyable is not yet.  When not, @p why (if
-  /// given) names the part that is not.
+  /// for` block (its own or a superclass's), a struct or an enum with
+  /// one, a struct, tuple, fixed array, optional or enum of Cloneable
+  /// parts, and a result or a set value whose every case is.  When not,
+  /// @p why (if given) names the part that is not.
   bool isCloneable(ast::Type *ty, std::string *why = nullptr);
   /// The class whose `clone` underivableField asks about, Cloneable while it
   /// asks: a field that holds the class itself has the clone being derived.
@@ -510,6 +510,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// or a handle is the same object in the clone.
   bool isCloneablePart(ast::Type *ty, ast::Qualifier q,
                        std::string *why = nullptr);
+  /// isCloneable of a result whose value is held with qualifier @p q (an
+  /// error is unique), or of a set value: it clones its value or its error
+  /// (docs/language/20-errors.md), so it is Cloneable when every case is.
+  bool isResultCloneable(ast::Type *ty, ast::Qualifier q, std::string *why);
   /// Whether an `impl` block of @p ty, or of a superclass of a class @p ty,
   /// implements the built-in trait named @p trait.
   bool hasBuiltinTraitImpl(const ast::Type *ty, const char *trait);

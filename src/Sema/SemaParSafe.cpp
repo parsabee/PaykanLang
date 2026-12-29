@@ -1134,9 +1134,14 @@ void Sema::ParSafety::methodCall(ast::MethodCallExpr *mc) {
     return functionValue(loc, Sema::placeText(mc->getReceiver()) + "." +
                                   mc->getMethodName());
   const std::string &name = mc->getMethodName();
-  if (name == names::kMethodClone && mc->cloneIsCopy())
-    return;
   ast::Type *receiver = typeOf(mc->getReceiver());
+  // A clone held as its receiver is, `shared` or a handle: what is held so
+  // is the same in it.
+  if (name == names::kMethodClone && mc->cloneInForm()) {
+    ast::Qualifier held;
+    held.Form = ast::QualForm::Shared;
+    return valueMethod(receiver, name, loc, held);
+  }
   if (auto *ct = ast::dyn_cast<ast::ClassType>(receiver))
     return classMethod(ct, name, loc);
   if (auto *st = ast::dyn_cast<ast::StructType>(receiver)) {
@@ -1187,12 +1192,21 @@ void Sema::ParSafety::valueMethod(ast::Type *ty, const std::string &name,
   while (!work.empty()) {
     auto [part, held] = work.back();
     work.pop_back();
-    // A `shared` reference's clone is the copy, of the same object.
-    if (name == names::kMethodClone && held.Form != ast::QualForm::Unique)
-      continue;
     ast::Type *t = canon(part);
+    // A `shared` reference's clone is the copy, of the same object.
+    if (name == names::kMethodClone && held.Form != ast::QualForm::Unique &&
+        t && ast::isRefType(t))
+      continue;
     if (!t || ast::isa<ast::BuiltinType>(t) || !seen.insert(t).second)
       continue;
+    // A result's value is held as the result is; an error is unique.
+    if (ast::isa<ast::FallibleType>(t) || ast::isa<ast::ErrorSetType>(t)) {
+      if (auto *ft = ast::dyn_cast<ast::FallibleType>(t))
+        work.push_back({ft->getSuccessType(), held});
+      for (ast::Type *e : Sema::errorsOf(t))
+        work.push_back({e, {}});
+      continue;
+    }
     if (auto *ct = ast::dyn_cast<ast::ClassType>(t)) {
       classMethod(ct, name, loc);
     } else if (ast::isa<ast::StructType>(t) || ast::isa<ast::EnumType>(t)) {

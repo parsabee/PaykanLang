@@ -1527,10 +1527,11 @@ private:
   // Set by Sema when the name is a field of function type, not a method
   // (`obj.cb(1)` with `cb: (int) -> int`): a call through the field's value.
   bool FieldCall = false;
-  // Set by Sema on `x.clone()` of a `T` whose type argument is a reference
-  // held `shared`, `atomic` or `mutex` (#368): Copyable, so its clone
-  // is the copy, the same object.
-  bool CloneIsCopy = false;
+  // Set by Sema on `x.clone()` of a value held `shared`, `atomic` or
+  // `mutex` (#368): the clone is held so too, and every reference held so is
+  // the same object in it.  A reference's clone is the copy; a result's (an
+  // optional's of one) clones its other parts.
+  bool CloneInForm = false;
   // Set by Sema on an awaited call of an async `view fn` of a struct whose
   // receiver is storage the function does not own (#368, "Borrows across a
   // wait"): the task is lent a copy made where the call is, as another task
@@ -1562,8 +1563,8 @@ public:
   size_t getNumArguments() const { return Arguments.size(); }
   void setFieldCall(bool v) { FieldCall = v; }
   bool isFieldCall() const { return FieldCall; }
-  void setCloneIsCopy(bool v) { CloneIsCopy = v; }
-  bool cloneIsCopy() const { return CloneIsCopy; }
+  void setCloneInForm(bool v) { CloneInForm = v; }
+  bool cloneInForm() const { return CloneInForm; }
   void setSnapshotReceiver(bool v) { SnapshotReceiver = v; }
   bool snapshotsReceiver() const { return SnapshotReceiver; }
   void setReadsCellReceiver(bool v = true) { ReadsCellReceiver = v; }

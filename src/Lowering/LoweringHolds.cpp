@@ -1610,8 +1610,9 @@ void ModuleLowering::EffectScan::call(ast::CallExpr *ce) {
 
 namespace {
 
-/// Whether a builtin `clone()` of a @p ty held with qualifier @p q clones an
-/// object (calls a class's `clone`): a unique reference among its parts.
+/// Whether a builtin `clone()` of a @p ty held with qualifier @p q runs code
+/// of the program's: a class's `clone`, of a unique reference among its
+/// parts, or a part's written one.
 bool clonesAnObject(ast::Type *ty, const ast::Type *strTy,
                     ast::Qualifier q = {}) {
   if (!ty || ast::isFunctionValue(ty))
@@ -1620,6 +1621,9 @@ bool clonesAnObject(ast::Type *ty, const ast::Type *strTy,
   // object in the clone.
   if (ast::isCountedRef(ast::stripOptional(ty)))
     return q.Form == ast::QualForm::Unique && ast::stripOptional(ty) != strTy;
+  if ((ast::isa<ast::StructType>(ty) || ast::isa<ast::EnumType>(ty)) &&
+      ty->methods() && ty->methods()->find(names::kMethodClone))
+    return true;
   if (auto *st = ast::dyn_cast<ast::StructType>(ty)) {
     for (size_t i = 0; i < st->getNumFields(); ++i)
       if (clonesAnObject(st->getElementType(i), strTy,
@@ -1627,6 +1631,23 @@ bool clonesAnObject(ast::Type *ty, const ast::Type *strTy,
         return true;
     return false;
   }
+  if (auto *et = ast::dyn_cast<ast::EnumType>(ty)) {
+    for (size_t i = 0; i < et->getNumVariants(); ++i)
+      if (ast::StructType *payload = et->getPayload(i);
+          payload && clonesAnObject(payload, strTy))
+        return true;
+    return false;
+  }
+  // A result's value is held as the result is; an error is unique.
+  auto anyOf = [&](const std::vector<ast::Type *> &parts) {
+    return std::any_of(parts.begin(), parts.end(),
+                       [&](ast::Type *p) { return clonesAnObject(p, strTy); });
+  };
+  if (auto *ft = ast::dyn_cast<ast::FallibleType>(ty))
+    return clonesAnObject(ft->getSuccessType(), strTy, q) ||
+           anyOf(ft->getErrorTypes());
+  if (auto *set = ast::dyn_cast<ast::ErrorSetType>(ty))
+    return anyOf(set->getMembers());
   if (auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     for (size_t i = 0; i < tt->getArity(); ++i)
       if (clonesAnObject(tt->getElementType(i), strTy, tt->getElemQual(i)))
@@ -1637,7 +1658,7 @@ bool clonesAnObject(ast::Type *ty, const ast::Type *strTy,
     return clonesAnObject(ft->getElementType(), strTy, ft->getElemQual());
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
     return clonesAnObject(ot->getInnerType(), strTy, q);
-  // A number, a bool, a char, an enum (Cloneable only when Copyable): a copy.
+  // A number, a bool, a char: a copy.
   return false;
 }
 
@@ -1658,13 +1679,17 @@ void ModuleLowering::EffectScan::methodCall(ast::MethodCallExpr *mc) {
   if (mc->isFieldCall()) // a function value in a field
     return unknown();
   ast::Type *rt = typeOf(recv);
-  // The builtin `clone()` of a value that holds no unique object (numbers,
-  // `shared` references, function values, strings): a copy, retaining what
-  // it shares and letting go of nothing.  A unique object's clone is its
-  // class's, which may do anything.
-  if (name == names::kMethodClone && L.isBuiltinClone(mc) &&
-      (mc->cloneIsCopy() || !clonesAnObject(rt, L.ASTCtx.getStrTy())))
+  // The builtin `clone()` of a value: a copy, retaining what it shares and
+  // letting go of nothing, unless a unique object's clone (its class's) or
+  // a part's written one runs, which may do anything.
+  if (name == names::kMethodClone && L.isBuiltinClone(mc)) {
+    ast::Qualifier held;
+    if (mc->cloneInForm()) // a reference held so is the same object
+      held.Form = ast::QualForm::Shared;
+    if (clonesAnObject(rt, L.ASTCtx.getStrTy(), held))
+      unknown();
     return;
+  }
   if (ast::dyn_cast<ast::SliceType>(rt) ||
       ast::dyn_cast<ast::FixedArrayType>(rt))
     return; // `len()`

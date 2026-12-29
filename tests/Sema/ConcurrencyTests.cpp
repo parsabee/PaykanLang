@@ -2003,6 +2003,79 @@ fn main() -> int {
                    "'Outer.clone', which calls 'Inner.clone'"});
 }
 
+// The clone of an enum or a result runs the clones of its parts, and an
+// enum's written one, as a struct's does.  A result held `shared` runs its
+// errors' clones, which are unique, and not its value's, which is the same
+// object in the clone.
+TEST(Concurrency, ParallelForFollowsTheCloneOfAnEnumOrAResult) {
+  auto r = semaCheck(R"(import ::io;
+class Inner { n: int; }
+impl Cloneable for Inner {
+  view fn clone() -> Inner {
+    io::println("clone");
+    return Inner(self.n);
+  }
+}
+struct Bad is Raisable { i: Inner; }
+impl Bad { view fn message() -> Str => "bad"; }
+enum E { A(i: Inner), B }
+class Node { k: int; }
+enum W { A(n: Node), B }
+impl Cloneable for W {
+  view fn clone() -> W {
+    io::println("w");
+    return W::B;
+  }
+}
+enum P { A(n: int), S(s: Str) }
+fn mk(i: int) -> Inner ! Bad { return Inner(i); }
+fn sh(i: int) -> shared Inner ! Bad { return Inner(i); }
+class Tag is Raisable { n: int; }
+impl Tag { view fn message() -> Str => "tag"; }
+impl Cloneable for Tag {
+  view fn clone() -> Tag {
+    io::println("tag");
+    return Tag(self.n);
+  }
+}
+fn st(i: int) -> shared Inner ! Tag { return Inner(i); }
+class Plain is Cloneable & Raisable { n: int; }
+impl Plain { view fn message() -> Str => "plain"; }
+fn sp(i: int) -> shared Inner ! Plain { return Inner(i); }
+fn main() -> int {
+  parallel for i in 0..2 {
+    let t = st(i);
+    let u = t.clone();
+    let v = sp(i);
+    let w = v.clone();
+    let a = E::A(Inner(i)).clone();
+    let b = W::A(Node(i)).clone();
+    let c = mk(i).clone();
+    let s = sh(i);
+    let d = s.clone();
+    let p = P::S("x").clone();
+  }
+  return 0;
+}
+)");
+  const char *calls = "which calls '::io::println<Str>', which calls "
+                      "'::io::_println', which is not par-safe";
+  EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
+  for (const char *at : {":38:13: error: a 'parallel for' body cannot call "
+                         "'Tag.clone', ",
+                         ":41:13: error: a 'parallel for' body cannot call "
+                         "'Inner.clone', ",
+                         ":42:13: error: a 'parallel for' body cannot call "
+                         "'W.clone', ",
+                         ":43:13: error: a 'parallel for' body cannot call "
+                         "'Inner.clone', ",
+                         ":45:13: error: a 'parallel for' body cannot call "
+                         "'Inner.clone', "})
+    EXPECT_NE(r.Diagnostics.find(std::string(at) + calls), std::string::npos)
+        << at << "\n"
+        << r.Diagnostics;
+}
+
 // Every `native fn` of `::math` is one a body can call.
 TEST(Concurrency, ParallelForCanCallAllOfMath) {
   for (const char *symbol :

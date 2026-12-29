@@ -645,3 +645,123 @@ fn main() -> int {
                       "3 2 1 2\n");
   g.expectNoLeaks("MethodsOnEveryPlace");
 }
+
+// An enum's clone is a copy whose variant's fields are cloned as a
+// struct's are (#369): a `Str` copied, a unique object cloned by its class,
+// wherever the enum is held -- a local, a struct's field, a class's, a
+// tuple's element, an optional, a fixed-size array, a template's `T`.  The
+// clone and the original change apart, and each part dies once.
+TEST(EnumCodeGen, AnEnumClonesTheFieldsOfItsVariant) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+class Tag is Cloneable { k: int; }
+enum Item { Name(s: Str), Of(t: Tag, n: int), N }
+enum Maybe<T> { Just(v: T), Nothing }
+struct H { i: Item; k: int; }
+class C is Cloneable { i: Item; }
+fn show(i: view Item) -> Str {
+  match i {
+    n: view Name { return n.s.clone(); }
+    o: view Of { return "Of" + Str(o.t.k) + "/" + Str(o.n); }
+    N { return "N"; }
+  }
+}
+fn bump(i: inout Item) {
+  match i { o: inout Of { o.t.k = o.t.k + 10; o.n = 0; } Name { } N { } }
+}
+fn twice<T is Cloneable>(x: view T) -> (T, T) { return (x.clone(), x.clone()); }
+fn main() -> int {
+  a = Item::Of(Tag(1), 2);
+  b = a.clone();
+  bump(b);
+  io::println(show(a) + " " + show(b) + " " + show(Item::Name("x").clone()) +
+              " " + show(Item::N.clone()));
+  h = H(Item::Of(Tag(3), 4), 7);
+  g = h.clone();
+  bump(g.i);
+  io::println(show(h.i) + " " + show(g.i) + " " + Str(g.k));
+  c = C(Item::Of(Tag(5), 1));
+  d = c.clone();
+  bump(d.i);
+  io::println(show(c.i) + " " + show(d.i));
+  u, w = move twice(a);
+  bump(u);
+  io::println(show(u) + " " + show(w));
+  m = Maybe::Just(Tag(4));
+  n = m.clone();
+  match n { j: inout Just { j.v.k = 40; } Nothing { } }
+  match m { j: view Just { io::println(Str(j.v.k)); } Nothing { } }
+  o: Item? = Item::Of(Tag(6), 6);
+  p = o.clone();
+  match p { i: view Item { io::println(show(i)); } None { } }
+  arr = [Item::Name("e"), Item::Of(Tag(8), 8)];
+  q = arr.clone();
+  bump(q[1]);
+  io::println(show(arr[1]) + " " + show(q[1]) + " " + show(q[0]));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "Of1/2 Of11/0 x N\nOf3/4 Of13/0 7\nOf5/1 Of15/0\n"
+                      "Of11/0 Of1/2\n4\nOf6/6\nOf8/8 Of18/0 e\n");
+  g.expectNoLeaks("AnEnumClonesTheFieldsOfItsVariant");
+}
+
+// An enum with a part that has no clone writes its own, in an `impl
+// Cloneable for` block or by listing the trait: that `clone` is the one
+// every clone of the enum runs, in a struct, a tuple, an optional, a class's
+// derived clone, an array and a template, and the copy it replaces is let
+// go of.
+TEST(EnumCodeGen, AnEnumsWrittenCloneIsTheOneEveryCloneRuns) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+class Node { k: int; }
+enum E { A(n: Node), B(k: int) }
+impl Cloneable for E {
+  view fn clone() -> E {
+    match self {
+      a: view A { return E::B(a.n.k + 100); }
+      b: view B { return E::B(b.k); }
+    }
+  }
+}
+enum L is Cloneable { A(n: Node), N }
+impl L {
+  view fn clone() -> L {
+    io::print("L.clone ");
+    return L::N;
+  }
+}
+struct H { e: E; l: L; }
+class C is Cloneable { e: E; }
+fn show(e: view E) -> Str {
+  match e { a: view A { return "A" + Str(a.n.k); } b: view B { return "B" + Str(b.k); } }
+}
+fn twice<T is Cloneable>(x: view T) -> (T, T) { return (x.clone(), x.clone()); }
+fn main() -> int {
+  e = E::A(Node(1));
+  io::println(show(e.clone()) + " " + show(e));
+  h = H(E::A(Node(2)), L::A(Node(0)));
+  g = h.clone();
+  io::println(show(g.e));
+  t = (E::A(Node(3)), 1).clone();
+  io::println(show(t.0));
+  o: E? = E::A(Node(4));
+  p = o.clone();
+  match p { x: view E { io::println(show(x)); } None { } }
+  c = C(E::A(Node(5)));
+  d = c.clone();
+  io::println(show(d.e));
+  arr = [E::A(Node(6)), E::B(7)];
+  q = arr.clone();
+  io::println(show(q[0]) + show(q[1]));
+  x, y = move twice(E::A(Node(8)));
+  io::println(show(x) + show(y));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "B101 A1\nL.clone B102\nB103\nB104\nB105\nB106B7\n"
+                      "B108B108\n");
+  g.expectNoLeaks("AnEnumsWrittenCloneIsTheOneEveryCloneRuns");
+}

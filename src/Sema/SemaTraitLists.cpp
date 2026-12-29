@@ -591,11 +591,16 @@ bool Sema::checkEnumTraits(const ast::EnumDecl *ed, ast::EnumType *et,
     if (builtin && isEnumClaim(entry)) {
       if (Archetypes || traitImplOwner(et, *tr))
         continue;
-      std::string why = claimReason(et, *tr);
-      error(loc, "enum '" + typeName(et) + "' is not '" + traitRefName(*tr) +
-                     "'" + (why.empty() ? "" : ": " + why));
-      ok = false;
-      continue;
+      // One with a part that has no clone may write its own, as a struct
+      // may (checkListClaim): the entry is then the block's, below.
+      if (tr->Trait->Decl->getName() != names::kTraitCloneable ||
+          !methodOf(et, names::kMethodClone)) {
+        std::string why = claimReason(et, *tr);
+        error(loc, "enum '" + typeName(et) + "' is not '" + traitRefName(*tr) +
+                       "'" + (why.empty() ? "" : ": " + why));
+        ok = false;
+        continue;
+      }
     }
     if (traitImplOwner(et, *tr)) {
       // Another entry resolved to this trait (`Into<int>` and `Into<i64>`

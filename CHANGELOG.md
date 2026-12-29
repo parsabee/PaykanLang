@@ -422,16 +422,18 @@ samples/concurrency/README.md.
   and optionals of such parts (an enum whose payloads are not Copyable is move-only).
 - The built-in trait `Cloneable`, `view fn clone() -> Self`, the explicit copy of a value
   (docs/language/06-traits.md, "Cloneable", #369). Every Copyable type is Cloneable, its
-  clone the copy; `Str` is, `s.clone()` a new string; a struct, a tuple, a fixed array or
-  an optional is when every part is, and a struct with a part that is not may write its
-  own `clone`. A class opts in with `impl Cloneable for C`: an empty block derives `clone`
-  (unique fields cloned, Copyable fields copied, `shared` and `weak` fields the same object,
-  an `atomic` field a new cell holding the current value), or the block writes it. `clone`
-  is virtual, and a subclass of a Cloneable class has its own, derived or written, returning
-  its own class (`class 'D' inherits 'Cloneable' from 'C', whose 'clone' makes a 'C': write
-  'impl Cloneable for D;' to derive its own, or a 'clone' of its own`); a derived clone of
-  a class with a field that is not Cloneable is `'impl Cloneable for C;' cannot derive
-  'clone': its field ...`. An enum whose payloads are not Copyable is not Cloneable yet.
+  clone the copy; `Str` is, `s.clone()` a new string; a struct, a tuple, a fixed array,
+  an optional and an enum are when every part is (an enum's, every variant's fields), and a
+  struct or an enum with a part that is not may write its own `clone`. A result clones the
+  value or the error it holds, and an error set value its error; a `shared` result's value
+  is the same object in the clone. A class opts in with `impl Cloneable for C`: an empty
+  block derives `clone` (unique fields cloned, Copyable fields copied, `shared` and `weak`
+  fields the same object, an `atomic` field a new cell holding the current value), or the
+  block writes it. `clone` is virtual, and a subclass of a Cloneable class has its own,
+  derived or written, returning its own class (`class 'D' inherits 'Cloneable' from 'C',
+  whose 'clone' makes a 'C': write 'impl Cloneable for D;' to derive its own, or a 'clone'
+  of its own`); a derived clone of a class with a field that is not Cloneable is `'impl
+  Cloneable for C;' cannot derive 'clone': its field ...`.
   The copy error offers the clone when the type has one (`... 's.clone()' to copy it ...`).
 - `mem::swap<T>(a: inout T, b: inout T)`, `mem::replace<T>(slot: inout T, v: T) -> T` and
   `mem::take<T>(slot: inout T?) -> T?` (docs/stdlib/memory.md): how a move-only value leaves
@@ -1139,6 +1141,10 @@ samples/concurrency/README.md.
 - A failed `T is Cloneable` bound gave no reason, unlike `Copyable` and `Sendable` ones. It
   says why, as `clone()` on the type does (`a class is Cloneable only when declared so:
   declare it 'class Node is Cloneable'`, `its field 'n' ('Node') is not Cloneable`).
+- The `clone` an enum writes was not the one its clone ran: `e.clone()` copied the enum's
+  bytes, so the clone named the original's unique objects, each later let go of twice. A
+  struct holding the enum, a tuple, an optional, an array and a class's derived `clone`
+  run it too.
 - A trait's requirement could not take a slice (`xs: view int[]`) or a fixed-size array,
   nor return one (#513): it was refused where the trait is declared, with messages that
   were untrue of what was written. A requirement takes what a method takes, and a class
