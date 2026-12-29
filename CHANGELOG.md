@@ -1121,6 +1121,13 @@ samples/concurrency/README.md.
   (#557): `int ! Base | S1 | S2` was advised `'int ! Base | S2'`, refused again for `S2`.
   The advice leaves out every member under another (`'int ! Base' carries them, and '! S1'
   and '! S2' arms match them`).
+- Errors leaving a method implementing a requirement, or a lambda whose type is fixed,
+  were all said to be unreturnable when only some were (#539): the ones the fixed set
+  takes are said apart, with the advice to declare them.
+- A lambda was advised to declare the error that left it (`'-> int ! Sub'`) where its
+  expected type's set takes it (#548), which the argument or the `let` then refused, as
+  function types compare exactly. It is advised the expected result (`declare the expected
+  result ('-> int ! Root')`), for a `try`, a `raise` and an inferred result.
 - A trait's requirement could not take a slice (`xs: view int[]`) or a fixed-size array,
   nor return one (#513): it was refused where the trait is declared, with messages that
   were untrue of what was written. A requirement takes what a method takes, and a class

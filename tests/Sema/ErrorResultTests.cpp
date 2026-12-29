@@ -1878,6 +1878,132 @@ fn main() -> int { return 0; }
        "! A')"});
 }
 
+// A lambda's type is fixed where it goes, and function types compare
+// exactly: an error that fits the expected set is advised the expected
+// result, by a `try`, a `raise` and an inferred result alike, and the
+// lambdas written so compile (#548).
+TEST(ErrorResult, ALambdaIsAdvisedTheResultItIsExpectedToHave) {
+  const char *decls = R"pkn(fn gs() -> int ! Sub { raise Sub(); }
+fn apply(f: () -> int ! Base) -> int { match f() { n: int { return n; } ! Base { return 7; } } }
+fn applyAB(f: () -> int ! A | B) -> int { match f() { n: int { return n; } ! A { return 8; } ! B { return 9; } } }
+)pkn";
+  struct Case {
+    const char *Use;
+    const char *Error;
+    const char *Followed;
+    unsigned Errors = 2; ///< with the argument's type, not the parameter's
+  };
+  const Case cases[] = {
+      {"apply(fn() -> int { return try gs(); })",
+       "'Sub' from 'gs' is not handled, and the lambda does not return it "
+       "('-> int'): handle it with 'match', or declare the expected result "
+       "('-> int ! Base')",
+       "apply(fn() -> int ! Base { return try gs(); })"},
+      {"apply(fn() -> int { raise Sub(); })",
+       "'raise' leaves the lambda with a 'Sub', which it does not return "
+       "('-> int'): declare the expected result ('-> int ! Base')",
+       "apply(fn() -> int ! Base { raise Sub(); })", 1},
+      {"apply(fn() => try gs())",
+       "'Sub' from 'gs' is not handled, and the lambda does not return it "
+       "(its result is inferred, and an error set never is): handle it "
+       "with 'match', or declare the expected result ('-> int ! Base')",
+       "apply(fn() -> int ! Base => try gs())"},
+      {"applyAB(fn() -> int { return try fa(); })",
+       "'A' from 'fa' is not handled, and the lambda does not return it "
+       "('-> int'): handle it with 'match', or declare the expected result "
+       "('-> int ! A | B')",
+       "applyAB(fn() -> int ! A | B { return try fa(); })"},
+  };
+  for (const Case &c : cases) {
+    SCOPED_TRACE(c.Use);
+    const SemaResult r = check(std::string(decls) +
+                               "fn main() -> int { return " + c.Use + "; }\n");
+    EXPECT_NE(r.Diagnostics.find(c.Error), std::string::npos) << r.Diagnostics;
+    EXPECT_EQ(r.ErrorCount, c.Errors) << r.Diagnostics;
+    expectOk(check(std::string(decls) + "fn main() -> int { return " +
+                   c.Followed + "; }\n"));
+  }
+  // An annotated `let` fixes it too.
+  const SemaResult let = check(std::string(decls) + R"pkn(fn main() -> int {
+  let f: () -> int ! Base = fn() -> int { return try gs(); };
+  return 0;
+}
+)pkn");
+  EXPECT_NE(let.Diagnostics.find("or declare the expected result ('-> int ! "
+                                 "Base')"),
+            std::string::npos)
+      << let.Diagnostics;
+  expectOk(check(std::string(decls) + R"pkn(fn main() -> int {
+  let f: () -> int ! Base = fn() -> int ! Base { return try gs(); };
+  return apply(f);
+}
+)pkn"));
+}
+
+// Of the errors leaving code whose set is fixed elsewhere, the ones that
+// set takes may be declared and the others only handled: each group is
+// said apart, so neither is told something untrue of it (#539).
+TEST(ErrorResult, ErrorsAFixedSetTakesAreAdvisedApartFromTheOthers) {
+  const char *trait = R"pkn(trait Src { view fn read() -> Str ! A | Base; }
+class P;
+impl Src for P {
+  view fn read() -> Str ! A {
+    match fab() { n: int { return "p"; } ! B { return "b"; } e: _ { raise e; } }
+  }
+}
+)pkn";
+  expectErrors(check(R"pkn(trait Src { view fn read() -> Str ! A | Base; }
+class P;
+impl Src for P {
+  view fn read() -> Str {
+    let v = try fab();
+    return "p";
+  }
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"'B' from 'fab' is not handled, and 'read' cannot return it: "
+                "it implements 'Src.read' ('-> Str ! A | Base'): handle it "
+                "with 'match'",
+                "'A' from 'fab' is not handled, and 'read' does not return it "
+                "('-> Str'): handle it with 'match', or declare it ('-> Str ! "
+                "A')"});
+  // Both followed.
+  expectOk(check(std::string(trait) + "fn main() -> int { return 0; }\n"));
+  // A lambda passed where its type is fixed.
+  const char *apply =
+      "fn apply(f: () -> int ! A | Base) -> int { match f() { n: int { "
+      "return n; } ! A { return 1; } ! Base { return 2; } } }\n";
+  expectErrors(
+      check(std::string(apply) + R"pkn(fn main() -> int {
+  let a = apply(fn() -> int { return try fab(); });
+  let b = apply(fn() => try fab());
+  return a + b;
+}
+)pkn"),
+      {"20:42: error: 'B' from 'fab' is not handled, and the lambda cannot "
+       "return it: it is passed as a '() -> int ! A | Base' (parameter 'f' "
+       "of 'apply'): handle it with 'match'",
+       "20:42: error: 'A' from 'fab' is not handled, and the lambda does not "
+       "return it ('-> int'): handle it with 'match', or declare the "
+       "expected result ('-> int ! A | Base')",
+       "20:17: error: argument 1 of 'apply' has type '() -> int'",
+       "21:29: error: 'B' from 'fab' is not handled, and the lambda cannot "
+       "return it",
+       "21:29: error: 'A' from 'fab' is not handled, and the lambda does not "
+       "return it (its result is inferred, and an error set never is): "
+       "handle it with 'match', or declare the expected result ('-> int ! A "
+       "| Base')",
+       "21:17: error: argument 1 of 'apply' has type '() -> int'"});
+  expectOk(check(std::string(apply) + R"pkn(fn main() -> int {
+  let a = apply(fn() -> int ! A | Base {
+    match fab() { n: int { return n; } ! A { raise A(); } ! B { return 0; } }
+  });
+  return a;
+}
+)pkn"));
+}
+
 TEST(ErrorResult, RaiseIsAStatementInALambda) {
   // Section 1.3: each advice names a result only where the lambda then
   // compiles.

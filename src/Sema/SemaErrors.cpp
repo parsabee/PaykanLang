@@ -492,6 +492,7 @@ Sema::ErrorExit Sema::errorExit() {
       // may declare.
       x.K = ErrorExit::Kind::Fixed;
       x.Reason = e->second.How;
+      x.Expected = e->second.Type->getReturnType();
       if (auto *rf =
               ast::dyn_cast<ast::FallibleType>(e->second.Type->getReturnType()))
         x.Ceiling = rf->getErrorTypes();
@@ -814,10 +815,13 @@ bool Sema::checkErrorsLeave(const std::vector<ast::Type *> &errs,
   if (unfit.empty())
     return true;
   limitErrorExit(x);
-  const bool several = unfit.size() > 1;
-  std::string msg = quotedList(unfit) + " from " + source +
-                    (several ? " are" : " is") + " not handled, and ";
-  const char *them = several ? "them" : "it";
+  // `'A' and 'B' from 'fab' are not handled, and `.
+  auto head = [&](const std::vector<ast::Type *> &some) {
+    return quotedList(some) + " from " + source +
+           (some.size() > 1 ? " are" : " is") + " not handled, and ";
+  };
+  std::string msg = head(unfit);
+  const char *them = unfit.size() > 1 ? "them" : "it";
   switch (x.K) {
   case ErrorExit::Kind::Outside:
     return true; // the `try` or `raise` itself was reported
@@ -832,16 +836,28 @@ bool Sema::checkErrorsLeave(const std::vector<ast::Type *> &errs,
     msg += "a '__deinit__' cannot fail: handle " + std::string(them) +
            " with 'match'";
     break;
-  case ErrorExit::Kind::Fixed:
-    // A trait's requirement that holds the errors lets the implementation
-    // declare them.
-    if (x.Ceiling.empty() || !unfitMembers(unfit, x.Ceiling).empty()) {
-      msg += x.Who + " cannot return " + them + ": " + x.Reason + ": handle " +
-             them + " with 'match'";
-      break;
+  case ErrorExit::Kind::Fixed: {
+    // An error the set it is fixed to takes may be declared (a trait's
+    // requirement lets the implementation declare it); one it does not
+    // take is handled, and said so apart from the others (#539).
+    const std::vector<ast::Type *> outside =
+        x.Ceiling.empty() ? unfit : unfitMembers(unfit, x.Ceiling);
+    if (!outside.empty()) {
+      const char *those = outside.size() > 1 ? "them" : "it";
+      error(loc, head(outside) + x.Who + " cannot return " + those + ": " +
+                     x.Reason + ": handle " + those + " with 'match'");
+      if (outside.size() == unfit.size())
+        return false;
+      std::erase_if(unfit, [&](ast::Type *t) {
+        return std::find(outside.begin(), outside.end(), t) != outside.end();
+      });
+      msg = head(unfit);
+      them = unfit.size() > 1 ? "them" : "it";
     }
     [[fallthrough]];
+  }
   case ErrorExit::Kind::Function: {
+    const bool several = unfit.size() > 1;
     // The advice names only errors the function can name: an error it
     // cannot is passed for the nearest base it can, and with none there is
     // no declaration to advise.
@@ -861,16 +877,22 @@ bool Sema::checkErrorsLeave(const std::vector<ast::Type *> &errs,
            "): handle " + them + " with 'match'";
     if (canDeclare) {
       // Code: another module's errors by its qualifier, and a module no
-      // import names imported first (adviceName).
+      // import names imported first (adviceName).  A lambda's result is
+      // the one it is expected to have (#548).
       std::vector<std::string> imports;
       const std::string advice =
           "-> " +
-          adviceName(typeName(Ctx.getFallibleType(
-                         x.Success, withMembers(x.Declared, declarable))),
+          adviceName(typeName(x.Expected
+                                  ? x.Expected
+                                  : Ctx.getFallibleType(
+                                        x.Success,
+                                        withMembers(x.Declared, declarable))),
                      imports);
-      msg += ", or " + importsFirst(imports) + "declare " +
-             declaredWhat(several, replaced, quotedList(replaced)) + " ('" +
-             advice + "')";
+      msg +=
+          ", or " + importsFirst(imports) + "declare " +
+          (x.Expected ? std::string("the expected result")
+                      : declaredWhat(several, replaced, quotedList(replaced))) +
+          " ('" + advice + "')";
     }
     break;
   }
@@ -892,8 +914,11 @@ void Sema::reportInferredExits(ast::Type *result) {
   // lets leave, so that the advice applied compiles.
   // An error the function cannot name is passed for the nearest base it
   // can (declarableErrors); with none, there is no result to advise.
+  // A lambda's is the result it is expected to have, which every error
+  // left to declare fits (checkErrorsLeave) (#548).
   std::string advice;
   std::vector<std::string> imports;
+  const ErrorExit x = errorExit();
   if (result && result != Ctx.getVoidTy() &&
       std::all_of(InferredExitErrors.begin(), InferredExitErrors.end(),
                   [&](const InferredExitError &p) {
@@ -907,9 +932,12 @@ void Sema::reportInferredExits(ast::Type *result) {
       if (mine(p))
         declared = withMembers(std::move(declared), p.Declarable);
     advice =
-        "-> " + adviceName(typeName(Ctx.getFallibleType(
-                               ft ? ft->getSuccessType() : result, declared)),
-                           imports);
+        "-> " +
+        adviceName(typeName(x.Expected ? x.Expected
+                                       : Ctx.getFallibleType(
+                                             ft ? ft->getSuccessType() : result,
+                                             declared)),
+                   imports);
   }
   for (const InferredExitError &p : InferredExitErrors) {
     if (!mine(p))
@@ -923,8 +951,9 @@ void Sema::reportInferredExits(ast::Type *result) {
     msg += " with 'match'";
     if (!advice.empty()) {
       msg += ", or " + importsFirst(imports) + "declare ";
-      msg +=
-          declaredWhat(p.Unfit.size() > 1, p.Replaced, quotedList(p.Replaced));
+      msg += x.Expected ? std::string("the expected result")
+                        : declaredWhat(p.Unfit.size() > 1, p.Replaced,
+                                       quotedList(p.Replaced));
       msg += " ('" + advice + "')";
     }
     error(p.Loc, msg);
@@ -1346,12 +1375,16 @@ bool Sema::visitRaiseStmt(ast::RaiseStmt *node) {
              ")";
       if (declarableErrors(x, {ty}, declarable, replaced)) {
         std::vector<std::string> imports;
-        const std::string advice =
-            adviceName(typeName(Ctx.getFallibleType(
-                           x.Success, withMembers(x.Declared, declarable))),
-                       imports);
+        const std::string advice = adviceName(
+            typeName(x.Expected
+                         ? x.Expected
+                         : Ctx.getFallibleType(
+                               x.Success, withMembers(x.Declared, declarable))),
+            imports);
         msg += ": " + importsFirst(imports) + "declare " +
-               declaredWhat(false, replaced, "") + " ('-> " + advice + "')";
+               (x.Expected ? std::string("the expected result")
+                           : declaredWhat(false, replaced, "")) +
+               " ('-> " + advice + "')";
       }
     }
     error(node->getLocation(), msg);

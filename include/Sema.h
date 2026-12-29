@@ -3701,6 +3701,10 @@ private:
     /// requirement it meets takes (of the one, or the more derived of two
     /// related members of two), which the method may declare up to.
     std::vector<ast::Type *> Ceiling;
+    /// For a lambda whose function type is fixed where it goes: that
+    /// type's result, which its own has to be (function types compare
+    /// exactly), so the result to declare.
+    ast::Type *Expected = nullptr;
     /// Its result is inferred from its expression (`fn f() => e;`): the
     /// success is that expression's type, known once it is checked.
     bool Inferred = false;

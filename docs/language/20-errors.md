@@ -766,7 +766,13 @@ Some functions cannot declare an error, and the advice is then to handle it:
 | a lambda whose type is fixed by where it goes (an argument, an annotated `let`) | `'A' from 'g' is not handled, and the lambda cannot return it: it is passed as a '(int) -> int' (parameter 'f' of 'apply'): handle it with 'match'` (or `it is stored as a '(int) -> int ! B' ('h')`) |
 
 The forms for `raise` follow the same rows (`'raise' leaves 'read' with a 'C', which it
-cannot return: it implements 'Source.read' ('-> Str ! A | B')`).
+cannot return: it implements 'Source.read' ('-> Str ! A | B')`). Where the set fixed
+elsewhere takes some of the errors, those are said apart from the others, with the advice
+to declare them: a `try` of a `-> int ! A | B` in a method implementing `-> Str ! A | Base`
+gets the row's message for `B`, and `'A' from 'fab' is not handled, and 'read' does not
+return it ('-> Str'): handle it with 'match', or declare it ('-> Str ! A')`. A lambda's
+type has to be its expected type exactly, so an error the expected set takes is advised
+that type's result: `... or declare the expected result ('-> int ! Root')`.
 
 ### What one `try` covers
 
