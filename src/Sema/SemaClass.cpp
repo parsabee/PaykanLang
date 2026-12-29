@@ -827,6 +827,12 @@ bool Sema::populateClassType(ast::ClassDecl *cd, ast::ClassType *ct) {
       ok = false;
       continue;
     }
+    // The compiler's members (`destroy`, `__walk`) are no override of
+    // `Obj`'s, whatever the signature (#517).
+    if (rejectReservedDestroy(method, ct)) {
+      ok = false;
+      continue;
+    }
     // `__deinit__` is the class's own, like `__init__`: the generated
     // `destroy` runs it, then each superclass's.
     const bool deinit = method->getName() == names::kMethodDeinit;
@@ -2482,10 +2488,6 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
   assert(ct && "ClassType must exist before visitClassDecl body-check");
   bool ok = true;
   for (auto *method : node->getMethods()) {
-    if (rejectReservedDestroy(method, ct)) {
-      ok = false;
-      continue;
-    }
     // A pure virtual method has no body to check (a bodiless `__init__`
     // was reported by rejectBodyInits).
     if (method->getBody() && !checkMethodBodyOnce(method, ct))

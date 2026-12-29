@@ -1113,6 +1113,10 @@ samples/concurrency/README.md.
   - A type parameter named as a bound is `'T' is a type parameter of 'f', not a trait`,
     rather than `unknown trait 'T'`, and one named `Show` no longer gets the note about
     the trait's old name.
+- A class body's method named `__walk`, `destroy` or `__parent` was checked as an override
+  of `Obj`'s when its signature differed (#517): `fn __walk() -> int` was "override of
+  'Obj.__walk() -> void' has incompatible signature", with advice that led only to the
+  reserved-name error. It is that error now, whatever the signature, as in an `impl` block.
 - A trait's requirement could not take a slice (`xs: view int[]`) or a fixed-size array,
   nor return one (#513): it was refused where the trait is declared, with messages that
   were untrue of what was written. A requirement takes what a method takes, and a class
