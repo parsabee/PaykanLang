@@ -1284,3 +1284,68 @@ fn main() -> int { io::println(Str(Cx<S>(1).get())); return 0; }
     g.expectNoLeaks("AProgramRunsAsWrittenWhateverItsOrder");
   }
 }
+
+// A conditional block bounded by a trait of the program's own (#478) gives
+// its methods, statics and trait to the instances that meet the bound, an
+// instance named before the bound's block and one whose argument meets it
+// by a conditional block of its own.
+TEST(Generics, AConditionalBlockBoundedByAProgramsTraitRuns) {
+  LeakGuard g;
+  auto r = compileAndRun(R"pkn(import ::io;
+trait Named { view fn name() -> Str; }
+trait Conv<U> { view fn conv() -> U; }
+class Holder { b: Box<Dog>; }
+class Kennel {
+  b: Box<Wrap<Dog>>;
+  view fn greet() -> Str { return self.b.greet(); }
+}
+fn hiWrapped(b: view Box<Wrap<Dog>>) -> Str { return b.greet(); }
+class Box<T> { v: T; }
+impl Box<T is Named> {
+  view fn greet() -> Str { return "hi " + self.v.name(); }
+  static fn named(t: T) -> Box<T> { return Box<T>(move t); }
+}
+impl Box<T is Conv<int>> { view fn num() -> int { return self.v.conv() + 1; } }
+impl Box<T is Conv<T>> { view fn back() -> T { return self.v.conv(); } }
+impl Box<T is Named & Copyable> {
+  view fn twice() -> Str { return self.greet() + self.greet(); }
+}
+impl Showable for Box<T is Named> {
+  view fn toString() -> Str { return "Box(" + self.v.name() + ")";
+}
+}
+struct Dog {
+  v : int; }
+impl Named for Dog {
+  view fn name() -> Str { return "dog" + Str(self.v); }
+}
+impl Conv<int> for Dog {
+  view fn conv() -> int { return self.v; }
+}
+struct Pt { x: int; }
+impl Conv<Pt> for Pt { view fn conv() -> Pt { return Pt(self.x * 10); } }
+class Wrap<T> {
+  w : T; }
+impl Named for Wrap<T is Named> {
+  view fn name() -> Str { return "wrapped " + self.w.name(); }
+}
+fn use<T is Named>(b : view Box<T>) -> Str { return b.greet(); }
+fn main() -> int {
+  let h = Holder(Box(Dog(1)));
+  io::println(h.b.greet() + ", " + Box<Dog>::named(Dog(2)).twice());
+  io::println(Str(Box(Dog(4)).num()) + " " + Str(Box(Pt(5)).back().x));
+  io::println(Box(Wrap(Wrap(Dog(3)))).greet() + ", " + use(Box(Dog(6))));
+  io::println(Str(Box(Dog(7))) + " " + Str(Box(Wrap(Dog(8)))));
+  io::println(Kennel(Box(Wrap(Dog(9)))).greet() + ", " +
+              hiWrapped(Box(Wrap(Dog(10)))));
+  return 0;
+}
+)pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut,
+            "hi dog1, hi dog2hi dog2\n5 50\nhi wrapped wrapped dog3, "
+            "hi dog6\nBox(dog7) Box(wrapped dog8)\nhi wrapped dog9, hi "
+            "wrapped dog10\n");
+  g.expectNoLeaks("AConditionalBlockBoundedByAProgramsTraitRuns");
+}

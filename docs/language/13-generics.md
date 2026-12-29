@@ -222,6 +222,38 @@ Fix it where the value goes:
 
 The message names the parameter as the code does, an `impl R<U>` block's `U` included.
 
+A conditional block's bound is any trait, as a template's is: a built-in one, or one of the
+program's own, with type arguments (`impl Box<T is Conv<int>>`, `impl Box<T is Conv<T>>`).
+
+```pkn
+import ::io;
+
+trait Named {
+  view fn name() -> Str;
+}
+
+struct Dog {
+  v: int;
+}
+
+impl Named for Dog {
+  view fn name() -> Str { return "dog"; }
+}
+
+class Box<T> {
+  v: T;
+}
+
+impl Box<T is Named> {
+  view fn greet() -> Str { return "hi " + self.v.name(); }
+}
+
+fn main() -> int {
+  io::println(Box(Dog(1)).greet()); // hi dog
+  return 0;
+}
+```
+
 Whether an instance has a conditional block is decided from its type arguments, wherever the
 instance is first named: an argument declared later in the file, one that is itself an
 instance, or one that holds the instance (`class Tree { kids: Box<Tree>?; }`), is judged

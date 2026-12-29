@@ -232,8 +232,7 @@ traitMember ::= "async"? "shared"? "view"? "fn" IDENT "(" paramList? ")"
                 ( "->" ( "view" | "inout" )? typeAnnotation )? ";"
 
 implDecl    ::= "impl" ( "!"? typeAnnotation "for" )? modulePath
-                typeParams? ( "{" implMember+ "}" | ";" )   -- bounds: built-in traits
-                                                  -- ";": a trait's block only
+                typeParams? ( "{" implMember+ "}" | ";" )   -- ";": a trait's block only
 implMember  ::= funcDecl                          -- typeParams: a generic method
               | "static" "async"? "fn" IDENT typeParams? "(" paramList? ")"
                 ( "->" ( "view" | "inout" )? typeAnnotation )?

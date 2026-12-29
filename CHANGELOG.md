@@ -1082,6 +1082,12 @@ samples/concurrency/README.md.
   address in the array the caller lent, after the bounds check; elements at different
   literal indexes are different places. An element of a `view` slice is refused as the
   `view` parameter is.
+- A conditional `impl` block could be bounded only by a built-in trait (#478): `impl Box<T
+  is Named>` was "the bounds of an 'impl' block name built-in traits ('Cloneable',
+  'Copyable', ...), not 'Named'", though every other bound takes any trait. It takes the
+  program's own traits now, with type arguments (`impl Box<T is Conv<T>>`), and so does a
+  module's template, bounded by its module's traits. A bound that names no trait is told
+  why, as a template's is (`unknown trait 'Nope'`, `'int' is not a trait`).
 - A trait's requirement could not take a slice (`xs: view int[]`) or a fixed-size array,
   nor return one (#513): it was refused where the trait is declared, with messages that
   were untrue of what was written. A requirement takes what a method takes, and a class

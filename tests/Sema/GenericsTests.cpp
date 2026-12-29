@@ -1732,10 +1732,13 @@ TEST(Generics, ABadBoundOfABlockIsReportedOnceAtTheBlock) {
        "{ view fn get() -> int { return 1; } }",
        "Copyable<atomic Undefined<T>>",
        "trait 'Copyable' expects 0 type argument(s), got 1"},
-      // A trait of the module's own, which no block's bound names.
-      {"impl Box<T is Named> { view fn get() -> int { return 1; } }", "Named",
-       "the bounds of an 'impl' block name built-in traits ('Cloneable', "
-       "'Copyable', ...), not 'Named'"},
+      // A trait of the module's own, as a built-in one is, and what its
+      // type arguments name.
+      {"impl Box<T is Named<int>> { view fn get() -> int { return 1; } }",
+       "Named<int>", "trait 'Named' expects 0 type argument(s), got 1"},
+      {"impl Box<T is Conv<Missing>> { view fn get() -> int { return 1; } }",
+       "Conv<Missing>",
+       "type argument 1 of trait 'Conv' has unknown class type 'Missing'"},
   };
   struct Use {
     const char *Decls;
@@ -1756,8 +1759,9 @@ TEST(Generics, ABadBoundOfABlockIsReportedOnceAtTheBlock) {
       for (const Use &use : uses) {
         const std::string program =
             std::string(kind) + " Box<T> { v: T; }\n" + block.Text +
-            "\ntrait Named { view fn name() -> Str; }\n" + use.Decls +
-            "fn main() -> int { " + use.Body + " return 0; }\n";
+            "\ntrait Named { view fn name() -> Str; } trait Conv<Q> { view "
+            "fn cv() -> Q; }\n" +
+            use.Decls + "fn main() -> int { " + use.Body + " return 0; }\n";
         auto r = semaCheck(program);
         EXPECT_FALSE(r.Ok) << program;
         EXPECT_EQ(r.ErrorCount, 1u) << program << r.Diagnostics;
@@ -1771,7 +1775,7 @@ TEST(Generics, ABadBoundOfABlockIsReportedOnceAtTheBlock) {
       }
 }
 
-// A bound that is a type and no name (a built-in type's, an optional) is
+// A bound that is a type and no trait (a built-in type's, an optional) is
 // named as it is written.  A built-in type's name has no place of its own
 // in the source, so it is reported at its block: once, where two bounds of
 // the block read the same.  (Each was `not ''`, and two of them one
@@ -1804,12 +1808,8 @@ TEST(Generics, ABoundThatIsATypeIsReportedOnceAsItIsWritten) {
     EXPECT_FALSE(r.Ok) << program;
     EXPECT_EQ(r.ErrorCount, c.Reported.size()) << program << r.Diagnostics;
     for (const Bound &b : c.Reported)
-      EXPECT_EQ(countOf(r.Diagnostics,
-                        std::string(":") + b.At +
-                            ": error: the bounds of an 'impl' block name "
-                            "built-in traits ('Cloneable', 'Copyable', ...), "
-                            "not '" +
-                            b.Name + "'\n"),
+      EXPECT_EQ(countOf(r.Diagnostics, std::string(":") + b.At + ": error: '" +
+                                           b.Name + "' is not a trait\n"),
                 1u)
           << program << r.Diagnostics;
   }
@@ -3007,6 +3007,102 @@ TEST(Generics, ABadTraitOfAnImportedTemplatesBlockIsItsModules) {
   std::filesystem::remove_all(dir);
 }
 
+// A conditional block's bound is any trait, as a template's is (#478): one
+// of the program's own, with type arguments of its own or of the block's
+// parameters, beside a built-in one, of a block with a trait too.  The
+// block waits until the module's blocks are recorded, so an instance named
+// before them, or an argument that meets the bound by a conditional block of
+// its own, is judged by all of them.  An instance that does not meet it is
+// told which bound, and a module's template is bounded by its own traits,
+// which an importer's types implement.
+TEST(Generics, AConditionalBlocksBoundIsAnyTrait) {
+  auto r = semaCheck(R"(trait Named { view fn name() -> Str; }
+trait Conv<U> { view fn conv() -> U; }
+class Holder { b: Box<Dog>; }
+class Box<T> { v: T; }
+impl Box<T is Named> {
+  view fn greet() -> Str { return "hi " + self.v.name(); }
+  static fn named(t: T) -> Box<T> { return Box<T>(move t); }
+}
+impl Box<T is Conv<int>> { view fn num() -> int { return self.v.conv(); } }
+impl Box<T is Conv<T>> { view fn back() -> T { return self.v.conv(); } }
+impl Box<T is Named & Copyable> { view fn twice() -> Str { return self.greet(); } }
+impl Showable for Box<T is Named> { view fn toString() -> Str { return self.greet(); } }
+struct Dog { v: int; }
+impl Named for Dog { view fn name() -> Str { return "dog"; } }
+impl Conv<int> for Dog { view fn conv() -> int { return self.v; } }
+struct Pt { x: int; }
+impl Conv<Pt> for Pt { view fn conv() -> Pt { return Pt(self.x + 1); } }
+struct Wrap<T> { w: T; }
+impl Named for Wrap<T is Named> { view fn name() -> Str { return self.w.name(); } }
+fn use<T is Named>(b: view Box<T>) -> Str { return b.greet(); }
+fn show<T is Showable>(x: view T) -> Str { return Str(x); }
+fn main() -> int {
+  h = Holder(Box(Dog(1)));
+  a = h.b.greet() + Box<Dog>::named(Dog(2)).twice() + use(Box(Dog(3)));
+  b = Box(Wrap(Wrap(Dog(4)))).greet() + Str(Box(Dog(5))) + show(Box(Dog(6)));
+  return Box(Dog(7)).num() + Box(Pt(8)).back().x + a.len() + b.len();
+}
+)");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+
+  auto unmet = semaCheck(R"(trait Named { view fn name() -> Str; }
+trait Conv<U> { view fn conv() -> U; }
+class Box<T> { v: T; }
+impl Box<T is Named> { view fn greet() -> Str { return "hi"; } }
+impl Box<T is Conv<int>> { view fn num() -> int { return 1; } }
+struct Cat { n: int; }
+impl Conv<Str> for Cat { view fn conv() -> Str { return "c"; } }
+fn need<T is Named>(x: view T) -> Str { return x.name(); }
+impl Named for Box<T is Named> { view fn name() -> Str { return "b"; } }
+fn main() -> int {
+  x = Box(1).greet();
+  y = Box(Cat(1)).num();
+  z = need(Box(Cat(2)));
+  return 0;
+}
+)");
+  EXPECT_FALSE(unmet.Ok);
+  EXPECT_EQ(unmet.ErrorCount, 3u) << unmet.Diagnostics;
+  for (const char *want :
+       {":11:7: error: no method 'greet' on type 'Box<int>': 'greet' is in "
+        "'impl Box<T is Named>', and 'int' is not 'Named'\n",
+        ":12:7: error: no method 'num' on type 'Box<Cat>': 'num' is in 'impl "
+        "Box<T is Conv<int>>', and 'Cat' is not 'Conv<int>'\n",
+        ":13:7: error: 'Box<Cat>' does not implement trait 'Named', which "
+        "'need' requires of 'T'"})
+    EXPECT_EQ(countOf(unmet.Diagnostics, want), 1u)
+        << want << unmet.Diagnostics;
+
+  auto dir = paykan::test::tempDir() / "pkn_sema_generics_own_bound";
+  std::filesystem::remove_all(dir);
+  writeProjectFile(dir, "lib/gen.pkn", R"(trait Named { view fn name() -> Str; }
+class Box<T> { v: T; }
+impl Box<T is Named> { view fn greet() -> Str { return "hi " + self.v.name(); } }
+struct Cat { n: int; }
+impl Named for Cat { view fn name() -> Str { return "cat"; } }
+)");
+  auto imported = semaCheckFile(writeProjectFile(dir, "main.pkn",
+                                                 R"(import lib::gen;
+struct Dog { v: int; }
+impl gen::Named for Dog { view fn name() -> Str { return "dog"; } }
+fn main() -> int {
+  a = gen::Box(Dog(1)).greet() + gen::Box(gen::Cat(1)).greet();
+  b = gen::Box(1).greet();
+  return a.len();
+}
+)"));
+  EXPECT_FALSE(imported.Ok);
+  EXPECT_EQ(imported.ErrorCount, 1u) << imported.Diagnostics;
+  EXPECT_TRUE(
+      has(imported.Diagnostics,
+          "main.pkn:6:7: error: no method 'greet' on type 'Box<int>': "
+          "'greet' is in 'impl Box<T is lib::gen::Named>', and 'int' is "
+          "not 'Named'\n"))
+      << imported.Diagnostics;
+  std::filesystem::remove_all(dir);
+}
+
 // A conditional block joins the instances whose arguments meet its
 // bounds, whatever the order of the declarations: an argument declared
 // after the instance is first named, or one that holds the instance, is
@@ -3617,8 +3713,7 @@ fn main() -> int { let a = Box<int>(1); return a.cv() + use(a); }
 impl Bx<T is Nope> { fn __init__(v: T) { self.v = move v; self.w = 1; } }
 fn main() -> int { let b = Bx<int>(1); return b.w; }
 )",
-       ":2:14: error: the bounds of an 'impl' block name built-in traits "
-       "('Cloneable', 'Copyable', ...), not 'Nope'\n"
+       ":2:14: error: unknown trait 'Nope'\n"
        ":3:28: error: function 'Bx<int>' expects 2 argument(s), got 1 (it has "
        "no '__init__': '__init__' is in 'impl Bx<T is Nope>', which has an "
        "error, so it takes v: int, w: int)\n"},
@@ -3626,16 +3721,14 @@ fn main() -> int { let b = Bx<int>(1); return b.w; }
 impl Cloneable for Bx<T is Nope> { view fn clone() -> Self { return Bx<T>(self.v); } }
 fn main() -> int { let b = Bx<int>(1); let c = b.clone(); return 0; }
 )",
-       ":2:28: error: the bounds of an 'impl' block name built-in traits "
-       "('Cloneable', 'Copyable', ...), not 'Nope'\n"
+       ":2:28: error: unknown trait 'Nope'\n"
        ":3:48: error: no method 'clone' on type 'Bx<int>': 'clone' is in "
        "'impl Cloneable for Bx<T is Nope>', which has an error\n"},
       {R"(class Bx<T> { v: T; }
 impl Cloneable for Bx<T is Nope> { view fn clone() -> Self { return Bx<T>(self.v); } }
 fn main() -> int { let b: Bx<int>? = Bx<int>(1); let c = b.clone(); return 0; }
 )",
-       ":2:28: error: the bounds of an 'impl' block name built-in traits "
-       "('Cloneable', 'Copyable', ...), not 'Nope'\n"
+       ":2:28: error: unknown trait 'Nope'\n"
        ":3:58: error: 'Bx<int>?' is not Cloneable: 'clone' is in 'impl "
        "Cloneable for Bx<T is Nope>', which has an error\n"},
       {R"(class Box<T> { v: T; }
@@ -3652,8 +3745,7 @@ fn main() -> int {
   return b.get() + Box<int>::of();
 }
 )",
-       ":2:15: error: the bounds of an 'impl' block name built-in traits "
-       "('Cloneable', 'Copyable', ...), not 'Nope'\n"
+       ":2:15: error: unknown trait 'Nope'\n"
        ":5:10: error: no method 'get' on type 'Box<int>': 'get' is in 'impl "
        "Box<T is Nope>', which has an error\n"
        ":5:20: error: 'Box<int>' has no static function 'of': 'of' is in "
@@ -3678,8 +3770,7 @@ struct Key<T> { k: T; }
 impl Hashable for Key<T is Nope> { view fn hash() -> int { return 1; } }
 fn main() -> int { let m = cl::HashMap<Key<int>, int>(); return 0; }
 )",
-       ":3:28: error: the bounds of an 'impl' block name built-in traits "
-       "('Cloneable', 'Copyable', ...), not 'Nope'\n"
+       ":3:28: error: unknown trait 'Nope'\n"
        ":4:28: error: 'Key<int>' does not implement trait 'Hashable', which "
        "'cl::HashMap' requires of 'K': 'impl Hashable for Key<T is Nope>' has "
        "an error\n"},
@@ -4554,8 +4645,7 @@ fn main() -> int { let a = Box<int>(1); let b = Box<bool>(True); return 0; }
   for (const char *want :
        {":3:1: error: type argument 1 of trait 'Conv' has unknown class type "
         "'Undefined'\n",
-        ":3:35: error: the bounds of an 'impl' block name built-in traits "
-        "('Cloneable', 'Copyable', ...), not 'Nope'\n",
+        ":3:35: error: unknown trait 'Nope'\n",
         ":3:42: error: trait 'Copyable' expects 0 type argument(s), got 1\n"})
     EXPECT_EQ(countOf(r.Diagnostics, want), 1u) << want << r.Diagnostics;
 }

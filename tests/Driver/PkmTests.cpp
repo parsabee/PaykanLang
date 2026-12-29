@@ -2549,11 +2549,12 @@ TEST(Pkm, TemplatesNoCompilationWritesAreRefused) {
   fs::remove_all(dir);
 }
 
-// A block no compilation of its module writes (#419): a bound that is no
-// built-in trait, a trait the module has not, or not with those type
-// arguments, a block of a form no source may have, or a '__deinit__' only
-// some instances would have.  The importer took each as the module's and
-// gave its instances the trait, or no trait at all.
+// A block no compilation of its module writes (#419): a trait, as its trait
+// or a bound, that the module has not, or not with those type arguments, a
+// block of a form no source may have, or a '__deinit__' only some instances
+// would have.  The importer took each as the module's and gave its
+// instances the trait, or no trait at all.  A bound of the module's own
+// trait, or of a module the bodies use, is one a compilation writes.
 TEST(Pkm, BlocksNoCompilationWritesAreRefused) {
   REQUIRE_BACKEND();
   const fs::path dir =
@@ -2621,12 +2622,18 @@ TEST(Pkm, BlocksNoCompilationWritesAreRefused) {
     std::string From, To, Why;
   };
   const Case cases[] = {
-      {bound, "(named-type \"$gen::Mark\")",
-       "the bounds of an 'impl' block name built-in traits ('Cloneable', "
-       "'Copyable', ...), not 'gen::Mark'"},
+      {bound, "(named-type \"$gen::Nope\")",
+       "a bound of the 'impl' block for 'Box' names 'gen::Nope', which is no "
+       "trait the module has"},
+      {bound, "(generic-type \"$gen::Mark\" (named-type \"int\"))",
+       "a bound of the 'impl' block for 'Box' names 'gen::Mark<int>', which "
+       "is no trait the module has"},
       {bound, "(generic-type \"Copyable\" (named-type \"int\"))",
-       "the bounds of an 'impl' block name built-in traits ('Cloneable', "
-       "'Copyable', ...), not 'Copyable<int>'"},
+       "a bound of the 'impl' block for 'Box' names 'Copyable<int>', which is "
+       "no trait the module has"},
+      {bound, "(named-type \"$lib::b::Tr\")",
+       "a bound of the 'impl' block for 'Box' names 'lib::b::Tr', which is no "
+       "trait the module has"},
       {"\"$gen::Conv\"", "\"$gen::Nope\"",
        "'impl' block for 'Box' implements 'gen::Nope<int>', which is no "
        "trait the module has"},
@@ -2675,6 +2682,20 @@ TEST(Pkm, BlocksNoCompilationWritesAreRefused) {
     EXPECT_TRUE(contains(r.out, "error: module 'gen' (../pre/gen.pkm) " + why +
                                     ". Rebuild it from source.\n"))
         << r.out;
+  }
+  for (const char *to :
+       {"(named-type \"$gen::Mark\")", "(named-type \"$lib::a::Tr\")"}) {
+    SCOPED_TRACE(to);
+    writeFile(dir / "pre" / "gen.pkm", pristine);
+    rewriteSection(dir / "pre" / "gen.pkm", paykan::pkm::Kind::Tmpl,
+                   [&](std::vector<uint8_t> &bytes) {
+                     auto t = paykan::pkm::readTemplates(bytes);
+                     ASSERT_TRUE(t) << t.status().message();
+                     replace((*t).Ast, bound, to);
+                     bytes = paykan::pkm::writeTemplates(*t);
+                   });
+    r = run(cd + paykanCmd() + " pkm check pre/gen.pkm");
+    EXPECT_EQ(r.exitCode, 0) << r.out;
   }
   fs::remove_all(dir);
 }

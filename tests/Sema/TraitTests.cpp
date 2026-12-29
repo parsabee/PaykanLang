@@ -330,9 +330,9 @@ fn t<T is Show>(v: view T) -> Str { return v.text(); }
 fn main() -> int { return t(A(1)).len(); }
 )");
   EXPECT_TRUE(own.Ok) << own.Diagnostics;
-  // A type of the program's own named `Show`, a template too, is no trait;
-  // in a block's bounds, which name built-in traits only, neither is a
-  // trait of the program's own of that name.
+  // A type of the program's own named `Show`, a template too, is no trait,
+  // in a template's bounds and in a block's; a trait of the program's own
+  // of that name is one in both.
   for (const char *decl :
        {"class Show { n: int; }", "class Show<T> { v: T; }",
         "struct Show<T> { v: T; }", "enum Show<T> { One(value: T), Zero }",
@@ -344,19 +344,14 @@ class Box<T> { v: T; }
 impl Box<T is Show> { view fn n() -> int { return 1; } }
 fn main() -> int { return 0; }
 )");
-    EXPECT_EQ(ty.ErrorCount, trait ? 1 : 2) << decl << "\n" << ty.Diagnostics;
-    if (!trait) {
-      EXPECT_NE(ty.Diagnostics.find(":2:11: error: 'Show' is not a trait"),
-                std::string::npos)
+    EXPECT_EQ(ty.ErrorCount, trait ? 0 : 2) << decl << "\n" << ty.Diagnostics;
+    for (const char *at : {":2:11:", ":4:15:"})
+      EXPECT_EQ(ty.Diagnostics.find(std::string(at) +
+                                    " error: 'Show' is not a trait\n") !=
+                    std::string::npos,
+                !trait)
           << decl << "\n"
           << ty.Diagnostics;
-    }
-    EXPECT_NE(ty.Diagnostics.find(
-                  ":4:15: error: the bounds of an 'impl' block name built-in "
-                  "traits ('Cloneable', 'Copyable', ...), not 'Show'\n"),
-              std::string::npos)
-        << decl << "\n"
-        << ty.Diagnostics;
     EXPECT_EQ(ty.Diagnostics.find("is now"), std::string::npos)
         << decl << "\n"
         << ty.Diagnostics;
