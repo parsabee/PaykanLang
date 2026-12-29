@@ -3135,7 +3135,82 @@ fn main() -> int {
   }
 }
 )pkn"),
-               {"unreachable arm: the 'A | B' arm above already matches it"});
+               {"unreachable arm: the 'T' arm above already matches it"});
+}
+
+// An unreachable arm names the arms above that took its errors, as they
+// are written: in an instance, as the template writes them, not by the
+// errors a type parameter stands for (#561).  The advice for how such an
+// arm binds is spelled so too.
+TEST(ErrorResult, AnUnreachableArmNamesTheArmsThatTookItsErrors) {
+  const std::string pick = R"pkn(fn three() -> int ! A | B | C { raise A(); }
+fn two() -> int ! A | B { raise B(); }
+fn pick<T>(r: int ! A | B | C, x: T) -> int {
+  match r {
+    n: int { return n; }
+ARMS
+  }
+}
+fn main() -> int {
+  match two() {
+    n: int { return n; }
+    e: _ { return pick(three(), move e); }
+  }
+}
+)pkn";
+  auto with = [&](const std::string &arms) {
+    std::string text = pick;
+    text.replace(text.find("ARMS"), 4, arms);
+    return check(text);
+  };
+  expectErrors(with("! w: view T { return 1; }\n! B { return 2; }\n! C { "
+                    "return 3; }"),
+               {"unreachable arm: the 'T' arm above already matches it"});
+  expectErrors(with("! A { return 1; }\n! B { return 2; }\n! w: view T { "
+                    "return 3; }\n! C { return 4; }"),
+               {"unreachable arm: the 'A' and 'B' arms above already match "
+                "it"});
+  expectErrors(with("! w: T { return 1; }\n! C { return 3; }"),
+               {"'w' binds part of 'r', which the 'match' reads: write '! w: "
+                "view T' to read it, or '! w: inout T' to change it"});
+  expectOk(with("! w: view T { return 1; }\n! C { return 3; }"));
+  // One arm that took several errors is named once.
+  expectErrors(with("! w: view T { return 1; }\n! v: view T { return 2; "
+                    "}\n! C { return 3; }"),
+               {"unreachable arm: the 'T' arm above already matches it"});
+  // Three arms took them.
+  std::string all = pick;
+  all.replace(all.find("ARMS"), 4,
+              "! A { return 1; }\n! B { return 2; }\n! C { return 3; }\n! w: "
+              "view T { return 4; }");
+  all.replace(all.find("match two()"), 11, "match three()");
+  expectErrors(check(all), {"unreachable arm: the 'A', 'B' and 'C' arms above "
+                            "already match it"});
+  // A superclass's arm took them: it is the one named, once.
+  expectErrors(check(R"pkn(class S2 extn Base;
+fn f() -> int ! Sub | S2 | C { raise C(); }
+fn main() -> int {
+  match f() {
+    n: int { return n; }
+    ! Base { return 1; }
+    ! Sub { return 2; }
+    ! C { return 3; }
+  }
+}
+)pkn"),
+               {"unreachable arm: the 'Base' arm above already matches it"});
+  expectErrors(check(R"pkn(class S2 extn Base;
+fn f() -> int ! Sub | S2 | C { raise C(); }
+fn main() -> int {
+  match f() {
+    n: int { return n; }
+    ! Base { return 1; }
+    ! b: Base { return 2; }
+    ! C { return 3; }
+  }
+}
+)pkn"),
+               {"unreachable arm: the 'Base' arm above already matches it"});
 }
 
 TEST(ErrorResult, NoArmOnASetValueIsMarked) {

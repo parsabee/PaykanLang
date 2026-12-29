@@ -897,7 +897,10 @@ A `match` on a result, or on an error set value, is in **result mode**
   `int ! Base`) is a runtime test of the error's class, as in type mode: it takes an error
   of `Sub` or of a subclass of it, and comes before the `Base` arm (after it,
   `unreachable arm: the 'Base' arm above already matches it`; after the arm of a class `Sub`
-  derives from, the same with that class). It may name an abstract class, and does not count
+  derives from, the same with that class). An unreachable arm names the arms above that took
+  its errors, as they are written (`the 'A' and 'B' arms above already match it`); in an
+  instance, as the template writes them (`the 'T' arm above`, not the `A | B` it stands
+  for). It may name an abstract class, and does not count
   towards handling `Base`. On a `Base ! Base` an unmarked `s: Sub { }` asks for the mark,
   since `Sub` is not exactly the success type: no arm tests the class of the value. On a
   `Sub ! Base` an unmarked `s: Sub { }` is the value, and `! s: Sub { }` the test of the

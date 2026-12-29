@@ -1296,8 +1296,8 @@ fn main() -> int {
   const std::string frozen = letFields("st");
   expectErrors(r, {(":9:7: " + frozen).c_str(), (":11:22: " + frozen).c_str(),
                    ":16:5: error: 'd' binds part of 'bt', which the 'match' "
-                   "reads: write 'd: view State::Live' to read it, or "
-                   "'d: inout State::Live' to change it"});
+                   "reads: write 'd: view Live' to read it, or "
+                   "'d: inout Live' to change it"});
   // The object's own writes, through the `let` (7, 8) and without it (22),
   // and the payload's own storage where no `let` holds it (23).
   expectCleanLines(r, {":7:", ":8:", ":22:", ":23:"});

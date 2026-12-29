@@ -1128,6 +1128,14 @@ samples/concurrency/README.md.
   expected type's set takes it (#548), which the argument or the `let` then refused, as
   function types compare exactly. It is advised the expected result (`declare the expected
   result ('-> int ! Root')`), for a `try`, a `raise` and an inferred result.
+- An unreachable arm of a result `match` named an arm the match did not have (#561): an
+  error a `! w: T` arm took was said to be matched by "the 'B' arm above". It names the
+  arms above that took its errors, as they are written (`the 'T' arm above`, `the 'A' and
+  'B' arms above`), and the advice for how such an arm binds is spelled as the template
+  writes it (`'! w: view T'`, not `'! w: view A | B'`).
+- The advice for how a variant's arm binds named it by its enum (`write 'x: view
+  Tag::Words'`), which no arm may write. It names the variant as the arm writes it
+  (`'x: view Words'`).
 - A trait's requirement could not take a slice (`xs: view int[]`) or a fixed-size array,
   nor return one (#513): it was refused where the trait is declared, with messages that
   were untrue of what was written. A requirement takes what a method takes, and a class

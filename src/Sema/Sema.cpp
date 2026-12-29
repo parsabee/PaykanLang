@@ -2062,9 +2062,15 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
     declarePoisoned(CurrentScope, name);
     return false;
   }
-  // How the arm spells what it binds: a wildcard arm writes `_` for whatever
-  // the arms above leave, and an error arm keeps its `!`.
-  const std::string spelt = arm->isWildcard() ? "_" : typeName(bindTy);
+  // How the arm spells what it binds, as it is written: a wildcard arm
+  // writes `_` for whatever the arms above leave, an arm of an instance as
+  // its template writes it (`T`, not the `A | B` it stands for), a variant's
+  // arm its bare name (`Words`, not `Tag::Words`), and an error arm keeps
+  // its `!`.
+  const std::string spelt = arm->isWildcard()    ? "_"
+                            : arm->getSpelling() ? *arm->getSpelling()
+                            : arm->getArmType()  ? typeName(arm->getArmType())
+                                                 : typeName(bindTy);
   const std::string mark = arm->hasErrorMark() ? "! " : "";
   // A borrow reads storage, and a subject the `match` owns (`match move x`,
   // or a temporary) has none to lend: there the bare spelling is the owning

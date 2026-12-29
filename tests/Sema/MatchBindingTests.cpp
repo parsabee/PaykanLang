@@ -425,3 +425,43 @@ fn main() -> int {
                    "the value ('int'): add an 'int' arm, or an 'e: _' or '_' "
                    "arm"});
 }
+
+// The advice for how an arm binds is spelled as the arm is written, so it
+// compiles applied: a variant by its bare name (`view Words`, never
+// `view Tag::Words`, which no arm may write), and an arm of a template's
+// instance as the template writes it (`view Just` of an `M<Str>`).
+TEST(MatchBinding, TheBindingAdviceSpellsTheArmAsItIsWritten) {
+  const std::string program = R"(enum Tag { Words(w: Str), Empty }
+enum M<T> { Just(v: T), Nothing }
+fn get<T>(m: M<T>) -> int {
+  match m {
+    j: JUST { return 1; }
+    Nothing { return 0; }
+  }
+}
+fn main() -> int {
+  let w = Tag::Words("ab");
+  match w {
+    x: WORDS { return x.w.len(); }
+    Empty { return get(M::Just("s")); }
+  }
+}
+)";
+  auto with = [&](const std::string &just, const std::string &words) {
+    std::string text = program;
+    text.replace(text.find("JUST"), 4, just);
+    text.replace(text.find("WORDS"), 5, words);
+    return semaCheck(text);
+  };
+  const SemaResult r = with("Just", "Words");
+  expectErrors(r, {":12:5: error: 'x' binds part of 'w', which the 'match' "
+                   "reads: write 'x: view Words' to read it, or 'x: inout "
+                   "Words' to change it",
+                   ":5:5: error: 'j' binds part of 'm', which the 'match' "
+                   "reads: write 'j: view Just' to read it, or 'j: inout "
+                   "Just' to change it"});
+  EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
+  const SemaResult applied = with("view Just", "view Words");
+  EXPECT_TRUE(applied.Ok) << applied.Diagnostics;
+  EXPECT_EQ(applied.ErrorCount, 0u) << applied.Diagnostics;
+}

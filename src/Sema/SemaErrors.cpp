@@ -3021,28 +3021,36 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
   bool successLeft = ft != nullptr;
   std::vector<ast::Type *> left = members;
   auto everyCaseTaken = [&] { return !successLeft && left.empty(); };
+  // An arm above is named by its type as it is written: in an instance, as
+  // its template writes it (`T`, not `A | B`) (#561).
+  std::string valueTaker; // the arm that took the value
+  // The members an arm above took, each with that arm: an arm after it
+  // naming one of them is unreachable because of it.
+  std::vector<std::pair<ast::Type *, std::string>> takers;
+  auto takersOf = [&](const std::vector<ast::Type *> &taken) {
+    std::vector<std::string> arms;
+    for (ast::Type *m : taken) {
+      auto by = std::find_if(takers.begin(), takers.end(),
+                             [&](const auto &t) { return t.first == m; });
+      const std::string arm = by != takers.end() ? by->second : typeName(m);
+      if (std::find(arms.begin(), arms.end(), arm) == arms.end())
+        arms.push_back(arm);
+    }
+    return arms;
+  };
   // The classes an arm above takes every error of, a strict subclass of a
-  // member or a superclass of some: an arm takes an error of its class or
-  // of a subclass of it (#471).
-  std::vector<ast::ClassType *> classesTaken;
+  // member or a superclass of some, each with that arm: an arm takes an
+  // error of its class or of a subclass of it (#471).
+  std::vector<std::pair<ast::ClassType *, std::string>> classesTaken;
   // The arm above that takes every error of class @p t, or null.
-  auto takenBy = [&](ast::Type *t) -> ast::ClassType * {
+  auto takenBy = [&](ast::Type *t) -> const std::string * {
     auto *ct = ast::dyn_cast<ast::ClassType>(t);
     if (!ct)
       return nullptr;
-    for (ast::ClassType *above : classesTaken)
+    for (const auto &[above, arm] : classesTaken)
       if (ct->isSubtypeOf(above))
-        return above;
+        return &arm;
     return nullptr;
-  };
-  // The members a superclass's arm took, with that superclass: an arm
-  // after it naming one of them is unreachable because of it.
-  std::vector<std::pair<ast::Type *, ast::ClassType *>> takenBySuperclass;
-  auto takerOf = [&](ast::Type *m) -> ast::Type * {
-    for (auto &[member, by] : takenBySuperclass)
-      if (member == m)
-        return by;
-    return m;
   };
   // The members that are strict subclasses of the class @p t: the errors a
   // marked arm naming a superclass of them takes, every one of which is of
@@ -3166,12 +3174,23 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       const auto [armTy, written] =
           resolveSlot(arm->getArmType(), arm->getLocation(), what);
       arm->setArmType(armTy);
+      const std::string armText = arm->getSpelling() ? *arm->getSpelling()
+                                  : armTy            ? typeName(armTy)
+                                                     : std::string();
       ast::Type *bindTy = nullptr;
       // `! e: E`: the arm takes an error, never the value.
       bool marked = arm->hasErrorMark();
-      auto unreachable = [&](ast::Type *t) {
-        error(arm->getLocation(), "unreachable arm: the '" + typeName(t) +
-                                      "' arm above already matches it");
+      // `the 'A' arm above already matches it`, `the 'A' and 'B' arms`.
+      auto unreachable = [&](const std::vector<std::string> &above) {
+        std::string msg = "unreachable arm: the ";
+        for (size_t i = 0; i < above.size(); ++i)
+          msg += (i == 0                  ? "'"
+                  : i + 1 == above.size() ? " and '"
+                                          : ", '") +
+                 above[i] + "'";
+        msg += above.size() > 1 ? " arms above already match it"
+                                : " arm above already matches it";
+        error(arm->getLocation(), msg);
         ok = false;
       };
       // The arm marked, its type spelled as written (`err::Status`).  In an
@@ -3242,13 +3261,14 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       } else if (ft && armTy == success && !marked) {
         if (!successLeft) {
           // The value is taken, and the arm names no error left.
-          unreachable(armTy);
+          unreachable({valueTaker});
         } else if (armTy == Ctx.getVoidTy() && arm->hasBinding()) {
           error(arm->getLocation(),
                 "a 'void' arm binds nothing: write the arm as 'void'");
           ok = false;
         } else {
           successLeft = false;
+          valueTaker = armText;
           bindTy = armTy == Ctx.getVoidTy() ? nullptr : armTy;
         }
       } else if (marked && ft && armTy == success && !both &&
@@ -3272,10 +3292,12 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           if (std::find(left.begin(), left.end(), n) != left.end())
             taken.push_back(n);
         if (taken.empty()) {
-          unreachable(named.size() == 1 ? takerOf(named.front()) : armTy);
+          unreachable(takersOf(named));
         } else {
-          for (ast::Type *n : taken)
+          for (ast::Type *n : taken) {
             std::erase(left, n);
+            takers.emplace_back(n, armText);
+          }
           bindTy = Ctx.getErrorSetType(taken);
           arm->setTakesError(true);
         }
@@ -3285,11 +3307,11 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         // errors of that member's tag, before its arm, which takes an error
         // of the class or of a subclass of it.
         if (std::find(left.begin(), left.end(), base) == left.end()) {
-          unreachable(takerOf(base));
-        } else if (ast::ClassType *above = takenBy(armTy)) {
-          unreachable(above);
+          unreachable(takersOf({base}));
+        } else if (const std::string *above = takenBy(armTy)) {
+          unreachable({*above});
         } else {
-          classesTaken.push_back(ast::cast<ast::ClassType>(armTy));
+          classesTaken.emplace_back(ast::cast<ast::ClassType>(armTy), armText);
           bindTy = armTy;
           arm->setTakesError(true);
         }
@@ -3304,15 +3326,15 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
             taken.push_back(m);
         auto *armCt = ast::cast<ast::ClassType>(armTy);
         if (taken.empty()) {
-          unreachable(takerOf(under.front()));
+          unreachable(takersOf(under));
         } else {
           // The arm takes them even when its binding is rejected below, so
           // an arm after it naming one of them names this arm.
           for (ast::Type *m : taken) {
             std::erase(left, m);
-            takenBySuperclass.emplace_back(m, armCt);
+            takers.emplace_back(m, armText);
           }
-          classesTaken.push_back(armCt);
+          classesTaken.emplace_back(armCt, armText);
           if (arm->hasBinding() && arm->getMode() == ast::ParamMode::Inout) {
             // What it binds goes back as the member's error, which an
             // object of the superclass written through it need not be.
