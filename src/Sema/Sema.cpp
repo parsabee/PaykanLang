@@ -1173,7 +1173,7 @@ std::string Sema::letValueRoot(const ast::Expr *e) {
 Sema::TypeContext::TypeContext(const TypeContext *parent,
                                std::initializer_list<std::string_view> pieces)
     : Parent(parent), NumPieces(pieces.size()),
-      BlockTrait(parent && parent->BlockTrait),
+      NoTypeParam(parent && parent->NoTypeParam),
       Fn(parent ? parent->Fn : nullptr) {
   assert(NumPieces <= kMaxPieces && "a TypeContext holds kMaxPieces pieces");
   std::copy(pieces.begin(), pieces.end(), Pieces.begin());
@@ -1492,36 +1492,40 @@ ast::Type *Sema::resolveClassNameAnnotation(ast::ClassType *ct,
 
 std::string Sema::traitTypeAdvice(const std::string &trait,
                                   const TypeContext &context) const {
-  // A block's trait has no type parameter to stand there: a block has none
-  // of its own, and bounds its type's by built-in traits only.
-  if (context.inBlockTrait())
+  if (context.noTypeParam())
     return "";
+  const ast::FuncDecl *decl = context.function();
+  const ast::ImplDecl *block = decl ? blockOfFunction(decl, decl) : nullptr;
+  // A method of a class body has no type parameters of its own, nor has a
+  // method of an `impl ... for` block: a trait's requirements have none.
+  // Nor has an `__init__`, which takes its type's, or a `__deinit__`, which
+  // takes nothing.
+  if (decl && (ClassBodyMethods.count(decl) || (block && block->getTrait()) ||
+               decl->getName() == names::kMethodInit ||
+               decl->getName() == names::kMethodDeinit))
+    return "";
+  // One by a name that the block, the function and the template being
+  // instantiated do not have, and no type or trait of the module has.
+  const auto among = [](const std::vector<const std::string *> *params,
+                        const std::string &name) {
+    return params &&
+           std::any_of(params->begin(), params->end(),
+                       [&](const std::string *p) { return *p == name; });
+  };
+  const ast::Decl *tmpl = InstantiatingTemplates.empty()
+                              ? nullptr
+                              : InstantiatingTemplates.back().Template;
+  auto taken = [&](const std::string &name) {
+    return among(block ? &block->getTypeParams() : nullptr, name) ||
+           among(decl ? &decl->getTypeParams() : nullptr, name) ||
+           among(tmpl ? detail::typeParamsOf(tmpl) : nullptr, name) ||
+           Traits.count(name) || Ctx.lookupType(name) ||
+           LocalClassNames.count(name) || ClassTemplates.count(name) ||
+           StructTemplates.count(name) || EnumTemplates.count(name);
+  };
   std::string param = "T";
-  const ast::FuncDecl *decl = nullptr;
-  if (const ast::ImplDecl *block =
-          context.function() ? blockOfFunction(context.function(), decl)
-                             : nullptr) {
-    // Nor has a method of an `impl ... for` block: a trait's requirements
-    // have none.  Nor has a type's `__init__`, which takes the type's, or
-    // its `__deinit__`, which takes nothing.
-    if (block->getTrait() || decl->getName() == names::kMethodInit ||
-        decl->getName() == names::kMethodDeinit)
-      return "";
-    // A method of another block declares one by a name neither the block
-    // nor the method has, which no type or trait of the module has either.
-    auto taken = [&](const std::string &name) {
-      auto among = [&](const std::vector<const std::string *> &params) {
-        return std::any_of(params.begin(), params.end(),
-                           [&](const std::string *p) { return *p == name; });
-      };
-      return among(block->getTypeParams()) || among(decl->getTypeParams()) ||
-             Traits.count(name) || Ctx.lookupType(name) ||
-             LocalClassNames.count(name) || ClassTemplates.count(name) ||
-             StructTemplates.count(name) || EnumTemplates.count(name);
-    };
-    for (size_t n = 1; taken(param); ++n)
-      param = n < 4 ? std::string(1, "TUVW"[n]) : "T" + std::to_string(n - 3);
-  }
+  for (size_t n = 1; taken(param); ++n)
+    param = n < 4 ? std::string(1, "TUVW"[n]) : "T" + std::to_string(n - 3);
   return " (use a type parameter bounded by it: '<" + param + " is " +
          adviceName(trait) + ">')";
 }
@@ -2758,6 +2762,10 @@ ast::Type *Sema::ExprChecker::visitEnumValueExpr(ast::EnumValueExpr *node) {
     if (S.reportPrivateImport(name, node->getLocation()) ||
         S.isFailedImportUse(name))
       return nullptr;
+    if (S.ErroneousNames.count(name)) {
+      ++S.SuppressedFollowOns; // a template refused where it is declared
+      return nullptr;
+    }
     std::string msg = "'";
     msg += name;
     if (!hidden && S.Ctx.lookupEnumType(name)) {
@@ -2807,6 +2815,10 @@ ast::Type *Sema::ExprChecker::visitEnumValueExpr(ast::EnumValueExpr *node) {
         S.reportPrivateImport(node->getEnumName(), node->getLocation()) ||
         S.isFailedImportUse(node->getEnumName()))
       return nullptr;
+    if (S.ErroneousNames.count(node->getEnumName())) {
+      ++S.SuppressedFollowOns; // a template refused where it is declared
+      return nullptr;
+    }
     // Under an import's qualifier, a value is one of the module's
     // functions.
     if (auto q = S.ImportQualifiers.find(node->getEnumName());
@@ -3775,13 +3787,37 @@ Sema::ExprChecker::checkCallBeforeArgs(ast::CallExpr *node, ast::Type *expected,
     }
     if (S.EnumTemplates.count(owner) && !enumStatic) {
       // The enum's arguments go after the enum (`Maybe<int>::Just(1)`), as
-      // an owner's do (#353): a variant has none of its own.
-      if (node->hasTypeArgs()) {
-        S.error(node->getLocation(),
-                "'" + S.displayName(callee) +
-                    "' is a variant of the generic enum '" +
-                    S.displayName(owner) + "': write '" + S.adviceName(owner) +
-                    "<...>::" + variant + "(...)' with its type arguments");
+      // an owner's do (#353): a variant has none of its own.  A name that is
+      // no variant is said to be none, as without them.
+      const ast::EnumDecl *tmpl = S.EnumTemplates[owner];
+      const auto &variants = tmpl->getVariants();
+      const auto at =
+          std::find_if(variants.begin(), variants.end(),
+                       [&](const std::string *v) { return *v == variant; });
+      if (node->hasTypeArgs() && at != variants.end()) {
+        // (One without fields is written without a call.)
+        const char *call =
+            tmpl->getPayload(at - variants.begin()).empty() ? "" : "(...)";
+        if (!node->hasOwnerTypeArgs()) {
+          S.error(node->getLocation(),
+                  "'" + S.displayName(callee) +
+                      "' is a variant of the generic enum '" +
+                      S.displayName(owner) + "': write '" +
+                      S.adviceName(owner) + "<...>::" + variant + call +
+                      "' with its type arguments");
+          return nullptr;
+        }
+        const ast::ASTNode *outer = std::exchange(S.OwnerListOf, node);
+        ast::EnumType *et = genericVariantEnum(
+            node, owner, variant, node->getOwnerTypeArgs(), expected, nullptr);
+        S.OwnerListOf = outer;
+        if (et)
+          S.error(node->getLocation(),
+                  "'" + S.displayName(typeName(et)) + names::kQualSep +
+                      variant +
+                      "' is a variant, which takes no type arguments of its " +
+                      "own: write '" + S.adviceName(typeName(et)) +
+                      names::kQualSep + variant + call + "'");
         return nullptr;
       }
       std::optional<std::vector<ast::Type *>> argTypes;
@@ -4103,9 +4139,16 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
       return nullptr;
     }
     const auto sep = callee.rfind(names::kQualSep);
+    // `E::One(1)` of a template refused where it is declared.
+    if (sep != std::string::npos &&
+        S.ErroneousNames.count(callee.substr(0, sep))) {
+      ++S.SuppressedFollowOns;
+      return nullptr;
+    }
     if (!S.isFailedImportUse(callee) && !S.isImportClashUse(callee) &&
         (sep == std::string::npos ||
-         !S.isFailedImportUse(callee.substr(0, sep))))
+         !S.isFailedImportUse(callee.substr(0, sep))) &&
+        !S.reportNoStatic(callee, node->getLocation()))
       S.error(node->getLocation(),
               "call to undeclared function '" + S.displayName(callee) + "'");
     return nullptr;
@@ -4615,6 +4658,10 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
                   ownerName + "' (its field '" + node->getMethodName() +
                   "' has type '" + typeName(fieldTy) +
                   "', which is not a function type)");
+      return nullptr;
+    }
+    if (S.isRefusedMemberTemplate(ownerName, node->getMethodName())) {
+      ++S.SuppressedFollowOns; // refused where it is declared
       return nullptr;
     }
     S.error(node->getLocation(),
@@ -6282,8 +6329,10 @@ ast::Type *Sema::checkConversion(ast::CallExpr *node,
               std::to_string(node->getTypeArgs().size()));
     return nullptr;
   }
-  ast::Type *source = resolveType(node->getTypeArgs()[0], node->getLocation(),
-                                  "source type of conversion '" + target + "'");
+  TypeContext what("source type of conversion '" + target + "'");
+  what.setNoTypeParam(); // a conversion's source is a type of its own
+  ast::Type *source =
+      resolveType(node->getTypeArgs()[0], node->getLocation(), what);
   if (!source)
     return nullptr;
   const std::string sourceName = typeName(source);
@@ -7239,8 +7288,9 @@ bool Sema::visitForStmt(ast::ForStmt *node) {
   // The variable's type: its annotation, or the range's.
   ast::Type *varTy = nullptr;
   if (var->getType()) {
-    varTy = resolveType(var->getType(), var->getLocation(),
-                        "variable '" + shown + "'");
+    TypeContext what("variable '" + shown + "'");
+    what.setNoTypeParam(); // an integer
+    varTy = resolveType(var->getType(), var->getLocation(), what);
     if (varTy && !isInteger(varTy)) {
       error(var->getLocation(), "'" + shown + "' has type '" + typeName(varTy) +
                                     "': a 'for' loop's variable is an integer");

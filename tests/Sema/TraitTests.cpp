@@ -1504,6 +1504,96 @@ TEST(Traits, ATraitAsATypeInABlocksMethodIsToldOfAParameterItCanDeclare) {
   }
 }
 
+// Advice is given only where a type parameter can stand, by a name its
+// template does not use (#438).  None in a class body's method (its body
+// and lambdas too), which takes no type parameters, nor in a trait's
+// requirement, a `for` loop's variable or a conversion's source; in a
+// generic function, a generic type's field and a lambda in a generic
+// function, a name the template does not have.  Each advice, followed,
+// checks.
+TEST(Traits, ATraitAsATypeIsAdvisedOnlyWhereAParameterCanStand) {
+  const std::string decls =
+      "trait Named { view fn name() -> Str; }\n"
+      "class Nm { s: Str; }\n"
+      "impl Named for Nm { view fn name() -> Str { return Str(self.s); } }\n";
+  const std::string main = "fn main() -> int { return 0; }\n";
+  struct Case {
+    std::string Program;
+    const char *Error;    // the error, to its end
+    std::string Followed; // the program with the advice followed
+  };
+  const std::vector<Case> cases = {
+      {"class A { n: int; view fn f(m: Named) -> int { return 1; } }\n" + main,
+       "parameter 'm' of method 'f' in 'A' names trait 'Named', which is not a "
+       "type\n",
+       ""},
+      {"class A { n: int; view fn f() -> int { let m: Named? = None; return 1; "
+       "} }\nfn main() -> int { return A(1).f(); }\n",
+       "variable 'm' names trait 'Named', which is not a type\n", ""},
+      {"class A { n: int; view fn f() -> int { let h = fn(x: Named) -> int { "
+       "return 1; }; return 2; } }\nfn main() -> int { return A(1).f(); }\n",
+       "parameter 'x' names trait 'Named', which is not a type\n", ""},
+      {"class D { n: int; fn __deinit__() { let z: Named? = None; } }\n" + main,
+       "variable 'z' names trait 'Named', which is not a type\n", ""},
+      {"trait Q { view fn g(n: Named) -> int; }\n" + main,
+       "parameter 'n' of method 'g' of trait 'Q' names trait 'Named', which is "
+       "not a type\n",
+       ""},
+      {"trait Q { view fn g() -> Named?; }\n" + main,
+       "method 'g' of trait 'Q' names trait 'Named', which is not a type\n",
+       ""},
+      {"fn f() -> int { for i: Named in 0..3 { } return 0; }\n" + main,
+       "variable 'i' names trait 'Named', which is not a type\n", ""},
+      {"fn f(x: float) -> int { return int<Named>(x); }\n" + main,
+       "source type of conversion 'int' names trait 'Named', which is not a "
+       "type\n",
+       ""},
+      {"fn f<T>(x: T, n: Named) -> int { return 0; }\nfn main() -> int { "
+       "return f(1, 2); }\n",
+       "parameter 'n' names trait 'Named', which is not a type (use a type "
+       "parameter bounded by it: '<U is Named>')\n",
+       "fn f<T, U is Named>(x: T, n: U) -> int { return 0; }\nfn main() -> int "
+       "{ return f(1, Nm(\"a\")); }\n"},
+      {"class Pt<T> { v: T; n: Named; }\nfn main() -> int { let p: Pt<int>? = "
+       "None; return 0; }\n",
+       "field 'n' in class 'Pt<int>' names trait 'Named', which is not a type "
+       "(use a type parameter bounded by it: '<U is Named>')\n",
+       "class Pt<T, U is Named> { v: T; n: U; }\nfn main() -> int { let p = "
+       "Pt(1, Nm(\"a\")); return 0; }\n"},
+      {"struct Sp<T> { v: T; n: Named; }\nfn main() -> int { let p: Sp<int>? = "
+       "None; return 0; }\n",
+       "field 'n' in struct 'Sp<int>' names trait 'Named', which is not a type "
+       "(use a type parameter bounded by it: '<U is Named>')\n",
+       "struct Sp<T, U is Named> { v: T; n: U; }\nfn main() -> int { let p = "
+       "Sp(1, Nm(\"a\")); return 0; }\n"},
+      {"fn k<T>(x: T) -> int { let h = fn(y: Named) -> int { return 1; }; "
+       "return 0; }\nfn main() -> int { return k(1); }\n",
+       "parameter 'y' names trait 'Named', which is not a type (use a type "
+       "parameter bounded by it: '<U is Named>')\n",
+       "fn k<T, U is Named>(x: T) -> int { let h = fn(y: view U) -> int { "
+       "return 1; }; return h(Nm(\"a\")); }\nfn main() -> int { return k<int, "
+       "Nm>(1); }\n"},
+      // A type that is not generic takes the first name.
+      {"class Plain { n: Named; }\n" + main,
+       "field 'n' in class 'Plain' names trait 'Named', which is not a type "
+       "(use a type parameter bounded by it: '<T is Named>')\n",
+       "class Plain<T is Named> { n: T; }\nfn main() -> int { let p = "
+       "Plain(Nm(\"a\")); return 0; }\n"},
+  };
+  for (const Case &c : cases) {
+    auto r = semaCheck(decls + c.Program);
+    EXPECT_FALSE(r.Ok) << c.Program;
+    EXPECT_NE(r.Diagnostics.find(std::string("error: ") + c.Error),
+              std::string::npos)
+        << c.Program << "\n"
+        << r.Diagnostics;
+    if (c.Followed.empty())
+      continue;
+    auto followed = semaCheck(decls + c.Followed);
+    EXPECT_TRUE(followed.Ok) << c.Followed << "\n" << followed.Diagnostics;
+  }
+}
+
 // Bounds on functions and classes, met by a subclass through its superclass,
 // by every class (`Showable`), and checked for a class field once the
 // `impl` blocks are known.

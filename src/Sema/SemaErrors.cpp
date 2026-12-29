@@ -320,7 +320,7 @@ ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
   const std::string setText = "'" + typeName(ft) + "'";
   // The members first: the success's qualifier is what the slot keeps.
   TypeContext what("the error set of " + setText);
-  what.setBlockTrait(); // no type parameter can stand there
+  what.setNoTypeParam(); // no type parameter can stand there
   what.setFunction(context.function());
   std::vector<ast::Type *> members;
   if (!resolveErrorMembers(ft->getErrorTypes(), setText, at, what, members))

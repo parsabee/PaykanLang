@@ -4337,6 +4337,217 @@ fn main() -> int { g = gen::G::mk(41); bad: bool = g; return 0; }
   std::filesystem::remove_all(dir);
 }
 
+// A static fn that no block of a type declares is none of the type's,
+// generic or not, written with type arguments or not, and a method called
+// as one is none either (#438).  One that only needs its type's arguments
+// is told to write them.
+TEST(Generics, AStaticFnNoBlockDeclaresIsNoneOfItsTypes) {
+  const std::string decls = R"(import ::collections as cl;
+struct SB<T> { v: T; }
+impl SB<T> {
+  static fn none() -> SB<T>? { return None; }
+  view fn get() -> int { return 1; }
+}
+struct Point { x: int; }
+impl Point { static fn zero() -> int { return 0; } view fn get() -> int { return 1; } }
+fn main() -> int { )";
+  for (auto [body, msg] :
+       std::initializer_list<std::pair<const char *, const char *>>{
+           {"let a = SB::nope(1);", "'SB' has no static function 'nope'"},
+           {"let a = SB::nope<int>(1);", "'SB' has no static function 'nope'"},
+           {"let a = SB<int>::nope(1);", "'SB<int>' has no static function "
+                                         "'nope'"},
+           {"let a = SB::get();", "'SB' has no static function 'get'"},
+           {"let a = cl::List::of(1);", "'cl::List' has no static function "
+                                        "'of'"},
+           {"let a = SB::none();",
+            "'SB::none' is a function of the generic struct 'SB': write "
+            "'SB<...>::none(...)' with its type arguments"},
+           {"let a = Point::nope<int>(1);", "'Point' has no static function "
+                                            "'nope'"},
+           {"let a = Point::nope(1);", "'Point' has no static function 'nope'"},
+           {"let a = Point::get();", "'Point' has no static function 'get'"},
+           {"let a = Point::zero<int>();",
+            "'Point::zero' is not generic and takes no type arguments"}}) {
+    auto r = semaCheck(decls + body + " return 0; }\n");
+    EXPECT_EQ(r.ErrorCount, 1u) << body << "\n" << r.Diagnostics;
+    EXPECT_TRUE(has(r.Diagnostics, msg)) << body << "\n" << r.Diagnostics;
+  }
+
+  // One of a block refused where it is written was reported there.
+  auto refused =
+      semaCheck("struct SB<T> { v: T; }\nimpl SB<T is Nope> { static "
+                "fn zz(t: T) -> int { return 1; } }\nfn main() -> "
+                "int { return SB::zz(1); }\n");
+  EXPECT_EQ(refused.ErrorCount, 1u) << refused.Diagnostics;
+  EXPECT_TRUE(has(refused.Diagnostics, "unknown trait 'Nope'"))
+      << refused.Diagnostics;
+
+  auto dir = paykan::test::tempDir() / "pkn_sema_generics_no_static";
+  std::filesystem::remove_all(dir);
+  writeProjectFile(dir, "lib/gm.pkn", "struct Pt { x: int; }\n");
+  auto imported = semaCheckFile(writeProjectFile(dir, "main.pkn",
+                                                 R"(import lib::gm;
+fn main() -> int { let a = gm::Pt::nope<int>(1); let b = gm::Pt::nope(1); return 0; }
+)"));
+  EXPECT_EQ(imported.ErrorCount, 2u) << imported.Diagnostics;
+  EXPECT_TRUE(has(imported.Diagnostics, ":2:28: error: 'gm::Pt' has no static "
+                                        "function 'nope'"))
+      << imported.Diagnostics;
+  EXPECT_TRUE(has(imported.Diagnostics, ":2:58: error: 'gm::Pt' has no static "
+                                        "function 'nope'"))
+      << imported.Diagnostics;
+  std::filesystem::remove_all(dir);
+}
+
+// What follows a generic enum is looked up as a variant before its type
+// arguments are: a name that is none is said to be none, and a variant
+// written with type arguments of its own is told to write it without them,
+// after the enum's (#438).  The advice, followed, checks.
+TEST(Generics, AVariantIsLookedUpBeforeItsTypeArguments) {
+  const std::string decls =
+      "enum EB<T> { One(value: T), Zero }\nfn main() -> int { ";
+  for (auto [body, msg] :
+       std::initializer_list<std::pair<const char *, const char *>>{
+           {"let a = EB::nope<int>(1);", "enum 'EB' has no variant 'nope'"},
+           {"let a = EB<int>::nope<int>(1);",
+            "enum 'EB<int>' has no variant 'nope'"},
+           {"let a = EB<int>::One<int>(1);",
+            "'EB<int>::One' is a variant, which takes no type arguments of its "
+            "own: write 'EB<int>::One(...)'"},
+           {"let a = EB<int>::Zero<int>();",
+            "'EB<int>::Zero' is a variant, which takes no type arguments of "
+            "its own: write 'EB<int>::Zero'"},
+           {"let a = EB::One<int>(1);",
+            "'EB::One' is a variant of the generic enum 'EB': write "
+            "'EB<...>::One(...)' with its type arguments"},
+           {"let a = EB::Zero<int>();",
+            "'EB::Zero' is a variant of the generic enum 'EB': write "
+            "'EB<...>::Zero' with its type arguments"}}) {
+    auto r = semaCheck(decls + body + " return 0; }\n");
+    EXPECT_EQ(r.ErrorCount, 1u) << body << "\n" << r.Diagnostics;
+    EXPECT_TRUE(has(r.Diagnostics, msg)) << body << "\n" << r.Diagnostics;
+  }
+  auto followed = semaCheck(decls + "let a = EB<int>::One(1); let b = "
+                                    "EB<int>::Zero; let c = EB::One(1); return "
+                                    "0; }\n");
+  EXPECT_TRUE(followed.Ok) << followed.Diagnostics;
+
+  // Another module's, spelled as the importer writes it.
+  auto dir = paykan::test::tempDir() / "pkn_sema_generics_variant_args";
+  std::filesystem::remove_all(dir);
+  writeProjectFile(dir, "lib/en.pkn", "enum EB<T> { One(value: T), Zero }\n");
+  auto imported = semaCheckFile(writeProjectFile(
+      dir, "main.pkn",
+      "import lib::en;\nfn main() -> int { let a = en::EB<int>::One<int>(1); "
+      "return 0; }\n"));
+  EXPECT_EQ(imported.ErrorCount, 1u) << imported.Diagnostics;
+  EXPECT_TRUE(has(imported.Diagnostics, "write 'en::EB<int>::One(...)'"))
+      << imported.Diagnostics;
+  auto importedFollowed = semaCheckFile(writeProjectFile(
+      dir, "ok.pkn",
+      "import lib::en;\nfn main() -> int { let a = en::EB<int>::One(1); "
+      "return 0; }\n"));
+  EXPECT_TRUE(importedFollowed.Ok) << importedFollowed.Diagnostics;
+  std::filesystem::remove_all(dir);
+}
+
+// A template refused for its type parameters, and a generic member refused
+// where it is declared, are reported there, once: each use, with type
+// arguments or without, is a follow-on (#438).
+TEST(Generics, TheUsesOfARefusedTemplateAreFollowOns) {
+  auto r = semaCheck(R"(fn f<T, T>(x: T) -> int { return 0; }
+class C<T, T> { v: T; }
+struct S<T, T> { v: T; }
+enum E<T, T> { One(value: T), Zero }
+class Box<T> { v: T; }
+impl Box<T> {
+  view fn m<T>(x: T) -> int { return 0; }
+  static fn k<U, U>(u: U) -> int { return 3; }
+}
+struct P { x: int; }
+impl P {
+  view fn g<V, V>(v: V) -> int { return 1; }
+  static fn s<U, U>(u: U) -> int { return 2; }
+}
+enum K { A, B }
+impl K { view fn h<V, V>(v: V) -> int { return 4; } }
+fn use(s: S<int, int>, c: C<int, int>) -> E<int, int> { return E<int, int>::Zero; }
+fn main() -> int {
+  let c: C<int, int>? = None;
+  let s = S<int, int>(1);
+  let e = E<int, int>::Zero;
+  let a = E::Zero;
+  let b = S(1);
+  let d = E::One(1);
+  let bx = Box<int>(1);
+  let p = P(1);
+  return f(1) + f<int, int>(1) + bx.m(2) + bx.m<int>(2) + Box<int>::k(5) +
+         Box<int>::k<int>(5) + Box::k(5) + p.g(3) + P::s(4) + P::s<int>(4) +
+         K::A.h(6);
+}
+)");
+  EXPECT_EQ(r.ErrorCount, 9u) << r.Diagnostics;
+  for (const char *msg :
+       {":1:1: error: duplicate type parameter 'T' in generic function 'f'\n",
+        ":2:1: error: duplicate type parameter 'T' in generic class 'C'\n",
+        ":3:1: error: duplicate type parameter 'T' in generic struct 'S'\n",
+        ":4:1: error: duplicate type parameter 'T' in generic enum 'E'\n",
+        ":7:3: error: type parameter 'T' of generic method 'm' shadows type "
+        "parameter 'T' of the 'impl' block for 'Box'\n",
+        ":8:10: error: duplicate type parameter 'U' in generic function "
+        "'Box::k'\n",
+        ":12:3: error: duplicate type parameter 'V' in generic method 'g'\n",
+        ":13:10: error: duplicate type parameter 'U' in generic function "
+        "'P::s'\n",
+        ":16:10: error: duplicate type parameter 'V' in generic method 'h'\n"})
+    EXPECT_TRUE(has(r.Diagnostics, msg)) << msg << "\n" << r.Diagnostics;
+}
+
+// A type parameter named where a trait goes is said to be one: of its
+// template, of its generic member or of its block, one named `Show` too
+// (#438).  A trait of the name is that trait, as it was.
+TEST(Generics, ATypeParameterAsABoundIsSaidToBeOne) {
+  auto r = semaCheck(R"(fn f<T, U is T>(x: U) -> int { return 1; }
+class C<T, U is T> { v: U; }
+struct S<T, U is T> { v: U; }
+enum E<T, U is T> { One(v: U), Zero }
+class Box<A> { v: A; }
+impl Box<A> {
+  view fn m<T, U is T>(u: view U) -> int { return 1; }
+  view fn n<U is A>(u: view U) -> int { return 1; }
+}
+fn g<Show, T is Show>(x: T) -> int { return 1; }
+class Pair<P, Q> { a: P; b: Q; }
+impl Pair<T is Show, Show> { view fn f() -> int { return 1; } }
+fn h<T is Show>(x: T) -> int { return 1; }
+fn main() -> int { return 0; }
+)");
+  EXPECT_EQ(r.ErrorCount, 9u) << r.Diagnostics;
+  for (const char *msg :
+       {":1:14: error: 'T' is a type parameter of 'f', not a trait\n",
+        ":2:17: error: 'T' is a type parameter of 'C', not a trait\n",
+        ":3:18: error: 'T' is a type parameter of 'S', not a trait\n",
+        ":4:16: error: 'T' is a type parameter of 'E', not a trait\n",
+        ":7:21: error: 'T' is a type parameter of 'm', not a trait\n",
+        ":8:18: error: 'A' is a type parameter of the 'impl' block for "
+        "'Box', not a trait\n",
+        ":10:17: error: 'Show' is a type parameter of 'g', not a "
+        "trait\n",
+        ":12:16: error: 'Show' is a type parameter of the 'impl' block "
+        "for 'Pair', not a trait\n",
+        ":13:11: error: 'Show' is now 'Showable'\n"})
+    EXPECT_TRUE(has(r.Diagnostics, msg)) << msg << "\n" << r.Diagnostics;
+
+  auto trait = semaCheck(R"(trait T { view fn t() -> int; }
+fn f<T, U is T>(x: view U) -> int { return x.t(); }
+struct K { n: int; }
+impl T for K { view fn t() -> int { return 7; } }
+fn main() -> int { return f<int, K>(K(1)) - 7; }
+)");
+  EXPECT_TRUE(trait.Ok) << trait.Diagnostics;
+}
+
 TEST(Generics, StaticFnUnknown) {
   auto r = semaCheck(withMain(kBoxWithStatics, "b = Box<int>::make(1);"));
   EXPECT_FALSE(r.Ok);

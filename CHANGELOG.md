@@ -1095,6 +1095,24 @@ samples/concurrency/README.md.
   arguments and from the type the result flows into (`e: G<int>? = G::empty()`), with a
   generic one's own (`G::with(1, "u")`) or beside them written (`G::with<Str>(1, "u")`).
   Where nothing gives them, the message is as before.
+- Messages about generic declarations said what was untrue of the program, or advised what
+  did not compile (#438):
+  - A trait written as a type is advised a type parameter only where one can stand, by a
+    name the template does not use (`'<U is Named>'` in `fn f<T>` and in a field of `class
+    Pt<T>`). There is no advice in a class body's method, a trait's requirement, a `for`
+    loop's variable or a conversion's source type.
+  - A `static fn` no block of the type declares is `'SB' has no static function 'nope'`,
+    for a generic type or not, with type arguments or not, and so is a method called as
+    one. The advice to write the type's arguments is kept for one the type has.
+  - A name after a generic enum is looked up as a variant first: `EB<int>::nope<int>(1)` is
+    `enum 'EB<int>' has no variant 'nope'`, and `EB<int>::One<int>(1)` is told that a
+    variant takes no type arguments of its own (`write 'EB<int>::One(...)'`).
+  - A template refused for its type parameters, and a generic method or `static fn`
+    refused where it is declared, are reported once: their uses no longer say they are
+    undeclared or unknown.
+  - A type parameter named as a bound is `'T' is a type parameter of 'f', not a trait`,
+    rather than `unknown trait 'T'`, and one named `Show` no longer gets the note about
+    the trait's old name.
 - A trait's requirement could not take a slice (`xs: view int[]`) or a fixed-size array,
   nor return one (#513): it was refused where the trait is declared, with messages that
   were untrue of what was written. A requirement takes what a method takes, and a class
