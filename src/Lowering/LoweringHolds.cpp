@@ -1697,6 +1697,9 @@ void ModuleLowering::EffectScan::methodCall(ast::MethodCallExpr *mc) {
       st && (name != names::kMethodToString ||
              L.ownSlotMethod(st, names::kMethodToString)))
     return runs(L.bodyOf(st->getName() + names::kNameSep + name));
+  // An enum's method (#578): the one its `impl` block gave it.
+  if (auto *et = ast::dyn_cast<ast::EnumType>(rt); et && et->findMethod(name))
+    return runs(L.bodyOf(et->getName() + names::kNameSep + name));
   // The builtin text, hash or equality of a value (which calls its objects'
   // methods), or a Str's method (the runtime's).
   auto *ct = ast::dyn_cast<ast::ClassType>(rt);

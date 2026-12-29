@@ -1145,6 +1145,11 @@ samples/concurrency/README.md.
   bytes, so the clone named the original's unique objects, each later let go of twice. A
   struct holding the enum, a tuple, an optional, an array and a class's derived `clone`
   run it too.
+- A call of an enum's method was taken to do nothing when the enum held no object (#578),
+  so a field it replaced through what it was given was read after it was freed:
+  `k.b.s + f(h)`, with `f` calling such a method that assigns `h.k.b`, printed what the
+  freed string's memory held. What the call does is what the method's body does, as for a
+  struct's.
 - A trait's requirement could not take a slice (`xs: view int[]`) or a fixed-size array,
   nor return one (#513): it was refused where the trait is declared, with messages that
   were untrue of what was written. A requirement takes what a method takes, and a class
