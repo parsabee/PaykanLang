@@ -599,7 +599,11 @@ impl Keyed<K> for Pair<K, V>;   // met by Pair's own key()
   [Classes](05-classes.md)): `Box(3)` infers `T` from it.
 - A generic class's `impl` block can have `static fn`s; one is called on an
   instantiation, `Box<int>::of(3)` (or `m::Box<int>::of(3)` through an import), and is that
-  instantiation's function.
+  instantiation's function. The instantiation's arguments may be left to the call, as a
+  constructor's are: `Box::of(3)` is `Box<int>::of(3)`, inferred from the arguments and from
+  the type the result flows into (`b: Box<int>? = Box::none()`). Where neither gives them they
+  are written (`'Box::none' is a function of the generic class 'Box': write
+  'Box<...>::none(...)' with its type arguments`).
 - A method of an `impl` block, and a `static fn`, can have type parameters of its own next
   to the class's: see [Generic Methods](#generic-methods).
 
@@ -676,9 +680,9 @@ n=21 2.5 7 seven
 - **Type arguments** go where a free function's go, after the name: `b.map<float>(f)`,
   `Point::make<int>(1)`. They are inferred where a free function's are: from the
   arguments, from a lambda's result, and from the type the call flows into
-  ([Inference](#inference)). The owner's are never inferred from a method's arguments: a
-  method's come from its receiver, and a `static fn`'s are written after the owner,
-  `Box<int>::withTag(7, "seven")`. The type a call flows into is that call's own: in
+  ([Inference](#inference)). A method's owner's come from its receiver; a `static fn`'s
+  are written after the owner, `Box<int>::withTag(7, "seven")`, or inferred with the
+  function's own, `Box::withTag(7, "seven")`. The type a call flows into is that call's own: in
   `let s: Str = k.none().toString();` the `Str` is `toString`'s, and `none` needs its type
   argument written. A method call on the left of `==`, or in the first arm of a
   conditional expression that flows into no typed slot, is typed before the other side, so
@@ -686,9 +690,7 @@ n=21 2.5 7 seven
   `k.none() == x` and `if c then k.none() else x` do not.
 - **Two lists.** In `Box<int>::withTag<Str>(7, "seven")` the first list is `Box`'s and the
   second is `withTag`'s. A list after the function's name is always the function's:
-  `Box::withTag<Str>(7, "seven")` is an error that asks for `Box`'s (`'Box::withTag' is a
-  function of the generic class 'Box': write 'Box<...>::withTag(...)' with its type
-  arguments`).
+  `Box::withTag<Str>(7, "seven")` writes `withTag`'s and leaves `Box`'s to the arguments.
 - **Bounds** work as on a free function: `view fn slot<K is Hashable>(k: view K) -> int`.
   One may name the type's parameters: `view fn of<U is Keyed<T>>(u: view U) -> T` in an
   `impl Slot<T>` block.

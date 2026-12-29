@@ -3844,15 +3844,18 @@ Sema::ExprChecker::checkCallBeforeArgs(ast::CallExpr *node, ast::Type *expected,
   const FunctionSig *known = nullptr;
   // Explicit type arguments (`Box<int>(...)`) need no argument types: the
   // instance is known first, and so are its parameters.
-  // A generic `static fn` (#353) is one once its own are written; the
-  // owner's alone leave them to the arguments.
+  // A generic `static fn` (#353) is one once its own are written, and a
+  // template's owner's too; the owner's alone leave them to the arguments,
+  // and its own alone leave the owner's (#479).
   const bool genericStatic = S.isGenericStatic(node->getCalleeName());
+  const bool templateStatic = S.isTemplateStatic(node->getCalleeName());
   const bool explicitInstance =
       !S.isConversionTarget(node->getCalleeName()) &&
       ((node->hasTypeArgs() && S.isTemplate(node->getCalleeName())) ||
-       (genericStatic ? node->hasTypeArgs()
+       (genericStatic ? node->hasTypeArgs() &&
+                            (!templateStatic || node->hasOwnerTypeArgs())
                       : (node->hasTypeArgs() || node->hasOwnerTypeArgs()) &&
-                            S.isTemplateStatic(node->getCalleeName())));
+                            templateStatic));
   if (std::vector<ast::Type *> none;
       explicitInstance && !S.resolveGenericCall(node, none))
     return nullptr;

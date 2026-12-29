@@ -1349,3 +1349,45 @@ fn main() -> int {
             "wrapped dog10\n");
   g.expectNoLeaks("AConditionalBlockBoundedByAProgramsTraitRuns");
 }
+
+// A `static fn` of a generic type, called with the type's arguments left to
+// the call (#479), runs as the instance's: inferred from its arguments, from
+// the slot its result flows into, and with a generic one's own.
+TEST(Generics, AStaticFnInfersItsTypesArgumentsAndRuns) {
+  LeakGuard g;
+  auto r = compileAndRun(R"pkn(import ::io;
+class Node { v: int; }
+struct G<T> { v: T; }
+impl G<T> {
+  static fn mk(t: T) -> G<T> { return G<T>(move t); }
+  static fn empty() -> G<T>? { return None; }
+  static fn with<U>(t: T, u: U) -> (T, U) { return (move t, move u); }
+  static fn of(xs: view T[]) -> int { return xs.len(); }
+  static fn pair(a: T, b: T) -> (T, T) { return (move a, move b); }
+  static fn cv<U>(t: view T) -> U? { return None; }
+}
+class B<T> { v: T; }
+impl B<T> { static fn mk(t: T) -> B<T> { return B<T>(move t); } }
+enum M<T> { Just(v: T), Nothing }
+impl M<T> { static fn wrap(t: T) -> M<T> { return M<T>::Just(move t); } }
+fn main() -> int {
+  let a = G::mk(3);
+  let n = G::mk(Node(4));
+  let b = B::mk("s");
+  let e: G<int>? = G::empty();
+  let w = G::with(1, "u");
+  let f = G::with<float>("t", 2);
+  io::println(Str(a.v) + " " + Str(n.v.v) + " " + b.v + " " + Str(e) + " " +
+              w.1 + " " + f.0 + Str(f.1) + " " + Str(G::of(["x", "y"])));
+  io::println(Str(M::wrap(2.5)) + " " + Str(G::mk(G::mk(7)).v.v));
+  let k: u8 = 250;
+  let p = G::pair(k, 5);
+  io::println(Str(p.0 + p.1) + " " + Str(G::cv<Str>(3)));
+  return 0;
+}
+)pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "3 4 s None u t2 2\nJust(v: 2.5) 7\n255 None\n");
+  g.expectNoLeaks("AStaticFnInfersItsTypesArgumentsAndRuns");
+}

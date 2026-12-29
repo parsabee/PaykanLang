@@ -4215,14 +4215,126 @@ TEST(Generics, StaticFnOfAnInstantiation) {
                                       "Box<Str>::of", "Box<Str>::pair"}));
 }
 
+// A `static fn` of a generic type infers the type's arguments from its own,
+// as the constructor does (#479).
 TEST(Generics, StaticFnWithoutTypeArgs) {
-  auto r = semaCheck(withMain(kBoxWithStatics, "b = Box::of(1);"));
-  EXPECT_FALSE(r.Ok);
-  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
-  EXPECT_TRUE(has(r.Diagnostics,
-                  "'Box::of' is a function of the generic class 'Box': write "
-                  "'Box<...>::of(...)' with its type arguments"))
-      << r.Diagnostics;
+  for (auto [body, type] :
+       std::initializer_list<std::pair<const char *, const char *>>{
+           {"x = Box::of(1);", "Box<int>"},
+           {"x = Box::pair(\"s\");", "(Box<Str>, Box<Str>)"},
+           {"x = Box::of(1.5);", "Box<float>"}}) {
+    auto r = semaCheck(
+        withMain(kBoxWithStatics, std::string(body) + " bad: int = x;"));
+    EXPECT_EQ(r.ErrorCount, 1u) << body << "\n" << r.Diagnostics;
+    EXPECT_TRUE(has(r.Diagnostics, "initializer of type '" + std::string(type) +
+                                       "' does not match declared type 'int'"))
+        << body << "\n"
+        << r.Diagnostics;
+  }
+}
+
+// The type's arguments are inferred for a `static fn` of a class, struct or
+// enum template (#479): from the arguments, and from the slot the result
+// flows into, a generic one's own with them unless they are written.  Where
+// neither gives them they are to be written, as before; where the arguments
+// contradict them, or a conditional block's bound is not met, the call is
+// told why.  An imported template's are inferred too.
+TEST(Generics, AStaticFnInfersItsTypesArguments) {
+  const std::string decls = R"(trait Named { view fn name() -> Str; }
+struct Dog { v: int; }
+impl Named for Dog { view fn name() -> Str { return "dog"; } }
+class Cat { n: int; }
+impl Named for Cat { view fn name() -> Str { return "cat"; } }
+struct G<T> { v: T; }
+impl G<T> {
+  static fn mk(t: T) -> G<T> { return G<T>(move t); }
+  static fn empty() -> G<T>? { return None; }
+  static fn pair(a: T, b: T) -> (T, T) { return (move a, move b); }
+  static fn with<U>(t: T, u: U) -> (T, U) { return (move t, move u); }
+  static fn of(xs: view T[]) -> int { return xs.len(); }
+  static fn cv<U>(t: view T) -> U? { return None; }
+}
+impl G<T is Named> {
+  static fn hi(t: view T) -> Str { return t.name(); }
+  static fn tw(t: view T) -> int { return 1; }
+}
+impl G<T is Hashable> { static fn tw(t: view T[2]) -> int { return 2; } }
+class B<U> { v: U; }
+impl B<U> { static fn mk(u: U) -> B<U> { return B<U>(move u); } }
+enum M<T> { Just(v: T), Nothing }
+impl M<T> { static fn wrap(t: T) -> M<T> { return M<T>::Just(move t); } }
+fn main() -> int { )";
+  for (auto [body, type] :
+       std::initializer_list<std::pair<const char *, const char *>>{
+           {"x = G::mk(3);", "G<int>"},
+           {"x = B::mk(\"s\");", "B<Str>"},
+           {"x = M::wrap(2.5);", "M<float>"},
+           {"x: G<int>? = G::empty(); y = x;", "G<int>?"},
+           {"x = G::pair(1, 2);", "(int, int)"},
+           {"x = G::with(1, \"u\");", "(int, Str)"},
+           {"x = G::with<float>(\"t\", 2);", "(Str, float)"},
+           // Written, a function's own is not inferred.
+           {"x = G::cv<Str>(3);", "Str?"},
+           // A literal takes the type the rest give it, in the call itself.
+           {"k: u8 = 7; x = G::pair(k, 5);", "(u8, u8)"},
+           {"x = G::of([1, 2, 3]);", "int"},
+           {"x = G::hi(Dog(1));", "Str"},
+           // Of the two blocks' `tw`, only the first's takes a `Cat`.
+           {"x = G::tw(Cat(1));", "int"},
+           {"x = G::mk(G::mk(Dog(2)));", "G<G<Dog>>"}}) {
+    auto r = semaCheck(decls + body + " bad: bool = x; return 0; }\n");
+    EXPECT_EQ(r.ErrorCount, 1u) << body << "\n" << r.Diagnostics;
+    EXPECT_TRUE(has(r.Diagnostics, "initializer of type '" + std::string(type) +
+                                       "' does not match declared type 'bool'"))
+        << body << "\n"
+        << r.Diagnostics;
+  }
+  for (auto [body, msg] :
+       std::initializer_list<std::pair<const char *, const char *>>{
+           {"x = G::empty();",
+            "'G::empty' is a function of the generic struct 'G': write "
+            "'G<...>::empty(...)' with its type arguments"},
+           {"x = G::mk();", "cannot infer the type arguments of 'G::mk': it "
+                            "expects 1 argument(s), got 0"},
+           {"x = G::pair(1, \"a\");",
+            "cannot infer type parameter 'T' of 'G::pair': deduced as both "
+            "'int' and 'Str'"},
+           {"x = G::hi(3);", "'G<int>' has no static function 'hi': 'hi' is in "
+                             "'impl G<T is Named>', and 'int' is not 'Named'"},
+           // Two blocks' `tw` give two owners: neither is the call's.
+           {"x = G::tw([Cat(1), Cat(2)]);",
+            "'G::tw' is a function of the generic struct 'G': write "
+            "'G<...>::tw(...)' with its type arguments"},
+           // As many of its own as it takes, or the owner's are not inferred.
+           {"x = G::with<int, int>(1, 2);",
+            "'G::with' is a function of the generic struct 'G': write "
+            "'G<...>::with(...)' with its type arguments"}}) {
+    auto r = semaCheck(decls + body + " return 0; }\n");
+    EXPECT_FALSE(r.Ok) << body;
+    EXPECT_EQ(r.ErrorCount, 1u) << body << "\n" << r.Diagnostics;
+    EXPECT_TRUE(has(r.Diagnostics, msg)) << body << "\n" << r.Diagnostics;
+  }
+  {
+    auto r = semaCheck(decls + "x = G::pair(1, \"a\"); return 0; }\n");
+    EXPECT_TRUE(has(r.Diagnostics, "note: specify the type arguments "
+                                   "explicitly: 'G<...>::pair(...)'"))
+        << r.Diagnostics;
+  }
+
+  auto dir = paykan::test::tempDir() / "pkn_sema_generics_static_infer";
+  std::filesystem::remove_all(dir);
+  writeProjectFile(dir, "lib/gen.pkn", R"(struct G<T> { v: T; }
+impl G<T> { static fn mk(t: T) -> G<T> { return G<T>(move t); } }
+)");
+  auto imported = semaCheckFile(writeProjectFile(dir, "main.pkn",
+                                                 R"(import lib::gen;
+fn main() -> int { g = gen::G::mk(41); bad: bool = g; return 0; }
+)"));
+  EXPECT_EQ(imported.ErrorCount, 1u) << imported.Diagnostics;
+  EXPECT_TRUE(has(imported.Diagnostics, "initializer of type 'G<int>' does "
+                                        "not match declared type 'bool'"))
+      << imported.Diagnostics;
+  std::filesystem::remove_all(dir);
 }
 
 TEST(Generics, StaticFnUnknown) {

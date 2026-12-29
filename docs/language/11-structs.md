@@ -847,7 +847,8 @@ What a struct cannot hold, an instantiation cannot either: `struct Node<T> { v: 
 Node<T>; }` is reported when it is instantiated (`struct 'Node<int>' contains itself:
 field 'next' holds a 'Node<int>'`).  A `static fn`
 in a generic struct's `impl` block is the instantiation's, called as
-`Pair<int, Str>::make(1, "a")`, like a generic class's.  A method or a `static fn` of the
+`Pair<int, Str>::make(1, "a")`, or `Pair::make(1, "a")` with the arguments inferred, like a
+generic class's.  A method or a `static fn` of the
 block may add type parameters of its own to the struct's (`view fn fold<U>(seed: U, f: (U,
 view A) -> U) -> U`, `Pair<int, Str>::keyed<K>(...)`), bounded like a free function's
 (`K is Hashable`): see [Generic Methods](13-generics.md#generic-methods).
@@ -907,7 +908,7 @@ Point(x: 4, y: 2) 6 True
 | Field named like a type | `struct A { u8: int; }` or `struct A { Str: int; }`, with or without an `__init__`: `'u8' is a type name and cannot be used as a field name` |
 | Taken name | `struct A` next to a class, enum, function or trait `A`; `struct Str` |
 | Contains itself | `struct A { b: B; } struct B { a: A; }`; `struct C { c: (int, C); }` |
-| Generic struct misuse | `Pair<int>` for two parameters; `p: Pair` without arguments; `A<int>` for a plain struct; `impl Pair { ... }`; `Pair::make(1, "a")` without the type arguments; `Same(1, "a")` for `Same<T> { a: T; b: T; }` |
+| Generic struct misuse | `Pair<int>` for two parameters; `p: Pair` without arguments; `A<int>` for a plain struct; `impl Pair { ... }`; `Pair::none()` without the type arguments, which nothing infers; `Same(1, "a")` for `Same<T> { a: T; b: T; }` |
 | Nominal mismatch | `b: B = a`; `t: (int, int) = a`; `a == b` across types |
 | Not an `Obj` | `o: Obj = a` |
 | Tuple index | `a.0` |

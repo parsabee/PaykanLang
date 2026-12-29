@@ -5745,6 +5745,25 @@ private:
   bool resolveGenericCall(ast::CallExpr *node,
                           std::vector<ast::Type *> &argTypes,
                           ast::Type *expected = nullptr);
+  /// What inferStaticOwnerArgs did.
+  enum class OwnerInference {
+    Inferred, ///< the owner's arguments are in its out-parameter
+    Reported, ///< the arguments contradict it, reported
+    Open,     ///< nothing decides them: they are to be written
+  };
+  /// The type arguments of @p owner, the generic type @p tmpl, for the call
+  /// @p node of its `static fn` @p member written without them (`G::mk(3)`,
+  /// #479), inferred as a constructor's are: from the arguments' types
+  /// @p argTypes, and from @p expected through its result.  Of a generic one,
+  /// its own arguments @p typeArgs are inferred with them unless written.
+  /// Several blocks that declare one (conditional blocks) are each tried,
+  /// and inferred only if all those that infer it agree.
+  OwnerInference
+  inferStaticOwnerArgs(ast::CallExpr *node, const ast::Decl *tmpl,
+                       const std::string &owner, const std::string &member,
+                       const std::vector<ast::Type *> &typeArgs,
+                       std::vector<ast::Type *> &argTypes, ast::Type *expected,
+                       std::vector<ast::Type *> &ownerArgs);
 
   /// True when @p name is a conversion target (`Str`, `int`, `float`,
   /// `bool`, `char`), i.e. `name<Source>(value)` is
