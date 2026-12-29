@@ -514,7 +514,10 @@ An **error set** is the set of errors a result may hold. Sets compare by their m
   'int ! A | A'`.
 - **No two members are related by inheritance.** A class error carries its subclasses, so
   `int ! Base | Sub` is an error: `'Sub' and 'Base' are both in 'int ! Base | Sub', and 'Sub'
-  is a subclass of 'Base': 'int ! Base' carries it, and a '! Sub' arm matches it`. A `Sub`
+  is a subclass of 'Base': 'int ! Base' carries it, and a '! Sub' arm matches it`. The
+  advised set leaves out every member under another, so it compiles as written:
+  `int ! Base | Mid | Leaf` is advised `'int ! Base' carries them, and '! Leaf' and '! Mid'
+  arms match them`. A `Sub`
   raised in a function that declares `Base` goes in as a `Base`, and a `match` can still
   test for it (see [Matching a result](#matching-a-result-result-mode)).
 - **Every member is an error**: `'Str' in 'int ! Str' does not implement trait 'Raisable'`.

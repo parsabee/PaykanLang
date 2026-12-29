@@ -258,51 +258,81 @@ bool Sema::checkUnrelatedMembers(const std::vector<ast::Type *> &members,
           if (ast::ClassType *super = Ctx.lookupClassType(up.ClassName))
             subs.emplace_back(u, super);
   // Each member's superclass chain is walked once, against the members by
-  // class: a set of n members costs n walks, not n^2 (#531).  The first
-  // member, in the set's order, that the chain reaches is reported.
+  // class: a set of n members costs n walks, not n^2 (#531).  A member
+  // under others is under the topmost of them, which no member is above,
+  // so the set without every such member carries them all (#557).
   std::unordered_map<const ast::ClassType *, size_t> memberAt;
   for (size_t i = 0; i < members.size(); ++i)
     if (const auto *bc = ast::dyn_cast<ast::ClassType>(members[i]))
       memberAt.try_emplace(bc, i);
+  std::vector<std::pair<ast::Type *, ast::Type *>> under; // (member, top)
+  std::vector<ast::Type *> tops;
   for (const auto &[sub, sc] : subs) {
     const bool instance = sub != sc; // (sc is its template's superclass)
-    std::optional<size_t> first;
+    ast::Type *top = nullptr;
     for (const ast::ClassType *c = instance ? sc : sc->getSuperClass(); c;
          c = c->getSuperClass())
-      if (auto it = memberAt.find(c);
-          it != memberAt.end() && (!first || it->second < *first))
-        first = it->second;
-    if (first) {
-      ast::Type *base = members[*first];
-      std::vector<ast::Type *> rest = members;
-      rest.insert(rest.end(), unresolved.begin(), unresolved.end());
-      std::erase(rest, sub);
-      std::string msg =
-          "'" + typeName(sub) + "' and '" + typeName(base) + "' are both in ";
-      msg += setText;
-      msg += ", and '" + typeName(sub) + "' is a subclass of '" +
-             typeName(base) + "': ";
-      // Code, as the result and the arm are written: another module's
-      // types by its qualifier, and a module no import names imported
-      // first (adviceName). (Spelled, not interned: @p success or an
-      // unresolved member may be an annotation.)
-      std::vector<std::string> imports;
-      const std::string carrier =
-          adviceName(typeName(Ctx.make<ast::FallibleType>(
-                         ast::SourceLocation(), success,
-                         ast::ASTContext::canonicalMembers(rest))),
-                     imports);
-      // The arm that tests it is marked: `! Sub`.
-      const std::string subArm = adviceName(typeName(sub), imports);
-      if (!imports.empty())
-        msg += "with " + importList(imports) + " imported, ";
-      msg += "'" + carrier;
-      msg += "' carries it, and a '! " + subArm + "' arm matches it";
-      error(loc, msg);
-      return false;
-    }
+      if (auto it = memberAt.find(c); it != memberAt.end())
+        top = members[it->second];
+    if (!top)
+      continue;
+    under.emplace_back(sub, top);
+    if (std::find(tops.begin(), tops.end(), top) == tops.end())
+      tops.push_back(top);
   }
-  return true;
+  if (under.empty())
+    return true;
+  // `'S1' and 'Base' are both in X, and 'S1' is a subclass of 'Base'`, or
+  // `'S1', 'S2' and 'Base' are all in X, and 'S1' and 'S2' are subclasses
+  // of 'Base'`.
+  std::vector<ast::Type *> named;
+  std::vector<ast::Type *> rest = members;
+  rest.insert(rest.end(), unresolved.begin(), unresolved.end());
+  for (const auto &[sub, top] : under) {
+    named.push_back(sub);
+    std::erase(rest, sub);
+  }
+  std::string relation;
+  for (size_t i = 0; i < tops.size(); ++i) {
+    std::vector<ast::Type *> below;
+    for (const auto &[sub, top] : under)
+      if (top == tops[i])
+        below.push_back(sub);
+    if (i)
+      relation += i + 1 == tops.size() ? " and " : ", ";
+    relation +=
+        quotedList(below) +
+        (below.size() == 1 ? " is a subclass of '" : " are subclasses of '") +
+        typeName(tops[i]) + "'";
+  }
+  named.insert(named.end(), tops.begin(), tops.end());
+  std::string msg = quotedList(named);
+  msg += named.size() > 2 ? " are all in " : " are both in ";
+  msg += setText + ", and " + relation + ": ";
+  // Code, as the result and the arms are written: another module's types
+  // by its qualifier, and a module no import names imported first
+  // (adviceName). (Spelled, not interned: @p success or an unresolved
+  // member may be an annotation.)
+  std::vector<std::string> imports;
+  const std::string carrier =
+      adviceName(typeName(Ctx.make<ast::FallibleType>(
+                     ast::SourceLocation(), success,
+                     ast::ASTContext::canonicalMembers(rest))),
+                 imports);
+  // The arms that test them are marked: `! Sub`.
+  std::string arms;
+  for (size_t i = 0; i < under.size(); ++i) {
+    if (i)
+      arms += i + 1 == under.size() ? " and " : ", ";
+    arms += "'! " + adviceName(typeName(under[i].first), imports) + "'";
+  }
+  if (!imports.empty())
+    msg += "with " + importList(imports) + " imported, ";
+  msg += "'" + carrier + "' carries ";
+  msg += under.size() > 1 ? "them, and " + arms + " arms match them"
+                          : "it, and a " + arms + " arm matches it";
+  error(loc, msg);
+  return false;
 }
 
 ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,

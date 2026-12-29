@@ -119,6 +119,78 @@ fn main() -> int { return 0; }
                 "'! Sub' arm matches it"});
 }
 
+// A set naming classes under others is advised the set without every one
+// of them, so the advice applied compiles in one step: two subclasses of
+// one base, a chain, and two bases with a subclass each (#557).
+TEST(ErrorResult, ASetIsAdvisedWithoutEveryMemberUnderAnother) {
+  const char *classes = R"pkn(class S2 extn Base;
+class Leaf extn Sub;
+class Top is Raisable { view fn message() -> Str => "Top"; }
+class T1 extn Top;
+class A2 extn A;
+)pkn";
+  struct Case {
+    const char *Result;
+    const char *Error;
+    const char *Followed; ///< the advised result, and the arms
+  };
+  const Case cases[] = {
+      {"int ! Base | Sub | S2",
+       "'S2', 'Sub' and 'Base' are all in 'int ! Base | Sub | S2', and 'S2' "
+       "and 'Sub' are subclasses of 'Base': 'int ! Base' carries them, and "
+       "'! S2' and '! Sub' arms match them",
+       "int ! Base { raise S2(); }\nfn main() -> int { match f() { n: int { "
+       "return n; } ! S2 { return 1; } ! Sub { return 2; } ! Base { return "
+       "3; } } }"},
+      {"int ! Leaf | Sub | Base",
+       "'Leaf', 'Sub' and 'Base' are all in 'int ! Leaf | Sub | Base', and "
+       "'Leaf' and 'Sub' are subclasses of 'Base': 'int ! Base' carries "
+       "them, and '! Leaf' and '! Sub' arms match them",
+       "int ! Base { raise Leaf(); }\nfn main() -> int { match f() { n: int "
+       "{ return n; } ! Leaf { return 1; } ! Sub { return 2; } ! Base { "
+       "return 3; } } }"},
+      {"int ! T1 | Base | Top | Sub",
+       "'Sub', 'T1', 'Base' and 'Top' are all in 'int ! T1 | Base | Top | "
+       "Sub', and 'Sub' is a subclass of 'Base' and 'T1' is a subclass of "
+       "'Top': 'int ! Base | Top' carries them, and '! Sub' and '! T1' arms "
+       "match them",
+       "int ! Base | Top { raise T1(); }\nfn main() -> int { match f() { n: "
+       "int { return n; } ! Sub { return 1; } ! T1 { return 2; } ! Base { "
+       "return 3; } ! Top { return 4; } } }"},
+      {"int ! Base | Sub | S2 | Leaf",
+       "'Leaf', 'S2', 'Sub' and 'Base' are all in 'int ! Base | Sub | S2 | "
+       "Leaf', and 'Leaf', 'S2' and 'Sub' are subclasses of 'Base': 'int ! "
+       "Base' carries them, and '! Leaf', '! S2' and '! Sub' arms match them",
+       "int ! Base { raise Leaf(); }\nfn main() -> int { match f() { n: int "
+       "{ return n; } ! Leaf { return 1; } ! S2 { return 2; } ! Sub { return "
+       "3; } ! Base { return 4; } } }"},
+      {"int ! T1 | A | Top | Sub | A2 | Base",
+       "'A2', 'Sub', 'T1', 'A', 'Base' and 'Top' are all in 'int ! T1 | A | "
+       "Top | Sub | A2 | Base', and 'A2' is a subclass of 'A', 'Sub' is a "
+       "subclass of 'Base' and 'T1' is a subclass of 'Top': 'int ! A | Base | "
+       "Top' carries them, and '! A2', '! Sub' and '! T1' arms match them",
+       "int ! A | Base | Top { raise T1(); }\nfn main() -> int { match f() { "
+       "n: int { return n; } ! A2 { return 1; } ! Sub { return 2; } ! T1 { "
+       "return 3; } ! A { return 4; } ! Base { return 5; } ! Top { return 6; "
+       "} } }"},
+      {"! Leaf | Top | Sub",
+       "'Leaf' and 'Sub' are both in '! Leaf | Top | Sub', and 'Leaf' is a "
+       "subclass of 'Sub': '! Sub | Top' carries it, and a '! Leaf' arm "
+       "matches it",
+       "! Sub | Top { raise Leaf(); }\nfn main() -> int { match f() { void "
+       "{ return 0; } ! Leaf { return 1; } ! Sub { return 2; } ! Top { "
+       "return 3; } } }"},
+  };
+  for (const Case &c : cases) {
+    SCOPED_TRACE(c.Result);
+    const char *body = c.Result[0] == '!' ? " { }" : " { return 1; }";
+    expectErrors(check(std::string(classes) + "fn f() -> " + c.Result + body +
+                       "\nfn main() -> int { return 0; }\n"),
+                 {c.Error});
+    expectOk(check(std::string(classes) + "fn f() -> " + c.Followed + "\n"));
+  }
+}
+
 TEST(ErrorResult, RaisableIsABuiltinTraitsName) {
   expectErrors(check(R"pkn(class Raisable;
 fn main() -> int { return 0; }
