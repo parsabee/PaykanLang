@@ -1571,22 +1571,29 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
   const bool cloneable = tr->Trait->IsBuiltin &&
                          tr->Trait->Decl->getName() == names::kTraitCloneable;
   const bool ownClone = ast::isa<ast::ClassType>(ty) && cloneable;
-  // A struct writes its `clone` when a part has none; one whose every field
-  // is Cloneable has the built-in one already.
-  bool structClone = false;
-  if (auto *st = ast::dyn_cast<ast::StructType>(ty); st && cloneable) {
-    // (One with a `__deinit__` has no built-in clone: #378.)
-    bool partMissing = st->getDeinitMethod() != nullptr;
+  // A struct or an enum writes its `clone` when a part has none; one whose
+  // every field (each variant's) is Cloneable has the built-in one already.
+  auto partMissing = [&](const ast::StructType *st) {
     for (size_t i = 0; i < st->getNumFields(); ++i)
       if (!isCloneablePart(st->getElementType(i),
                            st->findFieldQualifier(st->getFieldName(i))))
-        partMissing = true;
-    structClone = partMissing;
-    if (!partMissing) {
+        return true;
+    return false;
+  };
+  bool valueClone = false;
+  const auto *st = ast::dyn_cast<ast::StructType>(ty);
+  const auto *et = ast::dyn_cast<ast::EnumType>(ty);
+  if (cloneable && (st || et)) {
+    // (A struct with a `__deinit__` has no built-in clone: #378.)
+    valueClone = st && (st->getDeinitMethod() || partMissing(st));
+    for (size_t v = 0; et && v < et->getNumVariants(); ++v)
+      if (const ast::StructType *payload = et->getPayload(v))
+        valueClone = valueClone || partMissing(payload);
+    if (!valueClone) {
       error(im->getLocation(),
-            "struct '" + name +
-                "' already implements 'Cloneable': each of "
-                "its fields is Cloneable, so its 'clone' is built in");
+            kind + " '" + name + "' already implements 'Cloneable': each of " +
+                (st ? "its fields" : "its variants' fields") +
+                " is Cloneable, so its 'clone' is built in");
       return false;
     }
   }
@@ -1607,7 +1614,7 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
   // (A value that writes its own has the trait by its block, once.)
   if (slot && !ast::isa<ast::ClassType>(ty) && methodOf(ty, slot))
     owner = ownTraitImpl(ty, tr->Trait->Decl->getName()) ? ty : nullptr;
-  const bool already = owner && !structClone && !(ownClone && owner != ty);
+  const bool already = owner && !valueClone && !(ownClone && owner != ty);
   // A trait an `is` entry declares, which a block declares too: once.
   const bool declaredTwice = already && owner == ty && listedAlready(ty, *tr);
   if (already && !declaredTwice) {

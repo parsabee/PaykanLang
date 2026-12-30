@@ -1812,9 +1812,8 @@ Output:
 4t
 ```
 
-An enum holding a cell is not Cloneable yet, as no enum whose payloads are not Copyable is
-(`'Work' is not Cloneable: an enum whose payloads are not Copyable is not Cloneable yet`),
-and an optional of an atomic array is held back by the rule on
+An enum holding a cell clones it as a struct does, to a new cell holding what the old one
+holds now. An optional of an atomic array is held back by the rule on
 [fixed-size arrays](09-arrays.md) in optionals.
 
 ## `atomic` objects
@@ -2545,7 +2544,6 @@ one.
   (`'atomic' cannot qualify an array's element yet`); a tuple's element or a struct's
   field holds a frozen object or a cell. A cell itself is held by a field, an element or an optional
   ([Cells in a struct, a variant or a tuple](#cells-in-a-struct-a-variant-or-a-tuple)).
-- An enum holding a cell is not Cloneable, as no enum whose payloads are not Copyable is.
 - A task is held by a variable: not in a tuple or an array, and not as a type argument.
 - `mutex` holds an object, not a value: wrap a value in a class.
 - An object held in a struct, a tuple or an array is reached through the value, which takes

@@ -6,8 +6,9 @@
 //
 // `x.clone()` of a value with no `clone` of its own is the copy of a
 // Copyable value, a new `Str` (its `toString`, which copies), and for a
-// struct, a tuple, a fixed-size array or an optional, a copy of its bytes
-// whose unique references are each replaced by their own clone: a `shared`
+// struct, a tuple, a fixed-size array, an optional, an enum's value, a
+// result or a set value, a copy of its bytes whose unique references (its
+// case's, for a tagged union) are each replaced by their own clone: a `shared`
 // reference or a handle is the same object in the clone (the copy retained
 // it).  The `clone` a bodiless `impl Cloneable for C;` derives builds a new
 // object of C from the fields of `self` the same way, field by field, with
@@ -109,29 +110,30 @@ void ModuleLowering::cloneCellSlot(const Val &slot, ast::Type *cellTy) {
   emitRelease(old);
 }
 
-void ModuleLowering::cloneMemParts(const Val &addr, ast::Type *ty) {
+void ModuleLowering::cloneMemParts(const Val &addr, ast::Type *ty,
+                                   ast::Qualifier held) {
   if (!addr)
     return;
-  // A struct that writes its `clone` (one with a part that has none, such as
-  // mem::Buffer's object): that clone replaces the copy, which lets go of
-  // the references it retained.  Before the test below: a written clone
-  // runs even for a struct that holds no references.
-  if (auto *st = ast::dyn_cast<ast::StructType>(ty);
-      st && st->findMethod(kMethodClone)) {
-    pir::Function *fn = lookupTypeFunction(
-        st->getName(), st->getName() + kNameSep + kMethodClone);
+  // A struct or an enum that writes its `clone` (one with a part that has
+  // none, such as mem::Buffer's object): that clone replaces the copy, which
+  // lets go of the references it retained.  Before the test below: a written
+  // clone runs even for a value that holds no references.
+  if ((ast::isa<ast::StructType>(ty) || ast::isa<ast::EnumType>(ty)) &&
+      ty->methods() && ty->methods()->find(kMethodClone)) {
+    const std::string &owner = valueTypeName(ty);
+    pir::Function *fn =
+        lookupTypeFunction(owner, owner + kNameSep + kMethodClone);
     if (!fn) {
-      reportInternalError("no function for the 'clone' of struct '" +
-                          st->getName() + "'");
+      reportInternalError("no function for the 'clone' of '" + owner + "'");
       return;
     }
-    Val slot = emitMemResultSlot(st);
+    Val slot = emitMemResultSlot(ty);
     std::vector<Val> args{addr};
     if (fn->Sig.Ret != Type::Ptr)
       args.push_back(slot);
     B.call(fn->Name, fn->Sig, args, "clone");
-    emitMemRelease(addr, st);
-    B.memCopy(addr, slot, Val::i64(memLayout(st).Size));
+    emitMemRelease(addr, ty);
+    B.memCopy(addr, slot, Val::i64(memLayout(ty).Size));
     return;
   }
   // A function value is Copyable: its clone is the copy, which shares its
@@ -149,7 +151,7 @@ void ModuleLowering::cloneMemParts(const Val &addr, ast::Type *ty) {
       return;
     }
     if (ast::isMemType(part))
-      cloneMemParts(slot, part);
+      cloneMemParts(slot, part, q);
   };
   // An optional held in memory: its value's parts, when present.
   if (ast::isMemOptional(ty)) {
@@ -159,7 +161,7 @@ void ModuleLowering::cloneMemParts(const Val &addr, ast::Type *ty) {
     B.enter(*s->Else);
     cloneMemParts(B.ptrAdd(addr, Val::i64(memOptionalPayloadOffset(ty)),
                            "opt.value.addr"),
-                  ast::stripOptional(ty));
+                  ast::stripOptional(ty), held);
     B.leave();
     return;
   }
@@ -194,18 +196,35 @@ void ModuleLowering::cloneMemParts(const Val &addr, ast::Type *ty) {
                 [&](const Val &at) { clonePart(at, elem, q); });
     return;
   }
-  // A tagged union is Cloneable only when Copyable: every reference in it
-  // is held in a Copyable form, which the copy retained.
-  if (ast::isTaggedUnion(ty))
+  // A tagged union (an enum's value, a result, a set value): the parts of
+  // the case its tag says, as a struct's; every other case's are zeros.  A
+  // result's value (its first case's) is held as the result is.
+  if (ast::EnumType *et = payloadEnum(ty)) {
+    pir::Switch *s = B.openSwitch(B.ptrLoad(addr, Type::I64, "tag"));
+    for (size_t i = 0; i < et->getNumVariants(); ++i) {
+      ast::StructType *payload = et->getPayload(i);
+      if (!payload || !memHoldsRefs(payload))
+        continue;
+      B.enter(B.addCase(s, Val::i64(static_cast<int64_t>(i))));
+      Val at =
+          B.ptrAdd(addr, Val::i64(variantPayloadOffset(et, i)), "variant.addr");
+      if (i == 0 && ast::isa<ast::FallibleType>(ty) &&
+          held.Form != ast::QualForm::Unique)
+        clonePart(at, payload->getElementType(0), held);
+      else
+        cloneMemParts(at, payload);
+      B.leave();
+    }
     return;
+  }
   reportInternalError("a clone of a '" + ast::typeName(ty) +
                       "' held in memory");
 }
 
 Val ModuleLowering::emitMemClone(const Val &src, ast::Type *ty,
-                                 const std::string &name) {
+                                 const std::string &name, ast::Qualifier held) {
   Val copy = copyToTemporary(src, ty, name); // its references retained
-  cloneMemParts(copy, ty);
+  cloneMemParts(copy, ty, held);
   return copy;
 }
 
@@ -228,7 +247,7 @@ void ModuleLowering::emitDerivedClone(pir::Function *fn, ast::ClassType *ct) {
       // (A struct with a `__deinit__` in it is no value yet: its `clone`,
       // which cloneMemParts calls, makes the one the clone holds.)
       emitMemMovedOut(to, fty);
-      cloneMemParts(to, fty);
+      cloneMemParts(to, fty, q);
       continue;
     }
     // A `weak` field: a new weak reference to the same object.
@@ -268,15 +287,15 @@ void ModuleLowering::emitDerivedClone(pir::Function *fn, ast::ClassType *ct) {
 bool ModuleLowering::isBuiltinClone(const ast::MethodCallExpr *node) const {
   if (node->getMethodName() != kMethodClone || node->getNumArguments() != 0)
     return false;
-  if (node->cloneIsCopy()) // a `shared` reference's: the copy
+  if (node->cloneInForm()) // a `shared` reference's: the copy
     return true;
   ast::Type *ty = node->getReceiver()->getResolvedType();
   if (!ty)
     return false;
   if (auto *ct = ast::dyn_cast<ast::ClassType>(ty))
     return ct == ASTCtx.getStrTy();
-  if (auto *st = ast::dyn_cast<ast::StructType>(ty))
-    return st->findMethod(kMethodClone) == nullptr;
+  if (ast::isa<ast::StructType>(ty) || ast::isa<ast::EnumType>(ty))
+    return !ty->methods() || !ty->methods()->find(kMethodClone);
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
     return !ast::isa<ast::ClassType>(ot->getInnerType()) ||
            ot->getInnerType() == ASTCtx.getStrTy() ||
@@ -289,9 +308,9 @@ Val ModuleLowering::ExprEmitter::emitBuiltinClone(ast::MethodCallExpr *node) {
   ast::Expr *recv = node->getReceiver();
   ast::Type *ty = recv->getResolvedType();
   // A reference held `shared`, `atomic` or `mutex` (#368): the
-  // same object, a reference of the call's own.  (A result held so is a
-  // copy of its bytes, below.)
-  if (node->cloneIsCopy() && !ast::isMemType(ty))
+  // same object, a reference of the call's own.  (A result held so is
+  // cloned below, its references held so the same objects.)
+  if (node->cloneInForm() && !ast::isMemType(ty))
     return L.emitAsShared(recv);
   // Held in memory: a copy of its bytes, its unique references cloned, in
   // the temporary that is the call's result.
@@ -300,7 +319,10 @@ Val ModuleLowering::ExprEmitter::emitBuiltinClone(ast::MethodCallExpr *node) {
     Val addr = L.emitMemAddress(recv);
     if (!addr)
       return Val();
-    Val copy = L.emitMemClone(addr, L.memTypeOf(recv), "clone");
+    ast::Qualifier held;
+    if (node->cloneInForm())
+      held.Form = ast::QualForm::Shared;
+    Val copy = L.emitMemClone(addr, L.memTypeOf(recv), "clone", held);
     L.releaseMemTemps(mark);
     return copy;
   }

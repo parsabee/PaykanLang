@@ -934,8 +934,15 @@ one owner, which a variable takes as it takes a temporary (`m = n.clone();`).
   { view fn clone() -> Pair { ... } }`; one whose every field is Cloneable has its clone
   built in, and the block is an error (`struct 'Q' already implements 'Cloneable': each of
   its fields is Cloneable, so its 'clone' is built in`).
-- An enum is Cloneable when it is Copyable. One whose payloads are not is not Cloneable yet
-  (`'Item' is not Cloneable: an enum whose payloads are not Copyable is not Cloneable yet`).
+- An enum is Cloneable when every variant's fields are, and the clone clones the fields of
+  the variant it holds, as a struct's. One with a field that is not says which (`'Item' is
+  not Cloneable: its field 'n' of variant 'Of' ('Node') is not Cloneable`), and may write its
+  own, `impl Cloneable for Item { view fn clone() -> Item { ... } }` (or with `Cloneable` in
+  its `is` list and the method in an `impl Item` block); one whose every field is Cloneable
+  has its clone built in, and the block is an error (`enum 'F' already implements
+  'Cloneable': each of its variants' fields is Cloneable, so its 'clone' is built in`). A
+  result clones the value or the error it holds, and an error set value its error
+  ([Errors](20-errors.md)), so each is Cloneable when every case is.
 - A function value is Cloneable, being Copyable: its clone is a copy, sharing its closure.
   A task is never Cloneable.
 - A class is Cloneable only when it says so, by listing it (`class Note is Cloneable`) or
@@ -1192,7 +1199,7 @@ declares one; it cannot be implemented`. As a bound, `T is Deinitializable` take
 | `impl Sendable` | `impl Sendable for X`: `'Sendable' is built in: a type is Sendable by what it holds, and cannot be implemented (...)` (see [Sendable](#sendable)) |
 | Opt-out | `impl !Hashable for X;` (`struct 'X' cannot opt out of 'Hashable': a type implements it only by saying so, so there is nothing to opt out of`), likewise `!ValueType`, `!Deinitializable` and a module's own trait; a class's `!Equatable` or `!Showable` (`every class implements it through 'Obj'`), or `!Cloneable` under a Cloneable superclass; a trait both implemented and opted out of (`struct 'K' implements 'Cloneable' and opts out of it: drop one`), `Copyable` with `!Cloneable` or `Hashable` with `!Equatable`; a body (`'impl !Copyable for' takes no methods`); `<T is !Copyable>` (see [Opting out: `!`](#opting-out-)) |
 | Not Sendable | A type argument that fails `T is Sendable`; a template that sends a `T`, makes it `atomic` or `mutex`, or returns it from an `async fn`, without the bound: `'T' is not 'Sendable': declare 'T is Sendable' to send it to a task` |
-| Not Cloneable | `x.clone()` of a class that neither lists `Cloneable` nor has an `impl Cloneable for` block, of a struct, tuple or array with a part that is not Cloneable, or of an enum whose payloads are not Copyable; a type argument that fails `T is Cloneable` (see [Cloneable](#cloneable)). For a class of the program, the message advises its list (`class 'Node' is not Cloneable: declare it 'class Node is Cloneable' to derive its 'clone', or write one`, or `add 'Cloneable' to Node's 'is' list` when it has one), or says why no `clone` could be derived (`it cannot derive a 'clone' (its field 'n' ('Item') has no clone): write one`) |
+| Not Cloneable | `x.clone()` of a class that neither lists `Cloneable` nor has an `impl Cloneable for` block, of a struct, tuple, array, enum or result with a part that is not Cloneable (`'Item' is not Cloneable: its field 'n' of variant 'Of' ('Node') is not Cloneable`); a type argument that fails `T is Cloneable` (see [Cloneable](#cloneable)). For a class of the program, the message advises its list (`class 'Node' is not Cloneable: declare it 'class Node is Cloneable' to derive its 'clone', or write one`, or `add 'Cloneable' to Node's 'is' list` when it has one), or says why no `clone` could be derived (`it cannot derive a 'clone' (its field 'n' ('Item') has no clone): write one`) |
 | `clone` not derived | `class C is Cloneable` or `impl Cloneable for C;` for a class with a unique field whose type is not Cloneable: `class 'C' cannot derive 'clone': its field ...` at the entry, `'impl Cloneable for C;' cannot derive 'clone': its field ...` at the block |
 | Inherited `clone` | A subclass of a Cloneable class that neither lists `Cloneable` nor has an `impl Cloneable for` block of its own: `class 'D' inherits 'Cloneable' from 'C', whose 'clone' makes a 'C': ...`; a `clone` returning another class: `'view fn clone() -> C' of class 'D' does not match 'view fn clone() -> D' of trait 'Cloneable'` |
 | Unmet bound | A type argument does not implement a trait its parameter is bounded by; the instantiation's body, the bounds of the templates it uses and the bodies of the instantiations only it uses are not checked, so it is the one error |

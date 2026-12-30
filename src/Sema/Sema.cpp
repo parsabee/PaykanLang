@@ -4348,27 +4348,26 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
       node->getNumArguments() == 0 && S.inInstanceCode() && q.FromArgument &&
       eachFromArgument(node->getReceiver()) && ast::isRefType(recvTy) &&
       S.isCopyablePart(recvTy, q)) {
-    node->setCloneIsCopy(true);
+    node->setCloneInForm(true);
     node->setResolvedType(recvTy);
     return recvTy;
   }
   // `r.clone()` of a result whose value is held `shared` (the place keeps
-  // the form, resolveFallibleAnnotation), or of an optional of one:
-  // Copyable in that form, its clone is the copy, held as the receiver is
-  // (qualifierOf): a cell's handle, a frozen object, a `shared` reference.
+  // the form, resolveFallibleAnnotation), or of an optional of one: held as
+  // the receiver is (qualifierOf), a cell's handle, a frozen object or a
+  // `shared` reference is the same in the clone, and its other parts are
+  // cloned.
   if (node->getMethodName() == names::kMethodClone &&
       node->getNumArguments() == 0 &&
       ast::isa<ast::FallibleType>(ast::stripOptional(recvTy))) {
     const ast::Qualifier q = S.qualifierOf(node->getReceiver());
     if (q.Form != ast::QualForm::Unique) {
-      if (!S.isCopyablePart(recvTy, q)) {
+      if (std::string why; !S.isCloneablePart(recvTy, q, &why)) {
         S.error(node->getLocation(),
-                "'" + Sema::formName(q, recvTy) +
-                    "' is not Cloneable: a result whose parts are not "
-                    "Copyable is not Cloneable yet");
+                "'" + Sema::formName(q, recvTy) + "' is not Cloneable: " + why);
         return nullptr;
       }
-      node->setCloneIsCopy(true);
+      node->setCloneInForm(true);
       node->setResolvedType(recvTy);
       return recvTy;
     }

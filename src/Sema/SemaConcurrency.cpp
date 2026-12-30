@@ -1239,12 +1239,56 @@ bool Sema::hasBuiltinTraitImpl(const ast::Type *ty, const char *trait) {
 }
 
 bool Sema::isCloneablePart(ast::Type *ty, ast::Qualifier q, std::string *why) {
-  if (ty && ast::isRefType(ty) && q.Form != ast::QualForm::Unique)
+  if (!ty || q.Form == ast::QualForm::Unique)
+    return isCloneable(ty, why);
+  if (ast::isRefType(ty))
     return true; // the same object in the clone
+  // A result (or an optional of one) held so holds its value so.
+  if (ast::Type *inner = ast::stripOptional(ty);
+      ast::isa<ast::FallibleType>(inner))
+    return isResultCloneable(inner, q, why);
   return isCloneable(ty, why);
 }
 
+bool Sema::isResultCloneable(ast::Type *ty, ast::Qualifier q,
+                             std::string *why) {
+  auto fails = [&](const std::string &what, ast::Type *t, ast::Qualifier held) {
+    if (isCloneablePart(t, held))
+      return false;
+    if (why && why->empty())
+      *why = "its " + what + " ('" + typeName(t) + "') is not Cloneable";
+    return true;
+  };
+  if (auto *ft = ast::dyn_cast<ast::FallibleType>(ty);
+      ft && fails("value", ft->getSuccessType(), q))
+    return false;
+  // An error is unique whatever form the value is held in.
+  for (ast::Type *e : errorsOf(ty))
+    if (fails("error", e, {}))
+      return false;
+  return true;
+}
+
 bool Sema::isCloneable(ast::Type *ty, std::string *why) {
+  if (!CloneableFound) {
+    std::unordered_set<const ast::Type *> found;
+    CloneableFound = &found;
+    const bool yes = isCloneableWalk(ty, why);
+    CloneableFound = nullptr;
+    return yes;
+  }
+  // (A question asked with a class assumed Cloneable has its own set while
+  // it is asked: underivableField.)
+  std::unordered_set<const ast::Type *> *found = CloneableFound;
+  if (found->count(ty))
+    return true;
+  const bool yes = isCloneableWalk(ty, why);
+  if (yes)
+    found->insert(ty);
+  return yes;
+}
+
+bool Sema::isCloneableWalk(ast::Type *ty, std::string *why) {
   auto part = [&](const std::string &what, ast::Type *t, ast::Qualifier q) {
     if (why && why->empty())
       *why = "its " + what + " ('" + qualifiedName(q, t) + "') " +
@@ -1339,20 +1383,31 @@ bool Sema::isCloneable(ast::Type *ty, std::string *why) {
       }
     return true;
   }
-  if (ast::isa<ast::EnumType>(ty)) {
-    if (why && why->empty())
-      *why = "an enum whose payloads are not Copyable is not Cloneable yet";
-    return false;
+  // An enum's value clones as its variant's fields do, as a struct's; an
+  // enum with an `impl Cloneable for` block clones as it says.
+  if (auto *et = ast::dyn_cast<ast::EnumType>(ty)) {
+    if (hasBuiltinTraitImpl(et, names::kTraitCloneable))
+      return true;
+    for (size_t v = 0; v < et->getNumVariants(); ++v) {
+      const ast::StructType *payload = et->getPayload(v);
+      if (!payload)
+        continue;
+      const auto &types = payload->getElementTypes();
+      for (size_t i = 0; i < types.size() && i < payload->getNumFields(); ++i) {
+        const ast::Qualifier q =
+            payload->findFieldQualifier(payload->getFieldName(i));
+        if (!isCloneablePart(types[i], q)) {
+          part("field '" + payload->getFieldName(i) + "' of variant '" +
+                   *et->getVariants()[v] + "'",
+               types[i], q);
+          return false;
+        }
+      }
+    }
+    return true;
   }
-  // As a tagged union (docs/language/20-errors.md).
-  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
-    if (why && why->empty())
-      *why = ast::isa<ast::FallibleType>(ty)
-                 ? "a result whose parts are not Copyable is not Cloneable yet"
-                 : "an error set whose members are not Copyable is not "
-                   "Cloneable yet";
-    return false;
-  }
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty))
+    return isResultCloneable(ty, {}, why);
   if (why && why->empty())
     *why = "a task is never Cloneable";
   return false;
@@ -3143,7 +3198,7 @@ ast::Qualifier Sema::qualifierOf(const ast::Expr *e) {
   if (const auto *mc = ast::dyn_cast<ast::MethodCallExpr>(e)) {
     // A Copyable reference's clone is the copy: the same object, held as
     // the receiver is.
-    if (mc->cloneIsCopy())
+    if (mc->cloneInForm())
       return qualifierOf(mc->getReceiver());
     ast::Type *rt = ast::stripOptional(
         const_cast<ast::Expr *>(mc->getReceiver())->getResolvedType());

@@ -3213,6 +3213,133 @@ fn main() -> int {
             "1 1 D4 2 3 3 \n");
 }
 
+TEST(ErrorResultCodeGen, AResultClonesItsValueOrItsError) {
+  // `r.clone()` of a result clones the case it holds: its value, by the
+  // value's clone, or its error, a class's by its class and a struct's as
+  // its fields are; a set value clones its error, and a template's `T` and
+  // a struct's field clone as one.  The clone and the original change apart.
+  EXPECT_EQ(run(R"pkn(class Node is Cloneable { k: int; }
+class Tag is Cloneable & Raisable { k: int; }
+impl Tag { view fn message() -> Str => "Tag" + Str(self.k); }
+struct Gone is Raisable { what: Str; }
+impl Gone { view fn message() -> Str => "Gone:" + self.what; }
+fn mk(i: int) -> Node ! Tag | Gone {
+  if i == 0 { raise Tag(7); }
+  if i == 1 { raise Gone("g"); }
+  return Node(i);
+}
+fn show(r: view Node ! Tag | Gone) -> Str {
+  match r {
+    n: view Node { return Str(n.k); }
+    e: view _ { return e.message(); }
+  }
+}
+fn bump(r: inout Node ! Tag | Gone) {
+  match r { n: inout Node { n.k = n.k * 10; } ! t: inout Tag { t.k = 0; } ! g: inout Gone { g.what = "x"; } }
+}
+struct H { r: Node ! Tag | Gone; }
+fn twice<T is Cloneable>(x: view T) -> (T, T) { return (x.clone(), x.clone()); }
+fn main() -> int {
+  a = mk(5);
+  b = a.clone();
+  bump(b);
+  t = mk(0);
+  u = t.clone();
+  bump(u);
+  g = mk(1);
+  w = g.clone();
+  bump(w);
+  io::println(show(a) + " " + show(b) + " " + show(t) + " " + show(u) + " " +
+              show(g) + " " + show(w));
+  h = H(mk(2));
+  k = h.clone();
+  bump(k.r);
+  io::println(show(h.r) + " " + show(k.r));
+  match mk(1) {
+    n: Node { }
+    e: _ { f = e.clone(); io::println(f.message()); }
+  }
+  s: Str ! Tag = "str";
+  c = s.clone();
+  match c { v: view Str { io::println(v.clone()); } ! e: view Tag { } }
+  x, y = move twice(mk(0));
+  io::println(show(x) + " " + show(y));
+  return 0;
+}
+)pkn",
+                "result cloned"),
+            "5 50 Tag7 Tag0 Gone:g Gone:x\n2 20\nGone:g\nstr\nTag7 Tag7\n");
+}
+
+TEST(ErrorResultCodeGen, AResultHeldSharedClonesItsErrorsAndSharesItsValue) {
+  // A result held `shared` is held so by its clone: its value is the same
+  // `Node` (each dies once), and its error is cloned, a `Status` and a
+  // class's object (two die) -- a local's, an optional's, a struct field's,
+  // a struct's clone of its field and a class's derived one.  An enum's
+  // `shared` field is the same object too.
+  EXPECT_EQ(run(R"pkn(import ::error as err;
+class Node { k: int; }
+impl Node { fn __deinit__() { io::println("drop " + Str(self.k)); } }
+struct H { r: shared Node ! err::Status; }
+class C is Cloneable { r: shared Node ! err::Status; }
+fn mk(i: int) -> Node ! err::Status {
+  if i > 0 { return Node(i); }
+  raise err::Status(err::Code::NotFound, "gone " + Str(i));
+}
+fn show(r: view Node ! err::Status) -> Str {
+  match r { n: view Node { return Str(n.k); } ! s: view err::Status { return s.message(); } }
+}
+fn local(i: int) {
+  x: shared Node ! err::Status = mk(i);
+  y = x.clone();
+  io::println(show(y) + " " + show(x));
+}
+fn optional() {
+  o: (shared Node ! err::Status)? = mk(2);
+  p = o.clone();
+  match p { r: shared Node ! err::Status { io::println(show(r)); } None { } }
+}
+class Oops is Cloneable & Raisable { k: int; }
+impl Oops {
+  view fn message() -> Str => "oops " + Str(self.k);
+  fn __deinit__() { io::println("drop oops " + Str(self.k)); }
+}
+fn bad(i: int) -> Node ! Oops { raise Oops(i); }
+fn errs() {
+  z: shared Node ! Oops = bad(6);
+  w = z.clone();
+  match w { n: shared Node { } ! o: view Oops { io::print(o.message() + " "); } }
+  match z { n: shared Node { } ! o: view Oops { io::println(o.message()); } }
+}
+enum Ref { R(n: shared Node), Z }
+fn fields() {
+  h = H(mk(3));
+  g = h.r.clone();
+  k = h.clone();
+  c = C(mk(4));
+  d = c.clone();
+  io::println(show(g) + " " + show(d.r) + " " + show(k.r));
+}
+fn refs() {
+  x = Ref::R(Node(5));
+  y = x.clone();
+  match y { r: view R { io::println("ref " + Str(r.n.k)); } Z { } }
+}
+fn main() -> int {
+  local(1);
+  local(0);
+  optional();
+  fields();
+  refs();
+  errs();
+  return 0;
+}
+)pkn",
+                "shared result cloned"),
+            "1 1\ndrop 1\ngone 0 gone 0\n2\ndrop 2\n3 4 3\ndrop 4\ndrop 3\n"
+            "ref 5\ndrop 5\noops 6 oops 6\ndrop oops 6\ndrop oops 6\n");
+}
+
 TEST(ErrorResultCodeGen, AResultHeldAsAHandleCopiesAsItselfOnItsThread) {
   // A result held `atomic` or `mutex` copies as itself on its own
   // thread: into a by-value parameter, a local and out of a frozen

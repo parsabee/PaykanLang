@@ -1596,11 +1596,13 @@ private:
                     const std::string &name, bool maybeNone = false);
   /// In a copy at @p addr of a value of type @p ty (its references
   /// retained), replace each unique reference with its clone; a `shared`
-  /// one or a handle stays the same object.
-  void cloneMemParts(const Val &addr, ast::Type *ty);
-  /// A clone of the value of type @p ty at @p src, in a temporary: its
-  /// address.
-  Val emitMemClone(const Val &src, ast::Type *ty, const std::string &name);
+  /// one or a handle stays the same object.  @p held is the qualifier the
+  /// value is held with, which a result's value takes.
+  void cloneMemParts(const Val &addr, ast::Type *ty, ast::Qualifier held = {});
+  /// A clone of the value of type @p ty at @p src, held with @p held, in a
+  /// temporary: its address.
+  Val emitMemClone(const Val &src, ast::Type *ty, const std::string &name,
+                   ast::Qualifier held = {});
   /// The body of the `clone` of class @p ct an empty `impl Cloneable for`
   /// block derives, into @p fn.
   void emitDerivedClone(pir::Function *fn, ast::ClassType *ct);

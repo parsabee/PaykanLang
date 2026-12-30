@@ -679,6 +679,50 @@ TEST(Ownership, AReceiverItsMethodReplacesStaysAlive) {
   g.expectNoLeaks("AReceiverItsMethodReplacesStaysAlive");
 }
 
+// What a function does is what the code it calls does, an enum's method
+// (a generic enum's too) and `static fn` as well as a struct's: one that
+// replaces an object's field through what it is given replaces a read of
+// that field across a call of the function.
+TEST(Ownership, AReadAcrossACallOfAnEnumsMethodStaysAlive) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+class B { s: Str; }
+class K { b: B; }
+class H { k: shared mutable K; }
+enum Tool<T> { X(v: T) }
+impl Tool<T> {
+  view fn go(h: shared mutable H) -> Str {
+    h.k.b = B("other" + Str(9));
+    y = B("reused" + Str(1));
+    return "!";
+  }
+  static fn run(h: shared mutable H) -> Str {
+    h.k.b = B("other" + Str(8));
+    y = B("reused" + Str(2));
+    return "?";
+  }
+}
+fn f(h: shared mutable H) -> Str {
+  t = Tool::X(1);
+  return t.go(h);
+}
+fn s(h: shared mutable H) -> Str { return Tool<int>::run(h); }
+fn main() -> int {
+  k: shared mutable = K(B("first" + Str(1)));
+  h: shared mutable = H(k);
+  io::println(k.b.s + f(h));
+  k2: shared mutable = K(B("second" + Str(2)));
+  h2: shared mutable = H(k2);
+  io::println(k2.b.s + s(h2));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0);
+  EXPECT_EQ(r.StdOut, "first1!\nsecond2?\n");
+  g.expectNoLeaks("AReadAcrossACallOfAnEnumsMethodStaysAlive");
+}
+
 // The storage of a value held in an object's field, used where it is while
 // a call replaces the object: passed to a `view` slice or by value (its
 // clone), a struct method's `self`, an `inout` argument, an `inout` result

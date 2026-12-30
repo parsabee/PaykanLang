@@ -822,7 +822,8 @@ TEST(Concurrency, AnEnumCellHoldsAVariant) {
 
 // A struct, a variant, a tuple and an optional each hold a cell: the cell is
 // the place's own, bumped where it stands, and the clone of the value holding
-// it gets a new cell with what the old one holds now, so the two part ways.
+// it (an enum's too) gets a new cell with what the old one holds now, so the
+// two part ways.
 // The struct moves with its cells; an absent optional cell clones to None.
 // (The struct's `name` is a `Str`, so the heap is checked.)
 TEST(Concurrency, ValuesHoldCellsAndCloneToNewOnes) {
@@ -844,6 +845,8 @@ TEST(Concurrency, ValuesHoldCellsAndCloneToNewOnes) {
       bump(t.0, 10);
       w: Work = Work::Running(1);
       match w { r: view Running { bump(r.left, 4); } Idle { } }
+      let x = w.clone();
+      match w { r: view Running { bump(r.left, 20); } Idle { } }
       k: atomic int? = 6;
       let j = k.clone();
       match k { v: view atomic int { bump(v, 1); } None { } }
@@ -852,13 +855,14 @@ TEST(Concurrency, ValuesHoldCellsAndCloneToNewOnes) {
       let moved = move s;
       io::println(Str(moved.served) + " " + Str(c.served) + " " + moved.name);
       io::println(Str(t.0) + " " + Str(u.0) + " " + Str(t.1));
-      match w { r: view Running { io::println(Str(r.left)); } Idle { } }
+      match w { r: view Running { io::print(Str(r.left)); } Idle { } }
+      match x { r: view Running { io::println(" " + Str(r.left)); } Idle { } }
       io::println(Str(slot(k)) + " " + Str(slot(j)) + " " + Str(slot(f)));
       return 0;
     }
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "5 2 a\n18 8 3\n5\n7 6 -1\n");
+  EXPECT_EQ(r.StdOut, "5 2 a\n18 8 3\n25 5\n7 6 -1\n");
   EXPECT_EQ(r.ExitCode, 0);
   g.expectNoLeaks("ValuesHoldCellsAndCloneToNewOnes");
 }

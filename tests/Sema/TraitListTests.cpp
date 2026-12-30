@@ -203,6 +203,7 @@ struct U is Cloneable & Sendable { s: Str; n: int; }
 struct D is Deinitializable { a: int; }
 impl D { fn __deinit__() {} }
 enum E is Copyable & Showable & Cloneable & Sendable & ValueType { X(n: int), Y }
+enum F is Cloneable & Sendable { X(s: Str), Y(u: U) }
 struct P<T> is Copyable & ValueType { a: T; }
 fn main() -> int {
   let p = P<int>(1);
@@ -247,9 +248,9 @@ TEST(TraitList, FalseClaimsSayWhy) {
       {"enum E is Showable { X(f: (int) -> int) }",
        "enum 'E' is not 'Showable': its field 'f' of variant 'X' has type "
        "'(int) -> int', which does not implement it"},
-      {"enum E is Cloneable { X(s: Str) }",
-       "enum 'E' is not 'Cloneable': an enum whose payloads are not "
-       "Copyable is not Cloneable yet"},
+      {"class Node { k: int; }\nenum E is Cloneable { X(s: Str), Y(n: Node) }",
+       "enum 'E' is not 'Cloneable': its field 'n' of variant 'Y' ('Node') is "
+       "not Cloneable"},
   };
   for (const Case &c : cases) {
     SCOPED_TRACE(c.Src);
