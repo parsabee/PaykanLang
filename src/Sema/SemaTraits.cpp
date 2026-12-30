@@ -269,8 +269,11 @@ bool Sema::checkRequirement(const ast::FuncDecl *fn, const StringSet &params,
       if (!checkBoundArgument(ret, params, fn->getLocation(), what,
                               PartKind::Whole, none))
         return false;
-    } else if (!resolveType(cloner.cloneType(ret), fn->getLocation(), what)) {
-      return false;
+    } else {
+      TypeContext ctx(what);
+      ctx.setNoTypeParam(); // a requirement is never generic
+      if (!resolveType(cloner.cloneType(ret), fn->getLocation(), ctx))
+        return false;
     }
   }
   for (const auto &p : fn->getParams()) {
@@ -288,7 +291,9 @@ bool Sema::checkRequirement(const ast::FuncDecl *fn, const StringSet &params,
         return false;
     } else {
       SliceAllowed = slice;
-      if (!resolveValueType(cloner.cloneType(p.ParamType), p.Loc, param))
+      TypeContext ctx(param);
+      ctx.setNoTypeParam(); // a requirement is never generic
+      if (!resolveValueType(cloner.cloneType(p.ParamType), p.Loc, ctx))
         return false;
     }
   }
@@ -357,7 +362,8 @@ bool Sema::resolveRequirement(const ast::FuncDecl *fn, const Subst &subst,
 
 const Sema::TraitInfo *Sema::lookUpTrait(ast::Type *ref,
                                          ast::SourceLocation loc,
-                                         const ast::ImplDecl *block) {
+                                         const ast::ImplDecl *block,
+                                         const ast::Decl *declaring) {
   std::string name;
   size_t args = 0;
   if (auto *ct = ast::dyn_cast<ast::ClassType>(ref)) {
@@ -379,10 +385,19 @@ const Sema::TraitInfo *Sema::lookUpTrait(ast::Type *ref,
       block &&
       std::any_of(block->getTypeParams().begin(), block->getTypeParams().end(),
                   [&](const std::string *p) { return *p == name; });
+  // The template's or the member's own, named as a bound (`U is T`).
+  const std::vector<const std::string *> *own =
+      declaring && ast::isa<ast::ClassType>(ref)
+          ? detail::typeParamsOf(declaring)
+          : nullptr;
+  const bool ownParam =
+      own && std::any_of(own->begin(), own->end(),
+                         [&](const std::string *p) { return *p == name; });
   auto it = Traits.find(name);
   if (it == Traits.end() ||
       (param && ref == block->getTrait() && ast::isa<ast::ClassType>(ref))) {
-    if (it == Traits.end() &&
+    // (A parameter named `Show` is that parameter.)
+    if (it == Traits.end() && !param && !ownParam &&
         (isFailedImportUse(name) || reportRenamedTrait(name, loc)))
       return nullptr;
     // (A class of the module by its name: a template's block is checked
@@ -392,6 +407,12 @@ const Sema::TraitInfo *Sema::lookUpTrait(ast::Type *ref,
                       StructTemplates.count(name) || EnumTemplates.count(name);
     if (type)
       error(loc, "'" + name + "' is not a trait");
+    else if (ownParam)
+      error(loc, "'" + name + "' is a type parameter of '" +
+                     (ast::isa<ast::FuncDecl>(declaring)
+                          ? ast::cast<ast::FuncDecl>(declaring)->getName()
+                          : detail::templateDeclName(declaring)) +
+                     "', not a trait");
     else if (param)
       // (An `is` entry's block is not one the program wrote.)
       error(loc, "'" + name + "' is a type parameter of " +
@@ -446,7 +467,7 @@ Sema::resolveTraitRef(ast::Type *ref, const Subst &subst,
     if (method)
       what.setFunction(method);
     else if (block)
-      what.setBlockTrait();
+      what.setNoTypeParam();
     auto *t =
         resolveTypeArgument(cloner.cloneType(gt->getArgs()[i]), loc, what);
     if (!t)
@@ -475,7 +496,7 @@ bool Sema::checkImplTrait(const ast::ImplDecl *im) {
   for (size_t i = 0; i < gt->getNumArgs(); ++i) {
     const std::string n = std::to_string(i + 1);
     TypeContext what({"type argument ", n, " of trait '", gt->getName(), "'"});
-    what.setBlockTrait();
+    what.setNoTypeParam();
     if (!namesTypes(gt->getArgs()[i], params, im->getLocation(), what))
       return false;
   }
@@ -522,9 +543,10 @@ bool Sema::checkBlockTraits() {
 
 bool Sema::checkBoundTrait(ast::Type *b, const StringSet &params,
                            ast::SourceLocation loc, const ast::ImplDecl *block,
-                           const ast::FuncDecl *method) {
+                           const ast::FuncDecl *method,
+                           const ast::Decl *declaring) {
   // A trait, with as many type arguments as it takes, for every use.
-  if (!lookUpTrait(b, loc, block))
+  if (!lookUpTrait(b, loc, block, declaring))
     return false;
   const auto *gt = ast::dyn_cast<ast::GenericType>(b);
   if (!gt)
@@ -539,7 +561,7 @@ bool Sema::checkBoundTrait(ast::Type *b, const StringSet &params,
     if (method)
       what.setFunction(method);
     else if (block)
-      what.setBlockTrait();
+      what.setNoTypeParam();
     // A type argument that names no parameter is the same for every use:
     // resolved here, once, as a use resolves it (resolveTraitRef).
     if (!namesParam(arg, params)) {
@@ -802,7 +824,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
           .push_back(cloner.cloneType(member));
     const std::string setText = "'" + typeName(rt) + "'";
     TypeContext what("the error set of " + setText);
-    what.setBlockTrait(); // no type parameter can stand there
+    what.setNoTypeParam(); // no type parameter can stand there
     what.setFunction(context.function());
     std::vector<ast::Type *> members;
     if (!resolveErrorMembers(plain, setText, at, what, members))
@@ -1947,7 +1969,8 @@ bool Sema::checkBoundDecls(ast::TranslationUnit *tu) {
           continue;
         if (!checkBoundTrait(
                 b, names, placed ? b->getLocation() : tmpl->getLocation(),
-                block, block ? ast::cast<ast::FuncDecl>(tmpl) : nullptr)) {
+                block, block ? ast::cast<ast::FuncDecl>(tmpl) : nullptr,
+                tmpl)) {
           BadBounds.insert(tmpl);
           ok = false;
           if (!placed)
@@ -2609,6 +2632,9 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
           noteArchetypeSend(loc, args[i],
                             "for '" + displayName(name) + "', which needs it");
           why = notSendableReason(args[i]);
+        } else if (tr->Trait->IsBuiltin &&
+                   tr->Trait->Decl->getName() == names::kTraitCloneable) {
+          isCloneable(args[i], &why);
         }
         // A block that would give it has an error of its own.
         if (std::string refused =

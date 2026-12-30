@@ -1095,6 +1095,50 @@ samples/concurrency/README.md.
   arguments and from the type the result flows into (`e: G<int>? = G::empty()`), with a
   generic one's own (`G::with(1, "u")`) or beside them written (`G::with<Str>(1, "u")`).
   Where nothing gives them, the message is as before.
+- Messages about generic declarations said what was untrue of the program, or advised what
+  did not compile (#438):
+  - A trait written as a type is advised a type parameter only where one can stand, by a
+    name the template does not use (`'<U is Named>'` in `fn f<T>` and in a field of `class
+    Pt<T>`). There is no advice in a class body's method, a trait's requirement, a `for`
+    loop's variable or a conversion's source type.
+  - A `static fn` no block of the type declares is `'SB' has no static function 'nope'`,
+    for a generic type or not, with type arguments or not, and so is a method called as
+    one. The advice to write the type's arguments is kept for one the type has.
+  - A name after a generic enum is looked up as a variant first: `EB<int>::nope<int>(1)` is
+    `enum 'EB<int>' has no variant 'nope'`, and `EB<int>::One<int>(1)` is told that a
+    variant takes no type arguments of its own (`write 'EB<int>::One(...)'`).
+  - A template refused for its type parameters, and a generic method or `static fn`
+    refused where it is declared, are reported once: their uses no longer say they are
+    undeclared or unknown.
+  - A type parameter named as a bound is `'T' is a type parameter of 'f', not a trait`,
+    rather than `unknown trait 'T'`, and one named `Show` no longer gets the note about
+    the trait's old name.
+- A class body's method named `__walk`, `destroy` or `__parent` was checked as an override
+  of `Obj`'s when its signature differed (#517): `fn __walk() -> int` was "override of
+  'Obj.__walk() -> void' has incompatible signature", with advice that led only to the
+  reserved-name error. It is that error now, whatever the signature, as in an `impl` block.
+- An error set holding several classes under others was advised a set that still held one
+  (#557): `int ! Base | S1 | S2` was advised `'int ! Base | S2'`, refused again for `S2`.
+  The advice leaves out every member under another (`'int ! Base' carries them, and '! S1'
+  and '! S2' arms match them`).
+- Errors leaving a method implementing a requirement, or a lambda whose type is fixed,
+  were all said to be unreturnable when only some were (#539): the ones the fixed set
+  takes are said apart, with the advice to declare them.
+- A lambda was advised to declare the error that left it (`'-> int ! Sub'`) where its
+  expected type's set takes it (#548), which the argument or the `let` then refused, as
+  function types compare exactly. It is advised the expected result (`declare the expected
+  result ('-> int ! Root')`), for a `try`, a `raise` and an inferred result.
+- An unreachable arm of a result `match` named an arm the match did not have (#561): an
+  error a `! w: T` arm took was said to be matched by "the 'B' arm above". It names the
+  arms above that took its errors, as they are written (`the 'T' arm above`, `the 'A' and
+  'B' arms above`), and the advice for how such an arm binds is spelled as the template
+  writes it (`'! w: view T'`, not `'! w: view A | B'`).
+- The advice for how a variant's arm binds named it by its enum (`write 'x: view
+  Tag::Words'`), which no arm may write. It names the variant as the arm writes it
+  (`'x: view Words'`).
+- A failed `T is Cloneable` bound gave no reason, unlike `Copyable` and `Sendable` ones. It
+  says why, as `clone()` on the type does (`a class is Cloneable only when declared so:
+  declare it 'class Node is Cloneable'`, `its field 'n' ('Node') is not Cloneable`).
 - A trait's requirement could not take a slice (`xs: view int[]`) or a fixed-size array,
   nor return one (#513): it was refused where the trait is declared, with messages that
   were untrue of what was written. A requirement takes what a method takes, and a class

@@ -184,6 +184,47 @@ fn main() -> int {
   EXPECT_EQ(call.ErrorCount, 2) << call.Diagnostics;
 }
 
+// A class body's method named for one of the compiler's members is
+// reserved whatever its signature, as an `impl` block's is: never checked
+// as an override of `Obj`'s, whose advice would only lead to this error
+// (#517).  A use of the class is a follow-on.
+TEST(Class, ACompilerMemberInAClassBodyIsReservedWhateverItsSignature) {
+  auto r = semaCheck(R"(class A { fn __walk() -> int { return 1; } }
+class B { fn __walk() { } }
+class C { view fn destroy() { } }
+class D { fn destroy() -> int { return 1; } }
+class E { view fn __walk() -> int { return 1; } }
+class F { fn destroy(x: int) { } }
+class G<T> { v: T; fn __walk() -> int { return 1; } }
+class K { fn __parent() -> int { return 1; } }
+class M { view fn __walk() { } }
+fn main() -> int {
+  let g = G(1);
+  let a = A();
+  return 0;
+}
+)");
+  EXPECT_FALSE(r.Ok);
+  const std::string walk = "'__walk' is reserved for the compiler-generated "
+                           "walk and cannot be declared in class '";
+  const std::string destroy = "'destroy' is reserved for the "
+                              "compiler-generated destructor and cannot be "
+                              "declared in class '";
+  for (const std::string &where :
+       {"1:11: error: " + walk + "A'\n", "2:11: error: " + walk + "B'\n",
+        "3:11: error: " + destroy + "C'\n", "4:11: error: " + destroy + "D'\n",
+        "5:11: error: " + walk + "E'\n", "6:11: error: " + destroy + "F'\n",
+        "7:20: error: " + walk + "G<int>'\n",
+        std::string("8:11: error: '__parent' is reserved for the "
+                    "compiler-generated superclass link and cannot be "
+                    "declared in class 'K'\n"),
+        "9:11: error: " + walk + "M'\n"})
+    EXPECT_NE(r.Diagnostics.find(where), std::string::npos) << where << "\n"
+                                                            << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 9) << r.Diagnostics;
+  EXPECT_EQ(r.Diagnostics.find("override"), std::string::npos) << r.Diagnostics;
+}
+
 // A class's `__parent` is its compiler-generated superclass link (#471), so
 // no `impl` block of a class declares one, generic classes included.
 TEST(Class, ParentIsReservedInAClass) {

@@ -200,14 +200,15 @@ fn main() -> int { b = Box(1); c = Cell(2); return 0; }
                 "of trait 'Named'"});
 }
 
-TEST(Impl, UnknownStaticFnIsUndeclared) {
+// A method called as a function of its type is one the type does not have.
+TEST(Impl, AMethodCalledAsAStaticFnIsNoStaticFn) {
   auto r = semaCheck(R"(class A { n: int; }
 impl A { fn __init__() { self.n = 0; } }
 impl A { fn f() {} }
 fn main() -> int { A::f(); return 0; }
 )");
   EXPECT_FALSE(r.Ok);
-  expectAll(r, {"call to undeclared function 'A::f'"});
+  expectAll(r, {"'A' has no static function 'f'"});
 }
 
 // A class body cannot hold `__init__`: the error names the `impl` block to

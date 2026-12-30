@@ -1470,13 +1470,15 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     TypeContext(const TypeContext &) = delete;
     TypeContext &operator=(const TypeContext &) = delete;
     std::string str() const;
-    /// Whether the type is a type argument of an `impl` block's trait, or
-    /// a part of one (`Named` in `impl Conv<Named> for Box<T>`): no type
-    /// parameter bounded by a trait can stand there, as a block has no
-    /// parameters of its own and bounds its type's by built-in traits only.
-    bool inBlockTrait() const { return BlockTrait; }
-    /// Says the type is one inBlockTrait() is true of, as it is of its parts.
-    void setBlockTrait() { BlockTrait = true; }
+    /// Whether no type parameter bounded by a trait can stand where the
+    /// type is written, or a part of it: a type argument of an `impl`
+    /// block's trait (`Named` in `impl Conv<Named> for Box<T>`, a block has
+    /// no parameters of its own), a trait's requirement (which is never
+    /// generic), a `for` loop's variable (an integer), a conversion's source
+    /// type, and an error set's member.
+    bool noTypeParam() const { return NoTypeParam; }
+    /// Says the type is one noTypeParam() is true of, as it is of its parts.
+    void setNoTypeParam() { NoTypeParam = true; }
     /// The function whose signature, bounds or body the type is written
     /// in, as its parts are (null where none is said, as for a field's;
     /// for a lambda's, the function the lambda is in): a trait named as a
@@ -1494,17 +1496,16 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     std::string Text;
     std::array<std::string_view, kMaxPieces> Pieces{};
     size_t NumPieces = 0;
-    bool BlockTrait = false;
+    bool NoTypeParam = false;
     const ast::FuncDecl *Fn = nullptr;
   };
   /// What a message saying that @p context names trait @p trait, which is
   /// not a type, advises after it: a type parameter bounded by the trait,
-  /// named as the function the type is written in can declare one (in a
-  /// method or `static fn` of an `impl` block, a name neither the block
-  /// nor the method uses, `<U is Named>` in `impl Box<T>`); "" where none
-  /// can be declared, in a block's trait, in a method of an `impl ... for`
-  /// block, and in a block's `__init__` and `__deinit__`.  It changes
-  /// nothing.
+  /// by a name the function, block or template it would go in does not
+  /// use (`<U is Named>` in `impl Box<T>` or in `fn f<T>`); "" where none
+  /// can be declared (TypeContext::noTypeParam), in a method of a class
+  /// body or of an `impl ... for` block, and in an `__init__` or a
+  /// `__deinit__`.  It changes nothing.
   std::string traitTypeAdvice(const std::string &trait,
                               const TypeContext &context) const;
   /// The `impl` block (the template's, for an instance's copy of one)
@@ -1761,6 +1762,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// module's template (CurrentOrigin), `m` is a qualifier of that
   /// module's file (ModuleTemplates::Qualifiers).
   bool reportPrivateImport(const std::string &name, ast::SourceLocation loc);
+  /// `Point::nope(1)`, called as @p callee: when what it is a member of is
+  /// a type, reported as a function that type does not have
+  /// (`'Point' has no static function 'nope'`), true; false otherwise.
+  bool reportNoStatic(const std::string &callee, ast::SourceLocation loc);
   /// Whether @p name, written in another module's template (CurrentOrigin),
   /// would name a declaration of this file's own, or one of its imports'
   /// through a qualifier of this file's, where the template's module
@@ -3546,6 +3551,17 @@ private:
   /// The methods whose signatures were refused (declareMethod), by type: a
   /// requirement one would have met asks nothing more of it (#556).
   std::set<std::pair<const ast::Type *, std::string>> RefusedMethods;
+  /// The methods written in a class body, which take no type parameters of
+  /// their own (traitTypeAdvice).
+  std::unordered_set<const ast::FuncDecl *> ClassBodyMethods;
+  /// The generic members (#353) refused where they are declared
+  /// (checkMethodTemplate), by the name of their type or template: their
+  /// calls are follow-ons.
+  std::set<std::pair<std::string, std::string>> RefusedMemberTemplates;
+  /// Whether @p member of @p owner, a type or an instance of a template, is
+  /// one of RefusedMemberTemplates.
+  bool isRefusedMemberTemplate(const std::string &owner,
+                               const std::string &member) const;
   /// The type `Self` names while a method's signature is resolved (in its
   /// body, the class or struct being checked), and while a free function or
   /// a `static fn` is declared or checked (its type, none for a free
@@ -3685,6 +3701,10 @@ private:
     /// requirement it meets takes (of the one, or the more derived of two
     /// related members of two), which the method may declare up to.
     std::vector<ast::Type *> Ceiling;
+    /// For a lambda whose function type is fixed where it goes: that
+    /// type's result, which its own has to be (function types compare
+    /// exactly), so the result to declare.
+    ast::Type *Expected = nullptr;
     /// Its result is inferred from its expression (`fn f() => e;`): the
     /// success is that expression's type, known once it is checked.
     bool Inferred = false;
@@ -4110,9 +4130,12 @@ private:
   /// its methods: a type parameter of the block that no trait is named like
   /// is reported as one, and as the block's trait written bare (`impl T for
   /// Box<T>`, not `impl T<int> for Box<T>`), one that a trait is named like
-  /// too.
+  /// too.  @p declaring is the template or generic member whose bounds
+  /// @p ref is one of: a type parameter of its own that no trait is named
+  /// like is reported as one too (`'T' is a type parameter of 'f'`).
   const TraitInfo *lookUpTrait(ast::Type *ref, ast::SourceLocation loc,
-                               const ast::ImplDecl *block = nullptr);
+                               const ast::ImplDecl *block = nullptr,
+                               const ast::Decl *declaring = nullptr);
   /// Whether @p name, as a trait, is a built-in trait's name of 0.3 (`Show`)
   /// that no trait or type of the module has; reported at @p loc then,
   /// with the name the trait has now.
@@ -4121,7 +4144,7 @@ private:
   /// applied); nullopt after an error.  @p block as for lookUpTrait, and
   /// @p method the method or `static fn` of it whose bound @p ref is: the
   /// type arguments are written in that method (TypeContext::function),
-  /// or, with no method, in a block's trait (TypeContext::inBlockTrait).
+  /// or, with no method, in a block's trait (TypeContext::noTypeParam).
   std::optional<TraitRef>
   resolveTraitRef(ast::Type *ref, const Subst &subst, ast::SourceLocation loc,
                   const ast::ImplDecl *block = nullptr,
@@ -4440,11 +4463,13 @@ private:
   /// with the arguments it gives (`Conv<Other<A>>` of an `Other<W is
   /// Copyable>`): no stand-in is put for a parameter, and nothing is
   /// instantiated for one.  @p block and @p method as for resolveTraitRef,
-  /// for the bound of a generic method or `static fn` of @p block.
+  /// for the bound of a generic method or `static fn` of @p block;
+  /// @p declaring as for lookUpTrait.
   bool checkBoundTrait(ast::Type *b, const StringSet &params,
                        ast::SourceLocation loc,
                        const ast::ImplDecl *block = nullptr,
-                       const ast::FuncDecl *method = nullptr);
+                       const ast::FuncDecl *method = nullptr,
+                       const ast::Decl *declaring = nullptr);
   /// Check @p ann, a bound's type argument or a part of one that names one
   /// of @p params, for what resolveType finds wrong whatever the parameters
   /// are, in the order it looks: a part that names none, resolved (a copy)
@@ -5757,7 +5782,9 @@ private:
   /// @p argTypes, and from @p expected through its result.  Of a generic one,
   /// its own arguments @p typeArgs are inferred with them unless written.
   /// Several blocks that declare one (conditional blocks) are each tried,
-  /// and inferred only if all those that infer it agree.
+  /// and inferred only if all those that infer it agree.  One that no block
+  /// declares is reported (`'SB' has no static function 'nope'`), or is a
+  /// follow-on of the refused block that does.
   OwnerInference
   inferStaticOwnerArgs(ast::CallExpr *node, const ast::Decl *tmpl,
                        const std::string &owner, const std::string &member,

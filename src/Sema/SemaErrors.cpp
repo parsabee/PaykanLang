@@ -258,51 +258,81 @@ bool Sema::checkUnrelatedMembers(const std::vector<ast::Type *> &members,
           if (ast::ClassType *super = Ctx.lookupClassType(up.ClassName))
             subs.emplace_back(u, super);
   // Each member's superclass chain is walked once, against the members by
-  // class: a set of n members costs n walks, not n^2 (#531).  The first
-  // member, in the set's order, that the chain reaches is reported.
+  // class: a set of n members costs n walks, not n^2 (#531).  A member
+  // under others is under the topmost of them, which no member is above,
+  // so the set without every such member carries them all (#557).
   std::unordered_map<const ast::ClassType *, size_t> memberAt;
   for (size_t i = 0; i < members.size(); ++i)
     if (const auto *bc = ast::dyn_cast<ast::ClassType>(members[i]))
       memberAt.try_emplace(bc, i);
+  std::vector<std::pair<ast::Type *, ast::Type *>> under; // (member, top)
+  std::vector<ast::Type *> tops;
   for (const auto &[sub, sc] : subs) {
     const bool instance = sub != sc; // (sc is its template's superclass)
-    std::optional<size_t> first;
+    ast::Type *top = nullptr;
     for (const ast::ClassType *c = instance ? sc : sc->getSuperClass(); c;
          c = c->getSuperClass())
-      if (auto it = memberAt.find(c);
-          it != memberAt.end() && (!first || it->second < *first))
-        first = it->second;
-    if (first) {
-      ast::Type *base = members[*first];
-      std::vector<ast::Type *> rest = members;
-      rest.insert(rest.end(), unresolved.begin(), unresolved.end());
-      std::erase(rest, sub);
-      std::string msg =
-          "'" + typeName(sub) + "' and '" + typeName(base) + "' are both in ";
-      msg += setText;
-      msg += ", and '" + typeName(sub) + "' is a subclass of '" +
-             typeName(base) + "': ";
-      // Code, as the result and the arm are written: another module's
-      // types by its qualifier, and a module no import names imported
-      // first (adviceName). (Spelled, not interned: @p success or an
-      // unresolved member may be an annotation.)
-      std::vector<std::string> imports;
-      const std::string carrier =
-          adviceName(typeName(Ctx.make<ast::FallibleType>(
-                         ast::SourceLocation(), success,
-                         ast::ASTContext::canonicalMembers(rest))),
-                     imports);
-      // The arm that tests it is marked: `! Sub`.
-      const std::string subArm = adviceName(typeName(sub), imports);
-      if (!imports.empty())
-        msg += "with " + importList(imports) + " imported, ";
-      msg += "'" + carrier;
-      msg += "' carries it, and a '! " + subArm + "' arm matches it";
-      error(loc, msg);
-      return false;
-    }
+      if (auto it = memberAt.find(c); it != memberAt.end())
+        top = members[it->second];
+    if (!top)
+      continue;
+    under.emplace_back(sub, top);
+    if (std::find(tops.begin(), tops.end(), top) == tops.end())
+      tops.push_back(top);
   }
-  return true;
+  if (under.empty())
+    return true;
+  // `'S1' and 'Base' are both in X, and 'S1' is a subclass of 'Base'`, or
+  // `'S1', 'S2' and 'Base' are all in X, and 'S1' and 'S2' are subclasses
+  // of 'Base'`.
+  std::vector<ast::Type *> named;
+  std::vector<ast::Type *> rest = members;
+  rest.insert(rest.end(), unresolved.begin(), unresolved.end());
+  for (const auto &[sub, top] : under) {
+    named.push_back(sub);
+    std::erase(rest, sub);
+  }
+  std::string relation;
+  for (size_t i = 0; i < tops.size(); ++i) {
+    std::vector<ast::Type *> below;
+    for (const auto &[sub, top] : under)
+      if (top == tops[i])
+        below.push_back(sub);
+    if (i)
+      relation += i + 1 == tops.size() ? " and " : ", ";
+    relation +=
+        quotedList(below) +
+        (below.size() == 1 ? " is a subclass of '" : " are subclasses of '") +
+        typeName(tops[i]) + "'";
+  }
+  named.insert(named.end(), tops.begin(), tops.end());
+  std::string msg = quotedList(named);
+  msg += named.size() > 2 ? " are all in " : " are both in ";
+  msg += setText + ", and " + relation + ": ";
+  // Code, as the result and the arms are written: another module's types
+  // by its qualifier, and a module no import names imported first
+  // (adviceName). (Spelled, not interned: @p success or an unresolved
+  // member may be an annotation.)
+  std::vector<std::string> imports;
+  const std::string carrier =
+      adviceName(typeName(Ctx.make<ast::FallibleType>(
+                     ast::SourceLocation(), success,
+                     ast::ASTContext::canonicalMembers(rest))),
+                 imports);
+  // The arms that test them are marked: `! Sub`.
+  std::string arms;
+  for (size_t i = 0; i < under.size(); ++i) {
+    if (i)
+      arms += i + 1 == under.size() ? " and " : ", ";
+    arms += "'! " + adviceName(typeName(under[i].first), imports) + "'";
+  }
+  if (!imports.empty())
+    msg += "with " + importList(imports) + " imported, ";
+  msg += "'" + carrier + "' carries ";
+  msg += under.size() > 1 ? "them, and " + arms + " arms match them"
+                          : "it, and a " + arms + " arm matches it";
+  error(loc, msg);
+  return false;
 }
 
 ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
@@ -320,7 +350,7 @@ ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
   const std::string setText = "'" + typeName(ft) + "'";
   // The members first: the success's qualifier is what the slot keeps.
   TypeContext what("the error set of " + setText);
-  what.setBlockTrait(); // no type parameter can stand there
+  what.setNoTypeParam(); // no type parameter can stand there
   what.setFunction(context.function());
   std::vector<ast::Type *> members;
   if (!resolveErrorMembers(ft->getErrorTypes(), setText, at, what, members))
@@ -462,6 +492,7 @@ Sema::ErrorExit Sema::errorExit() {
       // may declare.
       x.K = ErrorExit::Kind::Fixed;
       x.Reason = e->second.How;
+      x.Expected = e->second.Type->getReturnType();
       if (auto *rf =
               ast::dyn_cast<ast::FallibleType>(e->second.Type->getReturnType()))
         x.Ceiling = rf->getErrorTypes();
@@ -784,10 +815,13 @@ bool Sema::checkErrorsLeave(const std::vector<ast::Type *> &errs,
   if (unfit.empty())
     return true;
   limitErrorExit(x);
-  const bool several = unfit.size() > 1;
-  std::string msg = quotedList(unfit) + " from " + source +
-                    (several ? " are" : " is") + " not handled, and ";
-  const char *them = several ? "them" : "it";
+  // `'A' and 'B' from 'fab' are not handled, and `.
+  auto head = [&](const std::vector<ast::Type *> &some) {
+    return quotedList(some) + " from " + source +
+           (some.size() > 1 ? " are" : " is") + " not handled, and ";
+  };
+  std::string msg = head(unfit);
+  const char *them = unfit.size() > 1 ? "them" : "it";
   switch (x.K) {
   case ErrorExit::Kind::Outside:
     return true; // the `try` or `raise` itself was reported
@@ -802,16 +836,28 @@ bool Sema::checkErrorsLeave(const std::vector<ast::Type *> &errs,
     msg += "a '__deinit__' cannot fail: handle " + std::string(them) +
            " with 'match'";
     break;
-  case ErrorExit::Kind::Fixed:
-    // A trait's requirement that holds the errors lets the implementation
-    // declare them.
-    if (x.Ceiling.empty() || !unfitMembers(unfit, x.Ceiling).empty()) {
-      msg += x.Who + " cannot return " + them + ": " + x.Reason + ": handle " +
-             them + " with 'match'";
-      break;
+  case ErrorExit::Kind::Fixed: {
+    // An error the set it is fixed to takes may be declared (a trait's
+    // requirement lets the implementation declare it); one it does not
+    // take is handled, and said so apart from the others (#539).
+    const std::vector<ast::Type *> outside =
+        x.Ceiling.empty() ? unfit : unfitMembers(unfit, x.Ceiling);
+    if (!outside.empty()) {
+      const char *those = outside.size() > 1 ? "them" : "it";
+      error(loc, head(outside) + x.Who + " cannot return " + those + ": " +
+                     x.Reason + ": handle " + those + " with 'match'");
+      if (outside.size() == unfit.size())
+        return false;
+      std::erase_if(unfit, [&](ast::Type *t) {
+        return std::find(outside.begin(), outside.end(), t) != outside.end();
+      });
+      msg = head(unfit);
+      them = unfit.size() > 1 ? "them" : "it";
     }
     [[fallthrough]];
+  }
   case ErrorExit::Kind::Function: {
+    const bool several = unfit.size() > 1;
     // The advice names only errors the function can name: an error it
     // cannot is passed for the nearest base it can, and with none there is
     // no declaration to advise.
@@ -831,16 +877,22 @@ bool Sema::checkErrorsLeave(const std::vector<ast::Type *> &errs,
            "): handle " + them + " with 'match'";
     if (canDeclare) {
       // Code: another module's errors by its qualifier, and a module no
-      // import names imported first (adviceName).
+      // import names imported first (adviceName).  A lambda's result is
+      // the one it is expected to have (#548).
       std::vector<std::string> imports;
       const std::string advice =
           "-> " +
-          adviceName(typeName(Ctx.getFallibleType(
-                         x.Success, withMembers(x.Declared, declarable))),
+          adviceName(typeName(x.Expected
+                                  ? x.Expected
+                                  : Ctx.getFallibleType(
+                                        x.Success,
+                                        withMembers(x.Declared, declarable))),
                      imports);
-      msg += ", or " + importsFirst(imports) + "declare " +
-             declaredWhat(several, replaced, quotedList(replaced)) + " ('" +
-             advice + "')";
+      msg +=
+          ", or " + importsFirst(imports) + "declare " +
+          (x.Expected ? std::string("the expected result")
+                      : declaredWhat(several, replaced, quotedList(replaced))) +
+          " ('" + advice + "')";
     }
     break;
   }
@@ -862,8 +914,11 @@ void Sema::reportInferredExits(ast::Type *result) {
   // lets leave, so that the advice applied compiles.
   // An error the function cannot name is passed for the nearest base it
   // can (declarableErrors); with none, there is no result to advise.
+  // A lambda's is the result it is expected to have, which every error
+  // left to declare fits (checkErrorsLeave) (#548).
   std::string advice;
   std::vector<std::string> imports;
+  const ErrorExit x = errorExit();
   if (result && result != Ctx.getVoidTy() &&
       std::all_of(InferredExitErrors.begin(), InferredExitErrors.end(),
                   [&](const InferredExitError &p) {
@@ -877,9 +932,12 @@ void Sema::reportInferredExits(ast::Type *result) {
       if (mine(p))
         declared = withMembers(std::move(declared), p.Declarable);
     advice =
-        "-> " + adviceName(typeName(Ctx.getFallibleType(
-                               ft ? ft->getSuccessType() : result, declared)),
-                           imports);
+        "-> " +
+        adviceName(typeName(x.Expected ? x.Expected
+                                       : Ctx.getFallibleType(
+                                             ft ? ft->getSuccessType() : result,
+                                             declared)),
+                   imports);
   }
   for (const InferredExitError &p : InferredExitErrors) {
     if (!mine(p))
@@ -893,8 +951,9 @@ void Sema::reportInferredExits(ast::Type *result) {
     msg += " with 'match'";
     if (!advice.empty()) {
       msg += ", or " + importsFirst(imports) + "declare ";
-      msg +=
-          declaredWhat(p.Unfit.size() > 1, p.Replaced, quotedList(p.Replaced));
+      msg += x.Expected ? std::string("the expected result")
+                        : declaredWhat(p.Unfit.size() > 1, p.Replaced,
+                                       quotedList(p.Replaced));
       msg += " ('" + advice + "')";
     }
     error(p.Loc, msg);
@@ -1316,12 +1375,16 @@ bool Sema::visitRaiseStmt(ast::RaiseStmt *node) {
              ")";
       if (declarableErrors(x, {ty}, declarable, replaced)) {
         std::vector<std::string> imports;
-        const std::string advice =
-            adviceName(typeName(Ctx.getFallibleType(
-                           x.Success, withMembers(x.Declared, declarable))),
-                       imports);
+        const std::string advice = adviceName(
+            typeName(x.Expected
+                         ? x.Expected
+                         : Ctx.getFallibleType(
+                               x.Success, withMembers(x.Declared, declarable))),
+            imports);
         msg += ": " + importsFirst(imports) + "declare " +
-               declaredWhat(false, replaced, "") + " ('-> " + advice + "')";
+               (x.Expected ? std::string("the expected result")
+                           : declaredWhat(false, replaced, "")) +
+               " ('-> " + advice + "')";
       }
     }
     error(node->getLocation(), msg);
@@ -2958,28 +3021,36 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
   bool successLeft = ft != nullptr;
   std::vector<ast::Type *> left = members;
   auto everyCaseTaken = [&] { return !successLeft && left.empty(); };
+  // An arm above is named by its type as it is written: in an instance, as
+  // its template writes it (`T`, not `A | B`) (#561).
+  std::string valueTaker; // the arm that took the value
+  // The members an arm above took, each with that arm: an arm after it
+  // naming one of them is unreachable because of it.
+  std::vector<std::pair<ast::Type *, std::string>> takers;
+  auto takersOf = [&](const std::vector<ast::Type *> &taken) {
+    std::vector<std::string> arms;
+    for (ast::Type *m : taken) {
+      auto by = std::find_if(takers.begin(), takers.end(),
+                             [&](const auto &t) { return t.first == m; });
+      const std::string arm = by != takers.end() ? by->second : typeName(m);
+      if (std::find(arms.begin(), arms.end(), arm) == arms.end())
+        arms.push_back(arm);
+    }
+    return arms;
+  };
   // The classes an arm above takes every error of, a strict subclass of a
-  // member or a superclass of some: an arm takes an error of its class or
-  // of a subclass of it (#471).
-  std::vector<ast::ClassType *> classesTaken;
+  // member or a superclass of some, each with that arm: an arm takes an
+  // error of its class or of a subclass of it (#471).
+  std::vector<std::pair<ast::ClassType *, std::string>> classesTaken;
   // The arm above that takes every error of class @p t, or null.
-  auto takenBy = [&](ast::Type *t) -> ast::ClassType * {
+  auto takenBy = [&](ast::Type *t) -> const std::string * {
     auto *ct = ast::dyn_cast<ast::ClassType>(t);
     if (!ct)
       return nullptr;
-    for (ast::ClassType *above : classesTaken)
+    for (const auto &[above, arm] : classesTaken)
       if (ct->isSubtypeOf(above))
-        return above;
+        return &arm;
     return nullptr;
-  };
-  // The members a superclass's arm took, with that superclass: an arm
-  // after it naming one of them is unreachable because of it.
-  std::vector<std::pair<ast::Type *, ast::ClassType *>> takenBySuperclass;
-  auto takerOf = [&](ast::Type *m) -> ast::Type * {
-    for (auto &[member, by] : takenBySuperclass)
-      if (member == m)
-        return by;
-    return m;
   };
   // The members that are strict subclasses of the class @p t: the errors a
   // marked arm naming a superclass of them takes, every one of which is of
@@ -3103,12 +3174,23 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       const auto [armTy, written] =
           resolveSlot(arm->getArmType(), arm->getLocation(), what);
       arm->setArmType(armTy);
+      const std::string armText = arm->getSpelling() ? *arm->getSpelling()
+                                  : armTy            ? typeName(armTy)
+                                                     : std::string();
       ast::Type *bindTy = nullptr;
       // `! e: E`: the arm takes an error, never the value.
       bool marked = arm->hasErrorMark();
-      auto unreachable = [&](ast::Type *t) {
-        error(arm->getLocation(), "unreachable arm: the '" + typeName(t) +
-                                      "' arm above already matches it");
+      // `the 'A' arm above already matches it`, `the 'A' and 'B' arms`.
+      auto unreachable = [&](const std::vector<std::string> &above) {
+        std::string msg = "unreachable arm: the ";
+        for (size_t i = 0; i < above.size(); ++i)
+          msg += (i == 0                  ? "'"
+                  : i + 1 == above.size() ? " and '"
+                                          : ", '") +
+                 above[i] + "'";
+        msg += above.size() > 1 ? " arms above already match it"
+                                : " arm above already matches it";
+        error(arm->getLocation(), msg);
         ok = false;
       };
       // The arm marked, its type spelled as written (`err::Status`).  In an
@@ -3179,13 +3261,14 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       } else if (ft && armTy == success && !marked) {
         if (!successLeft) {
           // The value is taken, and the arm names no error left.
-          unreachable(armTy);
+          unreachable({valueTaker});
         } else if (armTy == Ctx.getVoidTy() && arm->hasBinding()) {
           error(arm->getLocation(),
                 "a 'void' arm binds nothing: write the arm as 'void'");
           ok = false;
         } else {
           successLeft = false;
+          valueTaker = armText;
           bindTy = armTy == Ctx.getVoidTy() ? nullptr : armTy;
         }
       } else if (marked && ft && armTy == success && !both &&
@@ -3209,10 +3292,12 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           if (std::find(left.begin(), left.end(), n) != left.end())
             taken.push_back(n);
         if (taken.empty()) {
-          unreachable(named.size() == 1 ? takerOf(named.front()) : armTy);
+          unreachable(takersOf(named));
         } else {
-          for (ast::Type *n : taken)
+          for (ast::Type *n : taken) {
             std::erase(left, n);
+            takers.emplace_back(n, armText);
+          }
           bindTy = Ctx.getErrorSetType(taken);
           arm->setTakesError(true);
         }
@@ -3222,11 +3307,11 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         // errors of that member's tag, before its arm, which takes an error
         // of the class or of a subclass of it.
         if (std::find(left.begin(), left.end(), base) == left.end()) {
-          unreachable(takerOf(base));
-        } else if (ast::ClassType *above = takenBy(armTy)) {
-          unreachable(above);
+          unreachable(takersOf({base}));
+        } else if (const std::string *above = takenBy(armTy)) {
+          unreachable({*above});
         } else {
-          classesTaken.push_back(ast::cast<ast::ClassType>(armTy));
+          classesTaken.emplace_back(ast::cast<ast::ClassType>(armTy), armText);
           bindTy = armTy;
           arm->setTakesError(true);
         }
@@ -3241,15 +3326,15 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
             taken.push_back(m);
         auto *armCt = ast::cast<ast::ClassType>(armTy);
         if (taken.empty()) {
-          unreachable(takerOf(under.front()));
+          unreachable(takersOf(under));
         } else {
           // The arm takes them even when its binding is rejected below, so
           // an arm after it naming one of them names this arm.
           for (ast::Type *m : taken) {
             std::erase(left, m);
-            takenBySuperclass.emplace_back(m, armCt);
+            takers.emplace_back(m, armText);
           }
-          classesTaken.push_back(armCt);
+          classesTaken.emplace_back(armCt, armText);
           if (arm->hasBinding() && arm->getMode() == ast::ParamMode::Inout) {
             // What it binds goes back as the member's error, which an
             // object of the superclass written through it need not be.

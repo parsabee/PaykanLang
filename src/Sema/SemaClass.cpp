@@ -827,6 +827,12 @@ bool Sema::populateClassType(ast::ClassDecl *cd, ast::ClassType *ct) {
       ok = false;
       continue;
     }
+    // The compiler's members (`destroy`, `__walk`) are no override of
+    // `Obj`'s, whatever the signature (#517).
+    if (rejectReservedDestroy(method, ct)) {
+      ok = false;
+      continue;
+    }
     // `__deinit__` is the class's own, like `__init__`: the generated
     // `destroy` runs it, then each superclass's.
     const bool deinit = method->getName() == names::kMethodDeinit;
@@ -883,6 +889,7 @@ bool Sema::populateClassType(ast::ClassDecl *cd, ast::ClassType *ct) {
       ok = false;
       continue;
     }
+    ClassBodyMethods.insert(method);
     if (auto *mdecl = declareMethod(
             method, ct, overridden,
             pure ? ast::MethodDecl::Pure : ast::MethodDecl::None, ok))
@@ -2481,10 +2488,6 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
   assert(ct && "ClassType must exist before visitClassDecl body-check");
   bool ok = true;
   for (auto *method : node->getMethods()) {
-    if (rejectReservedDestroy(method, ct)) {
-      ok = false;
-      continue;
-    }
     // A pure virtual method has no body to check (a bodiless `__init__`
     // was reported by rejectBodyInits).
     if (method->getBody() && !checkMethodBodyOnce(method, ct))
@@ -2789,6 +2792,7 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
     }
     if (!checkTypeParams(cd->getTypeParams(), "generic class", cd->getName(),
                          cd->getLocation())) {
+      ErroneousNames.insert(cd->getName()); // its uses are follow-ons
       ok = false;
       continue;
     }
@@ -2818,6 +2822,7 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
     }
     if (!checkTypeParams(sd->getTypeParams(), "generic struct", sd->getName(),
                          sd->getLocation())) {
+      ErroneousNames.insert(sd->getName()); // its uses are follow-ons
       ok = false;
       continue;
     }
@@ -2832,9 +2837,13 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
       continue;
     }
     if (!checkDeclNameAvailable(ed->getName(), ed->getLocation(),
-                                DeclKind::Enum) ||
-        !checkTypeParams(ed->getTypeParams(), "generic enum", ed->getName(),
+                                DeclKind::Enum)) {
+      ok = false;
+      continue;
+    }
+    if (!checkTypeParams(ed->getTypeParams(), "generic enum", ed->getName(),
                          ed->getLocation())) {
+      ErroneousNames.insert(ed->getName()); // its uses are follow-ons
       ok = false;
       continue;
     }
@@ -2870,6 +2879,7 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
     }
     if (!checkTypeParams(fn->getTypeParams(), "generic function", fn->getName(),
                          fn->getLocation())) {
+      ErroneousNames.insert(fn->getName()); // its calls are follow-ons
       ok = false;
       continue;
     }
@@ -3156,7 +3166,20 @@ bool Sema::checkMethodTemplate(const std::string &ownerName,
     for (const ast::Param &p : fn->getParams())
       written(p.ParamType, "parameter '" + p.getName() + "'");
   }
+  if (!ok)
+    RefusedMemberTemplates.insert({ownerName, name});
   return ok;
+}
+
+bool Sema::isRefusedMemberTemplate(const std::string &owner,
+                                   const std::string &member) const {
+  if (RefusedMemberTemplates.count({owner, member}))
+    return true;
+  auto site = InstantiationSites.find(owner);
+  if (site == InstantiationSites.end() || !site->second.Template)
+    return false;
+  return RefusedMemberTemplates.count(
+             {detail::templateDeclName(site->second.Template), member}) != 0;
 }
 
 bool Sema::joinGenericMembers(ast::Type *type, const ast::ImplDecl *block) {
@@ -3538,11 +3561,31 @@ Sema::OwnerInference Sema::inferStaticOwnerArgs(
     const std::string &member, const std::vector<ast::Type *> &typeArgs,
     std::vector<ast::Type *> &argTypes, ast::Type *expected,
     std::vector<ast::Type *> &ownerArgs) {
-  auto blocks = TemplateImpls.find(tmpl);
-  if (blocks == TemplateImpls.end())
-    return OwnerInference::Open;
-  const bool foreign = foreignOrigin(tmpl) != nullptr;
   const ast::SourceLocation loc = node->getLocation();
+  const auto declares = [&](const ast::ImplDecl *im) {
+    return std::any_of(im->getMethods().begin(), im->getMethods().end(),
+                       [&](const ast::FuncDecl *fn) {
+                         return fn->isStatic() && fn->getName() == member;
+                       });
+  };
+  // (One refused where it is declared, or in a block that was, was
+  // reported there.)
+  const bool refusedHere = RefusedMemberTemplates.count(
+                               {detail::templateDeclName(tmpl), member}) != 0;
+  auto blocks = TemplateImpls.find(tmpl);
+  if (refusedHere || blocks == TemplateImpls.end() ||
+      std::none_of(blocks->second.begin(), blocks->second.end(), declares)) {
+    if (auto refused = RejectedBlocks.find(tmpl);
+        refusedHere ||
+        (refused != RejectedBlocks.end() &&
+         std::any_of(refused->second.begin(), refused->second.end(), declares)))
+      ++SuppressedFollowOns;
+    else
+      error(loc, "'" + displayName(owner) + "' has no static function '" +
+                     member + "'");
+    return OwnerInference::Reported;
+  }
+  const bool foreign = foreignOrigin(tmpl) != nullptr;
   const auto &args = node->getArguments();
   const std::string shown = owner + names::kQualSep + member;
   const std::string spelling =
@@ -5645,7 +5688,7 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
     // (A generic one in a block whose bound the instance does not meet is
     // no function of the instance: the error says so.)
     if (!declared) {
-      if (ErroneousNames.count(fn))
+      if (ErroneousNames.count(fn) || isRefusedMemberTemplate(instName, member))
         ++SuppressedFollowOns; // rejected with its declaration
       else
         error(loc, "'" + instName + "' has no static function '" + member +
@@ -5694,11 +5737,29 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
     if (!isFailedImportUse(callee) &&
         (owner.empty() || !isFailedImportUse(owner)) &&
         !reportPrivateImport(callee, loc) &&
-        (owner.empty() || !reportPrivateImport(owner, loc)))
+        (owner.empty() || !reportPrivateImport(owner, loc)) &&
+        !reportNoStatic(callee, loc))
       error(loc,
             "call to undeclared generic function or class '" + callee + "'");
   }
   return false;
+}
+
+bool Sema::reportNoStatic(const std::string &callee, ast::SourceLocation loc) {
+  const size_t sep = callee.rfind(names::kQualSep);
+  if (sep == std::string::npos)
+    return false;
+  const std::string owner = callee.substr(0, sep);
+  const std::string member = callee.substr(sep + 2);
+  if (!Ctx.lookupClassType(owner) && !Ctx.lookupStructType(owner) &&
+      !Ctx.lookupEnumType(owner))
+    return false;
+  if (isRefusedMemberTemplate(owner, member))
+    ++SuppressedFollowOns; // refused where it is declared
+  else
+    error(loc, "'" + displayName(owner) + "' has no static function '" +
+                   member + "'");
+  return true;
 }
 
 bool Sema::checkBufferElements() {

@@ -1640,7 +1640,7 @@ TEST(Module, AModulesInstanceOfAnotherModulesTemplateNamesThatModules) {
        {"a.pkn:3:31: error: call to undeclared function 'helper'",
         "b.pkn:7:10: note: in instantiation of 'lib::a::f<int>' requested here",
         "a.pkn:4:24: error: variable 'n' names trait 'lib::a::Named', which is "
-        "not a type (use a type parameter bounded by it: '<T is Named>')",
+        "not a type (use a type parameter bounded by it: '<U is Named>')",
         "a.pkn:5:24: error: variable 'k' has unknown class type 'Kind'",
         "a.pkn:6:35: error: type parameter 'T' cannot be used as a value (a "
         "type parameter cannot be constructed)"})

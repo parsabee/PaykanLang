@@ -514,7 +514,10 @@ An **error set** is the set of errors a result may hold. Sets compare by their m
   'int ! A | A'`.
 - **No two members are related by inheritance.** A class error carries its subclasses, so
   `int ! Base | Sub` is an error: `'Sub' and 'Base' are both in 'int ! Base | Sub', and 'Sub'
-  is a subclass of 'Base': 'int ! Base' carries it, and a '! Sub' arm matches it`. A `Sub`
+  is a subclass of 'Base': 'int ! Base' carries it, and a '! Sub' arm matches it`. The
+  advised set leaves out every member under another, so it compiles as written:
+  `int ! Base | Mid | Leaf` is advised `'int ! Base' carries them, and '! Leaf' and '! Mid'
+  arms match them`. A `Sub`
   raised in a function that declares `Base` goes in as a `Base`, and a `match` can still
   test for it (see [Matching a result](#matching-a-result-result-mode)).
 - **Every member is an error**: `'Str' in 'int ! Str' does not implement trait 'Raisable'`.
@@ -763,7 +766,13 @@ Some functions cannot declare an error, and the advice is then to handle it:
 | a lambda whose type is fixed by where it goes (an argument, an annotated `let`) | `'A' from 'g' is not handled, and the lambda cannot return it: it is passed as a '(int) -> int' (parameter 'f' of 'apply'): handle it with 'match'` (or `it is stored as a '(int) -> int ! B' ('h')`) |
 
 The forms for `raise` follow the same rows (`'raise' leaves 'read' with a 'C', which it
-cannot return: it implements 'Source.read' ('-> Str ! A | B')`).
+cannot return: it implements 'Source.read' ('-> Str ! A | B')`). Where the set fixed
+elsewhere takes some of the errors, those are said apart from the others, with the advice
+to declare them: a `try` of a `-> int ! A | B` in a method implementing `-> Str ! A | Base`
+gets the row's message for `B`, and `'A' from 'fab' is not handled, and 'read' does not
+return it ('-> Str'): handle it with 'match', or declare it ('-> Str ! A')`. A lambda's
+type has to be its expected type exactly, so an error the expected set takes is advised
+that type's result: `... or declare the expected result ('-> int ! Root')`.
 
 ### What one `try` covers
 
@@ -888,7 +897,10 @@ A `match` on a result, or on an error set value, is in **result mode**
   `int ! Base`) is a runtime test of the error's class, as in type mode: it takes an error
   of `Sub` or of a subclass of it, and comes before the `Base` arm (after it,
   `unreachable arm: the 'Base' arm above already matches it`; after the arm of a class `Sub`
-  derives from, the same with that class). It may name an abstract class, and does not count
+  derives from, the same with that class). An unreachable arm names the arms above that took
+  its errors, as they are written (`the 'A' and 'B' arms above already match it`); in an
+  instance, as the template writes them (`the 'T' arm above`, not the `A | B` it stands
+  for). It may name an abstract class, and does not count
   towards handling `Base`. On a `Base ! Base` an unmarked `s: Sub { }` asks for the mark,
   since `Sub` is not exactly the success type: no arm tests the class of the value. On a
   `Sub ! Base` an unmarked `s: Sub { }` is the value, and `! s: Sub { }` the test of the

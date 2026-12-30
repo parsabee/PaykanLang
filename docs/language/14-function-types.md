@@ -520,6 +520,7 @@ Output:
 | A `void` parameter | `(void) -> int`; `fn(v: void) {}` |
 | Mismatched function types | `f: (int) -> int = fn(x: float) -> int { ... }`; a mode dropped; `int` where `float` is expected; another error set (`(int) -> int ! A` where `(int) -> int ! A \| B` is expected) |
 | An error the lambda cannot return | A `try` or a `raise` in a lambda whose expected type's set does not hold the error: `'A' from 'g' is not handled, and the lambda cannot return it: it is passed as a '(int) -> int' (parameter 'f' of 'apply'): handle it with 'match'` |
+| An error the expected type takes | A `try` or a `raise` in a lambda written without the error, whose expected type's set holds it: `'Sub' from 'g' is not handled, and the lambda does not return it ('-> int'): handle it with 'match', or declare the expected result ('-> int ! Root')` |
 | `raise` in an expression body | `fn(x: int) => raise E()`: `'raise' is a statement: write the lambda with a block and its result type, 'fn(x: int) -> ! E { raise E(); }'` |
 | Not a function value | `p = Str`; `c = Point`; `g = first`; `w = io::println` (generic); `q = peek` (`-> view`); `m = p.shift`; `x = io::nosuch` |
 | Calling a non-function | `n = 1; n(2)`; `obj.n(1)` with `n: int`; an optional function value without `match` |
