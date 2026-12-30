@@ -1028,3 +1028,75 @@ TEST(FixedArray, TraitRequirements) {
   EXPECT_EQ(r.StdOut, "8\n54\n");
   g.expectNoLeaks("TraitRequirements");
 }
+
+// A slice's element is an `inout` place (#523): its address in the array the
+// caller lent, after the bounds check, for an argument, an `inout` local, an
+// `inout` arm and an `inout` result, and a field of one; unique elements
+// move between slots by `mem::swap`, `mem::replace` and `mem::take`.
+TEST(FixedArray, ASlicesElementIsAnInoutPlace) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    import ::memory as mem;
+    class Node { n: int; }
+    struct P { x: int; name: Str; }
+    impl P {
+      fn grow() { self.x = self.x + 1; self.name = self.name + "!"; }
+    }
+    fn bump(n: inout int) { n = n + 1; }
+    fn twice(xs: inout int[]) {
+      xs[0] = xs[0] * 2;
+      bump(xs[0]);
+      bump(xs[xs.len() - 1]);
+    }
+    fn first(xs: inout int[]) -> inout int { return xs[0]; }
+    fn viaLocal(xs: inout int[]) {
+      r: inout = xs[1];
+      r = r + 100;
+    }
+    fn swapEnds(xs: inout Node[]) { mem::swap(xs[0], xs[2]); }
+    fn takeFirst(xs: inout Node?[]) -> Node? { return mem::take(xs[0]); }
+    fn bumpFirst(xs: inout Node?[]) {
+      match xs[0] {
+        n: inout Node { n = Node(n.n + 1); }
+        _ { }
+      }
+    }
+    fn ps(xs: inout P[]) {
+      xs[0].grow();
+      bump(xs[1].x);
+      old = mem::replace(xs[1].name, "new");
+      xs[0].name = xs[0].name + old;
+    }
+    fn fill(xs: inout int[]) { xs[0] = 9; }
+    fn rows(m: inout int[3][]) {
+      fill(m[1]);
+      bump(m[0][2]);
+    }
+    fn main() -> int {
+      xs = [1, 2, 3];
+      twice(xs);
+      bump(first(xs));
+      viaLocal(xs);
+      io::println(Str(xs[0]) + " " + Str(xs[1]) + " " + Str(xs[2]));
+      ns = [Node(1), Node(2), Node(3)];
+      swapEnds(ns);
+      os: Node?[2] = [Node(1), None];
+      bumpFirst(os);
+      let t = takeFirst(os);
+      match t { n: view Node { io::print(Str(n.n)); } _ { } }
+      match os[0] { n: view Node { io::print(" kept"); } None { io::print(" taken"); } }
+      io::println(" " + Str(ns[0].n) + Str(ns[2].n));
+      a = [P(1, "a"), P(2, "b")];
+      ps(a);
+      m = [[1, 2, 3], [4, 5, 6]];
+      rows(m);
+      io::println(Str(a[0].x) + a[0].name + " " + Str(a[1].x) + a[1].name +
+                  " " + Str(m[0][2]) + Str(m[1][0]));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "4 102 4\n2 taken 31\n2a!b 3new 49\n");
+  g.expectNoLeaks("ASlicesElementIsAnInoutPlace");
+}

@@ -1927,3 +1927,126 @@ TEST(Concurrency, NoneIsNotCountedAcrossThreads) {
   EXPECT_EQ(r.StdOut, "done\n");
   EXPECT_EQ(r.ExitCode, 0);
 }
+
+// A tuple's element and a function type's parameter or result take a cell
+// and a frozen object (#522): a tuple holds the cell its copies share,
+// reached in a `lock` block, a fresh object in a tuple literal becomes a
+// new cell where a slot, a conditional's join or an array literal's holds
+// one, and a function value of such a type is called as the function is.
+TEST(Concurrency, ATupleOrAFunctionTypeHoldsACell) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    import ::collections as cl;
+    class Node { v: int; }
+    fn read(n: mutex Node) -> int {
+      r = 0;
+      lock n as x: view { r = x.v; }
+      return r;
+    }
+    fn bump(n: mutex Node) { lock n as x: inout { x.v = x.v + 1; } }
+    fn readA(n: atomic Node) -> int { return n.v; }
+    fn mk() -> mutex Node { return Node(5); }
+    fn apply(f: (mutex Node) -> int, n: mutex Node) -> int { return f(n); }
+    fn first(t: (mutex Node, int)) -> int { return read(t.0) + t.1; }
+    fn pair() -> (mutex Node, int) { return (Node(40), 2); }
+    fn rd(t: view (mutex Node, int)) -> int {
+      r = 0;
+      lock t.0 as x: view { r = x.v; }
+      return r;
+    }
+    async fn work(t: (mutex Node, int)) -> int {
+      lock t.0 as x: inout { x.v = x.v + t.1; }
+      return t.1;
+    }
+    async fn workA(t: (atomic Node, int)) -> int { return t.0.v + t.1; }
+    fn pick(c: bool, a: mutex Node) -> (mutex Node, int) {
+      return if c then (Node(7), 1) else (a, 2);
+    }
+    fn main() -> int {
+      let t: (mutex Node, int) = (Node(1), 2);
+      let u: (atomic Node, int) = (Node(3), 4);
+      let f: (mutex Node) -> int = read;
+      let g: () -> mutex Node = mk;
+      let h: (atomic Node) -> int = readA;
+      a: mutex Node = Node(7);
+      let w = (a, 1);
+      bump(w.0);
+      bump(a);
+      lock t.0 as x: inout { x.v = 10; }
+      io::println(Str(read(t.0)) + " " + Str(f(t.0)) + " " + Str(read(g())) +
+                  " " + Str(h(u.0)) + " " + Str(apply(read, a)) + " " +
+                  Str(read(w.0)) + " " + Str(first(t)) + " " +
+                  Str(first(pair())) + " " + Str(rd(t)));
+      m, n = t;
+      bump(m);
+      let c = t;
+      bump(c.0);
+      io::println(Str(read(t.0)) + " " + Str(n));
+      let k1 = work(w);
+      let k2 = work(w);
+      let ka = workA(u);
+      io::println(Str(await k1) + Str(await k2) + " " + Str(read(a)) + " " +
+                  Str(await ka));
+      rows = [(a, 1), (Node(2), 2)];
+      lock rows[1].0 as x: inout { x.v = 20; }
+      let p = pick(True, a);
+      let q = pick(False, a);
+      bump(q.0);
+      xs = cl::List<(mutex Node, int)>();
+      xs.push((Node(8), 1));
+      io::println(Str(read(rows[0].0)) + " " + Str(read(rows[1].0)) + " " +
+                  Str(read(p.0)) + " " + Str(read(a)) + " " +
+                  Str(read(xs.get(0).0)));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "10 10 5 3 9 9 12 42 10\n12 2\n11 11 7\n12 20 7 12 8\n");
+  g.expectNoLeaks("ATupleOrAFunctionTypeHoldsACell");
+}
+
+// A struct holding a mutex compares and shows only by its own blocks, which
+// reach the cell in a `lock` block; an `atomic` part compares and shows as
+// its object.
+TEST(Concurrency, WhatHoldsACellComparesByItsOwnBlocks) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    class Node {
+      v: int;
+      view fn toString() -> Str { return "N" + Str(self.v); }
+    }
+    struct S { m: mutex Node; n: int; }
+    impl Equatable for S {
+      view fn equals(other: view Self) -> bool { return self.n == other.n; }
+    }
+    impl Showable for S {
+      view fn toString() -> Str {
+        r = 0;
+        lock self.m as x: view { r = x.v; }
+        return "S" + Str(r) + "/" + Str(self.n);
+      }
+    }
+    struct A { a: atomic Node; n: int; }
+    fn same<T is Equatable>(a: view T, b: view T) -> bool { return a == b; }
+    fn main() -> int {
+      m: mutex Node = Node(1);
+      s = S(m, 2);
+      u = S(Node(5), 2);
+      v = S(Node(1), 3);
+      lock m as x: inout { x.v = 7; }
+      a = A(Node(4), 6);
+      t: (atomic Node, int) = (Node(8), 9);
+      io::println(Str(s == u) + " " + Str(s != v) + " " + Str(same(s, v)) +
+                  " " + Str(s) + " " + Str(u));
+      io::println(Str(a == a) + " " + Str(a) + " " + Str(t == t) + " " +
+                  Str(t));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "True True False S7/2 S5/2\nTrue A(a: N4, n: 6) True "
+                      "(N8, 9)\n");
+  g.expectNoLeaks("WhatHoldsACellComparesByItsOwnBlocks");
+}

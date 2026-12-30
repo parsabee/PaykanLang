@@ -124,6 +124,36 @@ fn main() -> int { return 0; }
   EXPECT_EQ(r.ErrorCount, 4) << r.Diagnostics;
 }
 
+// An argument that does not meet an `Equatable` bound names the part that
+// does not compare, or the opt-out, as one unmet `Showable` bound does; one
+// with no part to name says nothing more.
+TEST(Equatable, AnUnmetBoundNamesWhatDoesNotCompare) {
+  auto r = semaCheck(R"(struct F { f: (int) -> int; }
+struct G is !Equatable { n: int; }
+fn same<T is Equatable>(a: view T, b: view T) -> bool { return a == b; }
+fn id(x: int) -> int { return x; }
+fn main() -> int {
+  let a = same(F(id), F(id));
+  let b = same(G(1), G(1));
+  let c = same([id, id], [id, id]);
+  let d = same(id, id);
+  return 0;
+}
+)");
+  EXPECT_FALSE(r.Ok);
+  expectAll(r, {":6:11: error: 'F' does not implement trait 'Equatable', "
+                "which 'same' requires of 'T': its field 'f' has type '(int) "
+                "-> int', which is not Equatable",
+                ":7:11: error: 'G' does not implement trait 'Equatable', "
+                "which 'same' requires of 'T': 'G' opts out of 'Equatable'",
+                ":8:11: error: '((int) -> int)[2]' does not implement trait "
+                "'Equatable', which 'same' requires of 'T': its element has "
+                "type '(int) -> int', which is not Equatable",
+                ":9:11: error: '(int) -> int' does not implement trait "
+                "'Equatable', which 'same' requires of 'T'\n"});
+  EXPECT_EQ(r.ErrorCount, 4) << r.Diagnostics;
+}
+
 // A struct's or an enum's own `equals` is its `==`, and its own `toString`
 // its text: each in the trait's block, with the trait's signature.
 TEST(Equatable, AValuesOwnEqualsIsInItsTraitsBlock) {

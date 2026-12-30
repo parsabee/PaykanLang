@@ -733,10 +733,26 @@ ast::Type *Sema::adoptLiteralElements(ast::Type *dst, ast::Type *srcTy,
         litTT->getArity() != lit->getNumElements())
       return srcTy;
     std::vector<ast::Type *> elems = litTT->getElementTypes();
+    std::vector<ast::Qualifier> quals;
+    quals.reserve(elems.size());
+    for (size_t i = 0; i < elems.size(); ++i)
+      quals.push_back(litTT->getElemQual(i));
     bool changed = false;
     for (size_t i = 0; i < elems.size(); ++i) {
-      ast::Type *t =
-          adoptOperand(dstTT->getElementType(i), lit->getElements()[i]);
+      ast::Expr *e = lit->getElements()[i];
+      // A unique reference into a cell or an `atomic` part (a conditional's
+      // or an array literal's join): what it becomes there, as into a
+      // slot's (checkQualifiedFlow reports one it cannot become).
+      if (const ast::Qualifier dq = dstTT->getElemQual(i);
+          quals[i].isUnique() && (dq.Form == ast::QualForm::Mutex ||
+                                  dq.Form == ast::QualForm::Atomic)) {
+        checkQualifiedFlow(dq, e, "an element of the tuple", e->getLocation(),
+                           /*implicitMove=*/false, /*materialize=*/true,
+                           /*stored=*/true);
+        quals[i] = dq;
+        changed = true;
+      }
+      ast::Type *t = adoptOperand(dstTT->getElementType(i), e);
       if (!t || t == elems[i])
         continue;
       elems[i] = t;
@@ -744,7 +760,7 @@ ast::Type *Sema::adoptLiteralElements(ast::Type *dst, ast::Type *srcTy,
     }
     if (!changed)
       return srcTy;
-    auto *retyped = Ctx.getTupleType(std::move(elems), litTT->getElemQuals());
+    auto *retyped = Ctx.getTupleType(std::move(elems), std::move(quals));
     lit->setResolvedType(retyped);
     return retyped;
   }
@@ -1574,7 +1590,7 @@ ast::Type *Sema::resolveSliceAnnotation(ast::ArrayType *at,
   const TypeContext element(context, {" element"});
   ast::Qualifier elemQual;
   auto *elemTy = resolvePart(at->getElementType(), loc, element,
-                             PartKind::Element, elemQual);
+                             PartKind::ArrayElement, elemQual);
   if (!elemTy)
     return nullptr;
   if (elemTy == Ctx.getVoidTy()) { // it has no value (resolveValueType)
@@ -1608,7 +1624,8 @@ ast::Type *Sema::resolveFixedArrayAnnotation(ast::FixedArrayType *ft,
   elem = Ctx.getQualifiedType(held, elem);
   const TypeContext element(context, {" element"});
   ast::Qualifier elemQual;
-  auto *base = resolvePart(elem, loc, element, PartKind::Element, elemQual);
+  auto *base =
+      resolvePart(elem, loc, element, PartKind::ArrayElement, elemQual);
   if (!base)
     return nullptr;
   ast::Type *fixed = base;
@@ -1774,7 +1791,7 @@ ast::Type *Sema::resolveTupleAnnotation(ast::TupleType *tt,
     ast::Qualifier q;
     auto *elemTy = resolvePart(
         Ctx.getQualifiedType(tt->getElemQual(i), tt->getElementType(i)), loc,
-        element, PartKind::Element, q);
+        element, PartKind::TupleElement, q);
     if (!elemTy)
       return nullptr;
     if (elemTy == Ctx.getVoidTy()) {
@@ -5446,14 +5463,17 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
     }
     // The tuple owns its elements: a move-only one moves in (#369), and
     // each converts into its element's form (#368), the slot's or, with
-    // none, its own `shared` one (`(1, s)` is an `(int, shared Node)`), a
-    // result's value's too (#494).
+    // none, its own (`(1, s)` is an `(int, shared Node)`, `(m, 1)` with `m:
+    // mutex Node` a `(mutex Node, int)`), a result's value's too (#494).  A
+    // soft slot's unique form (a conditional's other arm) is no slot's: the
+    // element keeps its own, and the arms join (joinPartForms).
     ast::Qualifier q;
-    if (expectedTT)
+    const ast::Qualifier own = ast::isRefType(ty) || ast::resultReference(ty)
+                                   ? S.qualifierOf(elem)
+                                   : ast::Qualifier{};
+    if (expectedTT && !(soft && expectedTT->getElemQual(i).isUnique()))
       q = expectedTT->getElemQual(i);
-    else if (const ast::Qualifier own = S.qualifierOf(elem);
-             own.Form == ast::QualForm::Shared &&
-             (ast::isRefType(ty) || ast::resultReference(ty)))
+    else
       q = own;
     if (!S.checkQualifiedFlow(q, elem, "an element of the tuple",
                               elem->getLocation(), /*implicitMove=*/false,

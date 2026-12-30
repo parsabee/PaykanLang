@@ -74,18 +74,20 @@ std::vector<const ast::UnaryExpr *> detail::movesIn(const ast::Expr *e) {
 namespace {
 
 /// The storage @p e names when it is a variable or a chain of fields and
-/// fixed-size array elements on one (`k`, `self.n`, `a.b.n`, `xs[1].n`); ""
-/// for anything else.  An element whose index is not a literal is any of
-/// them: its path is the whole array's, and @p whole is set, since a part of
-/// it is in any element (`xs[i].n` is `xs`).
+/// array elements on one (`k`, `self.n`, `a.b.n`, `xs[1].n`, a fixed-size
+/// array's or a slice's); "" for anything else.  An element whose index is not
+/// a literal is any of them: its path is the whole array's, and @p whole is
+/// set, since a part of it is in any element (`xs[i].n` is `xs`).
 std::string placePath(const ast::Expr *e, bool &whole) {
   if (const auto *id = ast::dyn_cast<ast::Identifier>(e))
     return id->getName();
   if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(e)) {
     std::string base = placePath(se->getArray(), whole);
     const auto *lit = ast::dyn_cast<ast::IntegerLiteral>(se->getIndex());
+    const ast::Type *arrTy = se->getArray()->getResolvedType();
     if (base.empty() || whole || !lit ||
-        !ast::isa<ast::FixedArrayType>(se->getArray()->getResolvedType())) {
+        !(ast::isa<ast::FixedArrayType>(arrTy) ||
+          ast::isa<ast::SliceType>(arrTy))) {
       whole = true;
       return base;
     }
@@ -347,13 +349,14 @@ std::string Sema::inoutPlaceError(const ast::Expr *place,
     return "an element of a tuple cannot be " + use + ": tuples are immutable";
   // A fixed-size array's element is in the array's own bytes, as a struct's
   // field is in the struct's: a place where the array is one.  A slice's
-  // elements are another array's, which the slice does not say is a place.
+  // are in the array its caller lends for the call, a place where the slice
+  // is an `inout` one.
   if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(place)) {
     const ast::Expr *arr = se->getArray();
     const ast::Type *arrTy = arr->getResolvedType();
-    if (ast::dyn_cast<ast::SliceType>(arrTy))
-      return "an element of a slice cannot be " + use + " yet";
-    if (!ast::dyn_cast<ast::FixedArrayType>(arrTy))
+    const auto *slice = ast::dyn_cast<ast::SliceType>(arrTy);
+    const auto *fixed = ast::dyn_cast<ast::FixedArrayType>(arrTy);
+    if (!slice && !fixed)
       return "a character of a string cannot be " + use;
     if (!ast::isa<ast::Identifier>(arr) &&
         !ast::isa<ast::MemberAccessExpr>(arr) &&
@@ -367,7 +370,7 @@ std::string Sema::inoutPlaceError(const ast::Expr *place,
     // its success's: an arm binding one of its errors changes that error,
     // which takes no qualifier.
     if (const ast::Qualifier q =
-            ast::cast<ast::FixedArrayType>(arrTy)->getElemQual();
+            slice ? slice->getElemQual() : fixed->getElemQual();
         !q.isUnique() && !(q.Form == ast::QualForm::Shared && q.Mutable) &&
         !InoutArmBindsError)
       return "element '" + placeText(place) + "' is a '" +
@@ -503,11 +506,12 @@ void Sema::borrowedPaths(const ast::Expr *e, std::vector<std::string> &out) {
     borrowedPaths(te->getTrueExpr(), out);
     borrowedPaths(te->getFalseExpr(), out);
   } else if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(e)) {
-    // A fixed-size array's element, or the whole of what holds it (a
-    // slice's, a string's, or an `inout` result's).
+    // An array's element (a fixed-size array's or a slice's), or the whole
+    // of what holds it (a string's, or an `inout` result's).
     // (An array that was not typed is an error reported already.)
     ast::Type *arrayTy = se->getArray()->getResolvedType();
-    std::string path = arrayTy && ast::isa<ast::FixedArrayType>(arrayTy)
+    std::string path = arrayTy && (ast::isa<ast::FixedArrayType>(arrayTy) ||
+                                   ast::isa<ast::SliceType>(arrayTy))
                            ? placePath(e)
                            : std::string();
     if (!path.empty())

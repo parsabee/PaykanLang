@@ -4753,12 +4753,12 @@ ast::Type *Sema::joinPartForms(ast::Type *a, ast::Type *b, bool values) {
                                            : nullptr;
     }
   }
-  // The stronger of two parts' forms: one, or a unique one and a `shared`
-  // one; any other pair joins to none.
+  // The stronger of two parts' forms: one, or a unique one and another (a
+  // unique reference converts into any form); any other pair joins to none.
   auto join = [](ast::Qualifier x, ast::Qualifier y, ast::Qualifier &out) {
     if (x == y || y.isUnique())
       out = x;
-    else if (x.isUnique() && y.Form == ast::QualForm::Shared)
+    else if (x.isUnique())
       out = y;
     else
       return false;

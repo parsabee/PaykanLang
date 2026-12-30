@@ -77,39 +77,280 @@ fn main() -> int {
   EXPECT_EQ(distinct.ErrorCount, 3u) << distinct.Diagnostics;
 }
 
-// What each part takes: a type argument every form but `mutex`, an element
-// the bare type, `shared` and `shared mutable`, and a function type's part
-// the forms a parameter takes but the handles; a borrow in a function type
-// takes none, as a parameter does.
+// What each part takes: a type argument every form but `mutex`, a tuple's
+// element and a function type's parameter or result every form a variable
+// or a parameter takes (#522); a borrow in a function type takes none, as a
+// parameter does.
 TEST(QualifiedPart, EachPartTakesItsForms) {
   auto r = semaCheck(R"(import ::collections as cl;
 class Node { v: int; }
 fn main() -> int {
   a: (int, Node) = (1, Node(1));
-  b: (int, atomic Node) = (1, Node(1));
   c: cl::List<mutex Node> = cl::List<mutex Node>();
-  d: (atomic Node) -> int = fn(n: atomic Node) => 1;
   e: (view shared Node) -> int = fn(n: view Node) => 1;
   g: cl::List<shared int> = cl::List<shared int>();
   return 0;
 }
 )");
   expectErrors(
-      r, {":5:3: error: 'atomic' cannot qualify an element yet",
-          ":6:3: error: 'mutex' cannot qualify a type argument yet: a "
+      r, {":5:3: error: 'mutex' cannot qualify a type argument yet: a "
           "cell's contents are reached in a 'lock' block",
-          ":7:3: error: 'atomic' cannot qualify a function type's "
-          "parameter or result yet",
-          ":8:3: error: variable 'e' parameter 1 is 'view shared': a borrow "
+          ":6:3: error: variable 'e' parameter 1 is 'view shared': a borrow "
           "carries no qualifier",
-          ":9:3: error: 'shared' qualifies a reference; 'int' is a value"});
+          ":7:3: error: 'shared' qualifies a reference; 'int' is a value"});
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
   auto fine = semaCheck(R"(import ::collections as cl;
 class Node { v: int; }
+fn read(n: mutex Node) -> int { return 0; }
+fn mk() -> mutex Node { return Node(1); }
+trait Conv<Q> {
+  fn f(x: (mutex Node, Q)) -> int;
+  fn g(x: (atomic Q, int)) -> int;
+  fn h(x: (mutex Q, int)) -> int;
+}
+class C is Conv<Node>;
+impl C {
+  fn f(x: (mutex Node, Node)) -> int { return 1; }
+  fn g(x: (atomic Node, int)) -> int { return 2; }
+  fn h(x: (mutex Node, int)) -> int { return 3; }
+}
 fn main() -> int {
   a: cl::List<Node> = cl::List<Node>();
   b: cl::List<atomic Node> = cl::List<atomic Node>();
   c: (Node) -> shared Node = fn(n: Node) -> shared Node { return move n; };
   d: shared Node?[2] = [None, Node(1)];
+  e: (int, atomic Node) = (1, Node(1));
+  f: (mutex Node, int) = (Node(1), 2);
+  g: (atomic Node) -> int = fn(n: atomic Node) => 1;
+  h: (mutex Node) -> int = read;
+  k: () -> mutex Node = mk;
+  l: cl::List<(mutex Node, int)> = cl::List<(mutex Node, int)>();
+  return 0;
+}
+)");
+  EXPECT_TRUE(fine.Ok) << fine.Diagnostics;
+}
+
+// An array's element is unique, `shared` or `shared mutable`: a type argument
+// that makes it a frozen object is refused where the template writes the
+// array, a fixed-size one's, a slice's and a field's.
+TEST(QualifiedPart, AnArraysElementIsUniqueOrShared) {
+  auto r = semaCheck(R"(class Node { v: int; }
+fn f<T>(xs: T[2]) -> int { return 0; }
+fn g<T>(xs: view T[]) -> int { return 0; }
+struct W<T> { xs: T[2]; }
+fn main() -> int {
+  a = f<atomic Node>([Node(1), Node(2)]);
+  b = g<atomic Node>([Node(1), Node(2)]);
+  w = W<atomic Node>([Node(1), Node(2)]);
+  c = f<shared mutable Node>([Node(1), Node(2)]);
+  d = g<shared Node>([Node(1), Node(2)]);
+  return 0;
+}
+)");
+  const std::string why =
+      "error: 'atomic' cannot qualify an array's element yet: an array's "
+      "element is 'shared' or 'shared mutable' (a frozen object or a cell "
+      "goes in a tuple's element or a struct's field)";
+  EXPECT_FALSE(r.Ok);
+  for (const char *at : {":2:9: ", ":3:9: ", ":4:15: "})
+    EXPECT_NE(r.Diagnostics.find(at + why), std::string::npos) << at << "\n"
+                                                               << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+}
+
+// A tuple's element and a function type's parameter or result take a cell
+// and a frozen object (#522), as a variable and a parameter do: a tuple of
+// one keeps its form, a fresh object becomes the cell where a slot or a join
+// holds one, and a conditional's arm keeps its own form for the join.  A
+// place converts as it is (a unique reference into a cell only by `move`, a
+// tuple's parts not at all), and the cell in a tuple is reached in a `lock`
+// block.
+TEST(QualifiedPart, ATupleOrAFunctionTypeHoldsACell) {
+  const std::string decls = R"(class Node { v: int; }
+fn read(n: mutex Node) -> int { return 0; }
+)";
+  const std::string locals = "fn main() -> int { c = True; m: mutex Node = "
+                             "Node(1); s: shared Node = Node(1); at: atomic "
+                             "Node = Node(1); ";
+  for (auto [body, type] :
+       std::initializer_list<std::pair<const char *, const char *>>{
+           {"x = (m, 1);", "(mutex Node, int)"},
+           {"x = (at, 1);", "(atomic Node, int)"},
+           {"x = if c then (m, 1) else (Node(2), 2);", "(mutex Node, int)"},
+           {"x = if c then (Node(2), 2) else (m, 1);", "(mutex Node, int)"},
+           {"x = if c then (Node(2), 2) else (s, 1);", "(shared Node, int)"},
+           {"x = [(m, 1), (Node(2), 2)];", "(mutex Node, int)[2]"},
+           {"x = [(Node(2), 2), (at, 1)];", "(atomic Node, int)[2]"},
+           {"x = read;", "(mutex Node) -> int"}}) {
+    auto r = semaCheck(decls + locals + body +
+                       std::string(" bad: int = x; return 0; }"));
+    EXPECT_NE(r.Diagnostics.find("initializer of type '" + std::string(type) +
+                                 "' does not match declared type 'int'"),
+              std::string::npos)
+        << body << "\n"
+        << r.Diagnostics;
+    EXPECT_EQ(r.ErrorCount, 1u) << body << "\n" << r.Diagnostics;
+  }
+  for (auto [body, msg] :
+       std::initializer_list<std::pair<const char *, const char *>>{
+           {"n = Node(1); t: (mutex Node, int) = (n, 1);",
+            "cannot store a 'Node' in an element of the tuple, a 'mutex' "
+            "cell: a reference becomes a 'mutex' only by 'move'"},
+           {"x = if c then (s, 2) else (m, 1);",
+            "cannot store a 'mutex Node' in an element of the tuple, a "
+            "'shared' reference: a 'mutex' cell is stored only as 'mutex'"},
+           {"let f: (Node) -> int = read;",
+            "initializer of type '(mutex Node) -> int' does not match "
+            "declared type '(Node) -> int'"},
+           {"p = (Node(1), 2); let q: (mutex Node, int) = move p;",
+            "initializer of type '(Node, int)' does not match declared type "
+            "'(mutex Node, int)'"},
+           {"t: (mutex int, int) = (1, 2);",
+            "'mutex' holds an object, not 'int': share it as 'atomic int'"},
+           {"f: (mutex int) -> int = fn(n: mutex int) => 1;",
+            "'mutex' holds an object, not 'int': share it as 'atomic int'"},
+           {"t: (mutex Node, int) = (Node(1), 2); y = t.0.v;",
+            "'t.0' is a 'mutex Node': reach its contents in 'lock t.0 as c: "
+            "view { }' (or 'inout')"},
+           {"t: (mutex Node, int) = (Node(1), 2); b = t.0 == t.0;",
+            "'t.0' is a 'mutex Node': reach its contents in 'lock t.0 as c: "
+            "view { }' (or 'inout')"}}) {
+    auto r = semaCheck(decls + locals + body + std::string(" return 0; }"));
+    EXPECT_NE(r.Diagnostics.find(msg), std::string::npos) << body << "\n"
+                                                          << r.Diagnostics;
+  }
+}
+
+// A mutex's contents are reached only in a `lock` block, so a value that
+// holds one, a tuple, a struct or an enum, at any depth, neither compares
+// nor shows by its parts, as the cell itself does not: `==`, `!=`, `Str`,
+// `equals`, `toString` and a bound asking for either name the part.  Its own
+// `impl` block gives it the trait, and an `atomic` part compares and shows
+// as its object.
+TEST(QualifiedPart, WhatHoldsACellNeitherComparesNorShows) {
+  const std::string decls = R"(class Node { v: int; }
+struct S { m: mutex Node; n: int; }
+struct W { s: S; }
+enum E { A(m: mutex Node), B }
+fn same<T is Equatable>(a: view T, b: view T) -> bool { return a == b; }
+fn show<T is Showable>(a: view T) -> Str { return Str(a); }
+)";
+  const std::string locals =
+      "fn main() -> int { m: mutex Node = Node(1); s = S(m, 2); w = W(S(m, "
+      "2)); t: (mutex Node, int) = (Node(1), 2); o: (mutex Node, int)? = t; "
+      "e = E::A(m); ";
+  // What each refusal says before the part that holds the cell, and after.
+  struct Refused {
+    const char *Body, *Head, *Part, *Tail;
+  };
+  const char *inS = "its field 'm' is a 'mutex Node', which ";
+  const char *inT = "its element 0 is a 'mutex Node', which ";
+  const char *inW = "its field 's' has type 'S', whose field 'm' is a 'mutex "
+                    "Node', which ";
+  const char *inE = "its field 'm' of variant 'A' is a 'mutex Node', which ";
+  const char *notEq = "is not Equatable";
+  const char *noText = "does not implement it";
+  for (const Refused &c : std::initializer_list<Refused>{
+           {"b = s == s;", "operator '==' is not defined for type 'S': ", inS,
+            "is not Equatable; write its 'equals' in an 'impl Equatable for "
+            "S' block"},
+           {"b = s != s;", "operator '!=' is not defined for type 'S': ", inS,
+            notEq},
+           {"b = t == t;",
+            "operator '==' is not defined for type '(mutex Node, int)': ", inT,
+            notEq},
+           {"b = o == o;",
+            "operator '==' is not defined for type '(mutex Node, int)': ", inT,
+            notEq},
+           {"b = w == w;", "operator '==' is not defined for type 'W': ", inW,
+            notEq},
+           {"b = e == e;", "operator '==' is not defined for type 'E': ", inE,
+            notEq},
+           {"b = s.equals(s);", "'S' has no method 'equals': ", inS, notEq},
+           {"b = t.equals(t);",
+            "'(mutex Node, int)' has no method 'equals': ", inT, notEq},
+           {"x = Str(s);",
+            "'Str' cannot convert a value of type 'S', which does not "
+            "implement trait 'Showable': ",
+            inS, noText},
+           {"x = Str(t);",
+            "'Str' cannot convert a value of type '(mutex Node, int)', which "
+            "does not implement trait 'Showable': ",
+            inT, noText},
+           {"x = Str(o);",
+            "'Str' cannot convert a value of type '(mutex Node, int)?', which "
+            "does not implement trait 'Showable': ",
+            inT, noText},
+           {"x = Str(e);",
+            "'Str' cannot convert a value of type 'E', which does not "
+            "implement trait 'Showable': ",
+            inE, noText},
+           {"x = s.toString();",
+            "no method 'toString' on type 'S', which does not implement trait "
+            "'Showable': ",
+            inS, noText},
+           {"b = same(s, s);",
+            "'S' does not implement trait 'Equatable', which 'same' requires "
+            "of 'T': ",
+            inS, notEq},
+           {"b = same(t, t);",
+            "'(mutex Node, int)' does not implement trait 'Equatable', which "
+            "'same' requires of 'T': ",
+            inT, notEq},
+           {"x = show(w);",
+            "'W' does not implement trait 'Showable', which 'show' requires of "
+            "'T': ",
+            inW, noText}}) {
+    std::string msg = c.Head;
+    msg += c.Part;
+    msg += c.Tail;
+    std::string program = decls;
+    program += locals;
+    program += c.Body;
+    program += " return 0; }";
+    auto r = semaCheck(program);
+    EXPECT_NE(r.Diagnostics.find(msg), std::string::npos) << c.Body << "\n"
+                                                          << r.Diagnostics;
+    EXPECT_EQ(r.ErrorCount, 1u) << c.Body << "\n" << r.Diagnostics;
+  }
+  std::string hashedProgram = decls;
+  hashedProgram += R"(impl Hashable for S {
+  view fn hash() -> int { return 1; }
+}
+fn main() -> int { return 0; }
+)";
+  std::string hashedMsg = "7:1: error: struct 'S' cannot implement "
+                          "'Hashable': ";
+  hashedMsg += inS;
+  hashedMsg += "is not Equatable, and a Hashable type is Equatable";
+  auto hashed = semaCheck(hashedProgram);
+  EXPECT_NE(hashed.Diagnostics.find(hashedMsg), std::string::npos)
+      << hashed.Diagnostics;
+  EXPECT_EQ(hashed.ErrorCount, 1u) << hashed.Diagnostics;
+
+  auto fine = semaCheck(R"(class Node { v: int; }
+struct S { m: mutex Node; n: int; }
+impl Equatable for S {
+  view fn equals(other: view Self) -> bool { return self.n == other.n; }
+}
+impl Showable for S {
+  view fn toString() -> Str {
+    r = 0;
+    lock self.m as x: view { r = x.v; }
+    return Str(r);
+  }
+}
+struct A { a: atomic Node; s: shared Node; }
+fn same<T is Equatable>(a: view T, b: view T) -> bool { return a == b; }
+fn show<T is Showable>(a: view T) -> Str { return Str(a); }
+fn main() -> int {
+  m: mutex Node = Node(1);
+  s = S(m, 2);
+  a = A(Node(1), Node(2));
+  t: (atomic Node, shared Node) = (Node(1), Node(2));
+  b = s == s and s != s and same(s, s) and a == a and same(a, a) and t == t;
+  x = Str(s) + show(s) + Str(a) + show(a) + Str(t) + show(t);
   return 0;
 }
 )");

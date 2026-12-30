@@ -1232,10 +1232,10 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
       return self(self, {}, ft->getSuccessType(), PartKind::Whole);
     if (auto *st = ast::dyn_cast<ast::SliceType>(ty))
       return self(self, st->getElemQual(), st->getElementType(),
-                  PartKind::Element);
+                  PartKind::ArrayElement);
     if (auto *at = ast::dyn_cast<ast::FixedArrayType>(ty))
       return self(self, at->getElemQual(), at->getElementType(),
-                  PartKind::Element);
+                  PartKind::ArrayElement);
     if (auto *fnt = ast::dyn_cast<ast::FunctionType>(ty)) {
       for (size_t i = 0; i < fnt->getNumParams(); ++i)
         if (why = self(self, fnt->getParamQual(i), fnt->getParamType(i),
@@ -1249,7 +1249,7 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
         tt && !ast::isa<ast::StructType>(ty))
       for (size_t i = 0; i < tt->getArity(); ++i)
         if (why = self(self, tt->getElemQual(i), tt->getElementType(i),
-                       PartKind::Element);
+                       PartKind::TupleElement);
             !why.empty())
           return why;
     return why;

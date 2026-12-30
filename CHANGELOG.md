@@ -1056,6 +1056,32 @@ samples/concurrency/README.md.
   (#474), so a function holding a `view Node` could not call one taking a `view Node?`. It
   reads as a present optional, a reference as it is and a value read into one, as a value
   that is no `view` already did.
+- A tuple's element and a function type's parameter or result could not be `mutex` or
+  `atomic` (#522): `(mutex Node, int)`, `(atomic Node, int)`, `(mutex Node) -> int` and
+  `() -> mutex Node` were refused "yet", though a variable, a parameter, a result and a
+  field take both, and `let f = read;` with `fn read(n: mutex Node) -> int` already gave
+  `f` that function type. They are types now: a tuple holds the cell, reached in `lock t.0
+  as x: view { }`, and `(m, 1)` with `m: mutex Node` is a `(mutex Node, int)`. A fresh
+  object in a tuple literal becomes the cell where the join of a conditional's arms or of an
+  array literal's elements holds one (`[(m, 1), (Node(2), 2)]`).
+- A struct or an enum holding a `mutex` compared the cell by identity under `==` and printed
+  it as `mutex` under `Str`, though `==` and `Str` on the cell itself are refused (its
+  contents are reached only in a `lock` block). A tuple, struct or enum holding a cell, at
+  any depth, now neither compares nor shows by its parts (`its field 'm' is a 'mutex Node',
+  which is not Equatable`), nor meets an `Equatable` or `Showable` bound; a struct's own
+  `impl` block gives it the trait. An unmet `Equatable` bound now names the part that does
+  not compare, as an unmet `Showable` one did.
+- A conditional whose arm typed second held a `shared` reference beside the first arm's
+  unique one was refused (`if c then (Node(2), 2) else (s, 1)`: "cannot store a 'shared
+  Node' in an element of the tuple, a unique reference"). The first arm's form is no slot's
+  for the second: each keeps its own, and the arms join to the `shared` one.
+- An element of an `inout` slice could not be passed to an `inout` parameter, named by an
+  `inout` local, bound by an `inout` arm or returned `inout` (#523): each was refused "yet",
+  so a function on a slice of any length could not `mem::swap`, `mem::replace` or
+  `mem::take` its elements. It is a place as a fixed-size array's element is, passed by its
+  address in the array the caller lent, after the bounds check; elements at different
+  literal indexes are different places. An element of a `view` slice is refused as the
+  `view` parameter is.
 - A trait's requirement could not take a slice (`xs: view int[]`) or a fixed-size array,
   nor return one (#513): it was refused where the trait is declared, with messages that
   were untrue of what was written. A requirement takes what a method takes, and a class

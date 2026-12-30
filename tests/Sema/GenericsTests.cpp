@@ -2363,9 +2363,6 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
        "'atomic' qualifies a reference; '(A, int)' is a value: box it "
        "('mem::Box<(A, int)>') to share what it holds"},
       {"Conv<mutex Other<A>>", "'mutex' " + mutexArg},
-      {"Conv<(A) -> atomic Other<A>>",
-       "'atomic' cannot qualify a function type's parameter or result "
-       "yet: it takes 'shared' or 'shared mutable'"},
       {"Conv<(view shared Other<A>) -> int>",
        "type argument 1 of trait 'Conv' parameter 1 is 'view shared': a "
        "borrow carries no qualifier; a 'view' takes every form of the object "
@@ -2423,9 +2420,6 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
       // A parameter's own form joins the qualifier into the one written, or
       // into none: one no part of its kind takes, whatever the argument is.
       {"Conv<mutex A>", "'mutex' " + mutexArg},
-      {"Conv<(mutex A) -> int>",
-       "'mutex' cannot qualify a function type's parameter or result yet: it "
-       "takes 'shared' or 'shared mutable'"},
       // An instance of a generic class is a unique reference: no argument
       // makes it Copyable.
       {"Conv<Other<Other<A>>>",
