@@ -625,7 +625,8 @@ empty (`cannot move 'h.n': 'h' is a 'shared mutable H', which other references r
 ## Tasks: `async fn` and `await`
 
 A function declared `async fn` runs as a task. Calling it starts the task at once and
-returns a handle to it; `await` on the handle, or on the call itself, waits for the result.
+returns a [future](#futures-future-t) of its result; `await` on the future, or on the call
+itself, waits for the result.
 The task runs on a worker thread while the caller goes on, so several can be started before
 any is awaited:
 
@@ -639,7 +640,7 @@ class Job {
 
 async fn fib(n: int) -> int {
   if n < 2 { return n; }
-  let a = fib(n - 1);        // a task, started at once
+  let a = fib(n - 1);        // a future: its task started at once
   let b = fib(n - 2);
   return (await a) + (await b);
 }
@@ -722,12 +723,80 @@ Output:
 hi! 5
 ```
 
-A task handle is spent by its `await`: the variable cannot be used again, as after a `move`.
-And every task the program starts is awaited, or moved into a variable that is, on every
-path before its scope ends, so no task is dropped while it still runs (the design's task
-handle has `join`, `cancel` and `detach` as well; this version has `await` only):
+### Futures: `future T`
+
+A call of an `async fn` is a **future** of its result: `fib(20)` is a `future int`, and
+`make(5)` a `future Node`. A variable, a parameter or a result that holds one writes its type
+`future T`, or a variable leaves it to its initializer, `T` alone (`let b: future = make(2);`)
+or all of it (`let c = make(3);`):
 
 ```pkn
+import ::io;
+
+class Node {
+  id: int;
+}
+
+async fn make(id: int) -> Node { return Node(id); }
+
+fn start(id: int) -> future Node {
+  return make(id);           // handed on, not awaited
+}
+
+fn label(t: future Node) -> Str {
+  await t;                   // t is its Node from here on
+  return "node " + Str(t.id);
+}
+
+fn main() -> int {
+  let a: future Node = make(1);
+  let b: future = make(2);
+  let c = start(3);
+  await a;
+  io::println(Str(a.id));
+  io::println(label(move b));
+  io::println(label(move c));
+  return 0;
+}
+```
+
+Output:
+
+```
+1
+node 2
+node 3
+```
+
+A future is bound by `let`, and nothing assigns it: its `await` is what changes it. `await t;`,
+a statement of its own, waits for the task and makes `t` its value, which `t` names from there
+on, an `int` or a `Node`. In an expression, `await t` gives the value on: a
+[Copyable](#copyable) one (a number) is copied, and `t` keeps it; a move-only one (a `Str`, a
+`Node`) moves to where the expression puts it, and `t` is spent, as after a `move`. Before its
+`await`, a future is only awaited or handed on, moved to a `future T` parameter
+(`label(move b)`), returned, or moved to another variable (`let u = move t;`).
+
+A future has one owner, the variable, parameter or result that holds it, and one awaiter. It is
+never borrowed (`t: view future int` is an error) and takes no qualifier (`shared future
+Node`), and what it holds is owned: `future shared Node`, `future mutex Node` and `future atomic
+int` are errors, as the task's result is the awaiter's alone, and the awaiter makes it `shared`
+once it is awaited. A future of a result or an optional is awaited into that result or
+optional: `future int ! E` gives an `int ! E`, and `future Node?` a `Node?`. An `async fn`
+returns the value, never a future (`-> future int`): its call is the future already. A future is
+no part of a value: a field, a tuple's element, an array's and a type argument of `future T` are
+errors.
+
+Every future the program starts is awaited, or handed on, on every path before its scope ends,
+so no task is dropped while it still runs (the design's task handle has `join`, `cancel` and
+`detach` as well; this version has `await` only):
+
+```pkn
+class Node {
+  id: int;
+}
+
+async fn make(id: int) -> Node { return Node(id); }
+
 async fn fib(n: int) -> int {
   if n < 2 { return n; }
   let a = fib(n - 1);
@@ -737,13 +806,19 @@ async fn fib(n: int) -> int {
 
 fn twice() -> int {
   let t = fib(5);
-  let x = await t;
-  return x + await t;
+  await t;
+  return t + await t;
+}
+
+fn first() -> int {
+  let t = make(1);
+  let n = await t;
+  return n.id + t.id;
 }
 
 fn maybe(c: bool) -> int {
   let t = fib(5);
-  if c { let x = await t; }
+  if c { await t; }
   return 0;
 }
 
@@ -756,15 +831,17 @@ fn main() -> int {
 Error:
 
 ```
-'t' was awaited at 10:11; a task handle is spent by its 'await'
-task 't' is not awaited on every path before this 'return': it is spent on some paths only (by the 'if' at 16:3, at 16:18); every path awaits it, or moves it
-task 't' is not awaited before this 'return': a task handle is spent by 'await' (or 'move') on every path before its scope ends
+'t' was awaited at 16:3: it is its value now, an 'int', which is read as 't'
+'t' gave its value on at its 'await' (22:11), as a move: await it in a statement of its own ('await t;') to keep the value in 't'
+future 't' is not awaited on every path before this 'return': it is spent on some paths only (by the 'if' at 28:3, at 28:10); every path awaits it, or moves it
+future 't' is not awaited before this 'return': every path awaits a future (or moves it) before its scope ends
 ```
 
-A task whose result is not needed is awaited in a [discard](02-basics.md#discarding-a-value),
-`_ = await t;`, which spends the handle as any `await` does. A discard does not await by
-itself, and no statement drops a task: `_ = t;` of a handle and `_ = f();` of an async call
-are both the expression statement's error (`this task is never awaited: 'await' it`).
+A future whose value is not needed is awaited all the same: `await t;` keeps the value in `t`
+until its scope ends, and a [discard](02-basics.md#discarding-a-value), `_ = await t;` or `_ =
+await f();`, drops it at once. A discard does not await by itself, and no statement drops a
+future: `_ = t;` of a future and `_ = f();` of an async call are both the expression
+statement's error (`this future is never awaited: 'await' it`).
 
 ```pkn
 import ::io;
@@ -776,8 +853,9 @@ async fn warm(n: int) -> int {
 
 fn main() -> int {
   let t = warm(1);
-  _ = await t;                      // waits for the task, drops its result
-  _ = await warm(2);
+  await t;                          // waits for the task; t is its int
+  _ = await warm(2);                // waits for the task, drops its result
+  io::println(Str(t));
   return 0;
 }
 ```
@@ -787,6 +865,7 @@ Output:
 ```
 warmed 1
 warmed 2
+1
 ```
 
 ### Borrows across an `await`
@@ -2181,8 +2260,8 @@ Error:
 
 ```
 'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented
-'Node' does not implement trait 'Copyable', which 'twice' requires of 'T': a unique reference, a 'Str' or a task is move-only
-'Str' does not implement trait 'Copyable', which 'twice' requires of 'T': a unique reference, a 'Str' or a task is move-only
+'Node' does not implement trait 'Copyable', which 'twice' requires of 'T': a unique reference, a 'Str' or a future is move-only
+'Str' does not implement trait 'Copyable', which 'twice' requires of 'T': a unique reference, a 'Str' or a future is move-only
 ```
 
 A qualifier is part of a type argument ([Qualifiers in a type](#qualifiers-in-a-type)), so
@@ -2375,21 +2454,27 @@ one.
   nor can `clone`, `equals`, `hash` and `toString`, which the compiler calls itself, nor a
   `shared fn`, whose `shared` receiver never crosses (`'keep' cannot be both 'async' and a
   'shared fn': ...`).
-- Calling an async function starts the task at once, and the call's value is its handle.
-  `await h` waits for the task and gives its result; `await f(x)` awaits the call in place;
-  `_ = await h;` awaits it and drops the result; a discard of a task that is not awaited
-  (`_ = h;`) is an error.
-  `await h` spends the handle: `h` cannot be used again (`'t' was awaited at 10:11; a task
-  handle is spent by its 'await'`), and every task handle is spent, by `await` or by `move`,
-  on every path before its scope ends (`task 't' is not awaited before this 'return': ...`,
-  `task 't' is not awaited on every path before its scope ends: it is spent on some paths only ...`), and
-  before its variable takes another (`task 't' is replaced before it is awaited: await it (or
-  move it) first`). A `while` loop's condition runs before every iteration, so a task awaited
-  there is awaited in the loop (`'t' is awaited in the loop at 7:3 and not assigned again
-  before the next iteration`). An operand that runs on some paths only (a branch of `if ... then ... else`,
-  the right of `and` or `or`) cannot spend one (`task 't' would be awaited on some paths only:
-  'await' it before the condition`, `task 't' would be moved on some paths only: move it before
-  the condition`).
+- Calling an async function starts the task at once, and the call's value is a future of its
+  result, `future T` ([Futures](#futures-future-t)): written on a local, a parameter or a
+  result, by value, or inferred (`let t: future = f();`, `let t = f();`); a field, a tuple's
+  element, an array's, a type argument, a borrow (`'view' local 'u' cannot name a future: ...`)
+  and a qualifier on either side (`shared future N`, `future shared N`) are errors. It is bound
+  by `let` (`a future is bound by 'let': ...`), and nothing assigns it (`'t' is a future, which
+  nothing assigns: its 'await' makes it its value`).
+  `await t;` waits for the task and makes `t` its value; `await t` in an expression gives the
+  value on, a copy of a Copyable one, which `t` keeps, and a move-only one moved (`'t' gave its
+  value on at its 'await' (9:11), as a move: ...`); `await f(x)` awaits the call in place;
+  `_ = await t;` awaits it and drops the result; a discard of a future that is not awaited
+  (`_ = t;`) is an error. A second `await` is an error (`'t' was awaited at 10:3: it is its
+  value now, an 'int', which is read as 't'`), and every future is awaited, or moved, on every
+  path before its scope ends (`future 't' is not awaited before this 'return': ...`,
+  `future 't' is not awaited on every path before its scope ends: it is spent on some paths
+  only ...`). A `while` loop's condition runs before every iteration, so a future awaited there
+  is awaited in the loop (`'t' is awaited in the loop at 7:3, and the next iteration finds it
+  spent: declare the future in the loop's body`). An operand that runs on some paths only (a
+  branch of `if ... then ... else`, the right of `and` or `or`) cannot spend one (`future 't'
+  would be awaited on some paths only: 'await' it before the condition`, `future 't' would be
+  moved on some paths only: move it before the condition`).
 - An `inout` local or `match` binding live across an `await` names storage the function owns
   (an owned path, or its own `inout` parameter): `'self.n' is reached through 'self'; it cannot
   be borrowed 'inout' across an 'await': another task may change it there` (`through 'shared
@@ -2398,11 +2483,11 @@ one.
   is lent a copy, and is an error when it is not Copyable, unless nothing writes that storage
   (an `atomic` or a `shared` object's). A read in use across an `await` takes a
   reference of its own. A call of an ordinary function that waits is not followed.
-- An `async fn` may fail: `async fn f() -> T ! E` makes a `Task<T ! E>`, its `raise` and
+- An `async fn` may fail: `async fn f() -> T ! E` makes a `future T ! E`, its `raise` and
   failing `try` end the task with the error, and `await` gives the result, which `try await`
   passes up ([Errors](20-errors.md#errors-in-tasks)). A `raise` and a `try` that may fail
-  leave a function as a `return` does, so a task is awaited (or moved) before them too
-  (`task 't' is not awaited before this 'raise': ...`, `task 't' is not awaited before this
+  leave a function as a `return` does, so a future is awaited (or moved) before them too
+  (`future 't' is not awaited before this 'raise': ...`, `future 't' is not awaited before this
   'try', which may pass an error up: ...`); a `try` is checked where each expression it covers
   is evaluated, so `use(await t, try g())` compiles and `use(try g(), await t)` does not. A
   result crosses to the awaiter when its success and its errors do.
@@ -2533,9 +2618,9 @@ one.
   input) is not protected.
 - No channels, no cancellation, no event loop of the program's own, and no `join`: `await` in
   ordinary code blocks the thread.
-- A task handle has one operation, `await`, which spends it; the compiler requires every
-  handle in a variable to be awaited (or moved) before its scope ends, so that no task is
-  dropped while it runs, and does not follow one stored in a field, an element or a tuple.
+- A future has one operation, `await`; the compiler requires every future to be awaited (or
+  moved) before its scope ends, so that no task is dropped while it runs, and a future is held
+  by a variable, a parameter or a result only, never by a field, an element or a tuple.
 - An async method's receiver that is no handle (`atomic`) has to be awaited where the
   call is written. The contents of a `mutex` object are reached only in a `lock` block, where
   `await` is not allowed, so no async method runs on them.
@@ -2566,7 +2651,7 @@ one.
 | Write through an immutable reference | `cfg.name = "x"` with `cfg` a `shared Config` (`'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); cannot assign to its field 'name'`); `c.xs[0] = 1` (`cannot assign to its elements`); through a `shared` field (`field 'cache' is immutable (a 'shared Cache'; write 'shared mutable Cache' to change it)`), a frozen object (`'cfg' is frozen (an 'atomic Config')`); `mark(cfg)` to an `inout` parameter (`it cannot be passed to 'inout' parameter 'n'`); a `match` binding |
 | Non-`view` method on an immutable reference | `cfg.rename("y")`, `ro.get()`, `s.concat("b")` with `s` a `shared Str` (`'s' is immutable (a 'shared Str'; write 'shared mutable Str' to change it); 'concat' is not a 'view fn'`) |
 | Copy into a task | `consume(a)` with `a` a unique `Node` |
-| Task handle | `let t = fib(5);` with no `await` before the scope ends, a `return`, a `raise` or a `try` that may pass an error up; `await t` twice; `await t` in one branch only; `t = fib(4)` before `await t` |
+| Future | `let t = fib(5);` with no `await` before the scope ends, a `return`, a `raise` or a `try` that may pass an error up; `await t` twice; `await t` in one branch only, then a read of `t`; `t.id` before `await t`; `let n = await t;` of a move-only value, then a read of `t`; `t = fib(4)`; `t = fib(4);` with no `let`; `t: view future int`; `future shared Node`, `shared future Node`, `future atomic int`; a field, tuple element, array element or type argument of `future T`; `async fn f() -> future int` |
 | Part that cannot cross | `move j` with a `shared`, `weak`, function-value or `Obj` part; a `shared` result of an `async fn` |
 | Async method | `let t = c.read();` with `c` a unique `Counter` (not awaited where it is called); an override of the other colour; `async fn __init__`; a `view` or `inout` parameter of an `async fn` |
 | Borrow across an `await` | `c: inout = self.n;` used after an `await`; an `inout` arm of `match self.s` with an `await` in it; `await self.pos.bump()` with `pos` a struct field; `await self.nm.size()` with `nm` a struct that is not Copyable |

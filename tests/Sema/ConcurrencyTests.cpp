@@ -73,11 +73,11 @@ size_t countWarnings(const SemaResult &r) {
 
 // -- `async fn` and `await`
 
-// A call of an `async fn` is a `Task<T>` of its result, and `await` of the
-// task is the `T`: a number, bool, char, a reference or nothing.  The task
-// may be awaited where it is called or later, in an `async fn` or not: the
-// design keeps `await` to async code, which the prototype does not check
-// (the samples' `fn main` awaits), so `sync` is clean here.
+// A call of an `async fn` is a `future T` of its result, and `await` of the
+// future is the `T`: a number, bool, char, a reference or nothing.  The
+// future may be awaited where it is called or later, in an `async fn` or
+// not: the design keeps `await` to async code, which the prototype does not
+// check (the samples' `fn main` awaits), so `sync` is clean here.
 TEST(Concurrency, AsyncFnCallsAreTasks) {
   auto r = semaCheck(R"(class Job { name: Str; }
 async fn fib(n: int) -> int {
@@ -112,7 +112,7 @@ async fn main() -> int { return sync(); })");
 // or nothing (no tuple, no optional in the prototype); its parameters are
 // by value (the task outlives the call) and not a value held in memory (a
 // struct, a function value: the task would read the caller's frame).  The
-// task is a `Task<T>`, and `await` takes nothing else; a task of nothing
+// call is a `future T`, and `await` takes nothing else; a future of nothing
 // yields no value.
 TEST(Concurrency, AsyncFnRules) {
   auto r = semaCheck(R"(class Job { name: Str; }
@@ -146,9 +146,9 @@ fn main() -> int {
            "'view" +
            outlives)
               .c_str(),
-          ":13:3: error: initializer of type 'Task<int>' does not match "
+          ":13:3: error: initializer of type 'future int' does not match "
           "declared type 'Str' for variable 's'",
-          ":14:11: error: 'await' takes a task (the result of calling an "
+          ":14:11: error: 'await' takes a future (the result of calling an "
           "'async fn'), not an 'int'",
           ":15:3: error: variable 'v' cannot have type 'void' (the expression "
           "produces no value)"});
@@ -266,9 +266,9 @@ fn main() -> int {
           ":8:1: error: the result type of 'async fn' 'inferred' is not "
           "inferred",
           ":11:11: error: async function 'f' is not a value: call it",
-          ":12:3: error: this task is never awaited",
-          ":14:20: error: task 't' would be awaited on some paths only",
-          ":16:24: error: task 'u' would be awaited on some paths only",
+          ":12:3: error: this future is never awaited",
+          ":14:20: error: future 't' would be awaited on some paths only",
+          ":16:24: error: future 'u' would be awaited on some paths only",
           ":19:11: error: '(if ... then h else c).get()' lends"});
 }
 
@@ -308,21 +308,23 @@ fn main() -> int {
                    ":8:31: error: 'a' was moved at 8:18"});
 }
 
-// A trait's async requirement is met by an async method whose result has
-// the requirement's form, a type argument's too; a method of the other
-// colour is named as written.  A requirement's parameters and result are by
-// value, like every `async fn`'s, and none is a `shared fn`.
+// A trait's async requirement is met by an async method of its colour; a
+// method of the other colour is named as written.  A requirement's
+// parameters and result are by value, like every `async fn`'s, its result
+// is what the future owns (no future, no `atomic` or `mutex` handle), and
+// none is a `shared fn`.  A type argument that makes a method's result such
+// a handle is the method's error.
 TEST(Concurrency, AsyncRequirements) {
   auto r = semaCheck(R"(class Node { v: int; }
 trait AGen<T> { async fn agen() -> T; }
-trait Maker { async view fn make() -> atomic Node; }
+trait Maker { async view fn make() -> Node; }
 trait Count { async view fn count() -> int; }
-class B { h: atomic Node; }
-impl AGen<atomic Node> for B {
-  async fn agen() -> atomic Node { return self.h; }
+class B { h: int; }
+impl AGen<Node> for B {
+  async fn agen() -> Node { return Node(self.h); }
 }
 impl Maker for B {
-  async view fn make() -> atomic Node { return Node(1); }
+  async view fn make() -> Node { return Node(1); }
 }
 impl Count for B {
   view fn count() -> int { return 1; }
@@ -331,12 +333,18 @@ trait Bad {
   async view fn peek(x: view Node) -> int;
   async fn poke() -> view Node;
   async shared fn keep() -> int;
+  async fn frozen() -> atomic Node;
+  async fn later() -> future int;
 }
 class K { n: int; }
 impl K { async shared fn keep() -> int { return 1; } }
+class C { h: atomic Node; }
+impl AGen<atomic Node> for C {
+  async fn agen() -> atomic Node { return self.h; }
+}
 fn main() -> int { return 0; }
 )");
-  EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 8u) << r.Diagnostics;
   expectErrors(
       r,
       {":13:3: error: 'view fn count() -> int' of class 'B' does not match "
@@ -348,7 +356,16 @@ fn main() -> int { return 0; }
        ":18:3: error: 'keep' cannot be both 'async' and a 'shared fn': a "
        "'shared' receiver is aliased on its own thread, and cannot cross to "
        "the task",
-       ":21:10: error: 'keep' cannot be both 'async' and a 'shared fn'"});
+       ":19:3: error: the result of 'async fn' 'frozen' (an 'atomic Node') is "
+       "a handle every thread holds, and a future owns its value: return a "
+       "'Node', and make it 'atomic' once it is awaited",
+       ":20:3: error: 'async fn' 'later' cannot return a future ('future "
+       "int'): a call of it is the future of what it returns; await the inner "
+       "future in the task and return its value ('-> int')",
+       ":23:10: error: 'keep' cannot be both 'async' and a 'shared fn'",
+       ":26:3: error: the result of 'async fn' 'agen' (an 'atomic Node') is a "
+       "handle every thread holds, and a future owns its value: return a "
+       "'Node', and make it 'atomic' once it is awaited"});
   expectCleanLines(r, {":6:", ":7:", ":9:", ":10:"});
 }
 
@@ -376,13 +393,14 @@ fn main() -> int {
 )");
   EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
   expectErrors(
-      r, {":6:21: error: task 't' would be awaited on some paths only: "
-          "'await' it before the condition",
-          ":8:17: error: task 'u' would be awaited on some paths only",
-          ":10:21: error: task 'v' would be moved on some paths only: move it "
-          "before the condition",
-          ":12:21: error: 'await' takes a task (the result of calling an "
-          "'async fn'), not an 'int'"});
+      r,
+      {":6:21: error: future 't' would be awaited on some paths only: "
+       "'await' it before the condition",
+       ":8:17: error: future 'u' would be awaited on some paths only",
+       ":10:21: error: future 'v' would be moved on some paths only: move it "
+       "before the condition",
+       ":12:21: error: 'await' takes a future (the result of calling an "
+       "'async fn'), not an 'int'"});
   expectCleanLines(r, {":13:", ":14:"});
 }
 
@@ -419,9 +437,9 @@ async fn main() -> int { return await f() + await g(); }
 )");
   EXPECT_FALSE(r.Ok);
   for (const char *diag :
-       {":4:7: error: this task is never awaited: 'await' it\n",
-        ":5:3: error: task 't' is not awaited before this 'return'",
-        ":8:11: error: this task is never awaited: 'await' it\n"})
+       {":4:7: error: this future is never awaited: 'await' it\n",
+        ":5:3: error: future 't' is not awaited before this 'return'",
+        ":8:11: error: this future is never awaited: 'await' it\n"})
     EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
                                                            << r.Diagnostics;
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
@@ -501,10 +519,10 @@ class F {
 }
 impl AMaker for F;
 fn main() -> int {
-  t = fresh(1);
+  let t = fresh(1);
   let a = await t;
-  t = plain(2);
-  let b = await t;
+  let t2: future Node = plain(2);
+  let b = await t2;
   let u = if a.id > 0 then fresh(3) else plain(4);
   let c = await u;
   m = await fresh(5);
@@ -520,8 +538,8 @@ fn main() -> int {
                    "calls it, and waits for no task"});
 }
 
-// A `while` loop's condition runs before every iteration: a task awaited or
-// a value moved there is spent in the loop, once.
+// A `while` loop's condition runs before every iteration: a future awaited
+// or a value moved there is spent in the loop, once.
 TEST(Concurrency, AWhileConditionRunsEveryIteration) {
   auto r = semaCheck(R"(class Job { n: int; }
 async fn f(x: int) -> int { return x + 1; }
@@ -537,8 +555,9 @@ fn main() -> int {
 }
 )");
   EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
-  expectErrors(r, {":7:9: error: 't' is awaited in the loop at 7:3 and not "
-                   "assigned again before the next iteration",
+  expectErrors(r, {":7:9: error: 't' is awaited in the loop at 7:3, and the "
+                   "next iteration finds it spent: declare the future in the "
+                   "loop's body",
                    ":9:13: error: 'j' is moved in the loop at 9:3 and not "
                    "assigned again before the next iteration"});
   expectCleanLines(r, {":10:", ":11:"});
@@ -1260,7 +1279,7 @@ fn main() -> int {
   const std::string needs =
       "' does not implement trait 'Copyable', which 'twice' requires of 'T': ";
   const std::string moveOnly =
-      "a unique reference, a 'Str' or a task is move-only";
+      "a unique reference, a 'Str' or a future is move-only";
   // NOLINTBEGIN(bugprone-suspicious-missing-comma)
   expectErrors(r, {":5:1: error: 'Copyable' is built in: a type is Copyable by "
                    "what it "
@@ -1373,7 +1392,7 @@ fn main() -> int {
   // The eleven rejections, and the task `t` of line 31 that the body may
   // not await (line 32) and the function never does: the handle check.
   EXPECT_EQ(r.ErrorCount, 12u) << r.Diagnostics;
-  EXPECT_NE(r.Diagnostics.find(":34:3: error: task 't' is not awaited before "
+  EXPECT_NE(r.Diagnostics.find(":34:3: error: future 't' is not awaited before "
                                "this 'return'"),
             std::string::npos)
       << r.Diagnostics;
@@ -3573,28 +3592,6 @@ TEST(Concurrency, ACellIsNotCaptured) {
           "parameter instead"});
 }
 
-TEST(Concurrency, AwaitKeepsTheFormOfTheResult) {
-  auto r = semaCheck(R"(class R { v: int; }
-async fn cell(x: mutex R) -> mutex R { return x; }
-async fn frozen(x: atomic R) -> atomic R { return x; }
-fn main() -> int {
-  let c: mutex R = R(1);
-  let t = cell(c);
-  let r = await t;
-  let bad = r.v;
-  let f: atomic R = R(2);
-  let u = frozen(f);
-  w: R = await u;
-  lock r as v: view { }
-  return 0;
-}
-)");
-  expectErrors(r, {":8:13: error: 'r' is a 'mutex R'",
-                   "an 'atomic' reference is stored only as 'atomic"
-                   "'"});
-  expectCleanLines(r, {":12:"});
-}
-
 TEST(Concurrency, ADerivedClassThatCannotCrossKeepsItsBaseFromCrossing) {
   auto r = semaCheck(R"(class K { v: int; }
 class Base { v: int; }
@@ -3917,15 +3914,31 @@ fn main() -> int { return 0; }
                {":4:37: error: a 'mutex' keeps the class", "is not a 'mutex'"});
 }
 
-TEST(Concurrency, ATaskHasNoFormUntilItIsAwaited) {
+// A future owns its value: an `async fn` returns no handle every thread
+// holds, and the future itself is no cell.
+TEST(Concurrency, AFutureOwnsItsValueAndHasNoForm) {
   auto r = semaCheck(R"(class N { v: int; }
 async fn lk() -> mutex N { return N(2); }
+async fn at() -> atomic N { return N(2); }
+async fn cell() -> atomic int { return 2; }
+async fn mk() -> N { return N(2); }
 fn main() -> int {
-  lock lk() as y: view { }
+  lock mk() as y: view { }
   return 0;
 }
 )");
-  expectErrors(r, {":4:8: error: 'lk()' is not a 'mutex'"});
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  expectErrors(
+      r, {":2:1: error: the result of 'async fn' 'lk' (a 'mutex N') is a "
+          "handle every thread holds, and a future owns its value: return an "
+          "'N', and make it 'mutex' once it is awaited",
+          ":3:1: error: the result of 'async fn' 'at' (an 'atomic N') is a "
+          "handle every thread holds, and a future owns its value: return an "
+          "'N', and make it 'atomic' once it is awaited",
+          ":4:1: error: the result of 'async fn' 'cell' (an 'atomic int') is "
+          "a handle every thread holds, and a future owns its value: return "
+          "an 'int', and make it 'atomic' once it is awaited",
+          ":7:8: error: 'mk()' is not a 'mutex'"});
 }
 
 TEST(Concurrency, ADerivedClassThatCannotCrossIsFoundOnceAllInstancesExist) {
@@ -3998,6 +4011,120 @@ fn main() -> int {
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
+// A future is held by a `let` local, a parameter or a result: it is
+// returned, handed on (by `move`, to a parameter or a variable), and its
+// `await;` makes the variable its value, which it is read as from there on
+// (written too, where the value is an object).  An expression's `await`
+// copies a Copyable value and moves any other; a future of a result or an
+// optional awaits into it; a lambda reads an awaited future as its value.
+TEST(Concurrency, AFutureIsALocalAParameterOrAResult) {
+  auto r = semaCheck(R"(class Node { id: int; }
+class Gone is Raisable { view fn message() -> Str { return "g"; } }
+async fn count(n: int) -> int { return n * 2; }
+async fn make(id: int) -> Node { return Node(id); }
+async fn word(n: int) -> Str { return "w" + Str(n); }
+async fn tryIt(n: int) -> int ! Gone { if n > 0 { return n; } raise Gone(); }
+async fn maybe(n: int) -> Node? { if n > 0 { return Node(n); } return None; }
+fn start(id: int) -> future Node { return make(id); }
+fn relay(t: future Node) -> future Node { return t; }
+fn hand(t: future Node) -> future Node { let u = move t; return u; }
+fn label(t: future Node) -> int {
+  await t;
+  t.id += 1;
+  return t.id;
+}
+fn main() -> int {
+  let a: future int = count(1);
+  let b: future = make(2);
+  let c = start(3);
+  await a;
+  let a2 = a + 1;
+  let n = label(move b) + label(relay(move c)) + label(hand(start(4)));
+  let w = word(5);
+  let s = await w;
+  let k = count(6);
+  let k2 = await k;
+  let k3 = k + k2;
+  let r: future int ! Gone = tryIt(7);
+  await r;
+  let r2: int ! Gone = move r;
+  let m: future Node? = maybe(8);
+  await m;
+  let m2: Node? = move m;
+  let h = count(9);
+  await h;
+  let f = fn() -> int { return h + 1; };
+  for i in 0..3 {
+    let t = count(i);
+    await t;
+  }
+  return a2 + n + s.len() + k3 + f();
+}
+)");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+}
+
+// What a future is not: a field or a variant's (a future is no part of a
+// value), bare where nothing infers it, of a future, an `async fn`'s
+// result, borrowed, of a form other places share, or assigned.  A copy is
+// refused, and the copy's variable is not reported again as unawaited.
+TEST(Concurrency, WhereAFutureIsRefused) {
+  auto r = semaCheck(R"(class Node { id: int; }
+async fn count(n: int) -> int { return n * 2; }
+async fn make(id: int) -> Node { return Node(id); }
+class Holder { t: future int; }
+enum Slot { Empty, Full(t: future int) }
+fn bare(t: future) -> int { return 0; }
+fn nested(t: future future int) -> int { return 0; }
+async fn wrapped() -> future int { return count(1); }
+fn borrow(t: view future int) -> int { return 0; }
+fn edit(t: inout future int) -> int { return 0; }
+fn locked(t: future mutex Node) -> int { await t; return 0; }
+fn cell(t: future atomic int) -> int { await t; return 0; }
+fn reassign(t: future int) -> int {
+  t = count(2);
+  await t;
+  return t;
+}
+fn main() -> int {
+  let x: future f32 = count(1);
+  let y = make(1);
+  let z = y;
+  return 0;
+}
+)");
+  expectErrors(
+      r,
+      {":4:16: error: field 't' in class 'Holder' cannot be a future: a future "
+       "is held by a variable, a parameter or a result",
+       ":5:25: error: field 't' in variant 'Full' of enum 'Slot' cannot be a "
+       "future: a future is held by a variable, a parameter or a result",
+       ":6:9: error: 'future' needs a type here ('future T'); only a variable "
+       "declaration infers it",
+       ":7:11: error: a future cannot hold a future: 'future int' is awaited "
+       "in the task, and its value returned",
+       ":8:1: error: 'async fn' 'wrapped' cannot return a future ('future "
+       "int'): a call of it is the future of what it returns; await the inner "
+       "future in the task and return its value ('-> int')",
+       ":9:11: error: a future has one owner: parameter 't' takes it by value "
+       "('future T'), not 'view'",
+       ":10:9: error: a future has one owner: parameter 't' takes it by value "
+       "('future T'), not 'inout'",
+       ":11:11: error: a future owns its value, and a 'mutex Node' is a "
+       "handle every thread holds: write 'future Node', and make it 'mutex' "
+       "once it is awaited",
+       ":12:9: error: a future owns its value, and an 'atomic int' is a "
+       "handle every thread holds: write 'future int', and make it 'atomic' "
+       "once it is awaited",
+       ":14:3: error: 't' is a future, which nothing assigns: its 'await' "
+       "makes it its value",
+       ":19:3: error: initializer of type 'future int' does not match "
+       "declared type 'future f32' for variable 'x'",
+       ":21:3: error: cannot copy 'y' (a 'future Node'); write 'move y' to "
+       "transfer it"});
+  EXPECT_EQ(r.ErrorCount, 12u) << r.Diagnostics;
+}
+
 TEST(Concurrency, ATaskIsHeldByAVariable) {
   auto r = semaCheck(R"(async fn ping(n: int) -> int { return n; }
 fn pass<T>(t: T) -> T { return move t; }
@@ -4007,8 +4134,9 @@ fn main() -> int {
   return 0;
 }
 )");
-  expectErrors(r, {"a tuple cannot hold a task yet",
-                   "cannot be a task yet: a task is held by a variable"});
+  expectErrors(r, {"a tuple cannot hold a future",
+                   "cannot be a future: a future is held by a variable, a "
+                   "parameter or a result"});
 }
 
 // A struct, a variant and a tuple hold a cell: the cell is the place's own,
@@ -4385,7 +4513,7 @@ TEST(Concurrency, ABorrowCannotNameATask) {
 async fn main() -> int {
   let t = f(1);
   v: view = t;
-  u = f(2);
+  let u = f(2);
   x: inout = u;
   w: view = f(3);
   let k = fn() -> int { z: view = f(4); return 0; };
@@ -4394,13 +4522,14 @@ async fn main() -> int {
 )");
   EXPECT_FALSE(r.Ok);
   EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
-  const std::string why = "' cannot name a task: a task handle is spent by "
-                          "'await' or 'move', and a borrow does neither\n";
+  const std::string why = "' cannot name a future: a future has one owner, "
+                          "which awaits it or hands it on, and a borrow does "
+                          "neither\n";
   expectErrors(r, {(":4:3: error: 'view' local 'v" + why).c_str(),
                    (":6:3: error: 'inout' local 'x" + why).c_str(),
                    (":7:3: error: 'view' local 'w" + why).c_str(),
                    (":8:25: error: 'view' local 'z" + why).c_str()});
-  // The handles themselves are awaited: nothing more is said of them.
+  // The futures themselves are awaited: nothing more is said of them.
   EXPECT_EQ(r.Diagnostics.find("awaited"), std::string::npos) << r.Diagnostics;
 }
 
@@ -4683,13 +4812,52 @@ fn main() -> int {
   expectCleanLines(r, {":37:", ":43:", ":45:", ":46:", ":48:"});
 }
 
+// A future started in a `lock` block never leaves it: a future is bound by
+// `let`, and the block neither awaits nor returns.  Each is reported as
+// never awaited, whatever its task's body does.
+TEST(Concurrency, AFutureStartedInALockBlockNeverLeavesIt) {
+  auto r = semaCheck(R"(import ::io;
+class Counts { total: int; }
+class Job { c: mutex Counts; n: int; }
+impl Job {
+  async view fn go() -> int { lock self.c as v: inout { v.total += 1; } return 1; }
+  async view fn idle() -> int { return self.n; }
+}
+async fn bump(c: mutex Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
+async fn quiet(n: int) -> int { return n + 1; }
+async fn main() -> int {
+  counts: mutex Counts = Counts(0);
+  let j: atomic = Job(counts, 1);
+  let t = quiet(0);
+  n = await t;
+  lock counts as c: inout {
+    let u = bump(counts);
+    c.total += 10;
+  }
+  lock counts as c: inout { let u = quiet(1); }
+  lock counts as c: inout { let u = j.go(); }
+  lock counts as c: inout { let u = j.idle(); }
+  io::println(n);
+  return 0;
+}
+)");
+  EXPECT_FALSE(r.Ok);
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  const std::string never = ": error: future 'u' is never awaited: every path "
+                            "awaits a future (or moves it) before its scope "
+                            "ends\n";
+  expectErrors(r, {(":16:5" + never).c_str(), (":19:29" + never).c_str(),
+                   (":20:29" + never).c_str(), (":21:29" + never).c_str()});
+}
+
 // A `lock` block starts no task whose body waits: a task may run where it
 // is started (the C backend runs it so), and its body is then the block's,
 // taking the lock the block holds.  A function, a method and an override
-// are followed as a call is; a task that waits for nothing is started.
+// are followed as a call is; a task that waits for nothing is started.  A
+// future that leaves the block does so as an argument, here of a function
+// that awaits it, which the block cannot call either.
 TEST(Concurrency, ALockBlockStartsNoTaskThatWaits) {
-  auto r = semaCheck(R"(import ::io;
-class Counts { total: int; }
+  auto r = semaCheck(R"(class Counts { total: int; }
 class Job { c: mutex Counts; n: int; }
 impl Job {
   async view fn go() -> int { lock self.c as v: inout { v.total += 1; } return 1; }
@@ -4700,44 +4868,40 @@ class Slow extn Base { c: mutex Counts; async view fn step() -> int { lock self.
 async fn bump(c: mutex Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
 async fn quiet(n: int) -> int { return n + 1; }
 async fn relay(n: int) -> int { return await quiet(n); }
+fn spend(t: future int) -> int { await t; return t; }
 async fn main() -> int {
   counts: mutex Counts = Counts(0);
   let j: atomic = Job(counts, 1);
   let b: atomic Base = Base(1);
-  t = quiet(0);
-  n = await t;
   lock counts as c: inout {
-    t = bump(counts);
-    c.total += 10;
+    c.total += spend(bump(counts));
   }
-  n += await t;
-  lock counts as c: inout { t = quiet(1); }
-  n += await t;
-  lock counts as c: inout { t = j.go(); }
-  n += await t;
-  lock counts as c: inout { t = j.idle(); }
-  n += await t;
-  lock counts as c: inout { t = b.step(); }
-  n += await t;
-  lock counts as c: inout { t = relay(1); }
-  n += await t;
-  io::println(n);
+  lock counts as c: inout { c.total += spend(quiet(1)); }
+  lock counts as c: inout { c.total += spend(j.go()); }
+  lock counts as c: inout { c.total += spend(j.idle()); }
+  lock counts as c: inout { c.total += spend(b.step()); }
+  lock counts as c: inout { c.total += spend(relay(1)); }
   return 0;
 }
 )");
   EXPECT_FALSE(r.Ok);
-  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  // Each block's call of `spend` too, which awaits.
+  EXPECT_EQ(r.ErrorCount, 10u) << r.Diagnostics;
   const std::string start =
       "; a 'lock' block cannot start it (a task may run where it is started)\n";
   expectErrors(
       r,
-      {(":20:9: error: 'bump' may wait (it takes a lock)" + start).c_str(),
-       (":26:33: error: 'Job.go' may wait (it takes a lock)" + start).c_str(),
+      {(":18:22: error: 'bump' may wait (it takes a lock)" + start).c_str(),
+       (":21:46: error: 'Job.go' may wait (it takes a lock)" + start).c_str(),
        // `b` may be a `Slow`.
-       (":30:33: error: 'Slow.step' may wait (it takes a lock)" + start)
+       (":23:46: error: 'Slow.step' may wait (it takes a lock)" + start)
            .c_str(),
-       (":32:33: error: 'relay' may wait (it awaits a task)" + start).c_str()});
-  expectCleanLines(r, {":24:", ":28:"});
+       (":24:46: error: 'relay' may wait (it awaits a task)" + start).c_str(),
+       ":20:40: error: 'spend' may wait (it awaits a task); a 'lock' block "
+       "cannot call it"});
+  // What `quiet` and `idle` start waits for nothing.
+  for (const char *line : {":20:46:", ":22:46:"})
+    EXPECT_EQ(r.Diagnostics.find(line), std::string::npos) << r.Diagnostics;
 }
 
 // The note under a `lock` block's error names the instance the block is in:

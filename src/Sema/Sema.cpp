@@ -1123,7 +1123,8 @@ bool Sema::checkTypeArg(const std::string &name, size_t i, ast::Type *arg,
     return false;
   }
   if (ast::isa<ast::TaskType>(arg)) {
-    error(loc, what + " cannot be a task yet: a task is held by a variable");
+    error(loc, what + " cannot be a future: a future is held by a variable, "
+                      "a parameter or a result");
     return false;
   }
   return true;
@@ -1192,7 +1193,9 @@ ast::Type *Sema::resolveType(ast::Type *ty, ast::SourceLocation loc,
   // nested to the limit (docs/grammar.md section 9) recurses through small
   // frames.
   const TypeFlags flags{std::exchange(InferredLengthAllowed, false),
-                        std::exchange(SliceAllowed, false)};
+                        std::exchange(SliceAllowed, false),
+                        std::exchange(FutureAllowed, false),
+                        std::exchange(FutureMode, ast::ParamMode::Value)};
   // Where this annotation's qualifier goes: a whole place's to its
   // declaration (resolveSlot), a part's to the composite holding it
   // (resolvePart).  Cleared first, so a qualifier no declaration took (an
@@ -1209,8 +1212,8 @@ ast::Type *Sema::resolveType(ast::Type *ty, ast::SourceLocation loc,
   // `atomic T`: T is a number, a `bool`, a `char` or a fixed array of them.
   if (auto *at = ast::dyn_cast<ast::AtomicType>(ty))
     return resolveAtomicAnnotation(at, loc, context, flags);
-  if (ast::isa<ast::TaskType>(ty))
-    return ty; // canonical already: never written by a program
+  if (auto *tt = ast::dyn_cast<ast::TaskType>(ty))
+    return resolveTaskAnnotation(tt, loc, context, flags);
   // A result or a set value (docs/language/20-errors.md).
   if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty))
     return resolveResultAnnotation(ty, loc, context);
@@ -1274,6 +1277,8 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
   }
   InferredLengthAllowed = flags.Inferred;
   SliceAllowed = flags.Slice;
+  FutureAllowed = flags.Future;
+  FutureMode = flags.FutureMode;
   ast::Type *inner = resolveType(qt->getInnerType(), loc, context);
   if (!inner)
     return nullptr;
@@ -1340,6 +1345,69 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
   q.FromArgument = substituted;
   slot = q;
   return inner;
+}
+
+// `future T`: the handle of a task, which owns the T it gives its `await`.
+ast::Type *Sema::resolveTaskAnnotation(ast::TaskType *tt,
+                                       ast::SourceLocation loc,
+                                       const TypeContext &context,
+                                       const TypeFlags &flags) {
+  // The type of a call of an `async fn` (taskOf), an interface's or a
+  // checked one's: canonical, its value checked where it was made.
+  if (!tt->getLocation().isValid())
+    return tt;
+  if (!flags.Future) {
+    error(loc, context.str() +
+                   " cannot be a future: a future is held by a variable, a "
+                   "parameter or a result");
+    return nullptr;
+  }
+  if (flags.FutureMode != ast::ParamMode::Value) {
+    error(loc, "a future has one owner: " + context.str() +
+                   " takes it by value ('future T'), not '" +
+                   ast::paramModeName(flags.FutureMode) + "'");
+    return nullptr;
+  }
+  if (!tt->getInnerType()) {
+    error(loc, "'future' needs a type here ('future T'); only a variable "
+               "declaration infers it");
+    return nullptr;
+  }
+  if (auto *nested = ast::dyn_cast<ast::TaskType>(tt->getInnerType())) {
+    error(loc, "a future cannot hold a future: '" + typeName(nested) +
+                   "' is awaited in the task, and its value returned");
+    return nullptr;
+  }
+  ast::Type *inner = resolveType(tt->getInnerType(), loc, context);
+  if (!inner)
+    return nullptr;
+  // What it owns is unique: a form that other places share is made once the
+  // value is awaited, as a unique value converts into it.
+  const ast::Qualifier q = std::exchange(typeSlot(), ast::Qualifier{});
+  if (std::string why = futureValueRefusal(q, inner); !why.empty()) {
+    error(loc, why);
+    return nullptr;
+  }
+  return Ctx.getTaskType(inner);
+}
+
+std::string Sema::futureValueRefusal(ast::Qualifier q, ast::Type *inner) {
+  if (q.isUnique() && !ast::isa<ast::AtomicType>(inner))
+    return {};
+  ast::Type *value = inner;
+  std::string form(q.spelling());
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(inner)) {
+    value = at->getInnerType();
+    form = "atomic";
+  }
+  const std::string held = ast::isa<ast::AtomicType>(inner)
+                               ? typeName(inner)
+                               : qualifiedName(q, inner);
+  return "a future owns its value, and " + detail::article(held) + " " +
+         (q.Form == ast::QualForm::Shared ? "has other owners"
+                                          : "is a handle every thread holds") +
+         ": write 'future " + typeName(value) + "', and make it '" + form +
+         "' once it is awaited";
 }
 
 bool Sema::isAtomicContents(ast::Type *ty) {
@@ -1750,6 +1818,7 @@ ast::Type *Sema::resolveFunctionAnnotation(ast::FunctionType *fnt,
     const std::string n = std::to_string(i + 1);
     const TypeContext what(context, {" parameter ", n});
     SliceAllowed = fnt->getMode(i) != ast::ParamMode::Value;
+    allowFuture(fnt->getMode(i));
     ast::Qualifier q;
     auto *pty = resolvePart(
         Ctx.getQualifiedType(fnt->getParamQual(i), fnt->getParamType(i)), loc,
@@ -1772,6 +1841,7 @@ ast::Type *Sema::resolveFunctionAnnotation(ast::FunctionType *fnt,
   }
   const TypeContext result(context, {" result"});
   ast::Qualifier resultQual;
+  allowFuture();
   auto *ret = resolvePart(
       Ctx.getQualifiedType(fnt->getResultQual(), fnt->getReturnType()), loc,
       result, PartKind::FunctionPart, resultQual);
@@ -2351,6 +2421,19 @@ ast::Type *Sema::ExprChecker::sizedLiteralTarget(const ast::Expr *e,
 
 namespace {
 
+/// What a use of @p recv, of type @p ty, as its value needs first when it
+/// is a future: its `await`.  Empty for any other type.
+std::string awaitFirst(const ast::Type *ty, const ast::Expr *recv) {
+  const auto *tt = ast::dyn_cast<ast::TaskType>(ty);
+  if (!tt)
+    return "";
+  const auto *id = ast::dyn_cast<ast::Identifier>(recv);
+  if (!id || !tt->getInnerType())
+    return ": await it first";
+  return ": 'await " + id->getName() + ";' makes '" + id->getName() +
+         "' its '" + typeName(tt->getInnerType()) + "'";
+}
+
 /// The range of the integer kind @p k as magnitudes: -@p loMagnitude to
 /// @p hi (@p loMagnitude is 0 for an unsigned kind).
 void integerRange(ast::BuiltinType::Kind k, uint64_t &loMagnitude,
@@ -2691,6 +2774,8 @@ ast::Type *Sema::ExprChecker::visitIdentifier(ast::Identifier *node) {
   // value unless its handle is wanted.
   if (ty && !S.checkNotMoved(node->getName(), node->getLocation(), node))
     return nullptr;
+  // A future its `await` made its value (on every path) reads as the value.
+  ty = S.awaitedValueOf(node->getName(), ty);
   if (ty && !S.ParallelStack.empty() &&
       !S.checkParallelRead(node, node->getName(), ty, node->getLocation()))
     return nullptr;
@@ -3097,16 +3182,23 @@ ast::Type *Sema::ExprChecker::visitUnaryExpr(ast::UnaryExpr *node) {
       ast::Type *held = S.CurrentScope->lookup(task->getName());
       if (held && ast::isa<ast::TaskType>(held)) {
         S.error(node->getLocation(),
-                "task '" + task->getName() +
+                "future '" + task->getName() +
                     "' would be awaited on some paths only: 'await' it "
                     "before the condition");
-        // Reported: not again as a task its scope leaves unawaited.
-        if (S.CurrentScope->findOwner(task->getName()))
-          S.MovedVars[S.varKey(task->getName())] =
-              Sema::MovedState{node->getLocation(), false, "await"};
+        S.noteFutureReported(task);
         return nullptr;
       }
     }
+    // A future its `await` made its value is the value now.
+    if (const auto *id = ast::dyn_cast<ast::Identifier>(operand);
+        id && !id->isFunctionRef()) {
+      if (ast::Type *held = S.CurrentScope->lookup(id->getName());
+          held && ast::isa<ast::TaskType>(held) &&
+          S.CurrentScope->findOwner(id->getName()) &&
+          !S.checkNotAwaited(id->getName(), node->getLocation(), node))
+        return nullptr;
+    }
+    const bool statement = std::exchange(S.AwaitStatement, nullptr) == node;
     const ast::Expr *savedOperand = std::exchange(S.AwaitOperand, operand);
     ast::Type *t = visit(operand);
     S.AwaitOperand = savedOperand;
@@ -3115,7 +3207,8 @@ ast::Type *Sema::ExprChecker::visitUnaryExpr(ast::UnaryExpr *node) {
     auto *tt = ast::dyn_cast<ast::TaskType>(t);
     if (!tt) {
       S.error(node->getLocation(),
-              "'await' takes a task (the result of calling an 'async fn'), "
+              "'await' takes a future (the result of calling an 'async "
+              "fn'), "
               "not a '" +
                   typeName(t) + "'");
       return nullptr;
@@ -3123,8 +3216,14 @@ ast::Type *Sema::ExprChecker::visitUnaryExpr(ast::UnaryExpr *node) {
     // Other tasks run while this one waits: what it borrowed `inout` from
     // storage it does not own may change under it.
     S.checkBorrowsAcrossWait(node);
-    // `await t` spends the variable's handle (the prototype's typestate):
-    // a second await, or any use after, is an error, as after a move.
+    ast::Type *value = tt->getInnerType();
+    if (auto *qt = ast::dyn_cast<ast::QualifiedType>(value))
+      value = qt->getInnerType();
+    // `await t` makes the future variable its value: what `t` reads after
+    // is the value (visitIdentifier), and a second `await` is an error.  A
+    // statement's keeps it there, as does one whose value is Copyable (its
+    // value is a copy); any other gives the value on, which leaves `t` as a
+    // move does.
     if (const auto *id = ast::dyn_cast<ast::Identifier>(operand);
         id && !id->isFunctionRef() && id->getName() != names::kSelf &&
         S.CurrentScope->findOwner(id->getName())) {
@@ -3134,12 +3233,12 @@ ast::Type *Sema::ExprChecker::visitUnaryExpr(ast::UnaryExpr *node) {
         S.error(node->getLocation(), why + "; it cannot be awaited");
         return nullptr;
       }
-      S.MovedVars[S.varKey(id->getName())] =
-          Sema::MovedState{node->getLocation(), false, "await"};
+      const bool keeps = statement || S.isCopyable(value);
+      S.MovedVars[S.varKey(id->getName())] = Sema::MovedState{
+          node->getLocation(), false, keeps ? "await" : "await-out"};
+      node->setAwaitStores(keeps);
     }
-    if (auto *qt = ast::dyn_cast<ast::QualifiedType>(tt->getInnerType()))
-      return qt->getInnerType();
-    return tt->getInnerType();
+    return value;
   }
   if (node->getOpcode() == ast::UnaryOpcode::Move) {
     S.LiteralExpectation = nullptr;
@@ -4536,8 +4635,9 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
   if (ast::Type *out = nullptr; S.resultMethodCall(node, recvTy, out))
     return out;
   if (!ct && !vt) {
-    S.error(node->getLocation(),
-            "method call on non-class type '" + typeName(recvTy) + "'");
+    S.error(node->getLocation(), "method call on non-class type '" +
+                                     typeName(recvTy) + "'" +
+                                     awaitFirst(recvTy, node->getReceiver()));
     return nullptr;
   }
 
@@ -4885,7 +4985,8 @@ Sema::ExprChecker::visitMemberAccessExpr(ast::MemberAccessExpr *node) {
   if (!ct) {
     S.error(node->getLocation(), "member access '." + node->getFieldName() +
                                      "' on non-class type '" +
-                                     typeName(recvTy) + "'");
+                                     typeName(recvTy) + "'" +
+                                     awaitFirst(recvTy, node->getReceiver()));
     return nullptr;
   }
 
@@ -5511,8 +5612,10 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
       continue;
     }
     if (ast::isa<ast::TaskType>(ty)) {
-      S.error(elem->getLocation(), "a tuple cannot hold a task yet: a task "
-                                   "is held by a variable");
+      S.error(elem->getLocation(), "a tuple cannot hold a future: a future "
+                                   "is held by a variable, a parameter or "
+                                   "a result");
+      S.noteFutureReported(elem);
       ok = false;
       continue;
     }
@@ -6761,7 +6864,7 @@ bool Sema::visitEnumDecl(ast::EnumDecl *node) {
 bool Sema::visitCompoundStmt(ast::CompoundStmt *node) {
   ScopeGuard guard(*this);
   const bool ok = visitStatements(node->getStatements());
-  // The block's task handles are spent where it ends (the prototype); a
+  // The block's futures are spent where it ends (the prototype); a
   // `return`, `break` or `continue` that left it checked them itself.
   if (ok && !FlowEnded)
     checkTasksAwaited(CurrentScope, nullptr, node->getLocation());
@@ -6787,15 +6890,21 @@ bool Sema::visitDeclStmt(ast::DeclStmt *node) {
 }
 
 bool Sema::visitExprStmt(ast::ExprStmt *node) {
-  // Type-check the expression; we discard the type.
+  // Type-check the expression; we discard the type.  An `await t;` keeps the
+  // value in `t`, which is no value dropped.
+  AwaitStatement = node->getExpr();
   ast::Type *ty = resolveExprType(node->getExpr());
+  AwaitStatement = nullptr;
   if (!ty)
     return false;
+  if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(node->getExpr());
+      u && u->getOpcode() == ast::UnaryOpcode::Await && u->awaitStores())
+    return true;
   if (ast::isa<ast::TaskType>(ty)) {
     // At the expression, as Rule 2's error is: a discard (`_ = f();`)
     // starts the statement at its `_` or `let`.
     error(node->getExpr()->getLocation(),
-          "this task is never awaited: 'await' it");
+          "this future is never awaited: 'await' it");
     return false;
   }
   // A result is never dropped (docs/language/20-errors.md, rule 2).
@@ -6998,14 +7107,21 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
       declarePoisoned(CurrentScope, varName);
       return false;
     }
+    // A future is bound once, by a `let` (visitVarDecl).
+    if (ast::isa<ast::TaskType>(valTy)) {
+      error(node->getLocation(), "a future is bound by 'let': write 'let " +
+                                     varName + " = ...'; its 'await' makes '" +
+                                     varName +
+                                     "' its value, and nothing assigns it");
+      declarePoisoned(CurrentScope, varName);
+      return false;
+    }
     // The prototype: the new variable adopts the value's qualifier.
     const ast::Qualifier q =
         sharesStorage(valTy) ? qualifierOf(node->getValue()) : ast::Qualifier{};
     CurrentScope->set(varName, valTy, q);
     noteWritten(varName, nullptr, node->getValue());
     DeclLoopDepth[varKey(CurrentScope, varName)] = LoopDepth;
-    if (ast::isa<ast::TaskType>(valTy))
-      TaskLocals[varKey(CurrentScope, varName)] = node->getLocation();
     if (!checkQualifiedFlow(q, node->getValue(), "variable '" + varName + "'",
                             node->getLocation(), /*implicitMove=*/false,
                             /*materialize=*/true, /*stored=*/true))
@@ -7015,18 +7131,14 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
 
   if (!checkReassignable(varName, node->getLocation()))
     return false;
-  // A task handle is spent before the variable takes another (the
-  // prototype): a handle dropped unawaited has no one to wait for it.
+  // A future (a parameter's: a local's is a `let`) is bound once, and its
+  // `await` makes the variable its value.
   if (ast::Type *heldTy = owner->lookup(varName);
       heldTy && ast::isa<ast::TaskType>(heldTy)) {
-    auto spent = MovedVars.find(varKey(owner, varName));
-    if (spent == MovedVars.end() || spent->second.Maybe) {
-      error(node->getLocation(),
-            "task '" + varName +
-                "' is replaced before it is awaited: await it (or move it) "
-                "first");
-      return false;
-    }
+    error(node->getLocation(), "'" + varName +
+                                   "' is a future, which nothing assigns: its "
+                                   "'await' makes it its value");
+    return false;
   }
   MovedVars.erase(varKey(owner, varName)); // assigned again after a move
   auto *varTy = owner->lookup(varName);
@@ -7196,7 +7308,7 @@ bool Sema::visitReturnStmt(ast::ReturnStmt *node) {
       error(node->getReturnValue()->getLocation(), why);
       return false;
     }
-    // Every task handle of the function is spent before it returns (the
+    // Every future of the function is spent before it returns (the
     // prototype); the result's own flow spent one returned as it is.
     checkTasksAwaitedUpTo(FunctionScope ? FunctionScope->Parent : nullptr,
                           "return", node->getLocation());
@@ -7488,7 +7600,7 @@ bool Sema::visitBreakStmt(ast::BreakStmt *node) {
           "'break' cannot be used in a 'parallel for' body");
     return false;
   }
-  // The moves so far leave the loop by this path; the task handles of the
+  // The moves so far leave the loop by this path; the futures of the
   // scopes inside the loop are spent before it (the prototype).
   if (!LoopMoveStack.empty()) {
     checkTasksAwaitedUpTo(LoopMoveStack.back().Outer, "break",
@@ -7512,7 +7624,7 @@ bool Sema::visitContinueStmt(ast::ContinueStmt *node) {
   if (ParallelStack.size() > ReturnParallelBase &&
       LoopDepth <= ParallelStack.back().LoopBase)
     ParallelStack.back().SawContinue = true;
-  // The next iteration starts here; the task handles of the scopes inside
+  // The next iteration starts here; the futures of the scopes inside
   // the loop are spent before it (the prototype).
   if (!LoopMoveStack.empty()) {
     checkTasksAwaitedUpTo(LoopMoveStack.back().Outer, "continue",
@@ -7706,6 +7818,7 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
   if (node->getReturnType()) {
     TypeContext what("function '" + node->getName() + "' return type");
     what.setFunction(node);
+    allowFuture();
     const SlotType ret =
         resolveSlot(node->getReturnType(), node->getLocation(), what);
     retTy = ret.Ty;
@@ -7746,6 +7859,7 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
       return false;
     }
     SliceAllowed = p.Mode != ast::ParamMode::Value; // or a slice
+    allowFuture(p.Mode);
     TypeContext what("parameter '" + p.getName() + "'");
     what.setFunction(node);
     const auto [ty, q] = resolveValueSlot(p.ParamType, p.Loc, what);
@@ -7803,7 +7917,7 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
       ErroneousNames.insert(node->getName());
       return false;
     }
-    callTy = taskOf(node->getResultQual(), retTy);
+    callTy = taskOf(retTy);
   }
   // An instance's name was free above, but its signature may have made the
   // type of that very name since (`fn Buffer<T>(x: T) -> mem::Buffer<T>`):
@@ -8006,6 +8120,7 @@ bool Sema::visitFuncDecl(ast::FuncDecl *node) {
   const bool inferring = node->hasInferredResult() && !node->getReturnType();
   ast::Type *retTy = inferring ? nullptr : Ctx.getVoidTy();
   if (node->getReturnType()) {
+    allowFuture();
     retTy = resolveType(node->getReturnType(), node->getLocation(),
                         "function '" + node->getName() + "' return type");
   }
@@ -8023,7 +8138,7 @@ bool Sema::visitFuncDecl(ast::FuncDecl *node) {
   {
     ScopeGuard guard(*this);
     declareParams(node, paramTypes);
-    // The concurrency prototype: the function's own moves, task handles,
+    // The concurrency prototype: the function's own moves, futures,
     // loop depths and result qualifier.
     Scope *savedFunctionScope = std::exchange(FunctionScope, CurrentScope);
     std::unordered_map<std::string, ast::SourceLocation> savedTasks =
@@ -8045,7 +8160,7 @@ bool Sema::visitFuncDecl(ast::FuncDecl *node) {
       DeclLoopDepth[varKey(CurrentScope, p.getName())] = 0;
     TryBarrier ownCalls(*this); // checked in the middle of another body
     bool ok = visitBody(node->getBody()->getStatements());
-    // The function's task handles are spent where its body ends.
+    // The function's futures are spent where its body ends.
     if (ok && !FlowEnded)
       checkTasksAwaited(CurrentScope, nullptr, node->getLocation());
     FunctionScope = savedFunctionScope;
@@ -8365,6 +8480,7 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
   // The annotation as written, before the canonical type is written back:
   // what it writes with a type parameter (noteWritten).
   const ast::Type *annotation = node->getType();
+  const unsigned declErrors = Diags.getErrorCount() + SuppressedFollowOns;
   // The name must not shadow a type, a function or a reserved name (#126);
   // a function's is poisoned, as in visitAssignStmt.
   if (!checkBinderName(node->getName(), node->getLocation()) ||
@@ -8411,9 +8527,18 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     }
   }
 
+  // `let t: future = count();`: a future of the initializer's type.
+  bool bareFuture = false;
+  if (auto *tt = ast::dyn_cast<ast::TaskType>(node->getType());
+      tt && !tt->getInnerType() && node->getInitExpr()) {
+    bareFuture = true;
+    node->setType(nullptr);
+  }
+
   if (node->getType()) {
     // and a length may be `_` where an initializer gives it
     InferredLengthAllowed = node->getInitExpr() != nullptr;
+    allowFuture(node->getMode());
     ResolvingWeakDecl = node->isWeak();
     TypeContext what("variable '" + node->getName() + "'");
     what.setFunction(enclosingFunction());
@@ -8476,16 +8601,37 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
         declarePoisoned(CurrentScope, node->getName());
       return false;
     }
-    // A task handle is spent by `await` or `move`, and a borrow does
-    // neither: a borrow of a variable's handle could do nothing, and one of
-    // a call's own task would be its only name, never awaited.
+    if (bareFuture && !ast::isa<ast::TaskType>(initTy)) {
+      error(node->getLocation(),
+            "'future' alone takes a future's type from the initializer, and "
+            "it is a '" +
+                typeName(initTy) +
+                "': a future is what a call of an 'async fn' gives");
+      declarePoisoned(CurrentScope, node->getName());
+      return false;
+    }
+    // A future is bound once, and its `await` makes the variable its value:
+    // the variable is a `let`, never another future's.
+    if (ast::isa<ast::TaskType>(initTy) &&
+        node->getMode() == ast::ParamMode::Value && !node->isLet()) {
+      error(node->getLocation(),
+            "a future is bound by 'let': write 'let " + node->getName() +
+                (annotation ? std::string(": ") + typeName(initTy) : "") +
+                " = ...'; its 'await' makes '" + node->getName() +
+                "' its value, and nothing assigns it");
+      declarePoisoned(CurrentScope, node->getName());
+      return false;
+    }
+    // A future has one owner, which awaits it or hands it on, and a borrow
+    // does neither: a borrow of a variable's future could do nothing, and
+    // one of a call's own would be its only name, never awaited.
     if (node->getMode() != ast::ParamMode::Value &&
         ast::isa<ast::TaskType>(initTy)) {
       error(node->getLocation(),
             std::string("'") + ast::paramModeName(node->getMode()) +
                 "' local '" + node->getName() +
-                "' cannot name a task: a task handle is spent by 'await' or "
-                "'move', and a borrow does neither");
+                "' cannot name a future: a future has one owner, which "
+                "awaits it or hands it on, and a borrow does neither");
       declarePoisoned(CurrentScope, node->getName());
       return false;
     }
@@ -8529,6 +8675,10 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
                     qualifiedName(qual, declTy) + "' for variable '" +
                     node->getName() + "'");
         CurrentScope->set(node->getName(), declTy, qual);
+        // Reported: a future read as its value, never as one left unawaited.
+        if (ast::isa<ast::TaskType>(declTy))
+          MovedVars[varKey(CurrentScope, node->getName())] =
+              MovedState{node->getLocation(), false, "await"};
         return false;
       }
     } else {
@@ -8680,8 +8830,15 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
   CurrentScope->declare(node->getName(), declTy, qual);
   noteWritten(node->getName(), annotation, node->getInitExpr(),
               annotation ? writtenDecl(node) : nullptr);
-  if (ast::isa<ast::TaskType>(declTy))
-    TaskLocals[varKey(CurrentScope, node->getName())] = node->getLocation();
+  // A future whose declaration is reported (a copy, a borrow) is never
+  // reported again as one left unawaited.
+  if (ast::isa<ast::TaskType>(declTy)) {
+    if (Diags.getErrorCount() + SuppressedFollowOns == declErrors)
+      TaskLocals[varKey(CurrentScope, node->getName())] = node->getLocation();
+    else
+      MovedVars[varKey(CurrentScope, node->getName())] =
+          MovedState{node->getLocation(), false, "await"};
+  }
   return checkLocalBorrow(node) && viewOk;
 }
 
@@ -8828,7 +8985,8 @@ bool Sema::visitMemberAssignStmt(ast::MemberAssignStmt *node) {
     if (!ct) {
       error(node->getLocation(), "member assignment '." + node->getFieldName() +
                                      "' on non-class type '" +
-                                     typeName(recvTy) + "'");
+                                     typeName(recvTy) + "'" +
+                                     awaitFirst(recvTy, node->getReceiver()));
       return false;
     }
 

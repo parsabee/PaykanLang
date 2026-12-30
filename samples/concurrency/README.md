@@ -145,15 +145,15 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
   an owned variable (through unique fields only; `shared` and `weak`
   fields, values and fields of a borrow are errors) and ends the
   variable; `move` before a temporary does nothing.
-* **Task handles**: `await t` spends `t` (a later use is an error naming
-  the await), and every task handle in a variable is spent, by `await` or
-  by `move`, on every path before its scope ends and before the variable
-  takes another task: `task 't' is not awaited before this 'return'`,
-  `task 't' is not awaited on every path before its scope ends: it is spent on some
-  paths only`, `task 't' is replaced before it is awaited`.  The design's
-  typestate reduced to the one operation the prototype has (no `join`,
-  `cancel` or `detach`), so that no task is dropped while it runs; a
-  handle stored in a field, an element or a tuple is not followed.
+* **Futures**: a call of an `async fn` is a `future T`, bound by `let`, a
+  parameter or a result, and nothing assigns it.  `await t;` makes `t` its
+  value (a second await is an error naming the first), and every future is
+  awaited, or handed on by `move`, on every path before its scope ends:
+  `future 't' is not awaited before this 'return'`, `future 't' is not
+  awaited on every path before this 'return': it is spent on some paths
+  only`.  The design's typestate reduced to the one operation this version
+  has (no `join`, `cancel` or `detach`), so that no task is dropped while
+  it runs; a future is never a field, an element or a tuple's part.
 * **The send check**: at an async call's arguments, at the declaration of
   an `async fn`'s result, and at every conversion to `atomic` or
   `mutex`.  A number, a `Str`, a cell, a handle and a unique class,
@@ -238,8 +238,8 @@ a program) and prints the same output.
 
 Postponed to v0.5 with the async runtime (#362): channels, `task::spawn`
 and `task::spawnOn`, event loops pinned per thread, cancellation, timers,
-and the task-handle typestate beyond `await` (a task handle in a field, an
-element or a tuple is not followed by the await check).
+and the task-handle typestate beyond `await` (`join`, `cancel` and
+`detach`).
 
 No migration tool: `paykan migrate`, the design's rewriter of v0.3 programs,
 is not built and is not part of v0.4 (docs/design/concurrency.md,

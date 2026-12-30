@@ -661,11 +661,11 @@ TEST(ConcurrencyInterchange, AtomicTypes) {
   EXPECT_EQ(write(*back), text);
 
   // Without locations; `(atomic-type ...)`, which a reader of its own may
-  // write; and a task's type.
+  // write; and a future's type, written (`future int`) and bare (`future`).
   ast::TranslationUnit *hand =
       read(fnOf("(decl (var \"n\" (atomic-type (named-type \"int\")) (int 0))) "
                 "(decl (var \"t\" (task-type (named-type \"int\")) (ident "
-                "\"x\")))"),
+                "\"x\"))) (decl (var \"u\" (task-type) (ident \"x\")))"),
            ctx, error);
   ASSERT_NE(hand, nullptr) << error;
   const std::string handDump = dump(hand);
@@ -674,6 +674,13 @@ TEST(ConcurrencyInterchange, AtomicTypes) {
   EXPECT_NE(handDump.find("TaskType\n"), std::string::npos) << handDump;
   const std::string again = write(*hand);
   EXPECT_NE(again.find("(task-type\n"), std::string::npos) << again;
+  EXPECT_NE(again.find("(task-type)"), std::string::npos) << again;
+  const auto &stmts = hand->getFuncDecls()[0]->getBody()->getStatements();
+  ASSERT_EQ(stmts.size(), 3u);
+  const auto *bare =
+      ast::cast<ast::VarDecl>(ast::cast<ast::DeclStmt>(stmts[2])->getDecl());
+  ASSERT_TRUE(ast::isa<ast::TaskType>(bare->getType()));
+  EXPECT_EQ(ast::cast<ast::TaskType>(bare->getType())->getInnerType(), nullptr);
   // Written back as the qualifier, the one spelling.
   EXPECT_NE(again.find("\"atomic\""), std::string::npos) << again;
   ast::ASTContext ctx2;
@@ -691,7 +698,9 @@ TEST(ConcurrencyInterchange, AtomicTypes) {
         Case{"(atomic-type (int 1))", "(int ...) is not a type"},
         Case{"(atomic-type (named-type \"int\") (named-type \"int\"))",
              "unexpected field in (atomic-type ...)"},
-        Case{"(task-type)", "(task-type ...) is missing the inner type"}})
+        Case{"(task-type 3)", "expected a list: the inner type"},
+        Case{"(task-type (named-type \"int\") (named-type \"int\"))",
+             "unexpected field in (task-type ...)"}})
     expectRejected(paramOf(c.Type), c.Error);
 }
 

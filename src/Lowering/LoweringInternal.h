@@ -1693,6 +1693,30 @@ private:
   /// (zero without one), declared in the current scope: its local.
   pir::LocalId declareMemVar(const std::string &name, ast::Type *ty,
                              ast::Expr *init);
+  /// Whether the argument @p arg of a parameter of type @p paramTy is passed
+  /// as its address: an `inout` one's, of a type other than a future's (a
+  /// task, a `ptr` too).
+  static bool passedByAddress(pir::Type paramTy, const ast::Expr *arg) {
+    return paramTy == pir::Type::Ptr &&
+           !ast::isa<ast::TaskType>(
+               const_cast<ast::Expr *>(arg)->getResolvedType());
+  }
+  /// The zero of @p ty: what a variable without an initializer starts as.
+  Val zeroValue(pir::Type ty);
+  /// The slot that holds the task of the future @p name (declareFuture).
+  static std::string futureHandleName(const std::string &name) {
+    return name + ".future";
+  }
+  /// A future @p name of type @p tt, whose task is @p task: the task in the
+  /// slot futureHandleName names, which a read of the future as a future
+  /// loads, and @p name's own slot, empty until an `await t;` stores the
+  /// value there (emitAwaitInPlace).
+  void declareFuture(const std::string &name, ast::TaskType *tt,
+                     const Val &task);
+  /// `await t` of a future variable that keeps its value
+  /// (ast::UnaryExpr::awaitStores): the value goes to t's slot, and, when
+  /// @p wantValue, the expression is a copy of it.
+  Val emitAwaitInPlace(ast::UnaryExpr *node, bool wantValue);
   /// Copy the value of @p value into the place of type @p placeTy at
   /// @p dst (an assignment: @p value may read @p dst), which the code a
   /// release runs may reach when @p reached (placeMayBeReached).  The value

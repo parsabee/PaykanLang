@@ -3657,9 +3657,10 @@ TEST(ErrorResultCodeGen, AVariableReturnedIntoACellOrFrozenResultLeaves) {
   // A local or a by-value parameter a `return` hands on into a `mutex` or
   // an `atomic` result leaves with its bytes (#494): through a
   // conditional's branch (of two locals, or of a local and a call), and as
-  // the value an optional or an outer result wraps, from a function, a
-  // lambda and an `async fn`.  The freeze finds one owner, and the cell
-  // holds the only reference.
+  // the value an optional or an outer result wraps, from a function and a
+  // lambda; an `async fn`'s value, which its future owns, is frozen once it
+  // is awaited.  The freeze finds one owner, and the cell holds the only
+  // reference.
   EXPECT_EQ(run(R"pkn(class Node { id: int; }
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "D"; }
@@ -3696,7 +3697,7 @@ fn pickM(c: int) -> (mutex Node ! D)? {
   y = make(10);
   return if c > 0 then x else y;
 }
-async fn later(c: int) -> (atomic Node ! D)? {
+async fn later(c: int) -> (Node ! D)? {
   x = make(11);
   y = make(12);
   return if c > 0 then x else y;
@@ -3714,7 +3715,7 @@ fn main() -> int {
     return x;
   };
   match f(1) { v: atomic Node ! D { io::print(Str(idA(v)) + " "); } ! e: D { } }
-  match await later(0) { v: atomic Node ! D { io::println(Str(idA(v))); } None { } }
+  match await later(0) { v: Node ! D { io::println(Str(idA(move v))); } None { } }
   return 0;
 }
 )pkn",

@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include "Names.h"
+
 #include <string_view>
 
 namespace paykan::frontend {
@@ -19,17 +21,21 @@ namespace paykan::frontend {
 /// digits and `_`, and is none of these.  The AST interchange reader holds a
 /// plugin's names to it (isIdentifier).
 inline constexpr std::string_view kKeywords[] = {
-    "import", "as", "class", "struct", "enum", "match", "fn", "native",
-    "return", "if", "then", "else", "elif", "while", "for", "break", "continue",
-    "True", "False", "None", "_", "view", "inout", "let", "weak", "static",
-    "trait", "final",
+    names::kKwImport, names::kKwAs, names::kKwClass, names::kKwStruct,
+    names::kKwEnum, names::kKwMatch, names::kKwFn, names::kKwNative,
+    names::kKwReturn, names::kKwIf, names::kKwThen, names::kKwElse,
+    names::kKwElif, names::kKwWhile, names::kKwFor, names::kKwBreak,
+    names::kKwContinue, names::kKwTrue, names::kKwFalse, names::kKwNone,
+    names::kKwUnderscore, names::kKwView, names::kKwInout, names::kKwLet,
+    names::kKwWeak, names::kKwStatic, names::kKwTrait, names::kKwFinal,
     // Logical operators (docs/grammar.md section 3).
-    "and", "or", "not",
-    // The concurrency prototype (docs/design/concurrency.md).
-    "move", "async", "await", "parallel", "atomic", "shared", "mutex", "lock",
-    "mutable",
+    names::kKwAnd, names::kKwOr, names::kKwNot,
+    // Concurrency (docs/language/19-concurrency.md).
+    names::kKwMove, names::kKwAsync, names::kKwAwait, names::kKwParallel,
+    names::kKwAtomic, names::kKwShared, names::kKwMutex, names::kKwLock,
+    names::kKwMutable, names::kKwFuture,
     // Error results (docs/language/20-errors.md).
-    "raise", "try"};
+    names::kKwRaise, names::kKwTry};
 
 /// Whether @p s is one of the grammar's keywords (kKeywords).
 inline bool isKeyword(std::string_view s) {

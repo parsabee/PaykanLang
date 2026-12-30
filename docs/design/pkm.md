@@ -386,8 +386,8 @@ or `char` it holds, `atomic int`, then one length for a cell of an array,
 length belongs to the cell, as the source grammar reads it).  The handle
 is the type of a parameter, a result or a class's field, and a part of
 another type where Sema lets it be one: a tuple's element, a function
-type's parameter and result `(atomic int) -> atomic int`, a task's result
-`async Task<atomic int>`, a type argument `Slot<atomic int[3]>`.  A `?`
+type's parameter and result `(atomic int) -> atomic int`, a type argument
+`Slot<atomic int[3]>`.  A `?`
 after it is the optional handle a template's `T?` makes of a cell, `atomic
 int?`, the only suffix a cell takes (Sema has no array and no slice of
 handles); the optional handle takes the suffixes of any type, `atomic
@@ -420,10 +420,9 @@ reads as having no modes and returning copies.  A `FUNC` record of a
 `native fn` (docs/language/03-functions.md, "Native Functions") adds a
 `u8` flags byte after its result mode, bit 0 for a native function, bit 1
 for a par-safe one (Sema::checkParSafety: a `parallel for` body may call
-it), bit 2 for an `async fn`, whose result type is its task, spelled `async
-Task<T>` (its modes and its result mode are then written too; a task is
-spelled so wherever it is in a type, `(int) -> async Task<int>`, as a class
-may be named `Task`), bit 3 for one that waits (a `lock` block cannot call
+it), bit 2 for an `async fn`, whose result type is its future, spelled
+`future T` (its modes and its result mode are then written too; a future is
+spelled so wherever it is in a type, `(int) -> future int`), bit 3 for one that waits (a `lock` block cannot call
 it: it takes a lock, runs a `parallel for`, awaits a task or blocks on
 input, itself or through its calls, or it calls what its module could not
 resolve; docs/design/concurrency.md, "`mutex` and `lock` blocks"); a reader

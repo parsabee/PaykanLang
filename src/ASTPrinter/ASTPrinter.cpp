@@ -594,8 +594,10 @@ void ASTPrinter::visitAtomicArrayType(AtomicArrayType *node) {
 void ASTPrinter::visitTaskType(TaskType *node) {
   header("TaskType", node);
   OS << "\n";
-  ChildScope cs(*this, true);
-  visit(node->getInnerType());
+  if (node->getInnerType()) { // `future` alone where the type is inferred
+    ChildScope cs(*this, true);
+    visit(node->getInnerType());
+  }
 }
 
 void ASTPrinter::visitQualifiedType(QualifiedType *node) {

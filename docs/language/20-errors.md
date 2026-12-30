@@ -801,9 +801,9 @@ Evaluation runs left to right as everywhere ([Evaluation order](02-basics.md#eva
 and the first covered expression that fails ends the statement: nothing to its right runs.
 
 A `try` must cover something that can fail: `'try' covers no result: 'n' returns 'int', which
-cannot fail` (for a variable, `'y' is an 'int', which cannot fail`). A task is not a result:
-`try fetch()` of an `async fn` is `'try' covers no result: 'fetch' returns a task
-('Task<int ! A>'); write 'try await' before the call`.
+cannot fail` (for a variable, `'y' is an 'int', which cannot fail`). A future is not a result:
+`try fetch()` of an `async fn` is `'try' covers no result: 'fetch' returns a future
+('future int ! A'); write 'try await' before the call`.
 
 ## Rule 2: a result is not dropped
 
@@ -857,7 +857,7 @@ Rule 2 is about a call whose value is thrown away where it is made. It does not 
   ([Generic code](#generic-code)).
 - **An override** declares exactly the set of the method it overrides (`override of 'P.m() ->
   int ! A' has incompatible signature 'Q.m() -> int'`): one vtable slot has one result.
-- **`async fn f() -> T ! E`** makes a `Task<T ! E>`, and `await` gives the `T ! E`.
+- **`async fn f() -> T ! E`** makes a `future T ! E`, and `await` gives the `T ! E`.
 - **A module's interface** ([Modules](15-modules.md)) holds its functions' sets; an
   importer names their errors as any type, `lib::NotFound`.
 
@@ -1380,8 +1380,8 @@ moved) before them on every path, as before a `return`:
 
 | Situation | Message |
 |---|---|
-| a task not awaited before a `raise` | `task 't' is not awaited before this 'raise': a task handle is spent by 'await' (or 'move') on every path before its scope ends` |
-| a task not awaited before a `try` | `task 't' is not awaited before this 'try', which may pass an error up: a task handle is spent by 'await' (or 'move') on every path before its scope ends` |
+| a future not awaited before a `raise` | `future 't' is not awaited before this 'raise': every path awaits a future (or moves it) before its scope ends` |
+| a future not awaited before a `try` | `future 't' is not awaited before this 'try', which may pass an error up: every path awaits a future (or moves it) before its scope ends` |
 
 A `try` is checked where each expression it covers is evaluated: `use(await t, try g())`
 awaits `t` first and compiles, and `use(try g(), await t)` does not. [Errors in
@@ -1426,7 +1426,7 @@ cannot grow panics (`out of memory: ...`).
 | `'A' from 'f' is not handled, and 'g' does not return it ('-> int'): handle it with 'match', or declare it ('-> int ! A')` | rule 1: a `try`, a `raise` of a set value, or a `return` of a result with undeclared errors |
 | the rows of [Rule 1](#rule-1-every-error-that-leaves-a-function-is-declared)'s table | `main`, `__init__`, `__deinit__`, `lock`, `parallel for`, trait implementations, overrides, borrowed results, lambdas |
 | `'try' covers no result: 'n' returns 'int', which cannot fail` (`'y' is an 'int', ...`) | a `try` whose operand holds nothing that can fail |
-| `'try' covers no result: 'fetch' returns a task ('Task<int ! A>'); write 'try await' before the call` | a `try` of a task |
+| `'try' covers no result: 'fetch' returns a future ('future int ! A'); write 'try await' before the call` | a `try` of a future |
 | `'try' does not unwrap the variable 'r' ('Str ! A') inside its operand: write '(try move r).len()'` | a method call on a result variable inside a `try`: `(try r)` when the result is Copyable, `(try move r)` at a local's last use, and no code where neither compiles or an argument is not a name or a number (`'match' it, and call 'len' on the value in its success arm`) |
 | `the result of 'f' ('int ! A') is not used: pass its error up with 'try', or handle it with 'match' (a '_ { }' arm drops it)` | rule 2 |
 | `'NotFound' is an error of 'int ! NotFound': raise it, 'raise NotFound();'` (`... (a subclass of 'Base')`; `'A \| B' holds an error of ...` for a set value) | a `return` of an error of the result's set, a subclass of one, or a set value of them: an error leaves only by `raise`. A `=>` body is advised a block (`raise it, which is a statement: write the function with a block, 'fn f() -> int ! NotFound { raise NotFound(); }'`, or the method or the lambda); a place `raise` cannot take as written (a `view` parameter, a field, a `shared` variable, a call's `view` or `inout` result) is advised a copy where its type is Cloneable (`raise a copy of it, 'raise e.clone();'`) and otherwise a new error (`raise a new 'NotFound' ('e' cannot be raised as it is)`). A borrow of what the function owns is ended instead: a `match` binding of a local or by-value parameter that nothing uses after the `match`, in its arms or on a loop's next iteration is advised `match move` (`'e' borrows from 'r'; match with 'match move r' and raise it, 'raise e;'`), and an element of such a tuple is taken out (`'p.0' is part of 'p'; take it out and raise it, 'e, _ = move p; raise e;'`) |
@@ -1464,7 +1464,7 @@ cannot grow panics (`out of memory: ...`).
 | `cannot compare error set value 'A \| B' with 'A': a set value compares only with a value of the same set; take its member with 'match', then compare that` (`nor does any of its members compare with an 'int'` where none does) | `==` or `!=` of a set value and another type |
 | `operator '<' is not defined for types 'int ! A' and 'int ! A' (a result has no order, only '==' and '!='; take its value with 'match' to order it)` | `<`, `<=`, `>` or `>=` on results (`a set value has no order, ...` on set values) |
 | `'int ! A \| B' is not Cloneable: its error ('A') is not Cloneable` (`its value ('Node')`) | `clone()` of a result, or a set value, with a case that is not Cloneable |
-| `task 't' is not awaited before this 'raise': ...`; `task 't' is not awaited before this 'try', which may pass an error up: ...` | a task still running at a `raise` or a `try` |
+| `future 't' is not awaited before this 'raise': ...`; `future 't' is not awaited before this 'try', which may pass an error up: ...` | a task still running at a `raise` or a `try` |
 | `the result of 'async fn' 'f' (an 'int ! Bad') cannot cross to the task's awaiter: ...` | an `async fn`'s result that is not Sendable |
 
 The syntax errors (`int ! A ! B`, `int ! E?`, `void ! E`, `_: T` and others) are listed in

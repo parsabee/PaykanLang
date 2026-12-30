@@ -588,6 +588,182 @@ TEST(Concurrency, AwaitedTemporariesAndSlotsAcrossAwaits) {
   g.expectNoLeaks("AwaitedTemporariesAndSlotsAcrossAwaits");
 }
 
+// `await t;` makes a future its value in place: a number, an object, a
+// struct (in memory), a tuple, an enum with a payload, a `Str`, optionals,
+// a result; awaited on both branches of an `if`; and an expression's
+// `await` that copies (a number) or moves (an object) the value on.  Each
+// value is released once, with its variable.
+TEST(Concurrency, AFutureIsAwaitedInPlace) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+class Node { n: int; }
+struct Span { a: int; b: int; }
+struct Named { who: Str; n: int; }
+enum Shape { Dot, Line(len: int), Tag(name: Str) }
+class Gone is Raisable {
+  why: Str;
+  view fn message() -> Str { return self.why.clone(); }
+}
+async fn count(n: int) -> int { return n * 2; }
+async fn mk(n: int) -> Node { return Node(n); }
+async fn span(n: int) -> Span { return Span(n, 2 * n); }
+async fn named(n: int) -> Named { return Named("w" + Str(n), n); }
+async fn pair(n: int) -> (int, Str) { return (n, "p" + Str(n)); }
+async fn shape(n: int) -> Shape { return Shape::Tag("s" + Str(n)); }
+async fn word(n: int) -> Str { return "x" + Str(n); }
+async fn maybe(n: int) -> int? { if n > 0 { return n; } return None; }
+async fn smaybe(n: int) -> Str? { if n > 0 { return "m" + Str(n); } return None; }
+async fn fail(n: int) -> Str ! Gone {
+  if n > 0 { return "ok" + Str(n); }
+  raise Gone("no");
+}
+fn take(f: future int) -> int {
+  await f;
+  return f + 1;
+}
+fn give(n: int) -> future Node { return mk(n); }
+fn main() -> int {
+  let a = count(1);
+  await a;
+  io::println(Str(a));
+  let b = mk(2);
+  await b;
+  io::println(Str(b.n));
+  let c = span(3);
+  await c;
+  io::println(Str(c.a + c.b));
+  let d = named(4);
+  await d;
+  io::println(d.who + Str(d.n));
+  let e = pair(5);
+  await e;
+  io::println(e.1 + Str(e.0));
+  let f = shape(6);
+  await f;
+  match f {
+    t: view Tag { io::println(t.name); }
+    _ { io::println("?"); }
+  }
+  let g = word(7);
+  await g;
+  io::println(g);
+  let h = maybe(8);
+  await h;
+  io::println(Str(h));
+  let i = smaybe(9);
+  await i;
+  io::println(Str(i));
+  let j = fail(10);
+  await j;
+  match j {
+    s: view Str { io::println(s); }
+    ! x: view Gone { io::println(x.message()); }
+  }
+  let k = count(11);
+  let k2 = await k;
+  io::println(Str(k + k2));
+  io::println(Str(take(count(12))));
+  let l = give(13);
+  await l;
+  io::println(Str(l.n));
+  let m = count(14);
+  if 1 > 0 { await m; } else { await m; }
+  io::println(Str(m));
+  let n = mk(15);
+  let n2 = await n;
+  io::println(Str(n2.n));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut,
+            "2\n2\n9\nw44\np55\ns6\nx7\n8\nm9\nok10\n44\n25\n13\n28\n15\n");
+  EXPECT_EQ(r.ExitCode, 0);
+  g.expectNoLeaks("AFutureIsAwaitedInPlace");
+}
+
+// A future is passed (to a function, an `async fn`, a method, a lambda),
+// returned, moved to another variable and read by a lambda once awaited;
+// one declared in a loop's body is new each iteration.  An expression's
+// `await` of a Copyable struct copies it, of a move-only one moves it.
+TEST(Concurrency, AFutureIsPassedReturnedAndCaptured) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+class Node { n: int; }
+struct Span { a: int; b: int; }
+async fn count(n: int) -> int { return n * 2; }
+async fn mk(n: int) -> Node { return Node(n); }
+async fn span(n: int) -> Span { return Span(n, 2 * n); }
+async fn word(n: int) -> Str { return "w" + Str(n); }
+struct Named { who: Str; n: int; }
+async fn named(n: int) -> Named { return Named("n" + Str(n), n); }
+fn hand(t: future Node) -> future Node { let u = move t; return u; }
+async fn wrap(f: future int) -> int {
+  await f;
+  return f + 100;
+}
+class Box2 {
+  k: int;
+  view fn add(f: future int) -> int { await f; return f + self.k; }
+}
+fn pass(f: future Node) -> future Node { return f; }
+fn later(f: future Span) -> int {
+  let s = await f;
+  return s.a + f.b;
+}
+fn main() -> int {
+  sum = 0;
+  for i in 0..3 {
+    let t = count(i);
+    await t;
+    sum = sum + t;
+  }
+  io::println(Str(sum));
+  let w = wrap(count(5));
+  io::println(Str(await w));
+  let b = Box2(7);
+  io::println(Str(b.add(count(1))));
+  let p = pass(mk(9));
+  await p;
+  io::println(Str(p.n));
+  let u = mk(3);
+  let v = move u;
+  await v;
+  io::println(Str(v.n));
+  io::println(Str(later(span(4))));
+  let f = fn(g: future int) -> int { await g; return g * 3; };
+  io::println(Str(f(count(2))));
+  let c = count(6);
+  await c;
+  let h = fn() -> int { return c + 1; };
+  io::println(Str(h()));
+  let s = span(1);
+  await s;
+  let s2 = s;
+  io::println(Str(s2.a + s.b));
+  words = 0;
+  for i in 0..3 {
+    let w = word(i);
+    await w;
+    words = words + w.len();
+  }
+  io::println(Str(words));
+  let d = named(5);
+  let d2 = await d;
+  io::println(d2.who + Str(d2.n));
+  let e = hand(mk(8));
+  await e;
+  e.n += 1;
+  io::println(Str(e.n));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "6\n110\n9\n9\n3\n12\n12\n13\n3\n6\nn55\n9\n");
+  EXPECT_EQ(r.ExitCode, 0);
+  g.expectNoLeaks("AFutureIsPassedReturnedAndCaptured");
+}
+
 TEST(Concurrency, ParallelForWritesAnInoutArrayAtTheLoopsIndex) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;

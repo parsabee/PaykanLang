@@ -390,6 +390,11 @@ size_t ModuleLowering::declareParam(const std::string &name,
     declareMemParam(name, arg, canonicalizeDeclType(astTy), mode, qual);
     return 1;
   }
+  // A future, the function's own: its task, and the slot its `await` fills.
+  if (auto *tt = ast::dyn_cast<ast::TaskType>(astTy)) {
+    declareFuture(name, tt, Val(pir::Operand::value(arg), Type::Ptr));
+    return 1;
+  }
   pir::LocalId local = B.addLocal(name, arg.Ty);
   if (mode == ast::ParamMode::View)
     B.markView(local);

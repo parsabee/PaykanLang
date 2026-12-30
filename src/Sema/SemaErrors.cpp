@@ -975,7 +975,7 @@ std::string Sema::errorSource(const ast::Expr *e) const {
     return "'" + placeText(v->getCallee()) + "'";
   if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e)) {
     if (u->getOpcode() == ast::UnaryOpcode::Await)
-      return "the awaited task";
+      return "the awaited future";
     if (u->getOpcode() == ast::UnaryOpcode::Move)
       return errorSource(u->getOperand());
   }
@@ -1224,10 +1224,10 @@ ast::Type *Sema::ExprChecker::visitTryExpr(ast::TryExpr *node) {
   if (frame.Covered.empty()) {
     std::string msg = "'try' covers no result: ";
     if (auto *tt = ast::dyn_cast<ast::TaskType>(ty); tt && isCallish(operand)) {
-      msg += S.errorSource(operand) + " returns a task ('" + typeName(tt) +
+      msg += S.errorSource(operand) + " returns a future ('" + typeName(tt) +
              "'); write 'try await' before the call";
     } else if (tt) {
-      msg += "'" + placeText(operand) + "' is a task ('" + typeName(tt) +
+      msg += "'" + placeText(operand) + "' is a future ('" + typeName(tt) +
              "'); write 'try await " + placeText(operand) + "'";
     } else if (isCallish(operand)) {
       msg += S.errorSource(operand) + " returns '" + typeName(ty) +
@@ -1390,7 +1390,7 @@ bool Sema::visitRaiseStmt(ast::RaiseStmt *node) {
     error(node->getLocation(), msg);
     ok = false;
   }
-  // Every task handle is spent before the function leaves.
+  // Every future is spent before the function leaves.
   checkTasksAwaitedUpTo(FunctionScope ? FunctionScope->Parent : nullptr,
                         "raise", node->getLocation());
   return ok;
