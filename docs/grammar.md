@@ -993,7 +993,7 @@ Where it flows into a typed slot (a declaration's type, an argument, a
 return, a field), `T` is the slot's element type, and into a slice it is a
 `T[n]` of the slice's `T`. Anywhere else `T` is its elements' common type:
 `int` and `float` give `float` (`[1, 2.5]` is a `float[2]`), and classes
-their nearest common ancestor. `[]` parses, but Sema rejects it (`an empty
+their nearest common ancestor, inside tuples and arrays too. `[]` parses, but Sema rejects it (`an empty
 array literal has no type: an array has at least one element`).
 
 `[v; n]` is `n` elements of value `v`. `n` is an `INT` of at least 1: `[0; 0]` is a

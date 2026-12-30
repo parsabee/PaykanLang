@@ -424,6 +424,68 @@ TEST(OptionalPrimitive, InoutAndViewOptionals) {
   g.expectNoLeaks("InoutAndViewOptionals");
 }
 
+// A `view T` passes to a `view T?` parameter and binds a `view T?` local
+// (#474): a reference as it is, a value as a present optional of it.
+TEST(OptionalPrimitive, AViewReadsAsAnOptional) {
+  LeakGuard g;
+  auto r = compileAndRun(R"pkn(import ::io;
+    class Node {
+      v: int;
+      view fn plus(o: view Node?) -> int {
+        match o { x: view Node { return self.v + x.v; } None { return 0; } }
+      }
+    }
+    struct P { n: Node; k: int; }
+    fn dn(n: view Node?) -> Str {
+      match n { x: view Node { return Str(x.v); } None { return "none"; } }
+    }
+    fn di(n: view int?) -> Str {
+      match n { x: int { return Str(x); } None { return "none"; } }
+    }
+    fn dp(n: view P?) -> Str {
+      match n { x: view P { return Str(x.n.v + x.k); } None { return "none"; } }
+    }
+    fn dt(n: view (Node, int)?) -> Str {
+      match n { x: view (Node, int) { return Str(x.0.v + x.1); } None { return "none"; } }
+    }
+    fn ds(n: view Str?) -> Str {
+      match n { x: view Str { return x + "!"; } None { return "none"; } }
+    }
+    fn da(n: view Node[2]?) -> Str {
+      match n { x: view Node[2] { return Str(x[1].v); } None { return "none"; } }
+    }
+    fn h<T is Showable>(x: view T?) -> Str {
+      match x { y: view T { return Str(y); } None { return "none"; } }
+    }
+    fn g<T is Showable>(t: view T) -> Str { m: view T? = t; return h(t) + h(m); }
+    fn sn(n: view Node) -> Str { m: view Node? = n; return dn(n) + dn(m); }
+    fn si(n: view int) -> Str { m: view int? = n; return di(n) + di(m); }
+    fn sp(n: view P) -> Str { m: view P? = n; return dp(n) + dp(m); }
+    fn st(n: view (Node, int)) -> Str { m: view (Node, int)? = n; return dt(n) + dt(m); }
+    fn ss(n: view Str) -> Str { m: view Str? = n; return ds(n) + ds(m); }
+    fn sa(n: view Node[2]) -> Str { m: view Node[2]? = n; return da(n) + da(m); }
+    fn viaFn(n: view Node) -> Str { f: (view Node?) -> Str = dn; return f(n); }
+    fn either(a: view Node, b: view Node, c: bool) -> Str { return dn(if c then a else b); }
+    class Holder { p: P; view fn get() -> Str => dp(self.p) + dn(self.p.n); }
+    fn main() -> int {
+      a = Node(1);
+      b = Node(2);
+      p = P(Node(3), 4);
+      t = (Node(5), 6);
+      na = [Node(7), Node(8)];
+      io::println(sn(a) + " " + si(9) + " " + sp(p) + " " + st(t) + " " + ss("s"));
+      io::println(sa(na) + " " + g(10) + " " + g("x") + " " + viaFn(a) + " " + either(a, b, False));
+      hd = Holder(P(Node(11), 1));
+      io::println(hd.get() + " " + Str(a.plus(b)) + " " + Str(p.n.v) + Str(t.0.v) + Str(na[0].v));
+      return 0;
+    }
+  )pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "11 99 77 1111 s!s!\n88 1010 xx 1 2\n1211 3 357\n");
+  g.expectNoLeaks("AViewReadsAsAnOptional");
+}
+
 // -- Generics
 
 TEST(OptionalPrimitive, GenericArgumentsAndOptionalOfTypeParameter) {

@@ -1036,6 +1036,26 @@ samples/concurrency/README.md.
 - A `view` or `inout` result of a fixed-size array (`-> view int[3]`, `-> inout int[3]`)
   was refused as "not supported yet" (#524): it is a borrow as any type's is, of an array
   that is part of `self` or of a `view` or `inout` parameter.
+- An array literal and a conditional joined a class and a subclass of an ancestor of it only
+  at the top (#538): `[(Base(), 1), (Sub(), 2)]`, `[[Base(), Sub()], [Sub(), Sub()]]` and
+  `if c then (Base(), 1) else (Sub(), 2)` were refused, the conditional also under a written
+  type. Tuples and fixed-size arrays now join part by part, so these are a `(Base, int)[2]`,
+  a `Base[2][2]` and a `(Base, int)`; an array-literal arm widens the other arm's array to
+  the join (`if c then [Sub()] else [Base()]` is a `Base[1]`), and so does a nested
+  conditional of literals (`if c then (if d then [Sub()] else [Sub()]) else [Base()]`,
+  `[if d then [Sub()] else [Sub()], [Base()]]`). A `None` part beside a `T`
+  part, or a `T?` beside a `T` (`[move m, Base()]` with `m: Sub?`), joins to the optional,
+  as a conditional's arms already did at the top: `[(None, 1), (Node(1), 2)]` is a
+  `(Node?, int)[2]`.
+- A `None` beside a result was refused in a conditional and an array literal (#551):
+  `if c then None else f()` and `[None, f()]` with `f() -> int ! E`, the first under a
+  written `(int ! E)?` too, with the array's message saying there is no optional of
+  `int ! E`. They are an `(int ! E)?` and an `(int ! E)?[2]`, and `x: int ! E = None` now
+  advises `'(int ! E)?'`. So is a `None` beside a fixed-size array.
+- A `view T` could not be passed to a `view T?` parameter or bind a `view T?` local
+  (#474), so a function holding a `view Node` could not call one taking a `view Node?`. It
+  reads as a present optional, a reference as it is and a value read into one, as a value
+  that is no `view` already did.
 - A trait's requirement could not take a slice (`xs: view int[]`) or a fixed-size array,
   nor return one (#513): it was refused where the trait is declared, with messages that
   were untrue of what was written. A requirement takes what a method takes, and a class

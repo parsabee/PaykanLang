@@ -103,33 +103,31 @@ TEST(OptionalPrimitive, NotAnObj) {
               "match arm type must be a class type");
 }
 
-// A `view` is passed on as it is: it never becomes an optional (#96).
-TEST(OptionalPrimitive, ViewIsNotConvertedToAnOptional) {
-  expectError(R"(
-    fn take(o: view int?) { }
-    fn pass(v: view int) { take(v); }
-    fn main() -> int { return 0; }
-  )",
-              "'v' is a 'view' parameter; a 'view' is not converted, and "
-              "parameter 1 of 'take' is a 'view int?'");
-  expectError(R"(
-    fn pass(v: view int) { o: view int? = v; }
-    fn main() -> int { return 0; }
-  )",
-              "'v' is a 'view' parameter; a 'view' is not converted, and 'o' "
-              "is a 'view int?'");
-  expectError(R"(
+// A `view T` reads as a `view T?`: passed to a `view T?` parameter or bound
+// to a `view T?` local, as a value that is not a `view` is (#474).  An
+// `inout` one is not, as it could write a None back.
+TEST(OptionalPrimitive, AViewReadsAsAnOptional) {
+  expectOk(R"(
     class N;
     impl N { fn __init__() { } }
-    fn take(o: view N?) { }
-    fn pass(n: view N) { take(n); }
-    fn main() -> int { return 0; }
-  )",
-              "a 'view' is not converted");
-  // A value that is not a `view` still widens, and a `view T?` passes on.
-  expectOk(R"(
+    struct P { n: N; k: int; }
     fn take(o: view int?) { }
+    fn takeN(o: view N?) { }
+    fn takeP(o: view P?) { }
+    fn takeT(o: view (N, int)?) { }
     fn same(o: view int?) { take(o); }
+    fn pass(v: view int, n: view N, p: view P, t: view (N, int)) {
+      take(v);
+      takeN(n);
+      takeP(p);
+      takeT(t);
+      o: view int? = v;
+      m: view N? = n;
+      q: view P? = p;
+      take(o);
+      takeN(m);
+      takeP(q);
+    }
     fn main() -> int {
       k = 5;
       take(k);
@@ -139,6 +137,21 @@ TEST(OptionalPrimitive, ViewIsNotConvertedToAnOptional) {
       return 0;
     }
   )");
+  expectError(R"(
+    fn take(o: inout int?) { o = None; }
+    fn pass(v: inout int) { take(v); }
+    fn main() -> int { return 0; }
+  )",
+              "argument 1 of 'take' has type 'int', but 'inout' parameter 'o' "
+              "has type 'int?'");
+  expectError(R"(
+    class N;
+    impl N { fn __init__() { } }
+    fn pass(n: view N) { m: inout N? = n; }
+    fn main() -> int { return 0; }
+  )",
+              "'inout' local 'm' has type 'N?', but what it names has type "
+              "'N'");
 }
 
 TEST(OptionalPrimitive, GenericsInstantiateWithOptionalPrimitives) {

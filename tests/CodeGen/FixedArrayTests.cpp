@@ -842,6 +842,103 @@ TEST(FixedArray, Conditionals) {
   g.expectNoLeaks("Conditionals");
 }
 
+// Elements and arms join part by part (#538): a class and a subclass of an
+// ancestor of it join to that ancestor inside tuples and arrays, and an arm
+// of an array literal widens the other arm's array to the join.
+TEST(FixedArray, ClassPartsJoinToTheirAncestor) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    class Base { view fn name() -> Str => "base"; }
+    class Sub extn Base { view fn name() -> Str => "sub"; }
+    class Sub2 extn Base { view fn name() -> Str => "sub2"; }
+    fn pick(c: bool) -> Str {
+      let t = if c then (Base(), 1) else (Sub(), 2);
+      return t.0.name();
+    }
+    fn arms(c: bool) -> Str {
+      let a = if c then [Sub(), Sub()] else [Base(), Sub2()];
+      let b = if c then [Base(), Sub2()] else [Sub(), Sub()];
+      let n = if c then [[Sub()]] else [[Base()]];
+      let e = if c then [(Sub(), 1)] else [(Sub2(), 2)];
+      x: Sub? = Sub();
+      let m = if c then [move x, None] else [Base(), Sub2()];
+      return a[1].name() + b[1].name() + n[0][0].name() + e[0].0.name() +
+             name(m[1]);
+    }
+    fn name(b: view Base?) -> Str {
+      match b { x: view Base { return x.name(); } None { return "none"; } }
+    }
+    fn main() -> int {
+      let pairs = [(Base(), 1), (Sub(), 2)];
+      let rows = [[Base(), Sub()], [Sub(), Sub2()]];
+      io::println(pairs[1].0.name() + " " + rows[1][1].name() + " " +
+                  pick(False) + " " + pick(True));
+      io::println(arms(True) + " " + arms(False));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut,
+            "sub sub2 sub base\nsubsub2subsubnone sub2subbasesub2sub2\n");
+  g.expectNoLeaks("ClassPartsJoinToTheirAncestor");
+}
+
+// A conditional typed on its own (an outer conditional's arm typed first, an
+// array literal's element) takes the join as its arms would alone.
+TEST(FixedArray, AConditionalTakesTheJoinAsItsArmsWould) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    class Base { view fn name() -> Str => "base"; }
+    class Sub extn Base { view fn name() -> Str => "sub"; }
+    fn arr(c: bool, d: bool) -> Str {
+      let a = if c then (if d then [Sub()] else [Sub()]) else [Base()];
+      return a[0].name();
+    }
+    fn tup(c: bool, d: bool) -> Str {
+      let t = if c then (if d then (1, "a") else (2, "b")) else (None, "c");
+      match t.0 { v: int { return Str(v) + t.1; } None { return "-" + t.1; } }
+    }
+    fn nested(c: bool, d: bool) -> Str {
+      let a = if c then [if d then [Sub()] else [Sub()]] else [[Base()]];
+      return a[0][0].name();
+    }
+    fn elem(d: bool) -> Str {
+      let a = [if d then [Sub()] else [Sub()], [Base()]];
+      return a[0][0].name() + a[1][0].name();
+    }
+    fn optArm(c: bool, d: bool) -> Str {
+      let a = if c then (if d then [Sub()] else None) else [Base()];
+      match a { v: view Base[1] { return v[0].name(); } None { return "-"; } }
+    }
+    fn ints(c: bool, d: bool) -> Str {
+      let a = if c then (if d then [1, 2] else [3, 4]) else [None, 5];
+      match a[0] { v: int { return Str(v); } None { return "-"; } }
+    }
+    fn strs(c: bool, d: bool) -> Str {
+      let a = if c then (if d then [("x", 1)] else [("y", 2)]) else [("z", None)];
+      match a[0].1 { v: int { return a[0].0 + Str(v); } None { return a[0].0 + "!"; } }
+    }
+    fn main() -> int {
+      for i in 0..4 {
+        let c = i < 2;
+        let d = i % 2 == 0;
+        io::println(arr(c, d) + " " + tup(c, d) + " " + nested(c, d) + " " +
+                    elem(d) + " " + optArm(c, d) + " " + ints(c, d) + " " +
+                    strs(c, d));
+      }
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "sub 1a sub subbase sub 1 x1\n"
+                      "sub 2b sub subbase - 3 y2\n"
+                      "base -c base subbase base - z!\n"
+                      "base -c base subbase base - z!\n");
+  g.expectNoLeaks("AConditionalTakesTheJoinAsItsArmsWould");
+}
+
 // A `view` or `inout` result of an array (#524): part of a `view` or `inout`
 // parameter (a struct's field, a row) or of `self`, read and written
 // through it, and passed on to a slice.

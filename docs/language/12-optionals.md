@@ -494,7 +494,9 @@ fn show(o: int?) -> Str {
   `float?`, after the usual `int` -> `float` promotion (`f: float? = 3`).
 - An `int?` does **not** convert to a `float?` (or any other optional). `int[2]` is not an
   `int?[2]` either. An array or tuple literal still works where its elements need widening
-  (`xs: int?[2] = [1, 2]`, `p: (int?, Str) = (1, "a")`), but destructuring does not widen:
+  (`xs: int?[2] = [1, 2]`, `p: (int?, Str) = (1, "a")`), and so does a conditional of
+  literals (`if c then (if d then [1] else [2]) else [None]` is an `int?[1]`), but
+  destructuring does not widen:
   `a: int?, s: Str = (1, "a")` is an error. See [Literals take their destination's
   types](#literals-take-their-destinations-types) for `None` and mixed elements.
 - In a `match` on an `int?` subject, the only type arm is `n: int`. It matches every present
@@ -606,7 +608,8 @@ An array literal containing `None` takes its destination's element type
 (`xs: Node?[2] = [None, move n]`, and `slots: Node?[8] = [None; 8]` is eight empty slots).
 Without a declared destination its `None` elements are the absent value of the other
 elements' common type: `xs = [None, Node(1)]` is a `Node?[2]`, `xs = [None, move n]` with
-`n: Node?` too, and `[1, None, 3]` is an `int?[3]`. A literal of `None` alone (`[None,
+`n: Node?` too, `[1, None, 3]` is an `int?[3]`, and `[None, f()]` with `f() -> int ! E` an
+`(int ! E)?[2]`. A literal of `None` alone (`[None,
 None]`, `[None; 8]`) has no element type, also as an element of another literal
 (`[[None, None], [None, Node(1)]]`): annotate the variable.
 
@@ -631,10 +634,13 @@ A literal still has to fit: `(None, "a")` is not an `(int, Str)`, and
 `[("a", 1), ("b", nb)]` is not a `(Str, int)[2]` ("array literal element of type '(Str, int?)'
 does not match the element type '(Str, int)' of '(Str, int)[2]'"). There is no promotion inside a tuple
 literal either (`(1, 2)` is not a `(float, int)`). Where there is no destination the
-elements of an array literal must agree on their own (a `None` among them aside, see
-[Arrays](#arrays)), and a tuple literal's `None` has no type: `t = (None, 1)` is an error
-(`cannot infer the type of 't' from '(None, int)': ...`), so write `t: (Node?, int) =
-(None, 1)`.
+elements of an array literal join on their own (a `None` among them aside, see
+[Arrays](#arrays)), part by part, as a conditional's arms do: a `None` part beside a `T` part,
+or a `T?` part beside a `T` one, is a `T?` part (`[(None, 1), (Node(1), 2)]` is a `(Node?,
+int)[2]`, and `if c then (None, "c") else (5, "d")` an `(int?, Str)`), though a place's `T`
+part does not become a `T?` one. A tuple literal's `None` with nothing beside it has no type:
+`t = (None, 1)` is an error (`cannot infer the type of 't' from '(None, int)': ...`), so
+write `t: (Node?, int) = (None, 1)`.
 
 ---
 
@@ -655,16 +661,19 @@ s: Str = n.toString();     // "5"
 t: Str = Str(maybe);       // "None", as Str(x) is x.toString()
 ```
 
-A `view` is never converted either: a `view T` cannot be passed to a `view T?` parameter or
-bind a `view T?` local (`'v' is a 'view' parameter; a 'view' is not converted, and parameter 1
-of 'take' is a 'view int?'`). A value that is not a `view` still widens (`take(5)`).
+A `view T` reads as a `view T?`, as a value that is no `view` does (`take(5)`): it passes to a
+`view T?` parameter and binds a `view T?` local as a present optional, a reference as it is
+and a value read into one. An `inout T` does not become an `inout T?`, which could write a
+`None` back (`argument 1 of 'take' has type 'int', but 'inout' parameter 'o' has type
+'int?'`).
 
 ---
 
 ## Ternary
 
-`if c then x else None` is a `T?` when `x` is a `T` (or a `T?`), and two optional branches
-unify to the optional of their common ancestor:
+`if c then x else None` is a `T?` when `x` is a `T` (or a `T?`) of any type, a result's
+included (`if c then None else f()` with `f() -> int ! E` is an `(int ! E)?`), and two optional
+branches unify to the optional of their common ancestor:
 
 ```pkn
 fn pick(c: bool) -> Str? { return if c then "yes" else None; }
@@ -710,7 +719,6 @@ Retaining, releasing and destroying an absent optional are no-ops. See [Memory](
 | `cannot infer type parameter 'T' of 'f' from the call arguments: None is the absent value of an optional, and says nothing of its type` | a `None` argument for a parameter whose type parameter no other argument gives |
 | `'Str' cannot convert None: it is the absent value of an optional, and nothing here says which` | `Str(None)` |
 | `None has no type here: it is the absent value of an optional, and nothing says which (write the type where the value goes, as in 'x: T? = None')` | `None` anywhere else that expects no optional (`None;`) |
-| `'v' is a 'view' parameter; a 'view' is not converted, and parameter 1 of 'f' is a 'view T?'` | a `view T` passed to a `view T?` parameter, or bound to a `view T?` local |
 | `non-void function 'f' does not always return a value` | a `T` arm without `None` / `_` as the last statement of a non-void function |
 
 ---

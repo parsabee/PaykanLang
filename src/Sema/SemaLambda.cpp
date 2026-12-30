@@ -474,7 +474,7 @@ ast::Type *Sema::checkFunctionValueCall(ast::FunctionType *fnt,
   if (!ok)
     return nullptr;
   checkInoutArgs(call, modes, fnt->getParamTypes(), args, what);
-  checkViewArgs(modes, fnt->getParamTypes(), args, what);
+  checkViewArgs(modes, args, what);
   // A by-value parameter owns what it is given: it converts into the
   // parameter's form (#368), under the copy rule (#369); a borrow takes the
   // form its parameter says.

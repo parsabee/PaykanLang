@@ -2278,6 +2278,46 @@ fn main() -> int { return 0; }
                 "binds what it owns); 'try' cannot take its value"});
 }
 
+// A `None` beside a result is the result's optional, as beside any value:
+// in a conditional, in an array literal, and in the advice for a `None`
+// that flows into a result (#551).
+TEST(ErrorResult, ANoneBesideAResultIsItsOptional) {
+  expectOk(check(R"pkn(import ::error as err;
+class Node { v: int; }
+fn mopt(k: int) -> Node? ! A { if k > 0 { return Node(k); } return None; }
+fn stat() -> Node ! err::Status { return Node(7); }
+fn pick(c: bool) {
+  let x = if c then None else fa();
+  let xs = [None, fa()];
+  r: (int ! A)? = if c then None else fa();
+  ys: (int ! A)?[2] = [None, fa()];
+  let s = if c then None else fab();
+  let n = if c then None else stat();
+  let m = if c then None else mopt(1);
+  let ms = [mopt(2), None];
+}
+fn main() -> int { return 0; }
+)pkn"));
+  // The joined types, as a mismatch names them.
+  expectErrors(check(R"pkn(fn pick(c: bool) {
+  let x = if c then None else fa();
+  bad: int = x;
+  let xs = [None, fab()];
+  worse: int = xs;
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"initializer of type '(int ! A)?' does not match declared type "
+                "'int'",
+                "initializer of type '(int ! A | B)?[2]' does not match "
+                "declared type 'int'"});
+  expectErrors(check(R"pkn(fn f() { x: int ! A = None; }
+fn main() -> int { return 0; }
+)pkn"),
+               {"None is not a value of type 'int ! A': it is the absent value "
+                "of an optional ('(int ! A)?')"});
+}
+
 // -- Rule 2
 
 TEST(ErrorResult, ResultsAreNotDropped) {

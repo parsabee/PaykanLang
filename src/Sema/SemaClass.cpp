@@ -4730,9 +4730,29 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
   return true; // builtin / enum: nothing to bind
 }
 
-ast::Type *Sema::joinPartForms(ast::Type *a, ast::Type *b) {
+ast::Type *Sema::joinPartForms(ast::Type *a, ast::Type *b, bool values) {
   if (a == b)
     return a;
+  if (values) {
+    // A class and a subclass of an ancestor of it join to that ancestor.
+    if (auto *ca = ast::dyn_cast<ast::ClassType>(a))
+      if (auto *cb = ast::dyn_cast<ast::ClassType>(b))
+        return findLowestCommonAncestor(ca, cb);
+    // A None beside a `T` is a `T?`, and a `T?` beside a `U` the optional of
+    // their join.
+    if (a == Ctx.getNoneTy() || b == Ctx.getNoneTy()) {
+      ast::Type *v = a == Ctx.getNoneTy() ? b : a;
+      return ast::isa<ast::OptionalType>(v) ? v
+             : makesOptional(v)             ? Ctx.getOptionalType(v)
+                                            : nullptr;
+    }
+    if (ast::isa<ast::OptionalType>(a) != ast::isa<ast::OptionalType>(b)) {
+      ast::Type *inner =
+          joinPartForms(ast::stripOptional(a), ast::stripOptional(b), values);
+      return inner && makesOptional(inner) ? Ctx.getOptionalType(inner)
+                                           : nullptr;
+    }
+  }
   // The stronger of two parts' forms: one, or a unique one and a `shared`
   // one; any other pair joins to none.
   auto join = [](ast::Qualifier x, ast::Qualifier y, ast::Qualifier &out) {
@@ -4746,14 +4766,15 @@ ast::Type *Sema::joinPartForms(ast::Type *a, ast::Type *b) {
   };
   if (auto *oa = ast::dyn_cast<ast::OptionalType>(a))
     if (auto *ob = ast::dyn_cast<ast::OptionalType>(b)) {
-      ast::Type *inner = joinPartForms(oa->getInnerType(), ob->getInnerType());
+      ast::Type *inner =
+          joinPartForms(oa->getInnerType(), ob->getInnerType(), values);
       return inner ? Ctx.getOptionalType(inner) : nullptr;
     }
   if (auto *fa = ast::dyn_cast<ast::FixedArrayType>(a))
     if (auto *fb = ast::dyn_cast<ast::FixedArrayType>(b);
         fb && fa->getLength() == fb->getLength()) {
       ast::Type *elem =
-          joinPartForms(fa->getElementType(), fb->getElementType());
+          joinPartForms(fa->getElementType(), fb->getElementType(), values);
       ast::Qualifier q;
       if (!elem || !join(fa->getElemQual(), fb->getElemQual(), q))
         return nullptr;
@@ -4767,7 +4788,8 @@ ast::Type *Sema::joinPartForms(ast::Type *a, ast::Type *b) {
   std::vector<ast::Type *> elems;
   std::vector<ast::Qualifier> quals;
   for (size_t i = 0; i < ta->getArity(); ++i) {
-    ast::Type *e = joinPartForms(ta->getElementType(i), tb->getElementType(i));
+    ast::Type *e =
+        joinPartForms(ta->getElementType(i), tb->getElementType(i), values);
     ast::Qualifier q;
     if (!e || !join(ta->getElemQual(i), tb->getElemQual(i), q))
       return nullptr;
