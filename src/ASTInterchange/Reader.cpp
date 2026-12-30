@@ -1500,8 +1500,11 @@ private:
         Nested level(*this, e);
         if (!level.ok())
           return nullptr;
-        if (!f.atEnd() && !(inner = type(f, "the inner type")))
-          return nullptr;
+        if (!f.atEnd()) {
+          inner = type(f, "the inner type");
+          if (!inner)
+            return nullptr;
+        }
       }
       if (!f.done())
         return nullptr;

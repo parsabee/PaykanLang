@@ -4889,6 +4889,8 @@ async fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 10u) << r.Diagnostics;
   const std::string start =
       "; a 'lock' block cannot start it (a task may run where it is started)\n";
+  const std::string spends = ":20:40: error: 'spend' may wait (it awaits a "
+                             "task); a 'lock' block cannot call it";
   expectErrors(
       r,
       {(":18:22: error: 'bump' may wait (it takes a lock)" + start).c_str(),
@@ -4897,8 +4899,7 @@ async fn main() -> int {
        (":23:46: error: 'Slow.step' may wait (it takes a lock)" + start)
            .c_str(),
        (":24:46: error: 'relay' may wait (it awaits a task)" + start).c_str(),
-       ":20:40: error: 'spend' may wait (it awaits a task); a 'lock' block "
-       "cannot call it"});
+       spends.c_str()});
   // What `quiet` and `idle` start waits for nothing.
   for (const char *line : {":20:46:", ":22:46:"})
     EXPECT_EQ(r.Diagnostics.find(line), std::string::npos) << r.Diagnostics;
