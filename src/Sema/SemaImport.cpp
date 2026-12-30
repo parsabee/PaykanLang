@@ -2922,47 +2922,47 @@ Status Sema::checkFileBlock(const ast::ImplDecl &im, const char *kind,
                             const std::string &name,
                             const ModuleTemplates &mt) {
   // What the module's own compilation refuses of a block whatever its
-  // instances are (registerGenericTemplates).  A bound names a built-in
-  // trait, which takes no type arguments.
-  for (const auto &bs : im.getTypeParamBounds())
-    for (ast::Type *b : bs) {
-      const auto *g = ast::dyn_cast<ast::GenericType>(b);
-      if (!names::isBuiltinTrait(traitAnnotationName(b)) ||
-          (g && g->getNumArgs() != 0))
-        return Status::error(
-            "TMPL: " + notBuiltinBoundError(
-                           names::withoutHiddenPrefixes(ast::typeName(b))));
+  // instances are (registerGenericTemplates).  A trait it names, as the
+  // block's trait or a bound, is a built-in one, or the module's own with as
+  // many type arguments as it takes (by its hidden qualifier, as the bodies
+  // name it), or a trait of a module the bodies use.
+  const std::string own =
+      hiddenQualifier(mt.Module) + std::string(names::kQualSep);
+  const auto known = [&](const ast::Type *ref) {
+    const std::string trait = traitAnnotationName(ref);
+    const auto *g = ast::dyn_cast<ast::GenericType>(ref);
+    const size_t args = g ? g->getNumArgs() : 0;
+    if (names::isBuiltinTrait(trait))
+      return args == 0;
+    if (trait.starts_with(own)) {
+      const std::string bare = trait.substr(own.size());
+      return std::any_of(
+          mt.Traits.begin(), mt.Traits.end(), [&](const ast::TraitDecl *td) {
+            return td->getName() == bare && td->getTypeParams().size() == args;
+          });
     }
+    return std::any_of(mt.Uses.begin() + 1, mt.Uses.end(),
+                       [&](const auto &use) {
+                         return trait.starts_with(hiddenQualifier(use.first) +
+                                                  names::kQualSep);
+                       });
+  };
+  for (const auto &bs : im.getTypeParamBounds())
+    for (ast::Type *b : bs)
+      if (!known(b))
+        return Status::error("TMPL: a bound of the 'impl' block for '" + name +
+                             "' names '" +
+                             names::withoutHiddenPrefixes(ast::typeName(b)) +
+                             "', which is no trait the module has");
   if (const ast::FuncDecl *at = nullptr;
       !conditionalDeinitError(&im, at).empty())
     return Status::error("TMPL: " + conditionalDeinitError(&im, at));
   ast::Type *ref = im.getTrait();
   if (!ref)
     return Status::ok();
-  // The trait is a built-in one, or the module's own with as many type
-  // arguments as it takes (by its hidden qualifier, as the bodies name
-  // it), or a trait of a module the bodies use.
   const std::string trait = traitAnnotationName(ref);
-  const auto *g = ast::dyn_cast<ast::GenericType>(ref);
-  const size_t args = g ? g->getNumArgs() : 0;
   const bool builtin = names::isBuiltinTrait(trait);
-  const std::string own =
-      hiddenQualifier(mt.Module) + std::string(names::kQualSep);
-  bool known = builtin && args == 0;
-  if (trait.starts_with(own)) {
-    const std::string bare = trait.substr(own.size());
-    known = std::any_of(
-        mt.Traits.begin(), mt.Traits.end(), [&](const ast::TraitDecl *td) {
-          return td->getName() == bare && td->getTypeParams().size() == args;
-        });
-  } else if (!builtin) {
-    known =
-        std::any_of(mt.Uses.begin() + 1, mt.Uses.end(), [&](const auto &use) {
-          return trait.starts_with(hiddenQualifier(use.first) +
-                                   names::kQualSep);
-        });
-  }
-  if (!known)
+  if (!known(ref))
     return Status::error("TMPL: 'impl' block for '" + name + "' implements '" +
                          names::withoutHiddenPrefixes(ast::typeName(ref)) +
                          "', which is no trait the module has");

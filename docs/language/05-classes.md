@@ -1252,7 +1252,8 @@ fn main() -> int {
   two can call each other.
 - A `static fn` has no `self`. It is called as `Type::name(...)`, or `mod::Type::name(...)`
   from a module that imports it; one of a generic class is called on an instantiation,
-  `Box<int>::of(1)` (see [Generics](13-generics.md)).
+  `Box<int>::of(1)`, whose arguments may be inferred, `Box::of(1)` (see
+  [Generics](13-generics.md)).
 - No method may reuse a name that the class or one of its superclasses already has, and
   a subclass cannot override an `impl` method (`method 'g' of 'A' is declared in an 'impl'
   block and cannot be overridden`). `equals` and `toString` are the exception: in a block

@@ -484,10 +484,10 @@ struct Pair<A, B> { a: A; b: B; }
 impl Pair<A, B> {
   static fn make(a: A, b: B) -> Pair<A, B> { return Pair<A, B>(a, b); }
 }
-fn main() -> int { p = Pair::make(1, "a"); return 0; }
+fn main() -> int { p = Pair::make(1, 2.5); bad: int = p; return 0; }
 )");
   EXPECT_FALSE(r.Ok);
   EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
-  expectAll(r, {"'Pair::make' is a function of the generic struct 'Pair': "
-                "write 'Pair<...>::make(...)' with its type arguments"});
+  expectAll(r, {"initializer of type 'Pair<int, float>' does not match "
+                "declared type 'int'"});
 }

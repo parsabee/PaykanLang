@@ -3533,6 +3533,101 @@ bool Sema::resolveGenericStatic(ast::CallExpr *node,
   return true;
 }
 
+Sema::OwnerInference Sema::inferStaticOwnerArgs(
+    ast::CallExpr *node, const ast::Decl *tmpl, const std::string &owner,
+    const std::string &member, const std::vector<ast::Type *> &typeArgs,
+    std::vector<ast::Type *> &argTypes, ast::Type *expected,
+    std::vector<ast::Type *> &ownerArgs) {
+  auto blocks = TemplateImpls.find(tmpl);
+  if (blocks == TemplateImpls.end())
+    return OwnerInference::Open;
+  const bool foreign = foreignOrigin(tmpl) != nullptr;
+  const ast::SourceLocation loc = node->getLocation();
+  const auto &args = node->getArguments();
+  const std::string shown = owner + names::kQualSep + member;
+  const std::string spelling =
+      adviceName(owner) + "<...>" + names::kQualSep + member + "(...)";
+  // One block's `static fn`, by the block's names for the type's parameters:
+  // its own, unless written (substituted then), are inferred with them, and
+  // set aside.
+  struct Candidate {
+    const ast::ImplDecl *Block;
+    const ast::FuncDecl *Fn;
+  };
+  std::vector<Candidate> candidates;
+  for (const ast::ImplDecl *im : blocks->second)
+    for (const ast::FuncDecl *fn : im->getMethods())
+      if (fn->isStatic() && fn->getName() == member &&
+          (typeArgs.empty() || typeArgs.size() == fn->getTypeParams().size()))
+        candidates.push_back({im, fn});
+  const auto infer = [&](const Candidate &c, std::vector<ast::Type *> &tys,
+                         std::vector<ast::Type *> &out) {
+    Subst written;
+    std::vector<const std::string *> params = c.Block->getTypeParams();
+    for (size_t i = 0; i < c.Fn->getTypeParams().size(); ++i) {
+      if (typeArgs.empty())
+        params.push_back(c.Fn->getTypeParams()[i]);
+      else
+        written[*c.Fn->getTypeParams()[i]] = typeArgs[i];
+    }
+    ast::ASTCloner cloner(Ctx, std::move(written), nullptr, foreign);
+    std::vector<ast::Type *> paramTypes;
+    for (const auto &p : c.Fn->getParams())
+      paramTypes.push_back(cloner.cloneType(p.ParamType));
+    ast::Type *result = c.Fn->getReturnType()
+                            ? cloner.cloneType(c.Fn->getReturnType())
+                            : nullptr;
+    const auto forms = inferenceForms(args, [&](size_t i) {
+      return i < c.Fn->getParams().size() ? c.Fn->getParams()[i].Mode
+                                          : ast::ParamMode::Value;
+    });
+    if (!inferTypeArgs(shown, params, paramTypes, tys, loc, out, spelling,
+                       result, expected, forms, &args))
+      return false;
+    out.resize(c.Block->getTypeParams().size());
+    return true;
+  };
+  // Each tried on its own, muted: the one the call is of is the one they
+  // agree on.
+  std::vector<ast::Type *> agreed;
+  const Candidate *winner = nullptr;
+  bool disagree = false;
+  {
+    const bool muted = Diags.isMuted();
+    const DiagEngine::Mark mark = muted ? DiagEngine::Mark{} : Diags.mute();
+    for (const Candidate &c : candidates) {
+      std::vector<ast::Type *> tys = argTypes;
+      std::vector<ast::Type *> out;
+      if (!infer(c, tys, out))
+        continue;
+      if (!winner) {
+        winner = &c;
+        agreed = std::move(out);
+      } else if (out != agreed) {
+        disagree = true;
+      }
+    }
+    if (!muted)
+      Diags.unmute(mark);
+  }
+  if (winner && !disagree) {
+    // Again as the call: its literals are typed by the one it is of.
+    std::vector<ast::Type *> out;
+    if (!infer(*winner, argTypes, out))
+      return OwnerInference::Reported;
+    ownerArgs = std::move(out);
+    return OwnerInference::Inferred;
+  }
+  // One that takes arguments, which do not give its owner's: why not.
+  if (!disagree && candidates.size() == 1 &&
+      !candidates.front().Fn->getParams().empty()) {
+    std::vector<ast::Type *> out;
+    infer(candidates.front(), argTypes, out);
+    return OwnerInference::Reported;
+  }
+  return OwnerInference::Open;
+}
+
 ast::MethodDecl *Sema::resolveGenericMethodCall(
     ast::MethodCallExpr *node, ast::ClassType *ct, ast::Type *value,
     std::vector<ast::Type *> &argTypes, ast::Type *expected, bool &failed) {
@@ -5467,30 +5562,45 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
     const bool isClass = ClassTemplates.count(owner) != 0;
     const bool isEnum = EnumTemplates.count(owner) != 0;
     // The owner's arguments are written after the owner (`Box<int>::of(1)`),
-    // never inferred, and not after the function, where its own go.
+    // not after the function, where its own go; or inferred, as a
+    // constructor's are (`Box::of(1)`).
+    const ast::ASTNode *ownerWritten =
+        node->hasOwnerTypeArgs() ? node : nullptr;
     if (ownerArgs.empty()) {
-      error(loc, "'" + displayName(callee) + "' is a function of the generic " +
-                     (isClass  ? "class"
-                      : isEnum ? "enum"
-                               : "struct") +
-                     " '" + displayName(owner) + "': write '" +
-                     adviceName(owner) + "<...>::" + member +
-                     "(...)' with its type arguments");
-      return false;
+      const ast::Decl *tmpl =
+          isClass  ? static_cast<const ast::Decl *>(ClassTemplates[owner])
+          : isEnum ? static_cast<const ast::Decl *>(EnumTemplates[owner])
+                   : static_cast<const ast::Decl *>(StructTemplates[owner]);
+      switch (inferStaticOwnerArgs(node, tmpl, owner, member, typeArgs,
+                                   argTypes, expected, ownerArgs)) {
+      case OwnerInference::Inferred:
+        break;
+      case OwnerInference::Reported:
+        return false;
+      case OwnerInference::Open:
+        error(loc,
+              "'" + displayName(callee) + "' is a function of the generic " +
+                  (isClass  ? "class"
+                   : isEnum ? "enum"
+                            : "struct") +
+                  " '" + displayName(owner) + "': write '" + adviceName(owner) +
+                  "<...>::" + member + "(...)' with its type arguments");
+        return false;
+      }
     }
     std::string instName;
     ast::ClassType *ownerClass = nullptr;
     ast::Type *ownerValue = nullptr;
     {
-      const ast::ASTNode *outer = std::exchange(OwnerListOf, node);
+      const ast::ASTNode *outer = std::exchange(OwnerListOf, ownerWritten);
       if (isClass) {
-        ownerClass = instantiateClass(owner, ownerArgs, loc, node);
+        ownerClass = instantiateClass(owner, ownerArgs, loc, ownerWritten);
         instName = ownerClass ? ownerClass->getName() : std::string();
       } else if (isEnum) {
-        ownerValue = instantiateEnum(owner, ownerArgs, loc, node);
+        ownerValue = instantiateEnum(owner, ownerArgs, loc, ownerWritten);
         instName = ownerValue ? typeName(ownerValue) : std::string();
       } else {
-        ownerValue = instantiateStruct(owner, ownerArgs, loc, node);
+        ownerValue = instantiateStruct(owner, ownerArgs, loc, ownerWritten);
         instName = ownerValue ? typeName(ownerValue) : std::string();
       }
       OwnerListOf = outer;

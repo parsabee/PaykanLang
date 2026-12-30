@@ -2108,12 +2108,6 @@ bool Sema::checkImplForm(const ast::ImplDecl *im, const std::string &trait,
   return false;
 }
 
-std::string Sema::notBuiltinBoundError(const std::string &name) {
-  return "the bounds of an 'impl' block name built-in traits ('" +
-         std::string(names::kTraitCloneable) + "', '" + names::kTraitCopyable +
-         "', ...), not '" + name + "'";
-}
-
 std::string Sema::conditionalDeinitError(const ast::ImplDecl *im,
                                          const ast::FuncDecl *&at) {
   const auto &bounds = im->getTypeParamBounds();
@@ -2140,8 +2134,13 @@ std::string Sema::conditionalDeinitError(const ast::ImplDecl *im,
 }
 
 bool Sema::checkImplBounds(const ast::ImplDecl *im) {
-  // What a bound names is the same for every instance.
+  // What a bound names is the same for every instance: a trait, with as many
+  // type arguments as it takes, each made of the block's parameters and the
+  // module's types (resolved for each instance, implBoundsHold).
   bool ok = true;
+  StringSet params;
+  for (const std::string *p : im->getTypeParams())
+    params.insert(*p);
   // The bounds reported at the block for want of a place of their own.
   std::vector<std::string> unplaced;
   for (const auto &bs : im->getTypeParamBounds())
@@ -2149,65 +2148,59 @@ bool Sema::checkImplBounds(const ast::ImplDecl *im) {
       const bool placed = b->getLocation().isValid();
       const ast::SourceLocation loc =
           placed ? b->getLocation() : im->getLocation();
-      // Built-in traits: an instance is made before the module's own
-      // traits' blocks are known.
-      if (!namesBuiltinTrait(b)) {
-        ok = false;
-        // By the name a trait would have, or the type as it is written
-        // where the bound is no name (`T is int`, `T is Copyable?`).
+      // A built-in type's name has no place in the source, so it is
+      // reported at its block: once, where two bounds read the same.
+      if (!placed) {
         std::string name = traitAnnotationName(b);
         if (name.empty())
           name = typeName(b);
-        // A built-in type's name has no place in the source, so it is
-        // reported at its block: once, where two bounds read the same.
-        if (!placed) {
-          if (std::find(unplaced.begin(), unplaced.end(), name) !=
-              unplaced.end())
-            continue;
-          unplaced.push_back(name);
-        }
-        // A built-in trait by its name of 0.3 is told the one it has now,
-        // as in a template's bounds (lookUpTrait).
-        if (reportRenamedTrait(name, loc))
+        if (std::find(unplaced.begin(), unplaced.end(), name) !=
+            unplaced.end()) {
+          ok = false;
           continue;
-        error(loc, notBuiltinBoundError(name));
+        }
+        unplaced.push_back(name);
+      }
+      const TraitInfo *trait = lookUpTrait(b, loc, im);
+      if (!trait) {
+        ok = false;
         continue;
       }
-      // And as the trait is written: `Copyable<int>` names none.  A built-in
-      // trait takes no type arguments (implBound), so there is none to
-      // resolve, and no stand-in for a parameter of the block in one.
-      if (!lookUpTrait(b, loc))
-        ok = false;
+      const auto *gt = ast::dyn_cast<ast::GenericType>(b);
+      for (size_t i = 0; gt && i < gt->getNumArgs(); ++i) {
+        TypeContext what({"type argument ", std::to_string(i + 1),
+                          " of trait '", gt->getName(), "'"});
+        if (!namesTypes(gt->getArgs()[i], params, loc, what))
+          ok = false;
+      }
     }
   return ok;
 }
 
-std::optional<Sema::TraitRef> Sema::implBound(const ast::Type *b) const {
-  // No built-in trait takes type arguments, so the bounds checkImplBounds
-  // lets through are a trait's name alone: nothing of the instance is in
-  // one, and nothing is left to resolve (or to report).
-  const auto *generic = ast::dyn_cast<ast::GenericType>(b);
-  auto it = Traits.find(traitAnnotationName(b));
-  if (it == Traits.end() || !it->second.IsBuiltin ||
-      !it->second.Decl->getTypeParams().empty() ||
-      (generic && !generic->getArgs().empty()))
-    return std::nullopt;
-  return TraitRef{&it->second, {}};
-}
-
 bool Sema::implBoundsHold(const ast::ImplDecl *im,
                           const std::vector<ast::Type *> &args) {
+  const auto &params = im->getTypeParams();
   const auto &bounds = im->getTypeParamBounds();
-  for (size_t i = 0; i < bounds.size() && i < args.size(); ++i)
+  Subst subst;
+  for (size_t i = 0; i < params.size() && i < args.size(); ++i)
+    subst[*params[i]] = args[i];
+  // A bound that names no trait was reported with its block
+  // (checkImplBounds), which joins no instance: muted here.
+  const bool muted = Diags.isMuted();
+  const DiagEngine::Mark mark = muted ? DiagEngine::Mark{} : Diags.mute();
+  bool holds = true;
+  for (size_t i = 0; holds && i < bounds.size() && i < args.size(); ++i)
     for (ast::Type *b : bounds[i]) {
-      // A bound that names no trait was reported with its block
-      // (checkImplBounds), which joins no instance.
-      auto tr = implBound(b);
+      auto tr = resolveTraitRef(b, subst, im->getLocation(), im);
       if (!tr ||
-          (!traitImplOwner(args[i], *tr) && !archetypeMeets(args[i], *tr)))
-        return false;
+          (!traitImplOwner(args[i], *tr) && !archetypeMeets(args[i], *tr))) {
+        holds = false;
+        break;
+      }
     }
-  return true;
+  if (!muted)
+    Diags.unmute(mark);
+  return holds;
 }
 
 std::string Sema::unmetBlockOf(const std::string &instName,
@@ -2278,10 +2271,7 @@ std::string Sema::unmetBlockOf(const std::string &instName,
       for (size_t j = 0; j < bounds[i].size(); ++j) {
         ast::Type *b = bounds[i][j];
         header.append(j ? " & " : " is ").append(typeName(b));
-        // (A built-in trait a bound may name takes no type arguments.)
-        auto tr = namesBuiltinTrait(b) && !ast::isa<ast::GenericType>(b)
-                      ? resolveTraitRef(b, subst, im->getLocation())
-                      : std::nullopt;
+        auto tr = resolveTraitRef(b, subst, im->getLocation(), im);
         if (!tr)
           known = false; // an error of the block
         else if (unmet.empty() && !traitImplOwner(args[i], *tr) &&

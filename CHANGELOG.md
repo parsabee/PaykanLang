@@ -1082,6 +1082,19 @@ samples/concurrency/README.md.
   address in the array the caller lent, after the bounds check; elements at different
   literal indexes are different places. An element of a `view` slice is refused as the
   `view` parameter is.
+- A conditional `impl` block could be bounded only by a built-in trait (#478): `impl Box<T
+  is Named>` was "the bounds of an 'impl' block name built-in traits ('Cloneable',
+  'Copyable', ...), not 'Named'", though every other bound takes any trait. It takes the
+  program's own traits now, with type arguments (`impl Box<T is Conv<T>>`), and so does a
+  module's template, bounded by its module's traits. A bound that names no trait is told
+  why, as a template's is (`unknown trait 'Nope'`, `'int' is not a trait`).
+- A `static fn` of a generic class, struct or enum never inferred the type's arguments
+  (#479): `G::mk(3)` with `static fn mk(t: T) -> G<T>` was "'G::mk' is a function of the
+  generic struct 'G': write 'G<...>::mk(...)' with its type arguments", though `G(3)` and a
+  generic enum's `M::Just(3)` infer them. They are inferred as a constructor's are, from the
+  arguments and from the type the result flows into (`e: G<int>? = G::empty()`), with a
+  generic one's own (`G::with(1, "u")`) or beside them written (`G::with<Str>(1, "u")`).
+  Where nothing gives them, the message is as before.
 - A trait's requirement could not take a slice (`xs: view int[]`) or a fixed-size array,
   nor return one (#513): it was refused where the trait is declared, with messages that
   were untrue of what was written. A requirement takes what a method takes, and a class

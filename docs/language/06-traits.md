@@ -1198,7 +1198,7 @@ declares one; it cannot be implemented`. As a bound, `T is Deinitializable` take
 | `==` of a type parameter | `a == b`, `a != b` or `a.equals(b)` of a `T` without `T is Equatable` or `T is Hashable` (`'T' is not 'Equatable': declare 'T is Equatable' to compare its values with '=='`, and in a method of a generic type's block `, or put the method in 'impl Box<T is Equatable>'`) |
 | A value's `equals` or `toString` outside its block | A struct's or an enum's `equals` or `toString` in a block other than `impl Equatable for` or `impl Showable for`, unless the type lists the trait (`'equals' of struct 'P' is its '==': write it in an 'impl Equatable for P' block`, `'toString' of struct 'Q' is its text: write it in an 'impl Showable for Q' block`) |
 | Hashable without Equatable | `impl Hashable for S` of a struct or an enum that is not Equatable and writes no `equals` (`struct 'F' cannot implement 'Hashable': its field 'f' has type '(int) -> int', which is not Equatable, and a Hashable type is Equatable`) |
-| Trait as a type | A trait is used where a type is expected (`variable 'n' names trait 'Named', which is not a type (use a type parameter bounded by it: '<T is Named>')`); in a method or `static fn` of a generic type's `impl` block, and in a lambda in one, the advice names a parameter the method can declare, one neither the block nor the method has (`'<U is Named>'` in `impl Box<T>`); in a type argument of an `impl` block's trait, `impl Conv<Named> for Box<T>`, in a method of an `impl ... for` block and in a block's `__init__` and `__deinit__`, without the advice: a block has no type parameters of its own, and bounds its type's by built-in traits only, the methods of an `impl ... for` block have none of their own, an `__init__` takes its type's and a `__deinit__` takes nothing |
+| Trait as a type | A trait is used where a type is expected (`variable 'n' names trait 'Named', which is not a type (use a type parameter bounded by it: '<T is Named>')`); in a method or `static fn` of a generic type's `impl` block, and in a lambda in one, the advice names a parameter the method can declare, one neither the block nor the method has (`'<U is Named>'` in `impl Box<T>`); in a type argument of an `impl` block's trait, `impl Conv<Named> for Box<T>`, in a method of an `impl ... for` block and in a block's `__init__` and `__deinit__`, without the advice: a block has no type parameters of its own, the methods of an `impl ... for` block have none of their own, an `__init__` takes its type's and a `__deinit__` takes nothing |
 | Trait as a superclass | `class C extn T` for a trait `T`: `superclass 'T' of class 'C' is a trait, not a class: a class implements a trait with 'impl T for C { ... }'` |
 
 ## Traits Across Modules
@@ -1288,10 +1288,7 @@ module](15-modules.md#private-to-the-module), as any other declaration is: `lib:
 
 `impl ... for` a built-in type or a class, struct or enum of another module
 ([#526](https://github.com/parsabee/PaykanLang/issues/526)), default methods, `static fn`
-requirements, requirements with type parameters of their own, and a conditional `impl`
-block bounded by anything but a built-in trait
-([#478](https://github.com/parsabee/PaykanLang/issues/478)): `impl Box<T is Named>` is `the
-bounds of an 'impl' block name built-in traits ('Cloneable', 'Copyable', ...), not 'Named'`.
+requirements, and requirements with type parameters of their own.
 
 There are no trait objects, by design: a trait is a bound on a type parameter, never a
 type of its own, and a class hierarchy is what dispatches at run time (see

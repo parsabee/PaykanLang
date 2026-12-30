@@ -4171,8 +4171,6 @@ private:
                                    const std::string &trait, bool builtin,
                                    const std::string &what,
                                    ast::SourceLocation &at);
-  /// That a bound of an `impl` block names @p name, no built-in trait.
-  static std::string notBuiltinBoundError(const std::string &name);
   /// Why @p im has a `__deinit__` it cannot have: in a block with bounds,
   /// which only some instances have (#378); "" when it has none.  @p at is
   /// the `__deinit__`.
@@ -4204,15 +4202,12 @@ private:
   bool namesTemplate(const std::string &name, size_t args,
                      ast::SourceLocation loc);
   /// Check the bounds of @p im, an `impl` block of a template
-  /// (`impl List<T is Cloneable>`): each is a built-in trait, as that trait is
-  /// written.  No instance changes what a bound names, so one that names
-  /// nothing is reported here, once, however many instances there are; its
-  /// block is no part of the template, and joins none of them.
+  /// (`impl List<T is Cloneable>`, `impl Box<T is Named>`): each is a trait,
+  /// with as many type arguments as it takes, made of the block's parameters
+  /// and the module's types.  No instance changes what a bound names, so one
+  /// that names nothing is reported here, once, however many instances there
+  /// are; its block is no part of the template, and joins none of them.
   bool checkImplBounds(const ast::ImplDecl *im);
-  /// The built-in trait that @p b, a bound of an `impl` block, names;
-  /// nullopt for any other annotation, which checkImplBounds reports.
-  /// Reports nothing.
-  std::optional<TraitRef> implBound(const ast::Type *b) const;
   /// Whether the type arguments @p args of an instance meet the bounds of
   /// its template's `impl` block @p im (`impl List<T is Cloneable>`), which
   /// is part of the instance only then.  Reports nothing: it is asked once
@@ -5750,6 +5745,25 @@ private:
   bool resolveGenericCall(ast::CallExpr *node,
                           std::vector<ast::Type *> &argTypes,
                           ast::Type *expected = nullptr);
+  /// What inferStaticOwnerArgs did.
+  enum class OwnerInference {
+    Inferred, ///< the owner's arguments are in its out-parameter
+    Reported, ///< the arguments contradict it, reported
+    Open,     ///< nothing decides them: they are to be written
+  };
+  /// The type arguments of @p owner, the generic type @p tmpl, for the call
+  /// @p node of its `static fn` @p member written without them (`G::mk(3)`,
+  /// #479), inferred as a constructor's are: from the arguments' types
+  /// @p argTypes, and from @p expected through its result.  Of a generic one,
+  /// its own arguments @p typeArgs are inferred with them unless written.
+  /// Several blocks that declare one (conditional blocks) are each tried,
+  /// and inferred only if all those that infer it agree.
+  OwnerInference
+  inferStaticOwnerArgs(ast::CallExpr *node, const ast::Decl *tmpl,
+                       const std::string &owner, const std::string &member,
+                       const std::vector<ast::Type *> &typeArgs,
+                       std::vector<ast::Type *> &argTypes, ast::Type *expected,
+                       std::vector<ast::Type *> &ownerArgs);
 
   /// True when @p name is a conversion target (`Str`, `int`, `float`,
   /// `bool`, `char`), i.e. `name<Source>(value)` is

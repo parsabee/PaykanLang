@@ -399,7 +399,7 @@ fn main() -> int {
 
 // A generic `static fn`, of a generic type and of one that is not: the
 // owner's arguments after the owner's name, the function's own after its
-// own.
+// own; either inferred where they are not written (#479).
 TEST(GenericMethods, StaticFnsAreGenericToo) {
   auto r = semaCheck(R"pkn(import ::io;
 class Box<T> { v: T; }
@@ -431,11 +431,10 @@ fn main() -> int {
 }
 )pkn");
   EXPECT_FALSE(r.Ok);
-  EXPECT_EQ(r.ErrorCount, 9u) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 8u) << r.Diagnostics;
+  EXPECT_EQ(r.Diagnostics.find(":17:"), std::string::npos) << r.Diagnostics;
   for (const char *want : {
            ":12:10: error: class 'Point' already has a method 'make2'",
-           ":17:11: error: 'Box::withTag' is a function of the generic class "
-           "'Box': write 'Box<...>::withTag(...)' with its type arguments",
            ":18:11: error: 'Box<int>::of' is not generic and takes no type "
            "arguments",
            ":19:11: error: generic function 'Box<int>::withTag' expects 1 type "
