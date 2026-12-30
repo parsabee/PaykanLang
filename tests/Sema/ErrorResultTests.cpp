@@ -659,14 +659,13 @@ TEST(ErrorResult, WellFormedness) {
 native fn n() -> int ! A = "pk_test_n";
 fn f() -> int[3] ! A { return [1, 2, 3]; }
 fn sl(x: (int ! A)[]) { }
+fn g() -> int ! A { a = try f(); return a[1]; }
 fn main() -> int { return 0; }
 )pkn"),
                {"a borrowed result cannot fail: return the value ('-> Str ! "
                 "A')",
                 "a 'native fn' cannot fail: C has no error results; return a "
                 "code, and raise in a Paykan function that calls it",
-                "a result's value cannot be a fixed-size array ('int[3] ! "
-                "A')",
                 "parameter 'x' has type '(int ! A)[]': a slice can only be a "
                 "'view' or 'inout' parameter, and an array has a length ('(int "
                 "! A)[3]')"});

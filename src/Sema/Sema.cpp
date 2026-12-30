@@ -1042,17 +1042,11 @@ void Sema::errorNoLengths(ast::SourceLocation loc, ast::Type *ty,
                  typeName(from) + "'");
 }
 
-bool Sema::errorFixedArrayHere(ast::SourceLocation loc, ast::Type *ty,
-                               const std::string &where) {
-  if (ast::isa<ast::SliceType>(ty)) {
-    error(loc, where + ": a slice ('" + typeName(ty) +
-                   "') can only be indexed, measured with 'len()' or passed "
-                   "to a 'view' or 'inout' array parameter");
-    return false;
-  }
-  error(loc, where + ": a fixed-size array ('" + typeName(ty) +
-                 "') can only be a local variable, a parameter, a result or "
-                 "a class field for now");
+bool Sema::errorSliceHere(ast::SourceLocation loc, ast::Type *ty,
+                          const std::string &where) {
+  error(loc, where + ": a slice ('" + typeName(ty) +
+                 "') can only be indexed, measured with 'len()' or passed "
+                 "to a 'view' or 'inout' array parameter");
   return false;
 }
 
@@ -1069,8 +1063,8 @@ bool Sema::checkTypeArg(const std::string &name, size_t i, ast::Type *arg,
                         ast::SourceLocation loc) {
   const std::string what =
       "type argument " + std::to_string(i + 1) + " of '" + name + "'";
-  if (holdsFixedArray(arg))
-    return errorFixedArrayHere(loc, arg, what);
+  if (ast::isa<ast::SliceType>(arg))
+    return errorSliceHere(loc, arg, what);
   if (arg == Ctx.getVoidTy()) {
     error(loc, what + " cannot be 'void': it has no value (it is a "
                       "function's result type only)");
@@ -1081,18 +1075,6 @@ bool Sema::checkTypeArg(const std::string &name, size_t i, ast::Type *arg,
     return false;
   }
   return true;
-}
-
-bool Sema::checkFixedResult(ast::Type *retTy, ast::ParamMode mode,
-                            ast::SourceLocation loc) {
-  if (mode == ast::ParamMode::Value || !ast::isa<ast::FixedArrayType>(retTy))
-    return true;
-  error(loc, std::string("a '") +
-                 (mode == ast::ParamMode::View ? "view" : "inout") +
-                 "' result of a fixed-size array ('" + typeName(retTy) +
-                 "') is not supported yet; return a copy ('-> " +
-                 typeName(retTy) + "')");
-  return false;
 }
 
 const ast::TupleIndexExpr *Sema::tupleElementHolding(const ast::Expr *e) {
@@ -1157,10 +1139,8 @@ ast::Type *Sema::resolveType(ast::Type *ty, ast::SourceLocation loc,
   // Each kind of annotation in a function of its own, so that a type
   // nested to the limit (docs/grammar.md section 9) recurses through small
   // frames.
-  const TypeFlags flags{std::exchange(FixedArrayAllowed, false),
-                        std::exchange(InferredLengthAllowed, false),
-                        std::exchange(SliceAllowed, false),
-                        std::exchange(NoArrayHolder, nullptr)};
+  const TypeFlags flags{std::exchange(InferredLengthAllowed, false),
+                        std::exchange(SliceAllowed, false)};
   // Where this annotation's qualifier goes: a whole place's to its
   // declaration (resolveSlot), a part's to the composite holding it
   // (resolvePart).  Cleared first, so a qualifier no declaration took (an
@@ -1240,14 +1220,8 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
                    " T'); only a variable declaration infers it");
     return nullptr;
   }
-  // A fixed array under `atomic` is the cell's contents, held in the object.
-  FixedArrayAllowed =
-      flags.Fixed ||
-      (written.Form == ast::QualForm::Atomic &&
-       ast::isa<ast::FixedArrayType>(ast::stripOptional(qt->getInnerType())));
   InferredLengthAllowed = flags.Inferred;
   SliceAllowed = flags.Slice;
-  NoArrayHolder = flags.NoArray;
   ast::Type *inner = resolveType(qt->getInnerType(), loc, context);
   if (!inner)
     return nullptr;
@@ -1336,8 +1310,6 @@ ast::Type *Sema::resolveAtomicAnnotation(ast::AtomicType *at,
                                          ast::SourceLocation loc,
                                          const TypeContext &context,
                                          const TypeFlags & /*flags*/) {
-  // An array under `atomic` is the cell's contents, held in the object.
-  FixedArrayAllowed = ast::isa<ast::FixedArrayType>(at->getInnerType());
   ast::Type *inner = resolveType(at->getInnerType(), loc, context);
   if (!inner)
     return nullptr;
@@ -1550,30 +1522,19 @@ ast::Type *Sema::resolveSliceAnnotation(ast::ArrayType *at,
                                         const TypeContext &context,
                                         const TypeFlags &flags) {
   if (!flags.Slice) {
-    std::string msg = context.str() + " has type '" + typeName(at) +
-                      "': a slice can only be a 'view' or 'inout' parameter";
-    if (flags.NoArray) {
-      msg += ", and ";
-      msg += flags.NoArray;
-      msg += " cannot be an array yet";
-    } else if (flags.Fixed) {
-      // Here a fixed-size array would do.
-      // (A function type, a result or a set value takes its suffix in
-      // parentheses, as typeName writes them.)
-      const ast::Type *et = at->getElementType();
-      const std::string elem = typeName(at->getElementType());
-      msg +=
-          ", and an array has a length ('" +
-          (ast::isa<ast::FunctionType>(et) || ast::isa<ast::FallibleType>(et) ||
-                   ast::isa<ast::ErrorSetType>(et)
-               ? "(" + elem + ")"
-               : elem) +
-          "[3]')";
-    }
-    error(loc, msg);
+    // (A function type, a result or a set value takes its suffix in
+    // parentheses, as typeName writes them.)
+    ast::Type *et = at->getElementType();
+    const std::string elem = typeName(et);
+    const bool paren = ast::isa<ast::FunctionType>(et) ||
+                       ast::isa<ast::FallibleType>(et) ||
+                       ast::isa<ast::ErrorSetType>(et);
+    error(loc, context.str() + " has type '" + typeName(at) +
+                   "': a slice can only be a 'view' or 'inout' parameter, "
+                   "and an array has a length ('" +
+                   (paren ? "(" + elem + ")" : elem) + "[3]')");
     return nullptr;
   }
-  FixedArrayAllowed = true; // a slice's elements may be fixed-size arrays
   const TypeContext element(context, {" element"});
   ast::Qualifier elemQual;
   auto *elemTy = resolvePart(at->getElementType(), loc, element,
@@ -1621,10 +1582,6 @@ ast::Type *Sema::resolveFixedArrayAnnotation(ast::FixedArrayType *ft,
   if (base == Ctx.getVoidTy()) { // it has no value (resolveValueType)
     error(loc, context.str() + " has type '" + typeName(fixed) +
                    "': an array element cannot have type 'void'");
-    return nullptr;
-  }
-  if (!flags.Fixed) {
-    errorFixedArrayHere(loc, fixed, context.str());
     return nullptr;
   }
   if (fixedElementBytes(base) < 0) {
@@ -1735,7 +1692,6 @@ ast::Type *Sema::resolveFunctionAnnotation(ast::FunctionType *fnt,
   for (size_t i = 0; i < fnt->getNumParams(); ++i) {
     const std::string n = std::to_string(i + 1);
     const TypeContext what(context, {" parameter ", n});
-    FixedArrayAllowed = true;
     SliceAllowed = fnt->getMode(i) != ast::ParamMode::Value;
     ast::Qualifier q;
     auto *pty = resolvePart(
@@ -1757,7 +1713,6 @@ ast::Type *Sema::resolveFunctionAnnotation(ast::FunctionType *fnt,
     modes.push_back(fnt->getMode(i));
     paramQuals.push_back(q);
   }
-  FixedArrayAllowed = true; // a result may be a fixed-size array
   const TypeContext result(context, {" result"});
   ast::Qualifier resultQual;
   auto *ret = resolvePart(
@@ -1778,7 +1733,6 @@ ast::Type *Sema::resolveTupleAnnotation(ast::TupleType *tt,
   elems.reserve(tt->getArity());
   quals.reserve(tt->getArity());
   for (size_t i = 0; i < tt->getArity(); ++i) {
-    NoArrayHolder = "a tuple element";
     const std::string n = std::to_string(i);
     const TypeContext element(context, {" element ", n});
     ast::Qualifier q;
@@ -5026,7 +4980,7 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
     return nullptr;
   }
   if (ast::isa<ast::SliceType>(elemTy)) {
-    S.errorFixedArrayHere(node->getLocation(), elemTy, "an array element");
+    S.errorSliceHere(node->getLocation(), elemTy, "an array element");
     return nullptr;
   }
   if (fixedElementBytes(elemTy) < 0) {
@@ -5302,9 +5256,8 @@ ast::Type *Sema::ExprChecker::visitTernaryExpr(ast::TernaryExpr *node) {
   }
 
   if (trueTy == falseTy) {
-    if (S.holdsFixedArray(trueTy)) {
-      S.errorFixedArrayHere(node->getLocation(), trueTy,
-                            "a conditional expression");
+    if (ast::isa<ast::SliceType>(trueTy)) {
+      S.errorSliceHere(node->getLocation(), trueTy, "a conditional expression");
       return nullptr;
     }
     node->setResolvedType(trueTy);
@@ -5463,12 +5416,9 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
                               elem->getLocation(), /*implicitMove=*/false,
                               /*materialize=*/true, /*stored=*/true))
       ok = false;
-    // An array into a cell element is the contents of a new cell, which the
-    // tuple holds (adoptLiteralElements), as a struct's cell field does.
-    if (S.holdsFixedArray(ty) &&
-        !(expectedTT && S.cellSlot(expectedTT->getElementType(i)))) {
-      S.errorFixedArrayHere(elem->getLocation(), ty,
-                            "tuple element " + std::to_string(i));
+    if (ast::isa<ast::SliceType>(ty)) {
+      S.errorSliceHere(elem->getLocation(), ty,
+                       "tuple element " + std::to_string(i));
       ok = false;
       continue;
     }
@@ -6919,8 +6869,7 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
   if (!owner) {
     // First assignment: declare in the current scope.
     if (ast::isa<ast::SliceType>(valTy)) {
-      errorFixedArrayHere(node->getLocation(), valTy,
-                          "variable '" + varName + "'");
+      errorSliceHere(node->getLocation(), valTy, "variable '" + varName + "'");
       declarePoisoned(CurrentScope, varName);
       return false;
     }
@@ -7634,14 +7583,12 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
   // before the canonical type is written back.
   noteWrittenResult(node);
   if (node->getReturnType()) {
-    FixedArrayAllowed = true; // a result may be a fixed-size array
     TypeContext what("function '" + node->getName() + "' return type");
     what.setFunction(node);
     const SlotType ret =
         resolveSlot(node->getReturnType(), node->getLocation(), what);
     retTy = ret.Ty;
-    if (!retTy ||
-        !checkFixedResult(retTy, node->getResultMode(), node->getLocation())) {
+    if (!retTy) {
       // Calls by its name are follow-ons of the reported error (#89).
       ErroneousNames.insert(node->getName());
       return false;
@@ -7677,7 +7624,6 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
       ErroneousNames.insert(node->getName()); // as for the return type
       return false;
     }
-    FixedArrayAllowed = true; // a parameter may be a fixed-size array
     SliceAllowed = p.Mode != ast::ParamMode::Value; // or a slice
     TypeContext what("parameter '" + p.getName() + "'");
     what.setFunction(node);
@@ -7939,14 +7885,12 @@ bool Sema::visitFuncDecl(ast::FuncDecl *node) {
   const bool inferring = node->hasInferredResult() && !node->getReturnType();
   ast::Type *retTy = inferring ? nullptr : Ctx.getVoidTy();
   if (node->getReturnType()) {
-    FixedArrayAllowed = true;
     retTy = resolveType(node->getReturnType(), node->getLocation(),
                         "function '" + node->getName() + "' return type");
   }
 
   std::vector<ast::Type *> paramTypes;
   for (auto &p : node->getParams()) {
-    FixedArrayAllowed = true;
     paramTypes.push_back(resolveType(p.ParamType, node->getLocation(),
                                      "parameter '" + p.getName() + "'"));
   }
@@ -8051,7 +7995,7 @@ ast::Type *Sema::inferredResultOf(ast::FuncDecl *node) {
   const std::string shown = detail::writtenName(displayName(node->getName()));
   ast::Type *ty = returnedType(node->getBody(), "the result of '" + shown + "'",
                                "fn " + shown + "(...) { ...; }");
-  if (!ty || !checkFixedResult(ty, node->getResultMode(), node->getLocation()))
+  if (!ty)
     return nullptr;
   // What declareFunctionSignature checks of a written result, and
   // checkTemplateSurfaces of a template's.
@@ -8347,7 +8291,6 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
   }
 
   if (node->getType()) {
-    FixedArrayAllowed = true; // a local may be a fixed-size array
     // and a length may be `_` where an initializer gives it
     InferredLengthAllowed = node->getInitExpr() != nullptr;
     ResolvingWeakDecl = node->isWeak();
@@ -8473,8 +8416,8 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
         viewOk = false;
     } else {
       if (ast::isa<ast::SliceType>(initTy)) {
-        errorFixedArrayHere(node->getLocation(), initTy,
-                            "variable '" + node->getName() + "'");
+        errorSliceHere(node->getLocation(), initTy,
+                       "variable '" + node->getName() + "'");
         declarePoisoned(CurrentScope, node->getName());
         return false;
       }
@@ -9425,17 +9368,12 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
           if (armCt != innerCt)
             taken.push_back(armCt);
         }
-      } else if (ast::isa<ast::BuiltinType>(inner) ||
-                 ast::isa<ast::FunctionType>(inner) ||
-                 ast::isa<ast::EnumType>(inner) ||
-                 ast::isa<ast::TupleType>(inner) ||
-                 ast::isa<ast::FallibleType>(inner) ||
-                 ast::isa<ast::ErrorSetType>(inner) ||
-                 ast::isa<ast::AtomicType>(inner)) {
+      } else {
         // `int?`: the `int` arm unwraps the present value, a plain `int`;
         // likewise the function type of a `((int) -> int)?`, the enum of a
         // `Suit?`, the tuple or the struct of a `(int, Str)?` / `P?`, the
-        // result of an `(int ! E)?`, and the cell of a generic's `T?`.
+        // array of an `int[3]?`, the result of an `(int ! E)?`, and the cell
+        // of a generic's `T?`.
         if (resolvedArmTy != inner) {
           error(arm->getLocation(),
                 "match arm type '" + typeName(resolvedArmTy) +

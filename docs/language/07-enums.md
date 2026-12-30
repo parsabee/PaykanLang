@@ -518,9 +518,8 @@ Output:
 - A field is a name and a type, `x: int`: no mode, no default value, and the names of one
   variant's fields are distinct (`duplicate field 'x' in variant 'B' of enum 'E'`). A variant
   with fields has at least one: `B()` is written `B`.
-- A field's type is any type a struct field can have but a fixed-size array (`a variant's
-  field cannot be a fixed-size array yet`); a generic struct is fine
-  (`Buf(buffer: mem::Buffer<int>)`).
+- A field's type is any type a struct field can have: a fixed-size array (`Tri(sides:
+  int[3])`) or a generic struct (`Buf(buffer: mem::Buffer<int>)`) is fine.
 - A `view` is never stored in a field: `E::B(v)` with a `view` parameter `v` is an error, as
   storing it in a struct is.
 - A tagged union does not cross into C ([Native functions](03-functions.md#native-functions)),

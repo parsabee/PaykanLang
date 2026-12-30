@@ -1086,7 +1086,8 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
        "('mem::Box<SPair<Q>>') to share what it holds"},
       {"view fn cv(o: Q[]) -> int",
        "parameter 'o' of method 'cv' of trait 'Conv' has type 'Q[]': a slice "
-       "can only be a 'view' or 'inout' parameter"},
+       "can only be a 'view' or 'inout' parameter, and an array has a length "
+       "('Q[3]')"},
       {"view fn cv(o: shared (Q) -> int) -> int",
        "a function value takes no qualifier ('shared (Q) -> int'): it is "
        "Copyable, and its copies share its closure"},
@@ -1131,9 +1132,8 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
        "of 'W': a unique reference, a 'Str' or a task is move-only",
        true},
       // `Self` is a class or a struct, never what a cell holds; an optional
-      // is no number, a tuple no object; a result holds no fixed-size array
-      // or cell yet; a function value is not Hashable; and a borrow is
-      // written with no qualifier.
+      // is no number, a tuple no object; a function value is not Hashable;
+      // and a borrow is written with no qualifier.
       {"view fn cv(o: atomic (Self, int)) -> int",
        "'atomic' qualifies a reference; '(Self, int)' is a value: box it "
        "('mem::Box<(Self, int)>') to share what it holds"},
@@ -1156,12 +1156,6 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
       {"view fn cv() -> shared SPair<Self>?",
        "'shared' qualifies a reference; 'SPair<Self>?' is a value: box it "
        "('mem::Box<SPair<Self>?>') to share what it holds"},
-      {"view fn cv() -> Q[3] ! err::Status",
-       "a result's value cannot be a fixed-size array ('Q[3] ! "
-       "err::Status')"},
-      {"view fn cv() -> Q[3] ! Base | err::Status",
-       "a result's value cannot be a fixed-size array ('Q[3] ! Base | "
-       "err::Status')"},
       {"view fn cv() -> HSet<(Q) -> int>",
        "'(Q) -> int' does not implement trait 'Hashable', which 'HSet' "
        "requires of 'K'"},
@@ -2081,7 +2075,8 @@ TEST(Trait, ABlocksTraitIsCheckedOnceAtTheBlock) {
        "impl Conv<int[]> for Box<T> { view fn cv() -> int { return 1; } }\n"
        "fn main() -> int { return 0; }\n",
        ":5:1: error: type argument 1 of trait 'Conv' has type 'int[]': a slice "
-       "can only be a 'view' or 'inout' parameter\n"},
+       "can only be a 'view' or 'inout' parameter, and an array has a length "
+       "('int[3]')\n"},
       // A form wrong for every argument, worded with the parameter; an `is`
       // entry's too.
       {"class Box<T> { v: T; }\n"
@@ -2089,12 +2084,14 @@ TEST(Trait, ABlocksTraitIsCheckedOnceAtTheBlock) {
        "fn main() -> int { let a = Box<int>(1); let b = Box<bool>(True); "
        "return 0; }\n",
        ":5:1: error: type argument 1 of trait 'Conv' has type 'T[]': a slice "
-       "can only be a 'view' or 'inout' parameter\n"},
+       "can only be a 'view' or 'inout' parameter, and an array has a length "
+       "('T[3]')\n"},
       {"class L<T> is Conv<T[]> { v: T; }\n"
        "fn main() -> int { let a = L<int>(1); let b = L<bool>(True); return "
        "0; }\n",
        ":4:15: error: type argument 1 of trait 'Conv' has type 'T[]': a slice "
-       "can only be a 'view' or 'inout' parameter\n"},
+       "can only be a 'view' or 'inout' parameter, and an array has a length "
+       "('T[3]')\n"},
       {"class Box<T> { v: T; }\n"
        "impl Conv<atomic (T, int)> for Box<T> { view fn cv() -> int { return "
        "1; } }\n"

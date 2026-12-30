@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Sema tests: arrays, `T[n]`, and slices, `view T[]` / `inout T[]`
-// (docs/language/09-arrays.md).  An array is for now the type of a local
-// variable, a parameter, a result or a class field, of scalars, enums,
-// references and other arrays.
+// (docs/language/09-arrays.md).  An array is a value wherever one may be, of
+// scalars, enums, references, values and other arrays; a slice is a `view` or
+// `inout` parameter's type only.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -148,8 +148,8 @@ TEST(FixedArray, ParametersAndResults) {
               "'xs' is a 'view' parameter; cannot assign to its elements");
   expectError("fn f() -> view int[2] { return [1, 2]; }\n"
               "fn main() -> int { return 0; }",
-              "a 'view' result of a fixed-size array ('int[2]') is not "
-              "supported yet; return a copy ('-> int[2]')");
+              "a 'view' result must be part of 'self' or of a 'view' or "
+              "'inout' parameter");
   expectError("native fn f(xs: int[2]) = \"pk_f\";\n"
               "fn main() -> int { return 0; }",
               "'int[2]' cannot cross into C");
@@ -191,65 +191,185 @@ TEST(FixedArray, Fields) {
               "'__init__'");
 }
 
-TEST(FixedArray, OnlyALocalAParameterAResultOrAClassFieldForNow) {
-  const std::string notYet = "a fixed-size array ('int[2]') can only be a "
-                             "local variable, a parameter, a result or a "
-                             "class field for now";
-  expectBodyError("  o: int[2]? = None;", "variable 'o': " + notYet);
-  expectBodyError("  xs: int[2] = [1, 2];\n  t = (xs, 1);",
-                  "tuple element 0: " + notYet);
+// A borrowed result of an array is one of any other type (#524): part of
+// `self` or of a `view` or `inout` parameter, read through a `view` local or
+// written through an `inout` one, for a function, a method and a trait's
+// requirement.
+TEST(FixedArray, BorrowedResults) {
+  auto r = semaCheck(R"(
+    fn row(m: view int[2][3], i: int) -> view int[3] { return m[i]; }
+    fn rowMut(m: inout int[2][3], i: int) -> inout int[3] { return m[i]; }
+    trait Rows { view fn r() -> view int[3]; fn w() -> inout int[3]; }
+    class G is Rows {
+      cells: int[3];
+      view fn r() -> view int[3] { return self.cells; }
+      fn w() -> inout int[3] { return self.cells; }
+    }
+    fn through<T is Rows>(t: inout T) -> int {
+      x: inout = t.w();
+      x[0] = 1;
+      return t.r()[0];
+    }
+    fn main() -> int {
+      m = [[1, 2, 3], [4, 5, 6]];
+      v: view = row(m, 1);
+      n = v[0];
+      w: inout = rowMut(m, 0);
+      w[1] = n;
+      g = G([7, 8, 9]);
+      return through(g) + g.r()[2];
+    }
+  )");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  expectError("fn f(xs: int[2]) -> view int[2] { return xs; }\n"
+              "fn main() -> int { return 0; }",
+              "'xs' is a copy: a 'view' result must be part of 'self' or of "
+              "a 'view' or 'inout' parameter");
+  expectError("fn f(xs: view int[2]) -> inout int[2] { return xs; }\n"
+              "fn main() -> int { return 0; }",
+              "'xs' is a 'view' parameter; it cannot be returned 'inout'");
+  expectError("fn f(xs: inout int[2]) -> view int[2] { return xs; }\n"
+              "fn main() -> int {\n  a = [1, 2];\n  v: view = f(a);\n"
+              "  a[0] = 5;\n  return v[0];\n}\n",
+              "'a' is viewed by 'view' local 'v' until 'v' is last used; "
+              "cannot assign to its elements");
+}
+
+// An array is a value wherever one may be (#521, #541): a struct's or a
+// variant's field, a tuple element, an optional, a result's value, a type
+// argument and a conditional's arms.  It does not convert to `Obj`, so it is
+// no arm of a match on one.
+TEST(FixedArray, AnArrayIsAValueWhereverOneMayBe) {
+  auto r = semaCheck(R"(
+    import ::memory as mem;
+    struct P { a: int[2]; t: (int, Str[2]); o: int[2]?; }
+    enum Sh { Tri(sides: int[3]), Dot }
+    class Err is Raisable { view fn message() -> Str => "e"; }
+    struct Pair<A, B> { a: A; b: B; }
+    fn id<T>(x: T) -> T { return x; }
+    fn pick(c: bool) -> int[2] ! Err {
+      if c { return [1, 2]; }
+      raise Err();
+    }
+    fn main() -> int {
+      p = P([1, 2], (3, ["a", "b"]), None);
+      p.a[0] = 5;
+      s = Sh::Tri([3, 4, 5]);
+      match s { x: view Tri { p.a[1] = x.sides[2]; } Dot { } }
+      t = (1, [2, 3]);
+      n, arr = t;
+      o: int[2]? = [1, 2];
+      match o { v: int[2] { n = v[1]; } None { } }
+      q = Pair(1, [1, 2]);
+      b = mem::Box([4, 5]);
+      ys = id([6, 7]);
+      c = if n > 1 then [1, 2] else ys;
+      k: int[2] = if n > 1 then arr else [3, 4];
+      match pick(n > 1) { v: int[2] { n = v[0]; } !e: Err { } }
+      return p.a[0] + t.1[0] + q.b[0] + b.get()[1] + c[0] + k[1] + n;
+    }
+  )");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
   expectBodyError("  o: Obj = \"o\";\n  match o { xs: int[2] { } _ { } }",
-                  "match arm: " + notYet);
-  expectBodyError("  xs: int[2] = [1, 2];\n  c = if True then xs else xs;",
-                  "a conditional expression: " + notYet);
-  expectError("fn id<T>(x: T) -> T { return x; }\n"
-              "fn main() -> int {\n  xs: int[2] = [1, 2];\n  ys = id(xs);\n"
-              "  return 0;\n}\n",
-              "type argument 1 of 'id': " + notYet);
+                  "match arm type must be a class type");
+  expectBodyError("  o: Obj = [1, 2];",
+                  "initializer of type 'int[2]' does not match declared type "
+                  "'Obj'");
+}
+
+// A requirement takes a slice and an array and returns an array, as a
+// method does (#513): a class meets it, and is called through a bound.  A
+// slice is a borrow's only, there as anywhere.
+TEST(FixedArray, ARequirementTakesAndReturnsArrays) {
+  auto r = semaCheck(R"(
+    trait S {
+      view fn f(xs: view int[]) -> int;
+      view fn g(a: int[3]) -> int;
+      view fn h() -> int[3];
+      fn put(xs: inout int[]);
+    }
+    trait Of<Q> { view fn of(xs: view Q[]) -> Q[2]; }
+    class C is S & Of<int> {
+      view fn f(xs: view int[]) -> int => xs[0];
+      view fn g(a: int[3]) -> int => a[1];
+      view fn h() -> int[3] => [1, 2, 3];
+      fn put(xs: inout int[]) { xs[0] = 4; }
+      view fn of(xs: view int[]) -> int[2] => [xs[0], xs[1]];
+    }
+    fn use<T is S>(t: inout T) -> int {
+      a = t.h();
+      t.put(a);
+      return t.f(a) + t.g(t.h());
+    }
+    fn main() -> int {
+      c = C();
+      return use(c) + c.of([5, 6])[1];
+    }
+  )");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  expectError("trait S { view fn f(xs: int[]) -> int; }\n"
+              "fn main() -> int { return 0; }",
+              "parameter 'xs' of method 'f' of trait 'S' has type 'int[]': a "
+              "slice can only be a 'view' or 'inout' parameter, and an array "
+              "has a length ('int[3]')");
+  expectError("trait S<Q> { view fn f(xs: Q[]) -> int; }\n"
+              "fn main() -> int { return 0; }",
+              "parameter 'xs' of method 'f' of trait 'S' has type 'Q[]': a "
+              "slice can only be a 'view' or 'inout' parameter, and an array "
+              "has a length ('Q[3]')");
+  // A class's method is compared with it: a slice is not an array.
+  expectError("trait S { view fn f(xs: view int[]) -> int; }\n"
+              "class C is S { view fn f(xs: view int[3]) -> int => xs[0]; }\n"
+              "fn main() -> int { return 0; }",
+              "'view fn f(view int[3]) -> int' of class 'C' does not match "
+              "'view fn f(view int[]) -> int' of trait 'S'");
 }
 
 // Finding 64: a slice type where no parameter takes it suggests a length
-// ('int[3]') only where a fixed-size array would do: a local, a result, a
-// class field.  A struct's or a variant's field and a tuple's element cannot
-// be an array yet, and say so; an optional's value or a type argument gets
-// no hint.  A fixed-size array in a tuple names the fields it can be.
-TEST(FixedArray, ASliceTypeSuggestsALengthOnlyWhereAnArrayWouldDo) {
-  const std::string slice = "has type 'int[]': a slice can only be a 'view' "
-                            "or 'inout' parameter";
-  const std::string length = slice + ", and an array has a length ('int[3]')";
+// ('int[3]'), wherever it is written.
+TEST(FixedArray, ASliceTypeSuggestsALength) {
+  const std::string length = "has type 'int[]': a slice can only be a 'view' "
+                             "or 'inout' parameter, and an array has a length "
+                             "('int[3]')";
   expectError("struct P { a: int[]; }\nfn main() -> int { return 0; }",
-              "field 'a' in struct 'P' " + slice +
-                  ", and a struct field cannot be an array yet");
+              "field 'a' in struct 'P' " + length);
   expectError("struct Q<T> { a: T; b: int[]; }\n"
               "fn main() -> int { q = Q(1, 2); return 0; }",
-              "field 'b' in struct 'Q<int>' " + slice +
-                  ", and a struct field cannot be an array yet");
+              "field 'b' in struct 'Q<int>' " + length);
   expectError("enum E { A(a: int[]), B }\nfn main() -> int { return 0; }",
-              "field 'a' in variant 'A' of enum 'E' " + slice +
-                  ", and a variant's field cannot be an array yet");
+              "field 'a' in variant 'A' of enum 'E' " + length);
   expectBodyError("  t: (int[], int) = ([1], 2);",
-                  "variable 't' element 0 " + slice +
-                      ", and a tuple element cannot be an array yet");
+                  "variable 't' element 0 " + length);
   expectError("struct S { t: (int, int[]); }\nfn main() -> int { return 0; }",
-              "field 't' in struct 'S' element 1 " + slice +
-                  ", and a tuple element cannot be an array yet");
+              "field 't' in struct 'S' element 1 " + length);
   expectError("class C { a: int[]; }\nfn main() -> int { return 0; }",
               "field 'a' in class 'C' " + length);
   expectBodyError("  xs: int[] = [1];", "variable 'xs' " + length);
   expectError("fn f() -> int[] { return [1]; }\nfn main() -> int { return 0; }",
               length);
-  for (const char *body :
-       {"  o: int[]? = None;", "  t: (int[]?, int)? = None;"}) {
-    auto r = semaCheck(wrapMain(body));
-    EXPECT_FALSE(r.Ok) << body;
-    EXPECT_NE(r.Diagnostics.find(slice + "\n"), std::string::npos)
-        << body << "\n"
-        << r.Diagnostics;
-  }
-  expectBodyError("  t: (int[3], int) = ([1, 2, 3], 2);",
-                  "variable 't' element 0: a fixed-size array ('int[3]') can "
-                  "only be a local variable, a parameter, a result or a class "
-                  "field for now");
+  expectBodyError("  o: int[]? = None;", "variable 'o' " + length);
+  expectBodyError("  t: (int[]?, int)? = None;",
+                  "variable 't' element 0 " + length);
+  expectBodyError("  b: mem::Box<int[]> = None;", length);
+}
+
+// A slice is reached only through its parameter: it is no value of a local,
+// a tuple, a conditional or a type argument.
+TEST(FixedArray, ASliceIsNoValue) {
+  const std::string noValue = "a slice ('int[]') can only be indexed, "
+                              "measured with 'len()' or passed to a 'view' "
+                              "or 'inout' array parameter";
+  const auto inF = [](const std::string &body) {
+    return "fn id<T>(x: T) -> T { return x; }\n"
+           "fn f(xs: view int[], ys: view int[]) {\n" +
+           body + "\n}\nfn main() -> int { return 0; }\n";
+  };
+  expectError(inF("  t = (xs, 1);"), "tuple element 0: " + noValue);
+  expectError(inF("  c = if True then xs else ys;"),
+              "a conditional expression: " + noValue);
+  expectError(inF("  z = id(xs);"), "type argument 1 of 'id': " + noValue);
+  expectError(inF("  z = xs;"), "variable 'z': " + noValue);
+  expectError(inF("  a = [xs, ys];"), "an array element: " + noValue);
 }
 
 // An element is a reference like any other: a view of the array is a view

@@ -787,7 +787,6 @@ bool Sema::populateClassType(ast::ClassDecl *cd, ast::ClassType *ct) {
         }
       }
     }
-    FixedArrayAllowed = true; // a field may be a fixed-size array
     ResolvingWeakDecl = field->isWeak();
     const auto [fty, fieldQual] = // the prototype's
         resolveValueSlot(field->getType(), field->getLocation(),
@@ -1129,14 +1128,12 @@ ast::MethodDecl *Sema::resolveMethodDecl(ast::FuncDecl *method,
   ast::Type *retTy =
       inferred ? static_cast<ast::Type *>(Ctx.getPoisonTy()) : Ctx.getVoidTy();
   if (method->getReturnType()) {
-    FixedArrayAllowed = true; // a result may be a fixed-size array
     TypeContext what({"method '", method->getName(), "' in '", className, "'"});
     what.setFunction(method);
     const SlotType ret =
         resolveSlot(method->getReturnType(), method->getLocation(), what);
     retTy = ret.Ty;
-    if (!retTy || !checkFixedResult(retTy, method->getResultMode(),
-                                    method->getLocation()))
+    if (!retTy)
       return nullptr;
     if (ast::Qualifier q = ret.Qual; !q.isUnique()) {
       if (!checkBorrowQualifier(q, method->getReturnType(),
@@ -1168,7 +1165,6 @@ ast::MethodDecl *Sema::resolveMethodDecl(ast::FuncDecl *method,
     if (!checkBinderName(p.getName(), p.Loc, /*binds=*/!DeclaringDefaultInit,
                          "a parameter name"))
       return nullptr;
-    FixedArrayAllowed = true; // a parameter may be a fixed-size array
     SliceAllowed = p.Mode != ast::ParamMode::Value; // or a slice
     TypeContext what({"parameter '", p.getName(), "' of method '",
                       method->getName(), "' in '", className, "'"});
@@ -2548,7 +2544,6 @@ bool Sema::checkMethodBody(ast::FuncDecl *method, ast::Type *owner) {
   // The result's qualifier (`-> shared N`) is what its `return`s flow into.
   ast::Qualifier resultQual = method->getResultQual();
   if (method->getReturnType()) {
-    FixedArrayAllowed = true;
     const SlotType ret =
         resolveSlot(method->getReturnType(), method->getLocation(),
                     "method '" + method->getName() + "'");
@@ -2558,7 +2553,6 @@ bool Sema::checkMethodBody(ast::FuncDecl *method, ast::Type *owner) {
   }
   std::vector<ast::Type *> paramTys;
   for (auto &p : method->getParams()) {
-    FixedArrayAllowed = true;
     // (The parameter's form is recorded on it, p.Qual.)  Poisoned if it
     // does not resolve: a type with an erroneous signature has its bodies
     // skipped.
@@ -2685,8 +2679,7 @@ ast::Type *Sema::inferredMethodResult(ast::FuncDecl *method, ast::Type *owner) {
   ast::Type *ty =
       returnedType(method->getBody(), "the result of '" + name + "'",
                    "fn " + name + "(...) { ...; }");
-  if (!ty ||
-      !checkFixedResult(ty, method->getResultMode(), method->getLocation()))
+  if (!ty)
     return nullptr;
   // What declareMethod checks of a written result, and
   // checkTemplateSurfaces of a template's.

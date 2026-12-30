@@ -2277,7 +2277,8 @@ TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
           "'Mine' is not 'Hashable'\n",
           "lib/g.pkn:8:17: error: field 'm' in class 'Hold<int>' type "
           "argument 1 of '::collections::List' has type 'int[]': a slice can "
-          "only be a 'view' or 'inout' parameter\n",
+          "only be a 'view' or 'inout' parameter, and an array has a length "
+          "('int[3]')\n",
           "lib/g.pkn:10:35: error: 'lib::g::helper' is not generic and takes "
           "no type arguments\n",
           "lib/g.pkn:11:36: error: call to undeclared generic function or "

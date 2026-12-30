@@ -2328,8 +2328,8 @@ TEST(Generics, ABoundThatNamesAParameterNamesTypesThereAre) {
 // the template is used or not, and its uses add none: a part that names
 // no parameter, resolved as each use resolves it (`(A, Other<Node>)`,
 // whose `Other<Node>` is checked once the `impl` blocks are known); a form
-// no type argument takes (a slice, a fixed-size array, one of more
-// elements than an array holds, `atomic` of a tuple, of an object or of an
+// no type argument takes (a slice, an array of more elements than one
+// holds, `atomic` of a tuple, of an object or of an
 // `atomic`, a qualifier no part takes, one a borrow or a function value
 // takes none of); and a bound of a template that the arguments naming no
 // parameter do not meet (`HPair<float, A>`, `X3<bool, A, NI>`), each
@@ -2349,17 +2349,16 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
       "a 'lock' block, which a template's code does not write";
   const std::vector<Case> cases = {
       {"Conv<A[]>", "type argument 1 of trait 'Conv' has type 'A[]': a slice "
-                    "can only be a 'view' or 'inout' parameter"},
-      {"Conv<A[4]>",
-       "type argument 1 of trait 'Conv': a fixed-size array ('A[4]') can only "
-       "be a local variable, a parameter, a result or a class field for now"},
-      {"Conv<Other<A>[]>", "type argument 1 of trait 'Conv' has type "
-                           "'Other<A>[]': a slice can only be a 'view' or "
-                           "'inout' parameter"},
+                    "can only be a 'view' or 'inout' parameter, and an array "
+                    "has a length ('A[3]')"},
+      {"Conv<Other<A>[]>",
+       "type argument 1 of trait 'Conv' has type 'Other<A>[]': a slice can "
+       "only be a 'view' or 'inout' parameter, and an array has a length "
+       "('Other<A>[3]')"},
       {"Conv<(A[], int)>",
        "type argument 1 of trait 'Conv' element 0 has type 'A[]': a slice can "
-       "only be a 'view' or 'inout' parameter, and a tuple element cannot be "
-       "an array yet"},
+       "only be a 'view' or 'inout' parameter, and an array has a length "
+       "('A[3]')"},
       {"Conv<atomic (A, int)>",
        "'atomic' qualifies a reference; '(A, int)' is a value: box it "
        "('mem::Box<(A, int)>') to share what it holds"},
@@ -2415,8 +2414,8 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
       {"Conv<HPair<A, Other<Node>>>", nodeCopy},
       {"Conv<(A, Node[])>",
        "type argument 1 of trait 'Conv' element 1 has type 'Node[]': a slice "
-       "can only be a 'view' or 'inout' parameter, and a tuple element cannot "
-       "be an array yet"},
+       "can only be a 'view' or 'inout' parameter, and an array has a length "
+       "('Node[3]')"},
       {"Conv<(A, shared int)>",
        "'shared' qualifies a reference; 'int' is a value"},
       {"Conv<HPair<float, A>>", "'float' does not implement trait "
@@ -2483,8 +2482,9 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
 
 // A bound that names a parameter is not wrong where an argument makes it
 // right, however a form there reads for another: `atomic A` for an `int`,
-// `shared A` for an object, `A[]` as a borrow's slice, a fixed-size array as
-// a function value's result, a qualifier a part takes,
+// `shared A` for an object, `A[]` as a borrow's slice, a fixed-size array
+// (as a function value's result, a tuple's element, a type argument), a
+// qualifier a part takes,
 // `Copyable` of a shared object or of a struct's instance, and an
 // instance's bound that names another of its parameters, which is given an
 // argument (`W is Conv<K>` of an `X3<int, A, NI>`, where `NI` implements
@@ -2492,6 +2492,9 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
 TEST(Generics, ABoundAnArgumentMakesRightIsAccepted) {
   for (const char *bound : {"Conv<atomic A>",
                             "Conv<atomic A[4]>",
+                            "Conv<A[4]>",
+                            "Conv<(A[2], int)>",
+                            "Conv<Other<A[2]>>",
                             "Conv<shared A>",
                             "Conv<shared A?>",
                             "Conv<(view A[]) -> int>",
@@ -2550,6 +2553,15 @@ impl Conv<int ! err::Status> for N { view fn cv() -> int { return 4; } } impl Co
     auto r = semaCheck(ok);
     EXPECT_TRUE(r.Ok) << ok << r.Diagnostics;
   }
+  // A fixed-size array is a success as any value is.
+  {
+    const std::string ok = decls +
+                           "fn f<A, B is Conv<A[3] ! err::Status>>(a: A, b: "
+                           "B) -> int { return 0; }\nfn main() -> int { "
+                           "return 0; }\n";
+    auto r = semaCheck(ok);
+    EXPECT_TRUE(r.Ok) << ok << r.Diagnostics;
+  }
   // A member that names the parameter, which the use's argument makes a
   // type of its own: Raisable there, as a written member is at the bound.
   struct Member {
@@ -2590,11 +2602,7 @@ impl Conv<int ! err::Status> for N { view fn cv() -> int { return 4; } } impl Co
         Case{"Conv<A ! Wr<A> | Base>",
              "6:19: error: 'Wr<A>' and 'Base' are both in 'A ! Wr<A> | "
              "Base', and 'Wr<A>' is a subclass of 'Base': 'A ! Base' carries "
-             "it, and a '! Wr<A>' arm matches it"},
-        // What no result holds yet, whatever the parameter is.
-        Case{"Conv<A[3] ! err::Status>",
-             "6:19: error: a result's value cannot be a fixed-size array "
-             "('A[3] ! err::Status')"}}) {
+             "it, and a '! Wr<A>' arm matches it"}}) {
     const std::string program =
         decls + "fn f<A, B is " + c.Bound +
         ">(a: A, b: B) -> int { return 0; }\nfn main() -> int { return 0; }\n";

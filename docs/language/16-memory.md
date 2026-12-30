@@ -989,7 +989,8 @@ string. A `shared Str` is read only (`'s' is immutable (a 'shared Str'; write 's
 mutable Str' to change it); 'concat' is not a 'view fn'`).
 
 An array `T[n]` is a value, not an object: it has no box and no count of its own, and lives
-where its variable or field does, inline in the stack frame or in the object. How it treats its
+where its variable or field does, inline in the stack frame, in the object or in the value
+holding it (a struct, a tuple, an optional). How it treats its
 **elements** depends on the element type:
 
 - An array of a **value type** (`int[3]`, `float[3]`, `bool[3]`, an enum array) stores the

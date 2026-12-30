@@ -785,7 +785,7 @@ struct and every function type (see [Memory](16-memory.md)). It says where a val
 not that it copies: a tuple holding a `Str` is a `ValueType` and is move-only, so a
 template that copies its value bounds it by [`Copyable`](#copyable) or, as `twice` below,
 copies it with `clone()`.
-A fixed-size array is one too, though it cannot be a type argument yet. A class, `Str` and
+A fixed-size array is one too. A class, `Str` and
 an optional are not, and `impl ValueType for` a class is an error: a class is shared by
 reference. A struct implements it already, so `impl ValueType for` a struct is an error
 too (`struct 'P' already implements 'ValueType'`).

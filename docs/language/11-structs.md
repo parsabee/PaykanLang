@@ -98,8 +98,7 @@ copied around like a number. A struct can be generic, like a class
   with `impl Pair<A, B>` blocks, as a generic class is ([Generics](13-generics.md)).
 - A struct has an optional (`Point?`), held in place like the tuple
   `(bool, Point)` and unwrapped with `match p { q: Point { … } None { … } }` ([Optionals](12-optionals.md#optional-enums-tuples-and-structs)).
-- Not yet: `match` on a struct itself, a fixed-size array field, a struct that contains
-  itself.
+- Not yet: `match` on a struct itself, a struct that contains itself.
 
 ---
 
@@ -126,8 +125,8 @@ name, like a class's or an enum's, and must not be taken by one of them, by a fu
 by a trait (`class 'A' conflicts with a struct of the same name`, `'B' is already declared
 as a struct`).  The body is a list of fields, each `name: Type;`, with no duplicates and at
 least one field (`struct 'X' has no fields: a struct has at least one`).  A field can have
-any type but `void` and a fixed-size array (`field 'xs' in struct 'A' has type 'int[3]': a
-struct field cannot be a fixed-size array yet`), and a struct cannot hold one of its own,
+any type but `void` (a fixed-size array, `xs: int[3]`, is held in place as a class's field
+is), and a struct cannot hold one of its own,
 directly, through another struct or through a tuple, since it is held in place and would
 have no size (`struct 'A' contains itself (through 'B'); a struct is held in place, so it
 cannot hold one of its own (hold it in a class instead)`).  A class may hold a struct that
@@ -846,7 +845,7 @@ holds its generic structs for its importers to instantiate, as it does its gener
 
 What a struct cannot hold, an instantiation cannot either: `struct Node<T> { v: T; next:
 Node<T>; }` is reported when it is instantiated (`struct 'Node<int>' contains itself:
-field 'next' holds a 'Node<int>'`), as is a fixed-size array type argument.  A `static fn`
+field 'next' holds a 'Node<int>'`).  A `static fn`
 in a generic struct's `impl` block is the instantiation's, called as
 `Pair<int, Str>::make(1, "a")`, like a generic class's.  A method or a `static fn` of the
 block may add type parameters of its own to the struct's (`view fn fold<U>(seed: U, f: (U,
@@ -908,7 +907,6 @@ Point(x: 4, y: 2) 6 True
 | Field named like a type | `struct A { u8: int; }` or `struct A { Str: int; }`, with or without an `__init__`: `'u8' is a type name and cannot be used as a field name` |
 | Taken name | `struct A` next to a class, enum, function or trait `A`; `struct Str` |
 | Contains itself | `struct A { b: B; } struct B { a: A; }`; `struct C { c: (int, C); }` |
-| Array field | `struct A { xs: int[3]; }` |
 | Generic struct misuse | `Pair<int>` for two parameters; `p: Pair` without arguments; `A<int>` for a plain struct; `impl Pair { ... }`; `Pair::make(1, "a")` without the type arguments; `Same(1, "a")` for `Same<T> { a: T; b: T; }` |
 | Nominal mismatch | `b: B = a`; `t: (int, int) = a`; `a == b` across types |
 | Not an `Obj` | `o: Obj = a` |
@@ -947,7 +945,7 @@ Point(x: 4, y: 2) 6 True
 
 ## Not Yet Supported
 
-`match` on a struct (other than unwrapping a `Point?`), a fixed-size array field, an `impl`
+`match` on a struct (other than unwrapping a `Point?`), an `impl`
 block for a struct of another module, a
 field of an array element as an `inout` place, and a struct crossing into C other than as
 a type argument of a generic native function ([Generic native

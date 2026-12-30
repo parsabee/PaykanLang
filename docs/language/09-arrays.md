@@ -792,8 +792,9 @@ x 3
 
 A parameter can be an array in every mode (see [Parameter modes](03-functions.md#parameter-modes-view-and-inout)).
 A plain one is the function's own copy, a `view` one reads the caller's array, and an
-`inout` one changes it. A result is returned as a copy (`-> int[3]`; a `view` or `inout`
-result of an array is not supported yet).
+`inout` one changes it. A result is returned as a copy (`-> int[3]`), or borrowed as any
+type's may be (`-> view int[3]`, `-> inout int[3]`): an array that is part of `self` or of
+a `view` or `inout` parameter, such as a row `m[i]` of an `inout int[2][3]`.
 
 ```pkn
 import ::io;
@@ -874,10 +875,7 @@ Output:
   or passed to a 'view' or 'inout' array parameter`).
 - `T[]` is a slice only there: a variable, a field, a result or any other type written
   `int[]` is an error (`variable 'x' has type 'int[]': a slice can only be a 'view' or
-  'inout' parameter, and an array has a length ('int[3]')`). The length is suggested only
-  where a fixed-size array would do; a struct's or a variant's field and a tuple element
-  say instead that they cannot be an array yet (`..., and a struct field cannot be an array
-  yet`).
+  'inout' parameter, and an array has a length ('int[3]')`).
 - A generic `xs: view T[]` takes `T` from the array's elements.
 
 The program's entry point takes its command-line arguments as a slice,
@@ -888,11 +886,11 @@ The program's entry point takes its command-line arguments as a slice,
 
 ## Limits for now
 
-An array is only ever a local variable, a parameter, a result or a class's field. It cannot
-be a struct's field (`a struct field cannot be a fixed-size array yet`), a tuple element, an
-optional (`int[3]?`), a type argument (`Box<int[3]>`) or a `match` arm, and
-it does not convert to `Obj`; each is an error such as `tuple element 0: a fixed-size array
-('int[2]') can only be a local variable, a parameter, a result or a class field for now`.
+An array is a value wherever one may be: a local, a parameter, a result, a field of a class,
+a struct or a variant, a tuple element, an optional (`int[3]?`), a result's value
+(`int[3] ! E`) or a type argument (`mem::Box<int[3]>`, `cl::List<Str[2]>`). It does not
+convert to `Obj`, so it is not a `match` arm's type but an optional's (`v: int[3]` for an
+`int[3]?`).
 
 - An array is not printed and has no `toString`; print its elements.
 - `len()` and `equals` are its only methods (`'int[2]' has no method 'toString' with these

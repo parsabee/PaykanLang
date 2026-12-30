@@ -212,19 +212,23 @@ fn main() -> int { return 0; }
              "duplicate field 'x' in struct 'F'"});
 }
 
-TEST(Struct, FieldCannotBeArrayVoidOrOptionalStruct) {
+// A field may be a fixed-size array (#521), held in place, and a struct may
+// be optional; a field is never `void`.
+TEST(Struct, AFieldMayBeAnArrayAndAStructOptional) {
   auto r = semaCheck(R"(
-struct A { xs: int[3]; }
+struct A { xs: int[3]; g: Str[2][2]; }
 struct B { x: int; }
 fn main() -> int {
   b: B? = None;
-  return 0;
+  a = A([1, 2, 3], [["a", "b"], ["c", "d"]]);
+  a.xs[1] = a.g[1][0].len();
+  return a.xs[1];
 }
 )");
-  EXPECT_FALSE(r.Ok);
-  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics; // an optional struct is fine
-  expectAll(r, {"field 'xs' in struct 'A' has type 'int[3]': a struct field "
-                "cannot be a fixed-size array yet"});
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  auto v = semaCheck("struct V { v: void; }\nfn main() -> int { return 0; }");
+  EXPECT_FALSE(v.Ok);
+  expectAll(v, {"field 'v' in struct 'V' cannot have type 'void'"});
 }
 
 TEST(Struct, CannotContainItself) {
