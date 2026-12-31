@@ -2208,8 +2208,11 @@ bool Sema::checkImplBounds(const ast::ImplDecl *im) {
       }
       const auto *gt = ast::dyn_cast<ast::GenericType>(b);
       for (size_t i = 0; gt && i < gt->getNumArgs(); ++i) {
-        TypeContext what({"type argument ", std::to_string(i + 1),
-                          " of trait '", gt->getName(), "'"});
+        // The context holds views of its pieces, so the number is a
+        // string that lives as long as it does.
+        const std::string n = std::to_string(i + 1);
+        TypeContext what(
+            {"type argument ", n, " of trait '", gt->getName(), "'"});
         if (!namesTypes(gt->getArgs()[i], params, loc, what))
           ok = false;
       }
