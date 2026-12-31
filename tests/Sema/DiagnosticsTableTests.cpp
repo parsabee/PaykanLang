@@ -919,12 +919,49 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"a cell written by a `view fn` of its own object",
+    {"a cell written by a `view fn` of its own object (directly, by an `atomic fn`, or lent to a `view` parameter)",
      By::Sema, "error",
      "'self.served' is a cell of a 'view fn''s object, and a 'view fn' writes nothing of it: declare an 'atomic fn' to write its object's 'atomic' fields",
      R"pkn(class Stats {
   served: atomic int;
   view fn bump() { self.served += 1; }
+}
+fn main() -> int {
+  return 0;
+}
+)pkn"},
+    {"a cell written by a `view fn` of its own object (directly, by an `atomic fn`, or lent to a `view` parameter)",
+     By::Sema, "error",
+     "'self' is read-only in 'view fn total', its 'atomic' fields included; 'bump' is an 'atomic fn'",
+     R"pkn(class Stats {
+  served: atomic int;
+  atomic fn bump() { self.served += 1; }
+  view fn total() -> int { self.bump(); return self.served; }
+}
+fn main() -> int {
+  return 0;
+}
+)pkn"},
+    {"a cell written by a `view fn` of its own object (directly, by an `atomic fn`, or lent to a `view` parameter)",
+     By::Sema, "error",
+     "'self.served' is a cell of a 'view fn''s object, and a 'view fn' writes nothing of it: 'view' parameter 'c' of 'add' can write it; declare an 'atomic fn' to lend it",
+     R"pkn(fn add(c: view atomic int) { c += 1; }
+class Stats {
+  served: atomic int;
+  view fn total() -> int { add(self.served); return self.served; }
+}
+fn main() -> int {
+  return 0;
+}
+)pkn"},
+    {"a plain `fn` called by an `atomic fn` on its object",
+     By::Sema, "error",
+     "'self' is an 'atomic Stats', which changes its 'atomic' fields and nothing else; 'rename' is not a 'view fn'",
+     R"pkn(class Stats {
+  name: Str;
+  served: atomic int;
+  fn rename(n: Str) { self.name = move n; }
+  atomic fn bump() { self.served += 1; self.rename("t"); }
 }
 fn main() -> int {
   return 0;

@@ -261,8 +261,20 @@ bool Sema::checkMethodReceiver(const ast::MethodCallExpr *call,
             boundRequirement(call, nullptr, nullptr, /*anyTrait=*/true);
         !req || !req->isView())
       CurrentMethodUse->ArgumentDecides = true;
-  if (method->isAtomicMethod() || method->isView())
+  if (method->isView())
     return true;
+  // An `atomic fn` writes its object's cells, so a `view fn` (a `shared
+  // view fn` too) calls none on its own object or a part of it, which it
+  // writes nothing of.
+  if (method->isAtomicMethod()) {
+    if (!isViewFnSelfPart(call->getReceiver()))
+      return true;
+    error(call->getLocation(),
+          "'self' is read-only in 'view fn " + CurrentClassCtx->MethodName +
+              "', its 'atomic' fields included; '" + call->getMethodName() +
+              "' is an 'atomic fn'");
+    return false;
+  }
   // A cell's tag is read for the call, so a method that may change its
   // receiver would change that copy, and the cell not at all: the cell
   // changes by its own operations.
@@ -277,10 +289,12 @@ bool Sema::checkMethodReceiver(const ast::MethodCallExpr *call,
   }
   // `self.m()` in a method that may change `self`: whether that changes
   // `self` depends on m, which the warning works out once every body is
-  // checked.
+  // checked.  An `atomic fn`'s `self` is an `atomic` object, which changes
+  // its cells and nothing else, so m is checked as on any `atomic` receiver.
   const auto *id = ast::dyn_cast<ast::Identifier>(call->getReceiver());
   if (id && id->getName() == names::kSelf && CurrentMethodUse &&
-      CurrentClassCtx && !CurrentClassCtx->ViewMethod) {
+      CurrentClassCtx && !CurrentClassCtx->ViewMethod &&
+      qualifierOf(id).Form != ast::QualForm::Atomic) {
     CurrentMethodUse->SelfCalls.push_back(call->getMethodName());
     return true;
   }

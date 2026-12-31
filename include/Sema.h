@@ -1059,6 +1059,14 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// @p recv, is a frozen object's: those are read, never written.
   bool checkCellWritable(const ast::Expr *recv, const ast::Expr *place,
                          ast::SourceLocation loc);
+  /// Whether @p e is a `view fn`'s own object or part of it (a field, an
+  /// element, a tuple's part, on either branch of a conditional), which the
+  /// method writes nothing of, its cells included.
+  bool isViewFnSelfPart(const ast::Expr *e);
+  /// Whether @p ty holds a cell in its own storage: a cell, or an optional,
+  /// array, tuple, struct or enum payload holding one.  An object's cells
+  /// are behind its reference, and are not.
+  static bool holdsCellInline(ast::Type *ty);
   /// Whether @p ty is what an `atomic` cell holds: a number, a `bool`, a
   /// `char`, or an enum whose variants hold nothing.
   static bool isAtomicContents(ast::Type *ty);

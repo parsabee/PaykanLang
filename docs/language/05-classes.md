@@ -1157,7 +1157,9 @@ A method may change `self`. One that does not is written `view fn`, like `report
 `Account` above, and `self` is read-only in its body: through `self` it cannot
 
 - assign a field or an element (`self.n = 1`, `self.xs[0] = 1`);
-- call a method that is not a `view fn` (`self.tick()`, `self.child.tick()`);
+- call a method that is not a `view fn` (`self.tick()`, `self.child.tick()`), an
+  [`atomic fn`](19-concurrency.md#the-cells-change) included, or lend one of its `atomic`
+  cells to a `view` parameter, whose operations write it;
 - pass `self`'s fields to an `inout` parameter (`bump(self.n)`) or name one with an
   `inout` local;
 - pass `self` or its fields to a parameter that is not `view`, or store `self` or a
