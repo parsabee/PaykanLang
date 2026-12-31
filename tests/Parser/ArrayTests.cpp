@@ -177,7 +177,7 @@ fn f(a: [shared N; 3], b: [atomic int; 4], c: [mutex N; 2], d: atomic [int; 4],
   EXPECT_EQ(elementQualifier(4), "shared mutable");
   auto *outer = dyn_cast<QualifiedType>(f->getParams()[3].ParamType);
   ASSERT_NE(outer, nullptr);
-  EXPECT_EQ(outer->getQualifier().spelling(), "atomic");
+  EXPECT_EQ(std::string(outer->getQualifier().spelling()), "atomic");
   EXPECT_TRUE(isa<FixedArrayType>(outer->getInnerType()));
 }
 
