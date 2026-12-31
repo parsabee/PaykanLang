@@ -1472,29 +1472,39 @@ std::string Sema::arrayQualifierRefusal(ast::Qualifier q, ast::Type *inner) {
   // number's cell is `atomic`'s other meaning).  A cell is shared by what
   // holds it, so an array of cells is offered only the box.
   const bool elementTakes =
-  std::string why = "'" + spelled + "' cannot qualify an array, which is a "
-                    "value ('" + name + "'): ";
       !ast::isa<ast::AtomicType>(elem) &&
       ((q.Form == ast::QualForm::Atomic && isAtomicContents(elem)) ||
        qualifierRefusal(q, elem).empty());
+  // A slice borrows an array, which no box holds: only its elements take
+  // the form.
+  const bool slice = ast::isa<ast::SliceType>(inner);
+  const std::string what = slice ? "a slice" : "an array";
+  std::string why = "'" + spelled + "' cannot qualify " +
+                    (slice ? "a slice, which borrows an array"
+                           : "an array, which is a value") +
+                    " ('" + name + "')";
+  std::string offer; // the elements' form
   if (elementTakes)
-    why += "write '" + each + "' for " +
-           (q.Form == ast::QualForm::Atomic && !ast::isRefType(elem)
-                ? std::string("an array of cells")
-                : "an array of '" + spelled + "' elements") +
-           ", or ";
+    offer = "'" + each + "' for " + what + " of " +
+            (q.Form == ast::QualForm::Atomic && !ast::isRefType(elem)
+                 ? std::string("cells")
+                 : "'" + spelled + "' elements");
   else if (q.Form == ast::QualForm::Mutex && isAtomicContents(elem))
     // Numbers are shared as cells, as one is (qualifierRefusal).
-    why += "write '" + bracketed("atomic " + typeName(elem)) +
-           "' for an array of cells, or ";
-  else
-    why += "write ";
-  why += "'" +
-         std::string(q.Form == ast::QualForm::Mutex ? "mutex " : spelled + " ") +
-         box + "' to " +
-         (q.Form == ast::QualForm::Atomic ? "share it frozen"
-          : q.Form == ast::QualForm::Mutex ? "lock it"
-                                            : "share it");
+    offer = "'" + bracketed("atomic " + typeName(elem)) + "' for " + what +
+            " of cells";
+  if (slice)
+    return offer.empty() ? why : why + ": write " + offer;
+  why += ": write ";
+  if (!offer.empty())
+    why += offer + ", or ";
+  why +=
+      "'" +
+      std::string(q.Form == ast::QualForm::Mutex ? "mutex " : spelled + " ") +
+      box + "' to " +
+      (q.Form == ast::QualForm::Atomic  ? "share it frozen"
+       : q.Form == ast::QualForm::Mutex ? "lock it"
+                                        : "share it");
   return why;
 }
 

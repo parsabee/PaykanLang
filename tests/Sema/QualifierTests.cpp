@@ -598,6 +598,34 @@ fn main() -> int {
   expectCleanLines(r, {":13:", ":14:", ":15:"});
 }
 
+// A qualifier before a slice is refused as one before an array is, offering
+// the elements' form alone: a slice borrows an array, which no box holds.
+TEST(Qualifier, AQualifierBeforeASliceOffersItsElementsForm) {
+  auto r = semaCheck(R"(class Node { v: int; }
+fn f(xs: view mutex [Node]) -> int { return 0; }
+fn g(xs: view shared [int]) -> int { return 0; }
+fn h(xs: view mutex [int]) -> int { return 0; }
+fn k(xs: inout atomic [int]) -> int { return 0; }
+fn ok(xs: view [mutex Node], ys: view [atomic int]) -> int { return 0; }
+fn main() -> int { return 0; }
+)");
+  const std::string kSlice = "cannot qualify a slice, which borrows an array "
+                             "('";
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  expectErrors(
+      r, {(":2:6: error: 'mutex' " + kSlice +
+           "[Node]'): write '[mutex Node]' for a slice of 'mutex' elements\n")
+              .c_str(),
+          (":3:6: error: 'shared' " + kSlice + "[int]')\n").c_str(),
+          (":4:6: error: 'mutex' " + kSlice +
+           "[int]'): write '[atomic int]' for a slice of cells\n")
+              .c_str(),
+          (":5:6: error: 'atomic' " + kSlice +
+           "[int]'): write '[atomic int]' for a slice of cells\n")
+              .c_str()});
+  expectCleanLines(r, {":6:"});
+}
+
 // A value (`int`, `bool`, a struct, a tuple, a fixed array) takes no
 // qualifier, wherever it is declared: a variable, a parameter, a field or
 // a result.  `shared`, `shared mutable` and `atomic` qualify a reference,

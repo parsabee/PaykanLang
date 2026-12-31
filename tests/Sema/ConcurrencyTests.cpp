@@ -3296,6 +3296,65 @@ fn f(c: C) { c.a = [True; 4]; }
   expectCleanLines(r, {":7:", ":14:"});
 }
 
+// An array of handles, `[mutex Node; 2]` or `[atomic Node; 2]`, holds a
+// handle in each element: its contents are reached in a `lock` block of the
+// element, a frozen object's `atomic` fields are written through it, an
+// element is assigned a new handle, and the iterations of a `parallel for`
+// reach each element where it stands, as they do a handle variable.  The
+// element is what a variable of its type would be, so what it refuses is
+// refused, and `atomic mem::Box<[int; 4]>` shares an array whole.
+TEST(Concurrency, AnArrayOfHandlesHoldsAHandleInEachElement) {
+  auto r = semaCheck(R"(import ::memory as mem;
+class Node { v: int; n: atomic int; }
+fn look(ms: view [mutex Node]) -> int {
+  t = 0;
+  lock ms[1] as m: view { t = m.v; }
+  return t;
+}
+fn main() -> int {
+  ms: [mutex Node; 2] = [Node(1, 0), Node(2, 0)];
+  lock ms[0] as m: inout { m.v += 10; }
+  ms[1] = Node(5, 0);
+  parallel for i in 0..4 {
+    lock ms[i % 2] as m: inout { m.v += 1; }
+  }
+  fs: [atomic Node; 2] = [Node(1, 0), Node(2, 0)];
+  fs[0].n += 1;
+  fs[1] = Node(9, 0);
+  parallel for i in 0..10 {
+    if i % 5 == 0 { fs[1].n += 2; }
+  }
+  let b: atomic mem::Box<[int; 4]> = mem::Box<[int; 4]>([1, 2, 3, 4]);
+  return look(ms) + fs[0].v + b.value()[2];
+})");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  auto bad = semaCheck(R"(class Node { v: int; n: atomic int; }
+struct P { x: int; }
+fn main() -> int {
+  ms: [mutex Node; 2] = [Node(1, 0), Node(2, 0)];
+  let a = ms[0].v;
+  fs: [atomic Node; 2] = [Node(1, 0), Node(2, 0)];
+  fs[1].v = 3;
+  bad: [mutex int; 2] = [1, 2];
+  bp: [atomic P; 2] = [P(1), P(2)];
+  n: Node = Node(3, 0);
+  ms[0] = n;
+  return 0;
+})");
+  EXPECT_EQ(bad.ErrorCount, 5u) << bad.Diagnostics;
+  expectErrors(
+      bad,
+      {":5:11: error: 'ms[0]' is a 'mutex Node': reach its contents in 'lock "
+       "ms[0] as c: view { }' (or 'inout')",
+       ":7:3: error: element 'fs[1]' is an 'atomic Node', which changes its "
+       "'atomic' fields and nothing else; cannot assign to 'fs[1].v'",
+       ":8:3: error: 'mutex' holds an object, not 'int': share it as 'atomic "
+       "int'",
+       ":9:3: error: 'atomic' qualifies a reference; 'P' is a value",
+       ":11:3: error: cannot store a 'Node' in an element of 'ms', a 'mutex' "
+       "cell: a reference becomes a 'mutex' only by 'move'"});
+}
+
 // Numbers make the cells of an array of cells where one is wanted: a
 // literal, `[v; 3]` (a cell for each slot), an array of numbers by value, a
 // literal holding a moved cell and a number, and an optional of the array.

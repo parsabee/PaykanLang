@@ -198,6 +198,23 @@ bool Sema::checkParallelRead(const ast::Expr *node, const std::string &name,
     }
     return true;
   }
+  // An array of handles (`[mutex Node; 4]`, `[atomic Node; 4]`, nested or
+  // lent as a slice): each element is reached where it stands, as a handle
+  // variable is.
+  for (ast::Type *t = ty;;) {
+    ast::Qualifier eq;
+    if (auto *f = ast::dyn_cast<ast::FixedArrayType>(t)) {
+      eq = f->getElemQual();
+      t = f->getElementType();
+    } else if (auto *s = ast::dyn_cast<ast::SliceType>(t)) {
+      eq = s->getElemQual();
+      t = s->getElementType();
+    } else {
+      break;
+    }
+    if (eq.Form == ast::QualForm::Mutex || eq.Form == ast::QualForm::Atomic)
+      return true;
+  }
   ast::Type *elem = nullptr;
   if (auto *a = ast::dyn_cast<ast::ArrayType>(ty))
     elem = a->getElementType();

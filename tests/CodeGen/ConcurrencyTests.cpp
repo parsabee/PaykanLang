@@ -1678,6 +1678,42 @@ TEST(Concurrency, NumbersMakeTheCellsOfAnArrayOfCells) {
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
+// An array of handles holds a handle in each element: a `[mutex Node; 2]`
+// locked by element, from the threads of a `parallel for` too, an element
+// given a new mutex, a `[atomic Node; 2]` whose frozen objects' cells the
+// threads write, and an array shared whole in an `atomic mem::Box`.
+TEST(Concurrency, AnArrayOfHandlesIsUsedFromEveryThread) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    import ::memory as mem;
+    class Node { v: int; n: atomic int; }
+    fn peek(b: view mem::Box<[int; 4]>) -> int { return b.value()[2]; }
+    fn main() -> int {
+      ms: [mutex Node; 2] = [Node(1, 0), Node(2, 0)];
+      lock ms[0] as m: inout { m.v += 10; }
+      ms[1] = Node(5, 0);
+      parallel for i in 0..4 {
+        lock ms[i % 2] as m: inout { m.v += 1; }
+      }
+      a = 0;
+      lock ms[0] as m: view { a = m.v; }
+      lock ms[1] as m: view { a = a * 100 + m.v; }
+      fs: [atomic Node; 2] = [Node(1, 0), Node(2, 0)];
+      fs[0].n += 1;
+      fs[1] = Node(9, 0);
+      parallel for i in 0..10 {
+        if i % 5 == 0 { fs[1].n += 2; }
+      }
+      let b: atomic mem::Box<[int; 4]> = mem::Box<[int; 4]>([1, 2, 3, 4]);
+      io::println(Str(a) + " " + Str(fs[0].v + fs[0].n) + " " + Str(fs[1].v) + " " + Str(fs[1].n) + " " + Str(peek(b)));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "1307 2 9 4 3\n");
+  EXPECT_EQ(liveBlocksAfterRun(), 0);
+}
+
 TEST(Concurrency, AHoldOfAPartOfAFrozenValueKeepsItAlive) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
