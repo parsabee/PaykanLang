@@ -7385,15 +7385,17 @@ fn main() -> int {
 // borrowed by another module's function and a new one comes back from one, a
 // class of the module holds a cell and a frozen object whose cell its method
 // writes, an importer's subclass adds cells of its own and overrides a method
-// that borrows one, a cell of an array is changed by element on both sides,
+// that borrows one, an array of cells (nested too) is changed by element on
+// both sides and lent as a slice of cells,
 // and a template of the module is instantiated with a cell by the module, by
 // a second module and by the program, which reaches the cell it holds as a
 // `view`.  The program prints what it prints as one file, without a leak,
 // and a wrong argument is refused by the cell's type, whether the modules
 // come from their sources, the cache or prebuilt files.  An importer read
 // no cell's type before (`has unknown type 'atomic int'`), and a module
-// file whose function takes a cell of an array would not have matched its
-// code (the array's length read as an array held in memory).
+// file whose function takes an array of cells would not have matched its
+// code.  (A cell a place names, given where no cell is wanted, is read as
+// the number it holds.)
 TEST(Pkm, AtomicTypesOnEveryPath) {
   REQUIRE_BACKEND();
   EveryPathProject p;
@@ -7428,6 +7430,8 @@ impl Slot<T> { view fn cell() -> view T { return self.v; } }
 class Kept<T> { v: T; }
 fn slot(v: int) -> Slot<atomic int> { return Slot<atomic int>(v); }
 fn kept(v: int) -> Kept<[atomic int; 2]> { return Kept<[atomic int; 2]>([v; 2]); }
+fn sumAll(a: view [atomic int]) -> int { s = 0; for i in 0..a.len() { s += a[i]; } return s; }
+fn grid() -> [[atomic int; 2]; 2] { return [[1, 2], [3, 4]]; }
 )");
   writeFile(p.Dir / "lib" / "pool.pkn",
             R"(import lib::cells as c;
@@ -7511,6 +7515,10 @@ fn main() -> int {
   p.n += 1;
   let fl = pool::flag();
   io::println(Str(sl.v) + " " + Str(own.v) + " " + Str(kept.v[0] + kept.v[1]) + " " + Str(mine.v) + " " + Str(c::total(p.slots.cell())) + " " + Str(fl.v));
+
+  let gr = c::grid();
+  gr[1][0] += c::sumAll(hits);
+  io::println(Str(c::sumAll(gr[1])) + " " + Str(c::sumAll(kept.v)));
   return 0;
 }
 )");
@@ -7520,12 +7528,13 @@ fn main() -> int {
       {"bad.pkn",
        "bad.pkn:4:11: error: argument 1 of 'c::bump' has type 'Str', expected "
        "'atomic int'\n"
-       "bad.pkn:5:20: error: argument 1 of 'c::total' has type 'atomic int', "
+       "bad.pkn:5:20: error: argument 1 of 'c::total' has type 'int', "
        "expected '[atomic int; 3]'\n"
        "bad.pkn:6:11: error: argument 1 of 'c::mark' has type 'atomic int', "
        "expected '[atomic int; 3]'\n"}};
   p.Ok = "ok.pkn";
-  p.OkOutput = "1 4 8 20\n3 114 1 6 8\n10 6 True 4 7\n6 1.75 11 9 1 True\n";
+  p.OkOutput =
+      "1 4 8 20\n3 114 1 6 8\n10 6 True 4 7\n6 1.75 11 9 1 True\n17 11\n";
   expectOnEveryPath(p);
   fs::remove_all(p.Dir);
 }
@@ -7674,9 +7683,9 @@ fn main() -> int {
 // The cell types a template makes cross too, on every path: an array and a
 // slice of optional handles (`[T?; 2]` and `[T?]` with a cell for `T`, which
 // are `[atomic int?; 2]` and `[atomic int?]` in the interface: a suffix after
-// the `?` is the optional's), and a cell of an array behind the qualifier a
-// template writes before its argument (`atomic T`, and `Slot<shared
-// T>`, whose argument's own has an `@`).  A module's interface describes
+// the `?` is the optional's), and a cell behind the qualifier a template
+// writes before its argument (`atomic T`, and `Slot<shared T>`, whose
+// argument's own has an `@`).  A module's interface describes
 // every instance the module makes, in a function's body too.  (The first
 // two were unknown types to an importer.  The others read as arrays held in
 // memory to the check of a module file's code, so the cache entry was
@@ -7698,13 +7707,13 @@ fn pairs() -> int {
 }
 class F<T> { v: atomic T; n: int; }
 fn frozen() -> int {
-  let f = F<[atomic int; 2]>([1; 2], 2);
-  f.v[0] += 1;
-  return f.v[0] + f.n;
+  let f = F<atomic int>(1, 2);
+  f.v += 1;
+  return f.v + f.n;
 }
 class Slot<T> { v: T; }
 class H<T> { s: Slot<shared T>?; n: int; }
-fn held() -> H<[atomic int; 2]> { return H<[atomic int; 2]>(None, 7); }
+fn held() -> H<atomic int> { return H<atomic int>(None, 7); }
 )");
   writeFile(p.Dir / "ok.pkn",
             R"(import ::io;

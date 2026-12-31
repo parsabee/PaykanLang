@@ -308,18 +308,13 @@ std::string Sema::inoutPlaceError(const ast::Expr *place,
                                   const std::string &use, bool letRootOk) {
   // A cell is reached by its operations, never by address.
   if (ast::isa<ast::Identifier>(place) ||
-      ast::isa<ast::MemberAccessExpr>(place))
+      ast::isa<ast::MemberAccessExpr>(place) ||
+      ast::isa<ast::SubscriptExpr>(place))
     if (isAtomicPlace(place))
       return "'" + placeText(place) +
              "' is 'atomic': it has no address and "
              "cannot be " +
              use;
-  if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(place);
-      se && se->isAtomicElement())
-    return "'" + placeText(place) + "' is an element of an '" +
-           typeName(
-               const_cast<ast::Expr *>(se->getArray())->getResolvedType()) +
-           "': it is no cell of its own and cannot be " + use;
   // A struct's field is in the struct's own bytes: it is a place where the
   // struct is one (a variable, a field of an object or of another struct,
   // an element of a fixed-size array, an `inout` result), not in a

@@ -775,16 +775,14 @@ fn main() -> int {
   g.expectNoLeaks("AnInferredGenericCallBorrowsAnAtomicPlace");
 }
 
-// So does a cell of an array, which is never read whole: typed before the
-// instance is known, a `view atomic` parameter borrows it, of a generic
-// function (and through a second generic call), method and `static fn`,
-// with the type parameter coming through an optional or a tuple, and of a
-// method of an instance whose type argument is the cell.  A constructor
-// owns the cell it is given instead -- a default one's field, an
-// `__init__`'s parameter, a struct's, a superclass's field -- from a value
-// or moved in.  Each was `'a' is an '[atomic int; 2]': it is read by
-// element`.
-TEST(Generics, AnInferredGenericCallBorrowsACellOfAnArray) {
+// So is an array of cells: typed before the instance is known, a `view`
+// parameter of it borrows it, of a generic function (and through a second
+// generic call), method and `static fn`, with the type parameter coming
+// through an optional or a tuple, and of a method of an instance whose type
+// argument is the array.  A constructor owns the array it is given instead
+// -- a default one's field, an `__init__`'s parameter, a struct's, a
+// superclass's field -- from numbers or moved in.
+TEST(Generics, AnInferredGenericCallBorrowsAnArrayOfCells) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
 class K { n: int; }
@@ -846,19 +844,19 @@ fn main() -> int {
 )pkn");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "kKsft\n3\nx2.5k1bc\nmoved 10 1\nz True\n");
-  g.expectNoLeaks("AnInferredGenericCallBorrowsACellOfAnArray");
+  g.expectNoLeaks("AnInferredGenericCallBorrowsAnArrayOfCells");
 }
 
-// A parameter `[atomic T; 2]` given a cell of an array takes T from the
-// cell's element type, as `first<int>(a)` writes it, of a function (one
+// A parameter `[atomic T; 2]` given an array of cells takes T from the
+// number its cells hold, as `first<int>(a)` writes it, of a function (one
 // that gives the cell back, one whose other argument agrees), a method, a
 // `static fn`, a class's field and a struct's `__init__`; in `Str(first(a))`
 // too, where T is the cell's, not the `Str` the call flows into, and after a
-// literal, which takes the call's type (`3 == first(b)` of a cell of `u8`).
-// It was `'a' is an '[atomic int; 2]': it is read by element`.  An array value
-// gives no T, as before: the other side gives it (`first(vals) == 4`,
-// `fill(vals, 1)`), and the parameter makes a new cell of the value.
-TEST(Generics, AnInferredCallTakesTheElementTypeOfACellOfAnArray) {
+// literal, which takes the call's type (`3 == first(b)` of cells of `u8`).
+// An array of numbers gives no T, as before: the other side gives it
+// (`first(vals) == 4`, `fill(vals, 1)`), and the parameter makes new cells
+// of the numbers.
+TEST(Generics, AnInferredCallTakesTheNumberAnArrayOfCellsHolds) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
 fn first<T>(c: view [atomic T; 2]) -> T { return c[0]; }
@@ -891,7 +889,7 @@ fn main() -> int {
 )pkn");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "8 9 9 True 9\n8 5 True\nTrue 4 6\n");
-  g.expectNoLeaks("AnInferredCallTakesTheElementTypeOfACellOfAnArray");
+  g.expectNoLeaks("AnInferredCallTakesTheNumberAnArrayOfCellsHolds");
 }
 
 // The left operand of `==` and `!=`, and the first arm of a conditional,

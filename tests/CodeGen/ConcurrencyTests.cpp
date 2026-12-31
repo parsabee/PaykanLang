@@ -929,9 +929,9 @@ TEST(Concurrency, ACellMovesAndItsNumberIsTakenByType) {
 // a new cell from a call.  The enum's `view fn` reads the cell's variant on
 // every receiver: a variable, a field (through a method's `view` result and
 // of an object a call returns, whose number cell exchanges there too), a
-// struct's field and its clone's, an element of a cell of an array, a
+// struct's field and its clone's, an element of an array of cells, a
 // tuple's element and an optional's cell.  A container holds such cells, and
-// a frozen object's cell and a cell of an array are stored to from the
+// a frozen object's cell and an array of cells are stored to from the
 // threads of a `parallel for`.  (The `Str` fields and the containers check
 // the heap.)
 TEST(Concurrency, AnEnumCellHoldsAVariant) {
@@ -1517,7 +1517,7 @@ TEST(Concurrency, CompareExchangeWritesTheValueFound) {
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
-TEST(Concurrency, AnAtomicArrayWorksFromEveryThread) {
+TEST(Concurrency, AnArrayOfCellsWorksFromEveryThread) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Hits { a: [atomic int; 3]; }
@@ -1545,6 +1545,136 @@ TEST(Concurrency, AnAtomicArrayWorksFromEveryThread) {
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "1002 True 2011 5 1.5 True 3\n");
+  EXPECT_EQ(liveBlocksAfterRun(), 0);
+}
+
+// Each element of an `[atomic T; n]` is a cell of its own, as a struct's
+// field is: written, exchanged and lent where it stands (to a `view atomic
+// int`, a generic `view atomic T`, and as a slice `view [atomic int]`), in
+// a variable, a class's field, a struct's, a nested array and an array
+// moved out of cells (`[move c, move d]`).  A clone's cells are new ones,
+// `[0; 4]` makes four, an `inout` array is assigned whole, and the threads
+// of a `parallel for` write the cells of a variable and of a frozen
+// object's field.
+TEST(Concurrency, AnArrayOfCellsHoldsACellForEachElement) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    fn bump(c: view atomic int) { c += 1; }
+    fn total(a: view [atomic int; 3]) -> int { return a[0] + a[1] + a[2]; }
+    fn sum(a: view [atomic int]) -> int {
+      s = 0;
+      for i in 0..a.len() { s += a[i]; }
+      return s;
+    }
+    fn first<T>(c: view [atomic T; 2]) -> T { return c[0]; }
+    fn bumpT<T>(c: view atomic T, v: T) { c += v; }
+    fn reset(a: inout [atomic int; 2]) { a[0] += 1; a = [50, 60]; }
+    class Hits { h: [atomic int; 2]; }
+    struct G { cells: [atomic int; 2]; k: int; }
+    class Shared { hits: [atomic int; 4]; }
+    fn main() -> int {
+      let a: [atomic int; 3] = [1, 2, 3];
+      bump(a[1]);
+      a[2] += 10;
+      a[0] = 5;
+      let old = a[1].exchange(7);
+      e = 7;
+      let ok = a[1].compareExchange(e, 8);
+      io::println(Str(total(a)) + " " + Str(sum(a)) + " " + Str(old) + " " + Str(ok) + " " + Str(a[1]));
+      let z: [atomic int; 4] = [0; 4];
+      z[0] += 1;
+      let h = Hits([3, 4]);
+      h.h[1] += 1;
+      bump(h.h[0]);
+      g = G([1, 1], 2);
+      g.cells[0] += g.k;
+      let f: [atomic float; 2] = [0.5; 2];
+      f[1] += 1.0;
+      let b: [atomic bool; 2] = [False; 2];
+      let was = b[0].exchange(True);
+      io::println(Str(z[0]) + Str(z[1]) + " " + Str(h.h[0] + h.h[1]) + " " + Str(g.cells[0]) + " "
+          + Str(f[0] + f[1]) + " " + Str(was) + " " + Str(b[0]));
+      let c2 = a.clone();
+      a[0] = 100;
+      let n: [[atomic int; 2]; 2] = [[1, 2], [3, 4]];
+      n[1][0] += 5;
+      bump(n[0][1]);
+      r: [atomic int; 2] = [1, 2];
+      reset(r);
+      io::println(Str(c2[0]) + " " + Str(a[0]) + " " + Str(n[1][0] + n[0][1]) + " " + Str(r[0] + r[1]));
+      c: atomic int = 4;
+      d: atomic int = 5;
+      arr = [move c, move d];
+      arr[0] += 1;
+      bumpT(arr[1], 10);
+      let moved = move arr;
+      let p: [atomic int; 8] = [0; 8];
+      parallel for i in 0..8 { p[i] += i; }
+      let s: atomic Shared = Shared([0; 4]);
+      parallel for t in 0..4 {
+        for j in 0..25 { s.hits[(t + j) % 4] += 1; }
+      }
+      io::println(Str(first(moved)) + " " + Str(moved[1]) + " " + Str(sum(p)) + " "
+          + Str(s.hits[0] + s.hits[1] + s.hits[2] + s.hits[3]) + " " + Str(moved.len()));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "26 26 3 True 8\n10 9 3 2 False True\n5 100 11 110\n"
+                      "5 15 28 100 2\n");
+  EXPECT_EQ(liveBlocksAfterRun(), 0);
+}
+
+// Numbers make the cells of an array of cells: an `[int; 3]` given to an
+// `[atomic int; 3]` parameter, by value or `view`, directly, through a
+// function value and through a class's field of one, leaves the numbers as
+// they were; `[v; 3]` makes three cells of one evaluation, a literal of a
+// moved cell and a number holds the cell and a new one, and an optional
+// array of cells, written or a template's `T?`, holds its own.
+TEST(Concurrency, NumbersMakeTheCellsOfAnArrayOfCells) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    class O { cb: ([atomic int; 3]) -> int; }
+    class Opt<T> { v: T?; }
+    fn total(a: [atomic int; 3]) -> int {
+      a[1] = 100;
+      return a[0] + a[1] + a[2];
+    }
+    fn look(a: view [atomic int; 3]) -> int { return a[0] + a[2]; }
+    fn apply(f: ([atomic int; 3]) -> int) -> int {
+      xs: [int; 3] = [1, 2, 3];
+      let n = f(xs);
+      return n + xs[1];
+    }
+    fn mk(v: int) -> [atomic int; 2] { return [v; 2]; }
+    fn main() -> int {
+      xs: [int; 3] = [4, 5, 6];
+      io::println(Str(total(xs)) + " " + Str(look(xs)) + " " + Str(xs[1]));
+      let f = fn(a: [atomic int; 3]) -> int => a[0] + a[2];
+      o = O(total);
+      ys: [int; 3] = [1, 2, 3];
+      io::println(Str(f([1, 2, 3])) + " " + Str(f(xs)) + " " + Str(apply(total)) + " "
+          + Str(o.cb(ys)) + " " + Str(ys[1]) + " " + Str(o.cb([0, 0, 0])));
+      v = 7;
+      let rep: [atomic int; 3] = [v; 3];
+      rep[0] += 1;
+      c: atomic int = 9;
+      let mixed = [move c, 5];
+      mixed[1] += 1;
+      let two = mk(4);
+      two[0] = 1;
+      io::println(Str(rep[0]) + " " + Str(rep[1]) + " " + Str(mixed[0]) + " " + Str(mixed[1]) + " "
+          + Str(two[0] + two[1]));
+      let maybe: [atomic u8; 2]? = [1, 2];
+      match maybe { m: view [atomic u8; 2] { m[1] += 3; } None { } }
+      let held = Opt<[atomic u8; 2]>([5, 6]);
+      match held.v { m: view [atomic u8; 2] { io::println(Str(m[0] + m[1])); } None { } }
+      match maybe { m: view [atomic u8; 2] { io::println(Str(m[1])); } None { } }
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "110 10 5\n4 10 106 104 2 100\n8 7 9 6 5\n11\n5\n");
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
@@ -1612,7 +1742,7 @@ TEST(Concurrency, AnOperationHoldsItsCellWhileLaterOperandsRun) {
       o: C = C(1);
       let x = o.n.exchange(rep(o));
       p: C = C(3);
-      let y = p.a[rep(p)];
+      let y: int = p.a[rep(p)];
       q: C = C(5);
       q.a[0] = rep(q);
       io::println(Str(x) + " " + Str(y) + " " + Str(mk()[1]));
@@ -1652,7 +1782,7 @@ TEST(Concurrency, ACellMovesAndSoDoesATupleHoldingOne) {
 }
 
 // A fixed array holds values with cells: a struct with a cell field and a
-// tuple with a cell or an array's cell, each element's cells its own, the
+// tuple with a cell or an array of cells, each element's cells its own, the
 // array moved, lent, cloned (new cells), returned and nested, an element
 // replaced, assigned and repeated (a new cell for each).  With and without
 // the passes the driver runs.

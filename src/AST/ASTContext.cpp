@@ -135,14 +135,7 @@ AtomicType *ASTContext::getAtomicType(Type *innerTy) {
   auto it = AtomicTypes.find(innerTy);
   if (it != AtomicTypes.end())
     return it->second;
-  // Which cell it is follows from what the `atomic` was written over, and is
-  // settled here, once: an array of them where it is an array, one cell of a
-  // number otherwise.  Nothing downstream looks inside to tell them apart.
-  AtomicType *at = nullptr;
-  if (auto *fa = dyn_cast<FixedArrayType>(innerTy))
-    at = make<AtomicArrayType>(SourceLocation(), fa);
-  else
-    at = make<AtomicCellType>(SourceLocation(), innerTy);
+  AtomicType *at = make<AtomicCellType>(SourceLocation(), innerTy);
   AtomicTypes[innerTy] = at;
   return at;
 }
@@ -596,16 +589,6 @@ std::string typeName(Type *ty) {
   if (auto *ft = dyn_cast<FixedArrayType>(ty))
     return "[" + qualified(ft->getElemQual(), ft->getElementType()) + "; " +
            length(ft) + "]";
-  // A cell of an array of numbers is an array of cells, written so:
-  // `[atomic int; 4]`, `[[atomic int; 4]; 2]`.
-  if (auto *aa = dyn_cast<AtomicArrayType>(ty)) {
-    auto cells = [&](auto &self, Type *t) -> std::string {
-      if (auto *f = dyn_cast<FixedArrayType>(t))
-        return "[" + self(self, f->getElementType()) + "; " + length(f) + "]";
-      return "atomic " + typeName(t);
-    };
-    return cells(cells, aa->getInnerType());
-  }
   if (auto *ot = dyn_cast<OptionalType>(ty))
     return suffixed(ot->getInnerType()) + "?";
   if (auto *at = dyn_cast<AtomicType>(ty))

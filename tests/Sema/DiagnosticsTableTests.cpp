@@ -1109,18 +1109,18 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"an `atomic` array used whole",
+    {"a cell copied",
      By::Sema, "error",
-     "'seen' is an '[atomic bool; 64]': it is read by element",
+     "cannot copy 'seen[3]' (an 'atomic bool'); an element stays its container's: write 'seen[3].clone()' to copy it or 'let v: bool = seen[3]' to take its value",
      R"pkn(fn main() -> int {
   seen: [atomic bool; 64] = [False; 64];
-  let s: [bool; 64] = seen;
+  h = seen[3];
   return 0;
 }
 )pkn"},
     {"lending an `atomic`",
      By::Sema, "error",
-     "'seen[3]' is an element of an '[atomic bool; 64]': it is no cell of its own and cannot be passed to 'inout' parameter 'b'",
+     "'seen[3]' is 'atomic': it has no address and cannot be passed to 'inout' parameter 'b'",
      R"pkn(fn flip(b: inout bool) { b = True; }
 fn main() -> int {
   seen: [atomic bool; 64] = [False; 64];
@@ -1145,15 +1145,6 @@ fn main() -> int {
   hits: atomic int = 0;
   x: inout = hits;
   x += 1;
-  return 0;
-}
-)pkn"},
-    {"lending an `atomic`",
-     By::Sema, "error",
-     "'seen[3]' is an element of an '[atomic bool; 64]': it is no cell of its own; declare 'h' with its type to read it",
-     R"pkn(fn main() -> int {
-  seen: [atomic bool; 64] = [False; 64];
-  h = seen[3];
   return 0;
 }
 )pkn"},

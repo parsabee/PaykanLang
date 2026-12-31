@@ -1695,9 +1695,10 @@ async fn main() -> int {
   std::filesystem::remove_all(tmp);
 }
 
-// The types an importer rebuilds are the module's: a cell is no `int`, a
-// cell of an array no cell of a number, and each is named as the module
-// wrote it.
+// The types an importer rebuilds are the module's: a cell is no `int`, an
+// array of cells no cell of a number, and each is named as the module wrote
+// it.  (A cell given where no cell is wanted is read as the number it
+// holds.)
 TEST(Module, AnImportedAtomicTypeIsTheModules) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_atomic_types").string();
   std::filesystem::remove_all(tmp);
@@ -1727,7 +1728,7 @@ fn main() -> int {
       "expected 'atomic int'\n"
       "main.pkn:6:11: error: argument 1 of 'x::bump' has type '[atomic "
       "int; 3]', expected 'atomic int'\n"
-      "main.pkn:7:20: error: argument 1 of 'x::total' has type 'atomic int', "
+      "main.pkn:7:20: error: argument 1 of 'x::total' has type 'int', "
       "expected '[atomic int; 3]'\n"
       "main.pkn:8:3: error: initializer of type 'atomic int' does not match "
       "declared type 'Str' for variable 's'\n"
@@ -1735,8 +1736,8 @@ fn main() -> int {
       "does not match declared type 'Str' for variable 'f'\n"
       "main.pkn:10:3: error: initializer of type 'future f32' does not "
       "match declared type 'Str' for variable 't'\n"
-      "main.pkn:11:16: error: 'x::Tally(...).hits' is an '[atomic u8; 3]': it "
-      "is read by element\n"
+      "main.pkn:11:3: error: initializer of type '[atomic u8; 3]' does not "
+      "match declared type 'Str' for variable 'h'\n"
       "main.pkn:12:3: error: initializer of type 'atomic char?' does not "
       "match declared type 'Str' for variable 'o'\n")
       << r.Diagnostics;
@@ -1746,11 +1747,12 @@ fn main() -> int {
 // The spelling of a cell in a module's interface, read back by an importer
 // (injectModule) and checked when a module file is loaded
 // (Sema::checkInterfaceTypes): what a cell holds is a number, a `bool` or a
-// `char`, by name, and its one length makes it a cell of an array; `?`
-// after it is the optional handle of a template's `T?`, which takes the
-// suffixes any type does (`[T?; 2]`, `[T?]`), and a qualifier before it the
-// one a template's member writes (`shared T`).  Anything else is no type:
-// an object in a cell, an array or a slice of handles, a length of zero.
+// `char`, by name, and brackets around it make an array of cells or a slice
+// of them; `?` after it is the optional handle of a template's `T?`, which
+// takes the suffixes any type does (`[T?; 2]`, `[T?]`), and a qualifier
+// before it the one a template's member writes (`shared T`).  Anything else
+// is no type: an object in a cell, a length of zero.  An array under a
+// qualifier is refused as its declaration is.
 TEST(Module, ACellsExportedSpellingIsReadBack) {
   auto tmp = paykan::test::tempDir() / "pkn_ms_atomic_spelling";
   std::filesystem::remove_all(tmp);
@@ -1791,12 +1793,12 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
                                           "(atomic int, [atomic char; 2])",
                                           "(atomic int) -> atomic int",
                                           "shared atomic int",
-                                          "shared [atomic int; 2]",
+                                          "[atomic int]",
                                           "[atomic int?; 2]",
                                           "[atomic int?]",
                                           "[[atomic bool; 3]?; 2]",
-                                          "atomic [atomic u8; 2]?",
-                                          "[[atomic int; 3]; 2]"};
+                                          "[[atomic int; 3]; 2]",
+                                          "[[atomic int; 2]]"};
   // As typeName names each type; a declaration's qualifier is no part of
   // it.
   const std::vector<std::string> named = {"atomic int",
@@ -1811,12 +1813,12 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
                                           "(atomic int, [atomic char; 2])",
                                           "(atomic int) -> atomic int",
                                           "atomic int",
-                                          "[atomic int; 2]",
+                                          "[atomic int]",
                                           "[atomic int?; 2]",
                                           "[atomic int?]",
                                           "[[atomic bool; 3]?; 2]",
-                                          "[atomic u8; 2]?",
-                                          "[[atomic int; 3]; 2]"};
+                                          "[[atomic int; 3]; 2]",
+                                          "[[atomic int; 2]]"};
   std::string expected;
   for (size_t i = 0; i < named.size(); ++i) {
     const std::string n = std::to_string(i);
@@ -1833,9 +1835,8 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
   // (`atomic Str`, `atomic Obj` and `atomic atomic int` are no cells: they
   // are the frozen object and the cell under its qualifier, read as those.)
   for (const char *bad :
-       {"atomic", "atomic ", "atomic  int", "atomic void", "[atomic int]",
-        "[atomic int; 0]", "[atomic int; 3", "[atomic int 3]",
-        "[[atomic int; 2]]", "[atomic int?; 0]", "atomic int x",
+       {"atomic", "atomic ", "atomic  int", "atomic void", "[atomic int; 0]",
+        "[atomic int; 3", "[atomic int 3]", "[atomic int?; 0]", "atomic int x",
         "atomic int[3]"}) {
     SCOPED_TRACE(bad);
     const std::string what = "parameter 1 of function 'p0' has unknown type '" +
@@ -1847,6 +1848,13 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
     EXPECT_FALSE(s);
     EXPECT_EQ(s.message(), what);
   }
+  paykan::Status boxed = Sema::checkInterfaceTypes(
+      Sema::toInterface(moduleOf({"shared [atomic int; 2]"})));
+  EXPECT_FALSE(boxed);
+  EXPECT_EQ(boxed.message(),
+            "parameter 1 of function 'p0' is 'shared [atomic int; 2]': "
+            "'shared' cannot qualify an array, which is a value ('[atomic "
+            "int; 2]'): write 'shared mem::Box<[atomic int; 2]>' to share it");
   std::filesystem::remove_all(tmp);
 }
 

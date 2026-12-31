@@ -171,6 +171,9 @@ int64_t ModuleLowering::tupleElementOffset(const ast::TupleType *tt, size_t i) {
 }
 
 ast::Type *ModuleLowering::memTypeOf(ast::Expr *e) {
+  // An array of numbers made an array of cells is that array (emitNewCells).
+  if (makesCells(e))
+    return e->getNewAtomicCell();
   // A value converted into a result or a set value is the carrier made of
   // it (emitResultConvert), or the optional that carrier is the present
   // value of.
@@ -184,6 +187,62 @@ ast::Type *ModuleLowering::memTypeOf(ast::Expr *e) {
   if (ast::isa<ast::NoneLiteral>(e) && !ast::isMemType(e->getResolvedType()))
     return functionValueShape(); // an optional function value's, by default
   return e->getResolvedType();
+}
+
+bool ModuleLowering::makesCells(const ast::Expr *e) const {
+  return e != CellsMadeExpr && e->getNewAtomicCell() &&
+         ast::isa<ast::FixedArrayType>(e->getNewAtomicCell());
+}
+
+void ModuleLowering::emitNewCells(ast::Expr *e, const Val &dst) {
+  // The numbers, read as the array they are, every row's in turn.
+  const size_t mark = MemTemps.size();
+  const ast::Expr *saved = std::exchange(CellsMadeExpr, e);
+  Val from = emitMemAddress(e);
+  CellsMadeExpr = saved;
+  if (!from)
+    return;
+  ast::Type *number = e->getResolvedType();
+  int64_t count = 1;
+  while (auto *f = ast::dyn_cast<ast::FixedArrayType>(number)) {
+    count *= f->getLength();
+    number = f->getElementType();
+  }
+  ast::Type *cell = e->getNewAtomicCell();
+  while (auto *f = ast::dyn_cast<ast::FixedArrayType>(cell))
+    cell = f->getElementType();
+  ast::Type *inner = ast::cast<ast::AtomicType>(cell)->getInnerType();
+  const int64_t stride = memLayout(number).Size;
+  const int64_t slot = memLayout(cell).Size;
+  const Type numberTy = toPIRType(number);
+  auto make = [&](const Val &i) {
+    Val v = B.ptrLoad(
+        B.ptrAdd(from, B.binary(Opcode::Mul, i, Val::i64(stride), "num.off"),
+                 "num.addr"),
+        numberTy, "num");
+    B.ptrStore(B.ptrAdd(dst,
+                        B.binary(Opcode::Mul, i, Val::i64(slot), "cell.off"),
+                        "cell.addr"),
+               emitAtomicNew(inner, v, "cell"));
+  };
+  if (count <= kUnrolledSlots) {
+    for (int64_t i = 0; i < count; ++i)
+      make(Val::i64(i));
+  } else {
+    pir::LocalId i = B.addLocal("i", Type::I64);
+    B.store(i, Val::i64(0));
+    pir::While *w = B.openWhile();
+    B.enter(*w->CondBlock);
+    B.setWhileCond(w,
+                   B.cmp(CmpPred::Lt, B.load(i, "i"), Val::i64(count), "more"));
+    B.leave();
+    B.enterLoopBody(*w->Body);
+    Val iv = B.load(i, "i");
+    make(iv);
+    B.store(i, B.binary(Opcode::Add, iv, Val::i64(1), "i.next"));
+    B.leaveLoopBody();
+  }
+  releaseMemTemps(mark);
 }
 
 void ModuleLowering::emitMemOptionalWrap(ast::Expr *e, const Val &dst) {
@@ -271,6 +330,15 @@ ModuleLowering::MemValue ModuleLowering::emitMemRead(ast::Expr *e) {
   if (!EvaluatedOnce.empty())
     if (auto once = EvaluatedOnce.find(e); once != EvaluatedOnce.end())
       return {once->second, /*Temp=*/false};
+  // An array of numbers made an array of cells here: the cells, in a
+  // temporary of their own.
+  if (makesCells(e)) {
+    MemLayout l = memLayout(e->getNewAtomicCell());
+    pir::LocalId tmp = B.addMemLocal("cells", l.Size, l.Align);
+    Val addr = B.localAddr(tmp, "cells.addr");
+    emitNewCells(e, addr);
+    return {addr, /*Temp=*/true};
+  }
   // A result whose value Sema made a cell or a frozen object here: read
   // into a temporary of its own, made so there (#494).  A place's value is
   // unique: a variable a `return` hands on leaves with its bytes, so the
@@ -485,7 +553,8 @@ Val ModuleLowering::emitMemAddress(ast::Expr *e) {
   // (Not one whose result is made a cell or frozen: emitMemRead's.)
   if (auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
       u && u->getOpcode() == ast::UnaryOpcode::Move && !movesBytes(u) &&
-      !(isMemOptionalWrap(e) && e != UnwrappedExpr) && !makesResult(e))
+      !(isMemOptionalWrap(e) && e != UnwrappedExpr) && !makesResult(e) &&
+      !makesCells(e))
     return emitMemAddress(u->getOperand());
   MemValue v = emitMemValue(e);
   // The temporary is what emitMemValue built: a tuple or a struct made the
@@ -824,6 +893,11 @@ Val ModuleLowering::ownElementRead(ast::Expr *node, const Val &elem,
 }
 
 void ModuleLowering::emitMemInit(ast::Expr *e, const Val &dst) {
+  // An array of numbers made an array of cells here.
+  if (makesCells(e)) {
+    emitNewCells(e, dst);
+    return;
+  }
   // A result whose value Sema made a cell or a frozen object here: written,
   // then made so in place (#494); a variable a `return` hands on, made so
   // as it leaves (emitMemRead).
@@ -972,6 +1046,18 @@ void ModuleLowering::emitFixedRepeat(ast::ArrayLiteralExpr *lit,
   if (lit->isEachElement()) {
     forEachSlot(dst, 0, ft->getLength(), elemSize,
                 [&](const Val &at) { emitElementInit(elem, elemTy, at); });
+    return;
+  }
+  // A number into cells (`[0; 4]` into `[atomic int; 4]`): evaluated once,
+  // and a new cell holding it for each element, each a counter of its own.
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(elemTy);
+      at && elem->getNewAtomicCell()) {
+    Val v = emitExpr(elem);
+    if (!v)
+      return;
+    forEachSlot(dst, 0, ft->getLength(), elemSize, [&](const Val &slot) {
+      B.ptrStore(slot, emitAtomicNew(at->getInnerType(), v, "cell"));
+    });
     return;
   }
   if (ast::isa<ast::BuiltinType>(elemTy) && isZeroLiteral(elem)) {

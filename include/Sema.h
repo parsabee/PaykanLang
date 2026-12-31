@@ -965,30 +965,17 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   unsigned ReturnLockBase = 0;
   size_t ReturnParallelBase = 0;
   unsigned LockLoopBase = 0;
-  /// Whether a value read of the `atomic` place @p what is one thing (an
-  /// array is read by element).
-  bool checkAtomicReadable(ast::AtomicType *at, const std::string &what,
-                           ast::SourceLocation loc);
-  /// The cell of an array that the argument @p arg, typed @p ty, gives as
-  /// its handle -- which is the only thing it gives; null for any other
-  /// argument.
-  static ast::AtomicArrayType *arrayCellArg(const ast::Expr *arg,
-                                            ast::Type *ty);
-  /// A cell of an array @p cell, which the argument @p arg gave as its
-  /// handle (arrayCellArg), for a parameter of type @p param, the
-  /// template's (inferTypeArgs) or the instance's: an `atomic` parameter
-  /// takes it, and any other refuses it, as a read of the cell is refused
-  /// (checkAtomicReadable).
-  bool checkArrayCellArg(const ast::Expr *arg, ast::AtomicArrayType *cell,
-                         ast::Type *param);
   /// Read the cell @p at that the argument @p arg handed over as a cell for
   /// a generic call's inference (`move c`), for a parameter of the instance
   /// that wants a value: the number it holds, which the place is typed as,
-  /// its handle let go of.  Null, with an error, for a cell of an array,
-  /// which no read takes whole (checkAtomicReadable).
+  /// its handle let go of.
   ast::Type *readCellArg(ast::Expr *arg, ast::AtomicType *at);
+  /// Whether a value of @p srcTy, an array of numbers, goes into the array
+  /// of cells @p dst of its shape as a new cell holding each element.
+  bool cellsFor(ast::Type *dst, ast::Type *srcTy);
+  /// `a[i] = v`, `a[i] += v` of a cell element @p at: one atomic operation.
   bool checkAtomicElementAssign(ast::SubscriptAssignStmt *node,
-                                ast::FixedArrayType *ft);
+                                ast::AtomicType *at);
   /// `T` when @p ty is the standard library's `mem::Buffer<T>` (a struct of
   /// one field, `__data`, the runtime's buffer object as an `Obj`, declared
   /// by `::memory`); nullptr otherwise.
@@ -5774,11 +5761,6 @@ private:
     ast::Type *Second = nullptr;
   };
 
-  /// The pattern @p p as unifyTypes and the argument checks match a cell
-  /// by: `[atomic T; 2]`, an array of cells where T is a number, as `atomic`
-  /// over the array of Ts (`[[atomic T; 3]; 2]` over `[[T; 3]; 2]`); any
-  /// other pattern as it is.
-  ast::Type *cellPattern(ast::Type *p);
   /// Structural unification of a template parameter type @p pattern (which
   /// may mention type parameters as ClassType stubs) against a canonical
   /// argument type @p actual, extending @p bindings.  Returns false, filling
@@ -5806,10 +5788,9 @@ private:
   /// leave open are taken from @p expected, the type the call's value flows
   /// into, matched against the template's result type @p resultPattern
   /// (`p: (int, Str?) = paired(1)` gives `paired`'s `U`).  The arguments
-  /// @p argExprs, when given, are those the types are of: a cell of an
-  /// array one gives as its handle goes to a parameter that is a cell
-  /// (checkArrayCellArg), and a literal of numbers, an argument or a part
-  /// of a tuple literal one (holdsLiteralOfNumbers), is typed again against
+  /// @p argExprs, when given, are those the types are of: a literal of
+  /// numbers, an argument or a part of a tuple literal one
+  /// (holdsLiteralOfNumbers), is typed again against
   /// the type the rest give its part of the parameter, its argument's entry
   /// of @p argTypes with it.
   bool inferTypeArgs(const std::string &templateName,

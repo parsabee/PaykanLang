@@ -696,11 +696,6 @@ Type *ASTCloner::cloneType(Type *ty) {
     Type *inner = cloneType(at->getInnerType());
     if (inner == at->getInnerType() && !Foreign)
       return ty;
-    // Which cell the clone is follows from what it now holds, as it does in
-    // ASTContext::getAtomicType: a substituted `atomic T` is an array of
-    // cells where T came out an array of numbers, and one cell otherwise.
-    if (auto *fa = dyn_cast<FixedArrayType>(inner))
-      return Ctx.make<AtomicArrayType>(at->getLocation(), fa);
     return Ctx.make<AtomicCellType>(at->getLocation(), inner);
   }
   if (auto *tt = dyn_cast<TaskType>(ty)) {

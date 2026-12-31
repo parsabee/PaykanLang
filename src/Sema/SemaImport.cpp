@@ -232,8 +232,8 @@ static ast::Type *parseExportedMember(ast::ASTContext &ctx,
       if (depth == 0)
         break;
       --depth;
-    } else if (depth == 0 && (c == ' ' || c == ',' || c == ')' ||
-                              c == ';' || c == ']')) {
+    } else if (depth == 0 &&
+               (c == ' ' || c == ',' || c == ')' || c == ';' || c == ']')) {
       break;
     }
     ++pos;
@@ -355,10 +355,11 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     ast::Type *elem = parseExportedType(ctx, text, pos, elemQual);
     if (!elem || elem == ctx.getVoidTy())
       return nullptr;
+    // A cell element (`[atomic int; 4]`) takes no qualifier of its own.
+    if (ast::isa<ast::AtomicType>(elem) && !elemQual.isUnique())
+      return nullptr;
     if (pos < text.size() && text[pos] == ']') {
       ++pos;
-      if (ast::isa<ast::AtomicType>(elem))
-        return nullptr; // no slice of cells
       ty = ctx.getSliceType(elem, elemQual);
     } else {
       if (text.compare(pos, 2, "; ") != 0)
@@ -367,16 +368,7 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
       const int64_t n = readExportedLength(text, pos);
       if (n < 1)
         return nullptr;
-      if (auto *cells = ast::dyn_cast<ast::AtomicType>(elem)) {
-        if (!elemQual.isUnique() ||
-            !(ast::isa<ast::AtomicCellType>(cells) ||
-              ast::isa<ast::AtomicArrayType>(cells)))
-          return nullptr;
-        ty = ctx.getAtomicType(
-            ctx.getFixedArrayType(cells->getInnerType(), n));
-      } else {
-        ty = ctx.getFixedArrayType(elem, n, elemQual);
-      }
+      ty = ctx.getFixedArrayType(elem, n, elemQual);
     }
   } else if (pos < text.size() && text[pos] == '(') {
     // `(T1, T2)`, a tuple type, or `(view T1, T2) -> R`, a function type

@@ -638,28 +638,21 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     }
   }
   if (auto *at = ast::dyn_cast<ast::AtomicType>(ann)) {
-    // resolveAtomicAnnotation: what it holds (an array of it is the
-    // cell's contents), then a number, a `bool` or a `char`, or a fixed
-    // array of them.
+    // resolveAtomicAnnotation: what it holds, then a number, a `bool` or a
+    // `char`.
     ast::Type *inner = at->getInnerType();
     if (!checkBoundArgument(inner, params, loc, context, kind, none))
       return false;
-    const ast::Type *element = inner;
-    if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(inner))
-      element = ft->getElementType();
-    // `atomic A`, `[atomic A; 4]`: a parameter's, or what is said of it.  An
-    // optional is no number, whatever it holds (`atomic A?`), nor is an
-    // `atomic` (`atomic atomic A`), and `Self`, a class or a struct, is
-    // never one.
-    const auto *ct = ast::dyn_cast<ast::ClassType>(element);
+    // `atomic A`: a parameter's, or what is said of it.  An optional is no
+    // number, whatever it holds (`atomic A?`), nor is an `atomic` (`atomic
+    // atomic A`), and `Self`, a class or a struct, is never one.
+    const auto *ct = ast::dyn_cast<ast::ClassType>(inner);
     if ((ct && !(ct->getName() == names::kSelfType &&
                  params.count(std::string(names::kSelfType)))) ||
-        ast::isa<ast::QualifiedType>(element))
+        ast::isa<ast::QualifiedType>(inner))
       return true;
-    error(loc,
-          notAtomicContentsError(typeName(inner),
-                                 !ast::isa<ast::FixedArrayType>(inner) &&
-                                     boundShape(inner) == BoundShape::Object));
+    error(loc, notAtomicContentsError(typeName(inner),
+                                      boundShape(inner) == BoundShape::Object));
     return false;
   }
   if (auto *st = ast::dyn_cast<ast::ArrayType>(ann)) {

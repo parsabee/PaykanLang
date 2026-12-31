@@ -584,13 +584,6 @@ void ASTPrinter::visitAtomicCellType(AtomicCellType *node) {
   visit(node->getInnerType());
 }
 
-void ASTPrinter::visitAtomicArrayType(AtomicArrayType *node) {
-  header("AtomicArrayType", node);
-  OS << "\n";
-  ChildScope cs(*this, true);
-  visit(node->getInnerType());
-}
-
 void ASTPrinter::visitTaskType(TaskType *node) {
   header("TaskType", node);
   OS << "\n";

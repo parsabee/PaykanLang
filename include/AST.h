@@ -125,9 +125,7 @@ public:
     NK_TupleType,
     NK_StructType, // a TupleType with a name and named fields (see TupleType)
     NK_SliceType,
-    // The two `atomic` cells, adjacent: AtomicType::classof is their range.
-    NK_AtomicCellType,  // `atomic int` (the concurrency prototype)
-    NK_AtomicArrayType, // `[atomic int; 4]`: one cell of atomic elements
+    NK_AtomicCellType, // `atomic int` (the concurrency prototype)
     NK_TaskType,      // the result of an async call (the concurrency prototype)
     NK_QualifiedType, // `shared T`, `const T`, ... as written (the prototype)
     NK_PoisonType,
@@ -2470,13 +2468,11 @@ public:
 };
 
 /// A cell `atomic` names (docs/design/concurrency.md, the prototype): one
-/// heap object that any thread reads and changes by atomic operations, held
-/// as a box, whose copy is another handle to the same cell.  Either one cell
-/// of a number (AtomicCellType) or one of several (AtomicArrayType) -- two
-/// runtime objects, and never the same thing to anything that lowers them,
-/// so which one it is belongs to the type rather than to a walk of what it
-/// holds.  `atomic Node` is no cell at all and no AtomicType: a reference
-/// every thread holds is the `atomic` *form*, QualForm::Atomic.
+/// heap object holding a number that any thread reads and changes by atomic
+/// operations, held as a box (AtomicCellType).  `[atomic int; 4]` is an
+/// array of four of them, each element a cell of its own.  `atomic Node` is
+/// no cell at all and no AtomicType: a reference every thread holds is the
+/// `atomic` *form*, QualForm::Atomic.
 class AtomicType : public Type {
   Type *InnerType;
 
@@ -2485,13 +2481,11 @@ protected:
       : Type(kind, loc), InnerType(inner) {}
 
 public:
-  /// What one cell holds (AtomicCellType), or the array of them
-  /// (AtomicArrayType): the type the `atomic` was written over.
+  /// The number the cell holds: the type the `atomic` was written over.
   Type *getInnerType() const { return InnerType; }
 
   static bool classof(const ASTNode *N) {
-    return N->getKind() >= NK_AtomicCellType &&
-           N->getKind() <= NK_AtomicArrayType;
+    return N->getKind() == NK_AtomicCellType;
   }
 };
 
@@ -2506,31 +2500,6 @@ public:
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_AtomicCellType;
-  }
-};
-
-/// `[atomic T; n]`: one cell of `n` atomic elements, a runtime object of its
-/// own (PaykanAtomicArray).  It is used by element -- `a[i]` is an atomic
-/// load, `a[i] = v` a store -- and never read whole, so a place of this
-/// type is **always** its handle, whatever is wanted of it.  That is why it
-/// needs no state on the side to say so.  Canonical per array type
-/// (ASTContext::getAtomicArrayType).
-class AtomicArrayType : public AtomicType {
-public:
-  AtomicArrayType(SourceLocation loc, FixedArrayType *inner)
-      : AtomicType(NK_AtomicArrayType, loc, inner) {}
-
-  /// The array of cells itself, which carries the element type and the
-  /// length.
-  FixedArrayType *getArrayType() const {
-    return cast<FixedArrayType>(getInnerType());
-  }
-  /// The number each element holds.
-  Type *getElementType() const { return getArrayType()->getElementType(); }
-  int64_t getLength() const { return getArrayType()->getLength(); }
-
-  static bool classof(const ASTNode *N) {
-    return N->getKind() == NK_AtomicArrayType;
   }
 };
 
@@ -3019,7 +2988,7 @@ public:
 class SubscriptExpr : public Expr {
   Expr *Array;
   Expr *Index;
-  bool AtomicElement = false;
+  bool AtomicHandle = false;
 
 public:
   SubscriptExpr(SourceLocation loc, Expr *array, Expr *index)
@@ -3028,9 +2997,10 @@ public:
   Expr *getArray() const { return Array; }
   Expr *getIndex() const { return Index; }
 
-  /// An element of an `atomic` array (Sema): read by one atomic operation.
-  void setAtomicElement(bool atomic) { AtomicElement = atomic; }
-  bool isAtomicElement() const { return AtomicElement; }
+  /// A cell element (`a[i]` of an `[atomic int; n]`) taken as its cell, not
+  /// read as the number it holds (Sema): as a field's (MemberAccessExpr).
+  bool isAtomicHandle() const { return AtomicHandle; }
+  void setAtomicHandle(bool handle) { AtomicHandle = handle; }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_SubscriptExpr;

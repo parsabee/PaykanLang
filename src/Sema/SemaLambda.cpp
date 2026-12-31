@@ -151,14 +151,19 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
         return false;
       }
     }
-    // A cell does not copy, so it is never captured: it is reached where it
-    // stands, through a `view` parameter.  Before the move-only check below,
-    // which would name it only as a value that moves.
-    if (ast::isa<ast::AtomicType>(ast::stripOptional(ty)) &&
-        kind != VarKind::Captured) {
+    // A cell does not copy, so it is never captured, nor is an array of
+    // them: it is reached where it stands, through a `view` parameter.
+    // Before the move-only check below, which would name it only as a value
+    // that moves.
+    ast::Type *cells = ast::stripOptional(ty);
+    while (auto *f = ast::dyn_cast<ast::FixedArrayType>(cells))
+      cells = f->getElementType();
+    if (ast::isa<ast::AtomicType>(cells) && kind != VarKind::Captured) {
       error(loc, "cannot capture '" + name + "' (an '" + typeName(ty) +
-                     "' cell): a function captures by copy; take it as a "
-                     "'view " +
+                     (cells == ast::stripOptional(ty)
+                          ? std::string("' cell")
+                          : std::string("', an array of cells")) +
+                     "): a function captures by copy; take it as a 'view " +
                      typeName(ty) + "' parameter instead");
       return false;
     }
