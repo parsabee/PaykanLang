@@ -1,4 +1,4 @@
-// OK: int[3] declared and initialised with a literal
+// OK: [int; 3] declared and initialised with a literal
 fn main() -> int {
   let a: [int; 3] = [1, 2, 3];
   return 0;

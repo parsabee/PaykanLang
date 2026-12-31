@@ -368,9 +368,10 @@ samples/concurrency/README.md.
   `atomic` value are counted atomically, and the last reference to one, on any thread, frees
   it. A value made `atomic` while something else holds it stops the
   program: `a value made 'atomic' is still borrowed`.
-- `atomic T[n]`, a fixed array of atomic elements, used by element: `a[i]`, `a[i] = v`, `a[i] += v`,
-  `a[i].exchange(v)`, `a[i].compareExchange(e, d)` and `a.len()` (docs/language/19-concurrency.md,
-  "Atomic arrays").
+- `[atomic T; n]`, an array of `n` cells, each element a cell of its own, used as a struct's
+  cell field is: `a[i]`, `a[i] = v`, `a[i] += v`, `a[i].exchange(v)`,
+  `a[i].compareExchange(e, d)`, an element lent where it stands (`bump(a[0])`), and the array
+  moved, borrowed and cloned whole (docs/language/19-concurrency.md, "Arrays of cells").
 - `x.compareExchange(expected, desired)` writes the value it found into `expected` when it does not
   store, so `expected` is now a variable of the cell's type.
 - A move out of borrowed storage is checked as the program runs (#368; docs/language/19-concurrency.md,
@@ -501,6 +502,13 @@ samples/concurrency/README.md.
 
 ### Changed
 
+- Array types are written in brackets: `[T; n]` is an array of `n` elements, `[T; _]` takes
+  its length from the initializer, and `[T]` is a slice, still only a `view` or `inout`
+  parameter (docs/language/09-arrays.md). Nesting reads outside in: `[[int; 3]; 2]` is two
+  `[int; 3]`s and `[Node?; 3]` three optional nodes. A qualifier inside the brackets is the
+  elements' (`[shared Node; 4]`, `[atomic int; 4]`, `[mutex Node; 4]`); an array is a value,
+  so a qualifier before one is an error that offers a box (`'shared' cannot qualify an
+  array, which is a value ('[int; 3]'): write 'shared mem::Box<[int; 3]>' to share it`).
 - A new logo: a slim arrow with a tapered trail, its tip on a small red target dot, beside a
   `paykan` wordmark. The README and the documentation site use it as SVG (the README picks
   the light or dark version by the viewer's colour scheme), and the site has a favicon made
@@ -701,13 +709,13 @@ samples/concurrency/README.md.
   other: an object or `None`, matched with subclass arms, an `Obj` arm and a `None` arm.
   **Breaking**: `x = None;` no longer declares an `Obj` (`cannot infer the type of 'x'
   from None: write the optional it is, as in 'x: T? = None'`); `o: Obj = None`, a `None`
-  argument or result for an `Obj`, `[None, x]` into an `Obj[2]` and `x == None` with `x` of
+  argument or result for an `Obj`, `[None, x]` into an `[Obj; 2]` and `x == None` with `x` of
   a type that is no optional are errors (`None is not a value of type 'Obj': it is the
   absent value of an optional ('Obj?')`, `cannot compare 'Node' with None: only an
   optional is ever None`); `io::println(None)` and `Str(None)` are errors too, as nothing
   says which optional's `None` it is (an absent optional still prints `None`). Write the
   optional type: `o: Obj? = None`. What a `None` beside values means is inferred now:
-  `[None, Node(1)]` is a `Node?[2]` (it was an `Obj[2]`), `[None, move n]` with `n: Node?`
+  `[None, Node(1)]` is a `[Node?; 2]` (it was an `[Obj; 2]`), `[None, move n]` with `n: Node?`
   is accepted, and a conditional of two `None`s takes the type of the optional it flows
   into. The runtime's object that stood for `None` is gone (`PaykanObject_None`): a file
   read's "nothing" is a null reference like every other absent reference, and an `Obj`
@@ -878,7 +886,7 @@ samples/concurrency/README.md.
   reference is stored only as 'shared'`).
 - Qualifiers on the parts of a type (#368; docs/language/19-concurrency.md, "Qualifiers in a
   type"): a type argument (`List<shared Node>`), a tuple's element (`(Str, shared Node)`), an
-  array's elements (`shared Node[4]`, four shared references: `shared` and `shared mutable` bind
+  array's elements (`[shared Node; 4]`, four shared references: `shared` and `shared mutable` bind
   to the primary type) and a function type's parameter or result (`(shared Node) -> shared mutable
   Node`). The qualifier is part of the type: `List<shared Node>` is an instance of its own, a
   tuple or an array of `shared` references is Copyable, and function types match exactly.
@@ -1050,33 +1058,33 @@ samples/concurrency/README.md.
 
 - A fixed-size array was a value only as a local, a parameter, a result and a class's
   field (#521): a struct's or a variant's field was refused as "cannot be a fixed-size
-  array yet", and a tuple element, an optional (`int[3]?`), a result's value (`int[3] !
-  E`) and a type argument (`mem::Box<int[3]>`, `cl::List<Str[2]>`, a generic function's
+  array yet", and a tuple element, an optional (`[int; 3]?`), a result's value (`[int; 3] !
+  E`) and a type argument (`mem::Box<[int; 3]>`, `cl::List<[Str; 2]>`, a generic function's
   inferred `T`) with "can only be a local variable, a parameter, a result or a class field
   for now". Each is now held in place as any value is: copied, cloned and moved with what
   holds it, its elements places, released with it. An optional array is unwrapped by an
-  arm naming its type (`v: int[3]`). A slice written in any of these places is told that an
-  array has a length (`int[3]`).
+  arm naming its type (`v: [int; 3]`). A slice written in any of these places is told that an
+  array has a length (`[int; 3]`).
 - A conditional whose arms are fixed-size arrays (`if c then [1, 2] else [3, 4]`) was
   refused (#541).
-- A `view` or `inout` result of a fixed-size array (`-> view int[3]`, `-> inout int[3]`)
+- A `view` or `inout` result of a fixed-size array (`-> view [int; 3]`, `-> inout [int; 3]`)
   was refused as "not supported yet" (#524): it is a borrow as any type's is, of an array
   that is part of `self` or of a `view` or `inout` parameter.
 - An array literal and a conditional joined a class and a subclass of an ancestor of it only
   at the top (#538): `[(Base(), 1), (Sub(), 2)]`, `[[Base(), Sub()], [Sub(), Sub()]]` and
   `if c then (Base(), 1) else (Sub(), 2)` were refused, the conditional also under a written
-  type. Tuples and fixed-size arrays now join part by part, so these are a `(Base, int)[2]`,
-  a `Base[2][2]` and a `(Base, int)`; an array-literal arm widens the other arm's array to
-  the join (`if c then [Sub()] else [Base()]` is a `Base[1]`), and so does a nested
+  type. Tuples and fixed-size arrays now join part by part, so these are a `[(Base, int); 2]`,
+  a `[[Base; 2]; 2]` and a `(Base, int)`; an array-literal arm widens the other arm's array to
+  the join (`if c then [Sub()] else [Base()]` is a `[Base; 1]`), and so does a nested
   conditional of literals (`if c then (if d then [Sub()] else [Sub()]) else [Base()]`,
   `[if d then [Sub()] else [Sub()], [Base()]]`). A `None` part beside a `T`
   part, or a `T?` beside a `T` (`[move m, Base()]` with `m: Sub?`), joins to the optional,
   as a conditional's arms already did at the top: `[(None, 1), (Node(1), 2)]` is a
-  `(Node?, int)[2]`.
+  `[(Node?, int); 2]`.
 - A `None` beside a result was refused in a conditional and an array literal (#551):
   `if c then None else f()` and `[None, f()]` with `f() -> int ! E`, the first under a
   written `(int ! E)?` too, with the array's message saying there is no optional of
-  `int ! E`. They are an `(int ! E)?` and an `(int ! E)?[2]`, and `x: int ! E = None` now
+  `int ! E`. They are an `(int ! E)?` and an `[(int ! E)?; 2]`, and `x: int ! E = None` now
   advises `'(int ! E)?'`. So is a `None` beside a fixed-size array.
 - A `view T` could not be passed to a `view T?` parameter or bind a `view T?` local
   (#474), so a function holding a `view Node` could not call one taking a `view Node?`. It
@@ -1177,7 +1185,7 @@ samples/concurrency/README.md.
 - Whether a value was Cloneable was asked down every path to each of its parts: `clone()` of
   a struct 14 deep, each level holding the next three times, took 2.8 s to check, and one
   40 deep holding the next twice did not finish. One question looks into each type once.
-- A trait's requirement could not take a slice (`xs: view int[]`) or a fixed-size array,
+- A trait's requirement could not take a slice (`xs: view [int]`) or a fixed-size array,
   nor return one (#513): it was refused where the trait is declared, with messages that
   were untrue of what was written. A requirement takes what a method takes, and a class
   meets it and is called through a bound with those types.
@@ -1214,10 +1222,10 @@ samples/concurrency/README.md.
   skipped the same way.
 - A part of a block's trait that no type argument changes was checked per instance (#418,
   #433): `impl Conv<Other<Node>> for Box<T>`, with `Other<W is Copyable>`, and `impl
-  Conv<T[]> for Box<T>`, which no instance can meet, were accepted while `Box` had no
+  Conv<[T]> for Box<T>`, which no instance can meet, were accepted while `Box` had no
   instance and reported once per instance after. Each block's trait, and each `is` entry,
   is now checked once, at the block, with its type parameters as parameters (`type
-  argument 1 of trait 'Conv' has type 'T[]'`); what depends on the arguments
+  argument 1 of trait 'Conv' has type '[T]'`); what depends on the arguments
   (`Conv<Other<T>>`) is still checked per instance, and a block refused at the block is not
   reported again by its instances.
 - A member of a refused block was reported as missing (#418): `no method 'cv' on type
@@ -1445,7 +1453,7 @@ samples/concurrency/README.md.
 - A qualifier over a result as a whole was refused, though `shared Node ! E` is taken:
   `id(r(s))` with `fn id<T>(x: T) -> T` and an `r` returning `shared Node ! E`,
   `id<shared Node ! E>(...)`, `cl::List<shared Node ! E>`, a function returning
-  `(shared Node ! E)[2]` and `x: shared = r(s)` gave `'shared' qualifies a reference;
+  `[shared Node ! E; 2]` and `x: shared = r(s)` gave `'shared' qualifies a reference;
   'Node ! E' is a value`. A qualifier over a result is its value's, as when it is written
   before the value, so it is taken where the value takes it, and the arms keep its form
   (`'shared' qualifies a reference; 'int' is a value` for `shared int ! E`) (#490).
@@ -1495,9 +1503,9 @@ samples/concurrency/README.md.
   `[h(), g()]` with `h() -> int ! Base` and `g() -> int ! Sub` gave `array literal has
   inconsistent element types: 'int ! Base' and 'int ! Sub'`. An array literal's results and
   set values join as a conditional's arms do, to the one the others convert into, and each
-  element converts into it: `[h(), g()]` is an `(int ! Base)[2]`, `[fa(), fb(), fab()]` of an
-  `int ! A`, an `int ! B` and an `int ! A | B` an `(int ! A | B)[3]`, and `[move e, A()]`
-  with `e` an `A | B` an `(A | B)[2]`. Two sets are never unioned, and a plain value beside a
+  element converts into it: `[h(), g()]` is an `[int ! Base; 2]`, `[fa(), fb(), fab()]` of an
+  `int ! A`, an `int ! B` and an `int ! A | B` an `[int ! A | B; 3]`, and `[move e, A()]`
+  with `e` an `A | B` an `[A | B; 2]`. Two sets are never unioned, and a plain value beside a
   result is still an error.
 - A `match` on a result in a generic function whose type-parameter arm is given an
   optional (`v: T` with `T` = `Str?`, on a `T ! E`) was rejected: `'Str' is not an error of
@@ -1520,32 +1528,17 @@ samples/concurrency/README.md.
   a new cell instead of the place's handle, so the callee's change was lost: `bump(n, "x")`
   left `n` as it was where `bump<Str>(n, "x")` changed it. The same holds for a generic
   method and a generic `static fn` (#353).
-- A call whose type arguments are inferred refused a cell of an array, `'a' is an 'atomic
-  int[2]': it is read by element`, where the call with them written took its handle: the
-  arguments are typed before the instance is known, as values, and a cell of an array is
-  never read whole. It is its handle there now, which a parameter that is a cell takes, of
-  a generic function, method or `static fn` or the constructor of a generic class or
-  struct, also one that is a `T` of an instance whose type argument is the cell
-  (`Box<atomic int[2]>`), and a parameter `atomic T[2]` takes T from the cell's element
-  type (`first(a)` is `first<int>(a)`). Any other parameter is that error still, and a
-  cell of another length the argument's mismatch, as with the type arguments written
-  (src/Sema; tests/CodeGen/GenericsTests.cpp,
-  `AnInferredGenericCallTakesACellOfAnArraysHandle` and
-  `AnInferredCallTakesTheElementTypeOfACellOfAnArray`).
 - A module whose exports name a cell could not be imported: `import of module 'lib':
   parameter 1 of function 'bump' has unknown type 'atomic int'`, for a parameter, a result
   and a class's field alike, though the module compiled on its own. So no module exported a
   function that takes or returns a handle, or a class that holds a cell, which is what a
   `__deinit__` counts in now that it takes no lock. The interface spells a cell as a
-  declaration writes it (`atomic int`, `atomic int[4]` for a cell of an array;
+  declaration writes it (`atomic int`, `[atomic int; 4]` for an array of cells;
   docs/design/pkm.md §3.2), and an importer reads it back: a handle passed to another
   module's function or returned by one, a cell in a class of the module and in an
-  importer's subclass of it, a cell of an array, and a template of the module instantiated
+  importer's subclass of it, an array of cells, and a template of the module instantiated
   with a cell (`Slot<atomic int>`), from the module's source, the cache or a prebuilt
-  `.pkm`. The check of a module file against its code reads a cell as its handle: a
-  function of a cached or prebuilt module that took an `atomic int[4]` would have been
-  rejected as taking an array (`is (box) -> i64 in CODE, (ptr) -> i64 by its types in
-  IFACE`).
+  `.pkm`.
 - A private `static fn` of a generic class or struct (`Box<int>::__plain()`) was callable
   from outside the type; it is `'__plain' is private to 'Box<int>'`, as one of a type that
   is not generic was.
@@ -1620,7 +1613,7 @@ samples/concurrency/README.md.
   stack or ran without end, used or not. The template now checks there what no argument
   changes, with no stand-in for a parameter: the trait, given as many type arguments as it
   takes; a part of a type argument that names no parameter, resolved as each use resolves it
-  (`Conv<(A, Other<Node>)>`); a form no argument makes right (`Conv<A[]>`, `Conv<atomic (A,
+  (`Conv<(A, Other<Node>)>`); a form no argument makes right (`Conv<[A]>`, `Conv<atomic (A,
   int)>`, `Conv<mutex A>`); and a bound that such a part, or an object, does not meet
   (`Conv<cl::HashMap<float, A>>`, `Conv<Other<Gen<A>>>`). Each is one error where the bound is
   written, and its uses add none (one whose check waited for the `impl` blocks, `B:
@@ -1993,8 +1986,8 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   or `(shared int, int)` in an IFACE section was read as written. Each type of an
   interface is checked with the source's rule, whole and part by part, and one that breaks
   it makes the section bad, with the source's reason (part of #419).
-- An array of qualified results was shown as `shared (Node ! Status)[]`, a spelling that
-  does not compile; it is `(shared Node ! Status)[]`, which module files also read back
+- An array of qualified results was shown as `[shared Node ! Status]`, a spelling that
+  does not compile; it is `[shared Node ! Status]`, which module files also read back
   (#519). A `T ! E` parameter given a `shared Node ! E` bound `T` to the plain `Node`, so a
   generic call gave back a `shared` object as a unique one; it binds `shared Node`, as a `T`
   given a `shared Node` does (#546). A `lock` of a `mutex Node ! E` result was accepted and
@@ -2006,16 +1999,16 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
 - A cell field reached through a tuple's or an array's element (`bump(t.0.n)`,
   `bump(gs[1].n)`) was given as a new cell, so the callee's change never reached it; it is
   lent where it is, as a variable's is, and a literal given for a cell takes the type of
-  what the cell holds (`[0; 4]` for an `atomic u8[4]`) (#434).
+  what the cell holds (`[0; 4]` for an `[atomic u8; 4]`) (#434).
 - An inferred generic call did not do what the same call with its type arguments written
   does when a cell or a fixed array was among its arguments (#435). A moved cell became a
   new cell, so the callee's change never reached it, and the call made one more allocation;
-  a fixed array (`T[2]`), a cell and an array value given to `atomic T[2]` gave no `T`; a
+  a fixed array (`[T; 2]`), a cell and an array value given to `[atomic T; 2]` gave no `T`; a
   declared cell gave no `T` to an `atomic` result; a bare `T` never became the cell type;
   and inside `Str(...)` a call was made with `T = Str`, its errors reported inside the
   template. A place's cell is now typed once, for the inference: given to a bare `T`, it
-  gives `T` only where nothing else does, as what it holds (an array's cell is then refused
-  as read whole), and where the slot or another argument makes `T` the cell's type the
+  gives `T` only where nothing else does, as what it holds, and where the slot or another
+  argument makes `T` the cell's type the
   instance takes the cell. A number gives an `atomic T` nothing, so `k(5, 2.5)` with `fn
   k<T>(c: atomic T, t: T)` stays `k<float>`. A conversion's argument flows into no one type,
   so `Str(none())` with `fn none<T>() -> T?`, which was `none<Str>`, is now `cannot infer
@@ -2024,9 +2017,9 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   which of two mirrored programs was refused depended on the order the arms were typed in
   (#436). Each arm is checked from the moves after the condition, and the arms' moves are
   joined as an `if` statement's are, so a use after the conditional of a variable one arm
-  moved is `may have been moved`. A call whose `T` only an `atomic T[2]` gives is typed
+  moved is `may have been moved`. A call whose `T` only an `[atomic T; 2]` gives is typed
   before the other operand of `==` or `!=` or the other arm, as its written form is, so
-  `first(b) == 3` with `b: atomic u8[2]` compiles.
+  `first(b) == 3` with `b: [atomic u8; 2]` compiles.
 - A swap through an `inout` parameter of the plain type with a `shared mutable` place
   (`mem::swap<Node>(q, n)`, or a function of one's own doing it) was never checked, so the
   unique `n` could get an object other handles still held, and a `mutex` made of it was
@@ -2046,18 +2039,16 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   array of values, and each element's cells are its own, lent where they stand
   (`bump(cs[1].hits)`); an element is taken out by `mem::replace`. A tuple literal read a
   moved cell's number, so `(move c, 1)` was an `(int, int)`, and an array for a cell element
-  (`t: (atomic int[2], int) = ([1, 2], 3)`) was refused as a fixed array in a tuple. An
+  (`t: ([atomic int; 2], int) = ([1, 2], 3)`) was refused as a fixed array in a tuple. An
   element takes a place's cell as a variable does, so `(move c, 1)` holds `c`'s cell, `(c,
   1)` is refused as a copy of it, and into a tuple of numbers the element reads the number;
   an array for a cell element is the new cell's contents, as for a struct's field. An
-  array literal of cells read their numbers (`[c, d]` was an `int[2]`, unlike `x = c`, and
-  `[move c, move d]` too); an element is no cell of its own, so it is refused with the
-  ways to write it (`'atomic int[n]' is one cell of n numbers, and 'int(c)' reads the
-  number it holds`), and the advice
+  array literal of cells read their numbers (`[c, d]` was an `[int; 2]`, unlike `x = c`, and
+  `[move c, move d]` too); an element takes a place's cell as a tuple's does, and the advice
   to move a tuple's element out names every element (`a, b, c = move t3;`), or
   `mem::replace` when the tuple is an array's element.
 - A literal argument of a generic call kept its own type against the other arguments, so
-  `mem::replace(xs[0], 5)` with `xs: u8[2]` was `deduced as both 'u8' and 'int'`, as was
+  `mem::replace(xs[0], 5)` with `xs: [u8; 2]` was `deduced as both 'u8' and 'int'`, as was
   `keep(f, 5)` with `f: float`. A literal of numbers, a tuple's or an array's included,
   takes the type the other arguments give its parameter, as an operator's literal operand
   does, and is checked against it (`the literal 300 does not fit in 'u8' (0 to 255)`); two
@@ -2069,8 +2060,8 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   `int` (`k(1, 7)` with `fn k<T>(a: T, b: u8)` was `argument 2 of 'k<int>' has type 'int',
   expected 'u8'`). So did the literals of a tuple or an array of literals alone where
   their part names none: `first((7, 9))` with `fn first<U>(p: (u8, U))` was `has type
-  '(int, int)', expected '(u8, int)'`, and `put([1, 2], 3)` with `fn put<U>(xs: view u8[],
-  u: U)` was `has type 'int[2]', expected 'u8[]'`. A literal where another argument's cell
+  '(int, int)', expected '(u8, int)'`, and `put([1, 2], 3)` with `fn put<U>(xs: view [u8],
+  u: U)` was `has type '[int; 2]', expected '[u8]'`. A literal where another argument's cell
   gives the type is what the cell holds: `keep(move c8, 255)` with `c8: atomic u8` was
   `deduced as both 'atomic u8' and 'int'`.
 - A number literal in an array literal kept its own type against the other elements, so
@@ -2079,7 +2070,7 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   of the other elements, as an operator's literal operand does, and is checked against it;
   `int` and `float` still give `float`.
 - A `parallel for` body could not use a struct or a tuple holding a cell, or an array of
-  them (`'cs' (a 'Counter[3]') cannot be used in a 'parallel for' body`), nor a
+  them (`'cs' (a '[Counter; 3]') cannot be used in a 'parallel for' body`), nor a
   `mem::Buffer` of cells. It reaches their cells where they stand by their atomic
   operations, as it does an `atomic` variable, and reads their plain parts; a part of
   another kind (a `Str`) is still refused. A cell reached at the loop's variable (`xs[i] +=

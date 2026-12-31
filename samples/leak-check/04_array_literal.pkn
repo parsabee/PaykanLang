@@ -1,4 +1,4 @@
-// Isolates: an int[3] array literal.
+// Isolates: an [int; 3] array literal.
 // Runtime allocation site: none — a `[T; n]` holds its elements inline (a local
 // one on the stack), so the literal allocates nothing.
 //

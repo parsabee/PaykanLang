@@ -12,7 +12,7 @@ manager that the following chapters build up.
   statements.
 - Execution begins at `main`, which must return `int`. Its return value becomes the process
   exit code. `main` may optionally take the command-line arguments as
-  `fn main(args: view Str[]) -> int`; `args[0]` is the source-file path under `paykan run`
+  `fn main(args: view [Str]) -> int`; `args[0]` is the source-file path under `paykan run`
   (the executable's path for a program made by `paykan build`) and the remaining elements
   are the arguments after it ([Command-line arguments](../stdlib/io.md#command-line-arguments)).
   A program without one of these two `main`s (an empty file included) is a compile error;
@@ -371,7 +371,7 @@ A `match` arm's binding can borrow the subject in the same way, `d: view Dog { â
 
 The built-in value types are the numbers, `bool` and `char`. Besides these, `Str` is the
 string type, `void` is the "returns nothing" type of functions, and every class you declare
-is a type. Arrays (`int[3]`), tuples (`(int, Str)`), structs, function types, optionals
+is a type. Arrays (`[int; 3]`), tuples (`(int, Str)`), structs, function types, optionals
 (`int?`) and enums are introduced below and have chapters of their own, as do generic
 types (`Box<int>`, [Generics](13-generics.md)).
 
@@ -522,10 +522,10 @@ Output:
 literal is an array of its own length. See [Arrays](09-arrays.md) for the full array system.
 
 ```pkn
-a: int[5] = [1, 2, 3, 4, 5];
-b = [1, 2, 3];                      // an int[3]
-z: int[8] = [0; 8];                 // eight copies of 0
-mat: int[2][2] = [[1, 2], [3, 4]];  // 2D
+a: [int; 5] = [1, 2, 3, 4, 5];
+b = [1, 2, 3];                      // an [int; 3]
+z: [int; 8] = [0; 8];                 // eight copies of 0
+mat: [[int; 2]; 2] = [[1, 2], [3, 4]];  // 2D
 ```
 
 ### Tuples
@@ -1127,17 +1127,17 @@ passed to:
 import ::io;
 
 class Counts {
-  xs: int[3];
+  xs: [int; 3];
 }
 
-fn total(xs: view int[], x: int) -> int => xs[0] + xs[1] + xs[2] + x;
+fn total(xs: view [int], x: int) -> int => xs[0] + xs[1] + xs[2] + x;
 
 fn reset(c: shared mutable Counts) -> int {
   c.xs = [0, 0, 0];
   return 0;
 }
 
-fn sum(xs: view int[], c: shared mutable Counts) -> int => total(xs, reset(c)); // xs as passed
+fn sum(xs: view [int], c: shared mutable Counts) -> int => total(xs, reset(c)); // xs as passed
 
 fn main() -> int {
   let c: shared mutable Counts = Counts([1, 2, 3]);

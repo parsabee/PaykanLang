@@ -16,7 +16,7 @@ that own nothing, avoid it, and then the details.
 Types come in two kinds, and the kind decides how a value is stored and whether ARC applies:
 
 - **Value types**: `int`, `float`, `bool`, `char`, the sized numeric types (`u8`, `f32`, …),
-  enums, arrays (`int[3]`), tuples (`(int, Str)`), structs and function values, and the
+  enums, arrays (`[int; 3]`), tuples (`(int, Str)`), structs and function values, and the
   optionals of the primitives, enums, tuples and structs. They live in their variable or
   field, so there is nothing to manage, and they are copied on assignment when every part of
   them is [Copyable](#ownership-transfers). An array, a tuple or a struct of objects or
@@ -644,7 +644,7 @@ the elements already made of a literal it is in). There is no unwinding: an erro
 through the function's ordinary exit.
 
 A literal's element takes its slot's form, or with none its own `shared` one: `(1, s)` with
-`s` a `shared Node` is an `(int, shared Node)` and `[s; 3]` a `shared Node[3]`, while into
+`s` a `shared Node` is an `(int, shared Node)` and `[s; 3]` a `[shared Node; 3]`, while into
 a `Node` element it is `cannot store a 'shared Node' in an element of the tuple, a unique
 reference: a 'shared' reference is stored only as 'shared'`. A frozen object
 goes in a struct's field, not an element, while a cell goes in either ([Qualifiers in a
@@ -993,14 +993,14 @@ where its variable or field does, inline in the stack frame, in the object or in
 holding it (a struct, a tuple, an optional). How it treats its
 **elements** depends on the element type:
 
-- An array of a **value type** (`int[3]`, `float[3]`, `bool[3]`, an enum array) stores the
+- An array of a **value type** (`[int; 3]`, `[float; 3]`, `[bool; 3]`, an enum array) stores the
   scalar values directly; there is nothing to reference-count per element.
-- An array of a **reference type** (`Str[3]`, `Point[3]`, …) stores references and owns
+- An array of a **reference type** (`[Str; 3]`, `[Point; 3]`, …) stores references and owns
   each element it holds. Overwriting a slot releases the old element, and the array releases
   all its elements when its variable goes out of scope or the object holding it is destroyed.
 
 Assigning an array, or passing it to a plain parameter, copies it when its elements are
-Copyable: a copy of an array of `shared` references (`shared Node[4]`), or of structs
+Copyable: a copy of an array of `shared` references (`[shared Node; 4]`), or of structs
 holding them, retains each one's object, which the two arrays then share
 ([Qualifiers in a type](19-concurrency.md#qualifiers-in-a-type)). An array of move-only
 elements is moved instead, its references with it, and copied only by `clone()`

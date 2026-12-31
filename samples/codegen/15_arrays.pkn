@@ -1,12 +1,12 @@
 // 15_arrays.pkn — comprehensive codegen sample for arrays
 // Covers: int/float/bool primitive array literals, Str array literals,
 //         user-class array literals, subscript read (primitive + object),
-//         len(), slices (`view T[]`) as function parameters, arrays as
+//         len(), slices (`view [T]`) as function parameters, arrays as
 //         return types, array element method calls, nested len+subscript
 //         expressions, constant and non-constant elements, array in while
 //         loop (manual iteration), multi-element str concat from subscript
 //         results, bool array elements, float array elements, inferred
-//         lengths (`T[_]`), 2D arrays (`[T; n][m]`) and slices of rows,
+//         lengths (`[T; _]`), 2D arrays (`[[T; m]; n]`) and slices of rows,
 //         Str.concat() via vtable.
 // Exercises: array literals (primitive constant, primitive non-constant,
 //            object), subscripts (int, float, bool, Str, class), len() on
@@ -219,7 +219,7 @@ fn main() -> int {
   io::println(ca);                            // hello world
   io::println(Str(ca.len()));        // 11
 
-  // --- 17. Multidimensional arrays (int[3][3]) ------------------------------
+  // --- 17. Multidimensional arrays ([[int; 3]; 3]) ------------------------------
   io::println("=== 2D int array ===");
   let row0: [int; 3] = [1, 2, 3];
   let row1: [int; 3] = [4, 5, 6];
@@ -250,7 +250,7 @@ fn main() -> int {
   io::println(Str(matrix[0][0] + matrix[1][1] + matrix[2][2]));  // 15  (diagonal)
   io::println(Str<int>(matrix[0][1] + matrix[1][0]));  // 6   (2+4)
 
-  // --- 20. Array of Str arrays (Str[2][3]) ----------------------------------
+  // --- 20. Array of Str arrays ([[Str; 3]; 2]) ----------------------------------
   io::println("=== 2D Str array ===");
   let s0: [Str; 3] = ["a", "b", "c"];
   let s1: [Str; 3] = ["d", "e", "f"];
@@ -271,7 +271,7 @@ fn main() -> int {
   io::println(Str<int>(C[1][0]));   // 43
   io::println(Str(C[1][1]));   // 50
 
-  // --- 22. 2D array of Point rows (Point[2][2]) ------------------------------
+  // --- 22. 2D array of Point rows ([[Point; 2]; 2]) ------------------------------
   io::println("=== 2D Point array ===");
   let pr0: [Point; 2] = [Point(0, 0), Point(1, 0)];
   let pr1: [Point; 2] = [Point(0, 1), Point(1, 1)];

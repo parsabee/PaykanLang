@@ -1,6 +1,6 @@
 // Sample 24 — Command-line arguments
 //
-// main may take an `args: view Str[]` parameter: a slice of the arguments.
+// main may take an `args: view [Str]` parameter: a slice of the arguments.
 // args[0] is always the script path.
 // args[1..] are the arguments passed after the source file on the command line.
 //

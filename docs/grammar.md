@@ -474,10 +474,10 @@ parameter's bounds and a `weak` declaration's type are `plainAnnotation`s,
 as are the types a qualifier covers.
 
 - `!` is the loosest operator of a type.  The suffixes bind first: `int? !
-  E` is a result whose value is optional and `int[] ! E` one whose value is
+  E` is a result whose value is optional and `[int] ! E` one whose value is
   a slice (which Sema rejects as it rejects every slice that is not a
   parameter).  An optional or an array of results takes parentheses,
-  `(int ! E)?`, `(int ! E)[3]`; a suffix directly after the set is a
+  `(int ! E)?`, `[int ! E; 3]`; a suffix directly after the set is a
   syntax error.
 - Parentheses go around exactly one annotation when it is a function type
   (below) or a fallible type.  Redundant ones are allowed (`-> (int ! E)`
@@ -522,7 +522,7 @@ The syntax errors of a result, each at the offending token:
 | `int ! A \|\| B`, `int ! A \|= B` | `an error set separates its types with '\|': 'A \| B'` |
 | `int ! A ! B` | `a type has one error set: write 'int ! A \| B', or '(int ! A) ! B' for a result whose value is a result` |
 | `int ! E?` | `an error set takes no suffix: write '(int ! E)?' for an optional result, or 'int? ! E' for a result whose value is optional` |
-| `int ! E[3]`, `int ! E[]` | `an error set takes no suffix: write '(int ! E)[3]' for an array of results` (the suffix as written) |
+| `int ! [E; 3]`, `int ! [E]` | `an error set takes no suffix: write '[int ! E; 3]' for an array of results` (the suffix as written) |
 | `int ! shared E`, `int ! (A, B)`, `int ! void` | `an error set's member is the name of an error type, not 'shared E'` (what was written, up to the next `\|` or the end of the type) |
 | `void ! E` | `a result without a value is written '! E', not 'void ! E'` |
 | `x: shared ! E = e` | `unexpected '!'; expected a type` (a qualifier alone infers the whole type) |
@@ -531,30 +531,31 @@ The syntax errors of a result, each at the offending token:
   the `->` after the `)` tells it from a tuple type, so a tuple type's elements have
   no mode (`a tuple element has no mode`).  `() -> int` takes no parameter; the result
   may be `void`, never `view` or `inout`.  `->` is right-associative, and a function
-  type takes the `[]`, `[n]` and `?` suffixes only in parentheses: `(int) -> int[]`
-  returns an `int[]`, `((int) -> int)?` is an optional function.  `(T)` with any other
+  type takes the `?` suffix only in parentheses: `((int) -> int)?` is an optional
+  function.  Brackets need none: `[(int) -> int; 3]` is three functions, and
+  `(int) -> [int]` returns an `[int]`.  `(T)` with any other
   `T` than a function type or a result stays an error: there are no other
   parenthesised types.
 
 - `[T; n]` is an array of `n` elements (an integer literal, at least 1: `a
-  fixed-size array has at least one element`), `T[]` a slice and `T?` an
-  optional type; the suffixes nest left to right (`Node?[3]`,
-  `(int, Str)[2]`, `int[3][]` is a slice of `int[3]`s).  A run of lengths is
-  one array of arrays whose first length is its first index's, as in C:
-  `int[2][3]` is two `int[3]`s, indexed `grid[i][j]` with `i < 2` and
-  `j < 3`.  A length of `_` (`int[_]`) is the initializer's; Sema allows it
+  fixed-size array has at least one element`), `[T]` a slice and `T?` an
+  optional type; nesting reads outside in (`[Node?; 3]` is three optional
+  nodes, `[(int, Str); 2]` two tuples, `[[int; 3]]` a slice of `[int; 3]`s).
+  An array of arrays's first length is its first index's, as in C:
+  `[[int; 3]; 2]` is two `[int; 3]`s, indexed `grid[i][j]` with `i < 2` and
+  `j < 3`.  A length of `_` (`[int; _]`) is the initializer's; Sema allows it
   only in a variable declaration with one.
-- `T[]` parses wherever a type does, but it is only the spelling of a
+- `[T]` parses wherever a type does, but it is only the spelling of a
   `view` or `inout` parameter's slice
   ([language/09-arrays.md](language/09-arrays.md#slices)): Sema rejects it
-  anywhere else (`variable 'x' has type 'int[]': a slice can only be a 'view'
-  or 'inout' parameter, and an array has a length ('int[3]')`).
+  anywhere else (`variable 'x' has type '[int]': a slice can only be a 'view'
+  or 'inout' parameter, and an array has a length ('[int; 3]')`).
 - `T?` is rejected at parse time when `T` is `void` (`optional type 'void?'
   is not supported`) or already optional (`nested optional type 'Str??' is
   not supported`). The other builtin value types have optional forms
   (`int?`, `float?`, `bool?`, `char?`, `u8?`, `f32?`, ...). An enum spelled `Color?` is only
-  known to Sema, which resolves it there (an enum, a tuple and a struct have
-  optionals; a fixed-size array does not).
+  known to Sema, which resolves it there (an enum, a tuple, a struct and a
+  fixed-size array have optionals).
 - A tuple type has at least two elements; `(int)` is a syntax error (there
   are no parenthesised types).
 - `Box<int>` is a generic type application (a `GenericType` node that Sema
@@ -577,15 +578,14 @@ The syntax errors of a result, each at the offending token:
   already).  It is a `QualifiedType` node (the `Qualifier`, its form and whether it writes, and
   the inner type) around the whole annotation, suffixes included: `shared
   N?` and `atomic Str?` are a `QualifiedType` over an
-  `OptionalType`, and `shared N[3]` one over a `FixedArrayType`.  `shared`
-  and `shared mutable` bind to the primary type, so on an array of references
-  Sema reads them as its elements' (`shared N[3]` is three shared
-  references, `shared N?[2]` two optional ones), while `atomic` and
-  `mutex` cover the whole type.  Sema rejects a qualifier on a value type,
-  an array of references under `atomic` included (`'atomic'
-  qualifies a reference; 'N[3]' is a value: hold it in a class to share what it holds`, `'shared' qualifies a
-  reference; 'int[2]' is a value`, `'shared mutable' qualifies a reference;
-  'int' is a value`).  `mutable` is what `shared` takes to buy the writes,
+  `OptionalType`.  Inside brackets the qualifier is the element's, as a
+  tuple's element's is (`[shared N; 3]` is three shared references,
+  `[shared N?; 2]` two optional ones, `[atomic int; 4]` four cells).  An
+  array is a value, so a qualifier before one is an error (`'shared' cannot
+  qualify an array, which is a value ('[int; 3]'): write 'shared
+  mem::Box<[int; 3]>' to share it`), and Sema rejects a qualifier on any
+  other value type too (`'shared mutable' qualifies a reference; 'int' is a
+  value`).  `mutable` is what `shared` takes to buy the writes,
   never a form of its own: `mutable N` alone is `'mutable' is what 'shared'
   takes to buy the writes ('shared mutable T'): a reference with one owner is
   written through it`.  The writes come after the form: `mutable shared N` is
@@ -611,9 +611,9 @@ The syntax errors of a result, each at the offending token:
 - `atomic` parses as the qualifier it is, one word, and what the inner type
   is decides which of its two meanings Sema takes: over a reference, the
   object counted atomically and frozen (`atomic Node`, `atomic Str?`); over a
-  number type, `bool`, `char` or a fixed array of them, a cell of that value,
-  which the variable or field of the type names and whose copies are handles
-  to it (`atomic int`, `atomic bool[64]`).  Either is a `QualifiedType` from
+  number type, `bool` or `char`, a cell of that value, which the variable,
+  field or array element of the type names (`atomic int`; `[atomic bool; 64]`
+  is 64 of them).  Either is a `QualifiedType` from
   the parser, which the cell becomes an `AtomicType` over in Sema; a module's
   interface and a plugin's `.ast` carry `atomic int` as the cell directly.
   Any other value takes no `atomic` (`'atomic' qualifies a reference; 'int?'
@@ -1004,7 +1004,7 @@ An array literal `[e1, ..., en]` is a `[T; n]`, an array of its own length.
 Where it flows into a typed slot (a declaration's type, an argument, a
 return, a field), `T` is the slot's element type, and into a slice it is a
 `[T; n]` of the slice's `T`. Anywhere else `T` is its elements' common type:
-`int` and `float` give `float` (`[1, 2.5]` is a `float[2]`), and classes
+`int` and `float` give `float` (`[1, 2.5]` is a `[float; 2]`), and classes
 their nearest common ancestor, inside tuples and arrays too. `[]` parses, but Sema rejects it (`an empty
 array literal has no type: an array has at least one element`).
 
@@ -1012,8 +1012,8 @@ array literal has no type: an array has at least one element`).
 syntax error (`an array has at least one element: the count must be 1 or
 more`), and so is any other token after the `;` (`[0; n]`: `expected the
 number of copies, an integer literal`). It types as the literal `[v, ...,
-v]` of `n` elements would, so `[0; 4]` flowing into a `float[4]` is four
-`0.0`s and `[[0; 3]; 2]` is an `int[2][3]`. A Copyable `v` is evaluated once
+v]` of `n` elements would, so `[0; 4]` flowing into a `[float; 4]` is four
+`0.0`s and `[[0; 3]; 2]` is an `[[int; 3]; 2]`. A Copyable `v` is evaluated once
 and every element is a copy of its value; any other is evaluated for each
 element, first to last, so `[Node(); 3]` holds three objects
 ([language/09-arrays.md](language/09-arrays.md#repeated-values)).
@@ -1100,7 +1100,7 @@ column, as `--dump-ast` prints them. Rules that every frontend follows:
   end of its operand.  A wildcard arm with a binding (`e: _ { }`) spans the
   binding to its block's `}`.
 - Builtin and bootstrap types resolved at parse time (`int`, `Str`, ...)
-  carry no location; `ClassType` stubs, `ArrayType` (`T[]`),
+  carry no location; `ClassType` stubs, `ArrayType` (`[T]`),
   `FixedArrayType` (`[T; n]`), `OptionalType`, `TupleType`, `GenericType`,
   `QualifiedType` (from its qualifier to the end of the inner type, or the
   qualifier alone when the type is inferred) nodes created by the parser
@@ -1156,7 +1156,7 @@ conditional expression; a
 type application's arguments; a tuple type's elements; a function type's
 parameters and its result, and a lambda's result type; each type
 suffix (`[]`, `[N]`, `?`), around the levels of the type it wraps, so that
-`B<int>[][]` is three levels deep, as its AST is; a result's `!`, around
+`[[B<int>]]` is three levels deep, as its AST is; a result's `!`, around
 the levels of its success type, and its members, one level in (`B<int> !
 B<int>` is two deep). The AST interchange reader counts the same levels in
 the AST it reads, which has no parentheses: there an operand that needs them where it stands (`a + (b +
@@ -1290,7 +1290,7 @@ specification does not. Every frontend must reject them (the
   `|` in a type admit by accident (§5, §6): `||` or `|=` between members
   (`int ! A || B`), a trailing `|` (`int ! A |`), a second `!` (`int ! A !
   B`; a result whose value is a result is `(int ! A) ! B`), a suffix after
-  the set (`int ! E?`, `int ! E[3]`), `void ! E`, a member that is not a
+  the set (`int ! E?`, `int ! [E; 3]`), `void ! E`, a member that is not a
   name (`int ! shared E`, `int ! (A, B)`, `int ! void`), a bare `A | B` as
   a type, `raise` without an error or as an expression, and the arm forms
   `_: T { }` and `e: view _ { }`.

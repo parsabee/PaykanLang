@@ -1,4 +1,4 @@
-// OK: a slice (`view int[]`) as a function parameter takes an int[3]
+// OK: a slice (`view [int]`) as a function parameter takes an [int; 3]
 fn sum(nums: view [int]) -> int {
   return 0;
 }

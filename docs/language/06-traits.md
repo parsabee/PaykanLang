@@ -612,7 +612,7 @@ instantiation (see [Generics](13-generics.md)), so it may call what the bound re
 bound may name another type parameter: `<T, C is Into<T>>`. Such a bound is what each
 instantiation's arguments make it: `<A, B is Into<Other<A>>>`, with a `class Other<W is
 Copyable>`, takes an `int` for `A`, and is an error where it is instantiated with a `Str`.
-One that no argument makes right (`<A, B is Into<A[]>>`, `<A, B is Into<(A, Other<Str>)>>`)
+One that no argument makes right (`<A, B is Into<[A]>>`, `<A, B is Into<(A, Other<Str>)>>`)
 is an error where it is written.
 
 ## Equatable
@@ -627,7 +627,7 @@ trait Equatable { view fn equals(other: view Self) -> bool; }
 754, so NaN is not equal to itself), `bool`, `char`, `Str` and enum implements it, and so
 does every class, through `Obj`'s `equals(other: Obj)`. A struct, a tuple, a tagged union,
 an optional, a fixed-size array and a result implement it when their parts do, and compare
-part by part. A slice (`view int[]`) does not implement it. A function value does not
+part by part. A slice (`view [int]`) does not implement it. A function value does not
 either: `f == g` is an error, and so is `==`
 of a struct that holds one (`operator '==' is not defined for type 'H': its field 'f' has
 type '(int) -> int', which is not Equatable; write its 'equals' in an 'impl Equatable for

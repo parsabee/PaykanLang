@@ -1,6 +1,6 @@
 import ::io;
 
-// Optional types: arrays of optionals (`Node?[n]`, None slots).
+// Optional types: arrays of optionals (`[Node?; n]`, None slots).
 class Node {
   v: int;
 }

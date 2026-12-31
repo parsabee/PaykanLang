@@ -56,7 +56,7 @@ as a raw receiver.  A `T?` of a reference type is a `box` that may be `null`.
 A fixed-size array `[T; n]` is `mem` storage holding its `n` elements one after
 another, each laid out as its type is stored (8 bytes for an `i64`, `f64` or
 `box`, 1 for a `bool` or a `char`, an optional's size, a row's `mem`):
-`int[3]` is `mem(24, 8)`, `bool[2]` is `mem(2, 1)`, `int[2][3]` is
+`[int; 3]` is `mem(24, 8)`, `[bool; 2]` is `mem(2, 1)`, `[[int; 3]; 2]` is
 `mem(48, 8)`.  A tuple is `mem` storage holding its elements as C lays out a
 struct of them: each, laid out as its type is stored (a nested tuple as its
 `mem`), at the next offset its alignment allows, the whole padded to the
@@ -888,7 +888,7 @@ every mode (a by-value callee copies it into a `mem` local of its own
 first), and a function returning one takes a last `ptr` parameter, the
 address of the caller's temporary it writes the result to, and returns
 `void`.  A slice
-parameter (`view T[]`, `inout T[]`) is two: the `ptr` address of the
+parameter (`view [T]`, `inout [T]`) is two: the `ptr` address of the
 elements and their number, an `i64`.  The verifier cannot
 know what an address points to, so the lowering always reads and writes it
 with the slot's own type.  A local's address is valid until its function
@@ -1174,11 +1174,10 @@ CodeGen enforced, now in one place.
   `PaykanAtomic_exchange`, and `x.compareExchange(e, d)`
   `PaykanAtomic_compare_exchange` with the address of a slot holding
   `e`, whose `i64` is `cast` to the `bool`; the slot's value, the one
-  found on a failure, is then stored back to `e`.  An `[atomic T; n]` place
-  holds the handle of `PaykanAtomicArray_new(n, kind)`, whose elements
-  the same operations reach with an index (`PaykanAtomicArray_load`,
-  `_store`, `_add`, `_exchange`, `_compare_exchange`, and `f...` for a
-  float).
+  found on a failure, is then stored back to `e`.  An `[atomic T; n]` array
+  holds `n` such handles, a cell for each element made by its own
+  `PaykanAtomic_new`; an operation on an element loads the handle from the
+  element's slot and goes on as on a field's cell.
   A `mutex T` place holds the handle of a mutex, made by
   `PaykanMutex_new` of the box flowing into the slot (handed over).  A
   `lock c as v: inout { ... }` block (or `: view`) calls
@@ -1492,7 +1491,7 @@ CodeGen enforced, now in one place.
   primitive) when present, `"None"` otherwise; a reference optional's is a
   branch on `null`, a new `"None"` string or the object's own `toString`
   through its vtable (no object stands for `None`).  An
-  element of an `int?[n]` & co. is the optional itself, the optional's size
+  element of an `[int?; n]` & co. is the optional itself, the optional's size
   in the array's `mem` (16 bytes for `int?` and `float?`, 2 for `bool?` and
   `char?`), read and written in place, and so is an `int?` element of a
   tuple, at its offset.

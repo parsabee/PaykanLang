@@ -494,7 +494,7 @@ import ::io;
 import tasks::task;
 
 class TaskList {
-  tasks: task::Task[8];   // room for eight tasks
+  tasks: [task::Task; 8];   // room for eight tasks
   count: int;             // tasks[0] to tasks[count - 1] are in use
 
   // Adds a task; False if the list is full.

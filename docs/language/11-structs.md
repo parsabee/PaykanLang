@@ -125,7 +125,7 @@ name, like a class's or an enum's, and must not be taken by one of them, by a fu
 by a trait (`class 'A' conflicts with a struct of the same name`, `'B' is already declared
 as a struct`).  The body is a list of fields, each `name: Type;`, with no duplicates and at
 least one field (`struct 'X' has no fields: a struct has at least one`).  A field can have
-any type but `void` (a fixed-size array, `xs: int[3]`, is held in place as a class's field
+any type but `void` (a fixed-size array, `xs: [int; 3]`, is held in place as a class's field
 is), and a struct cannot hold one of its own,
 directly, through another struct or through a tuple, since it is held in place and would
 have no size (`struct 'A' contains itself (through 'B'); a struct is held in place, so it
@@ -221,7 +221,7 @@ fn main() -> int {
   l.a.y = 0;                       // a field of a field
   let s = Shape(Point(0, 0));
   s.at.x = 7;                      // a struct field of an object its owner holds
-  ps: Point[2] = [p, l.b];
+  ps: [Point; 2] = [p, l.b];
   ps[1].x = 9;                     // an element's field
   let t = (p, "p");
   io::println(Str(p.x + l.a.y + s.at.x + ps[1].x + t.0.x));
@@ -320,7 +320,7 @@ expected and the reverse, an `A` argument to a `B` parameter, and `a == b` acros
 keep the struct in a field of a class.
 
 A struct goes anywhere a type does: a field of a class or of another struct, a parameter,
-a result, an array element (`Point[3]`), a tuple element (`(Point, Str)`), a type argument
+a result, an array element (`[Point; 3]`), a tuple element (`(Point, Str)`), a type argument
 (`Box<Point>`, `List<Point>`) and a `view` or `inout` local.
 
 ### Parameter modes and places
@@ -811,7 +811,7 @@ fn main() -> int {
   p.swapWith(q);
   let f = p.flipped();                   // Pair<Str, int>
   let b = Box(Pair(3, 4));               // Box<Pair<int, int>>, through __init__
-  bs: Box<int>[2] = [Box(1), Box(2)];
+  bs: [Box<int>; 2] = [Box(1), Box(2)];
   bs[1].v = 7;
   io::println(p);
   io::println(f);

@@ -43,7 +43,7 @@ fn main() -> int {
   io::println(describe(find(True)) + ", " + describe(find(False)));
 
   // A None beside values is the absent value of their type.
-  let xs = [None, Dog("d"), Animal("a")];   // an Animal?[3]
+  let xs = [None, Dog("d"), Animal("a")];   // an [Animal?; 3]
   match xs[0] {
     x: view Animal { io::println(x.name); }
     None { io::println("empty"); }

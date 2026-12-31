@@ -83,7 +83,7 @@ fn main() -> int {
   io::println("served " + Str(st.served) + " "
       + Str(st.served.compareExchange(found, 0)) + " " + Str(st.served));
 
-  // an array is one cell of atomic elements, used by element
+  // an array of cells, each element a cell of its own
   let seen: [atomic bool; 4] = [False; 4];
   let first = seen[2].exchange(True);
   let hits: [atomic int; 2] = [1, 2];

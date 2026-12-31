@@ -5,7 +5,7 @@
 //            `>=` against each code of the table in turn); the bytes of a
 //            UTF-8 string against ASCII ones, a char field and a parameter;
 //            the smallest and largest byte of a string; an insertion sort of
-//            a char[7] by `<`.  The lowering zero-extends both chars before
+//            a [char; 7] by `<`.  The lowering zero-extends both chars before
 //            the compare: PIR's `cmp` on two chars orders their bytes
 //            signed, which put 128..255 below 0 (docs/pir.md §6).
 // expect-stdout: 0 01111111111 11111111111 00000000000 10000000000

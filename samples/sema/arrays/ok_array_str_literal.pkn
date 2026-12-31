@@ -1,4 +1,4 @@
-// OK: Str[2] declared and initialised
+// OK: [Str; 2] declared and initialised
 fn main() -> int {
   let words: [Str; 2] = ["hello", "world"];
   return 0;

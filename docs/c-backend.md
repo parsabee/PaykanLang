@@ -63,7 +63,7 @@ cc -std=c11 -O2 -I<prefix>/include/paykan prog.c libmodules.a \
 `<prefix>` is the installation: `/usr` for the Debian package, the unpacked
 `paykanlang/` directory of a release tarball.  The executable behaves as one
 made by `paykan build`: the Paykan `main`'s result is the exit status, the
-command-line arguments reach `main(args: view Str[])` (with `args[0]` the
+command-line arguments reach `main(args: view [Str])` (with `args[0]` the
 executable's path), a runtime panic flushes stdout, prints its message to
 stderr and aborts the program (`SIGABRT`), and `PAYKAN_TRACK_HEAP` set in the
 environment prints the heap statistics at exit, as `--track-heap` does.  A

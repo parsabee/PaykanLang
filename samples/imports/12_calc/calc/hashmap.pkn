@@ -5,7 +5,7 @@
 // `charOrd` derives a character's ordinal from its index in a reference
 // alphabet.
 //
-// The table has a fixed number of buckets (`Entry[8]`), each the head of a
+// The table has a fixed number of buckets (`[Entry; 8]`), each the head of a
 // linked chain (`Entry.next`): a head holds no key, and its `next` is the
 // bucket's first entry, or None when the bucket is empty. The table owns
 // each chain, so it is changed in place through the head, by methods that

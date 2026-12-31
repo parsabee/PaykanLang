@@ -3,7 +3,7 @@
 //            an unassigned optional field (`next: Node?`), `T` -> `T?` widening,
 //            `x == None` / `x != None` null checks, `match` as the unwrap (a
 //            `Node` arm binds every present value, `None` covers the absent
-//            case), optional parameters and returns, `T?[n]` with None
+//            case), optional parameters and returns, `[T?; n]` with None
 //            slots, and printing an optional.
 //
 // A `T?` is the same reference-counted box as a `T` with NULL meaning None, so

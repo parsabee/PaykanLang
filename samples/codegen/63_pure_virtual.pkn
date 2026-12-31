@@ -7,7 +7,7 @@
 //            their own fields are assigned (while Shape's own __init__ runs,
 //            the object is a Shape, which has no `kind`); an abstract Polygon
 //            that implements one; the concrete Square, Triangle and Rect; a
-//            Shape[] of all three, a `view Shape[]` parameter, a Shape-typed
+//            [Shape] of all three, a `view [Shape]` parameter, a Shape-typed
 //            variable reassigned, a `view Shape?` naming an element
 //            unwrapped by `match`, and a `match` on the concrete classes.
 // expect-stdout: a square: area 4, perimeter 8

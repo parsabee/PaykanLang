@@ -7,7 +7,7 @@
 //   * a 1,000,000-node `Node?` linked list (class instances, Str fields);
 //   * a deep, wide tree: a 200,000-node spine whose every node also holds a
 //     three-node subtree and a Node (with its Str);
-//   * a chain of 200,000 links through arrays: each link's `Obj?[3]` field
+//   * a chain of 200,000 links through arrays: each link's `[Obj?; 3]` field
 //     holds the next link, a string and a Node;
 //   * a chain of 200,000 objects linked through tuples: each link's tuple
 //     field holds, in place, a nested tuple with the next link and an `Obj?`

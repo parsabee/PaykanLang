@@ -70,13 +70,13 @@ fn name(params) {
   status tells the shell that something went wrong, which matters for scripts:
   `paykan check.pkn && echo ok` prints `ok` only when `main` returned 0. Any other
   signature is an error (`the program's entry point must be 'fn main() -> int' or 'fn
-  main(args: view Str[]) -> int'`). `main` may optionally take the command-line arguments
+  main(args: view [Str]) -> int'`). `main` may optionally take the command-line arguments
   (see [`::io`](../stdlib/io.md)):
 
 ```pkn
 import ::io;
 
-fn main(args: view Str[]) -> int {
+fn main(args: view [Str]) -> int {
   // args[0] is the source-file path; args[1..] are the arguments after it
   io::println(args[0]);
   return 0;
@@ -203,10 +203,10 @@ Assigning to the parameter makes it refer to another object; the caller's variab
 unaffected.
 More in [Classes](05-classes.md) and [Memory](16-memory.md).
 
-### Array parameters (`a: int[3]`, `xs: view int[]`)
+### Array parameters (`a: [int; 3]`, `xs: view [int]`)
 
-A fixed-size array is a value: a plain `a: int[3]` parameter is the function's own copy.
-A `view int[]` or `inout int[]` parameter is a slice, which reaches the caller's array of
+A fixed-size array is a value: a plain `a: [int; 3]` parameter is the function's own copy.
+A `view [int]` or `inout [int]` parameter is a slice, which reaches the caller's array of
 any length in place (see [Slices](09-arrays.md#slices)).
 
 ---
@@ -338,7 +338,7 @@ only read, and so do the standard library's print functions (`io::println(v)` ta
 text, and takes no `view` either: `v.toString()` or `v.clone()` copies a viewed string.
 
 A value type read through a `view` -- an `int` parameter `n: view int`, a local `k: view =
-3`, a field `v.n` of a viewed object, an element `xs[i]` of a `view int[]`, a `view int`
+3`, a field `v.n` of a viewed object, an element `xs[i]` of a `view [int]`, a `view int`
 result, or a struct, tuple or fixed-size array of value types -- is passed to a by-value
 parameter as a copy, which cannot change what it was read from, just as assigning it
 (`m = n`) copies it. So `twice(n)`, `f(xs[i])` with `f: (int) -> int` and, in a `view fn`,
@@ -351,7 +351,7 @@ it holds, so it is never stored or returned, where another name could change it 
 Assigning it to a variable, a field or an element and `return` are errors: `'v' is a 'view'
 local; it cannot be stored, only read or passed to a 'view' parameter`, `'v' is a 'view'
 local; it cannot be returned`. A `view` of a value type, or of an array or tuple of them
-(`int[3]`, `(int, float)`), is copied when it is assigned (`m = n`), and the copy is the
+(`[int; 3]`, `(int, float)`), is copied when it is assigned (`m = n`), and the copy is the
 variable's own. An array or tuple literal holds its elements, so it stores them too: a
 `view` of a value type can be one of its elements, as a copy, and one that shares what it
 holds cannot, as a copy of it in the literal could change it later (`[v]`, `(v, 1)` and
@@ -522,7 +522,7 @@ paths that reach the same object at run time (`a.n` and `b.n` after `b = a`) are
 accepted, and the callee then sees one storage through both parameters.
 
 A borrow lasts until its call runs. The callee reads what is passed to a `view` parameter
-(a slice parameter, `view T[]`, among them), and the receiver of a struct's `view fn`, where
+(a slice parameter, `view [T]`, among them), and the receiver of a struct's `view fn`, where
 it is, and it runs only once its later arguments are evaluated. So a call anywhere in a
 later argument cannot write it either: pass it, what holds it or a part of it to an
 `inout` parameter, or call a method on it that may change `self`. This holds for every
@@ -558,8 +558,8 @@ The other forms, with `look` and `bump` as above, are errors the same way:
 
 | Call | Error |
 |---|---|
-| `sum(arr, bumpA(arr))` with `fn sum(xs: view int[], k: int)` and `fn bumpA(a: inout int[3])` | `'arr' is passed to 'view' parameter 'xs' of 'sum'; a later argument of 'sum' cannot pass it to 'inout' parameter 'a' of 'bumpA'` |
-| `sum(xs, clear(xs))` in `fn e4(xs: inout int[])`, with `fn clear(xs: inout int[])` | `'xs' is passed to 'view' parameter 'xs' of 'sum'; a later argument of 'sum' cannot pass it to 'inout' parameter 'xs' of 'clear'` |
+| `sum(arr, bumpA(arr))` with `fn sum(xs: view [int], k: int)` and `fn bumpA(a: inout [int; 3])` | `'arr' is passed to 'view' parameter 'xs' of 'sum'; a later argument of 'sum' cannot pass it to 'inout' parameter 'a' of 'bumpA'` |
+| `sum(xs, clear(xs))` in `fn e4(xs: inout [int])`, with `fn clear(xs: inout [int])` | `'xs' is passed to 'view' parameter 'xs' of 'sum'; a later argument of 'sum' cannot pass it to 'inout' parameter 'xs' of 'clear'` |
 | `p.show(bump(p))`, `show` a `view fn` of `P` | `'p' is the receiver of 'view fn show'; an argument of 'show' cannot pass it to 'inout' parameter 'p' of 'bump'` |
 | `look(p, p.reset())`, `reset` a method of `P` that may change `self` | `'p' is passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot call 'reset' on it (not a 'view fn')` |
 | `look(h.p, bumpH(h))` with `fn bumpH(h: inout H)` | `'h' contains 'h.p', passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot pass it to 'inout' parameter 'h' of 'bumpH'` |
@@ -865,7 +865,7 @@ used:
   object a reference held there refers to: the object of a class-typed one (`return n.k;`
   with `n: inout Node`), or one that a struct, a tuple or a fixed-size array holds
   (`return s.b.k;` with `s: inout S` and `b` a class-typed field, `return a[5].k;` with
-  `a: inout B[6]`). Not an object in a slice (`a: inout B[]`): its caller keeps none of
+  `a: inout [B; 6]`). Not an object in a slice (`a: inout [B]`): its caller keeps none of
   them alive.
 - Wherever both branches of a conditional can point, for a field of its object: `return
   (if c then n else self.c).k;` is an error, as `return self.c.k;` is (below).
@@ -1382,7 +1382,7 @@ backend](../c-backend.md)).
 | A function that can only recurse | Every path through the body reaches a call to the function itself, or to one whose every path calls back (see [Recursive Functions](#recursive-functions)) |
 | An error the function does not declare | A `raise` or a `try` that may leave with an error the result's set does not hold (see [Errors](20-errors.md#rule-1-every-error-that-leaves-a-function-is-declared)) |
 | A result dropped | A call whose result (`T ! E`) is the value of an expression statement (see [Errors](20-errors.md#rule-2-a-result-is-not-dropped)) |
-| Bad entry point | `main` that does not return `int`, or takes anything but `args: view Str[]` |
+| Bad entry point | `main` that does not return `int`, or takes anything but `args: view [Str]` |
 | Write to a `view` parameter | Assigning or destructuring into it |
 | A `view` changed, passed on or kept | Writing a field or element of what it holds, calling a method on it that is not a `view fn`, passing it to a parameter that is not `view`, or storing or returning one that shares what it holds |
 | Bad `inout` argument | Not a variable or field, not exactly the parameter's type, a `view` parameter or `let` local, an array element, a string's character, or the same place twice in one call |
