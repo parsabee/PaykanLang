@@ -1060,8 +1060,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   bool checkCellWritable(const ast::Expr *recv, const ast::Expr *place,
                          ast::SourceLocation loc);
   /// Whether @p ty is what an `atomic` cell holds: a number, a `bool`, a
-  /// `char`, an enum whose variants hold nothing, or a fixed-size array of
-  /// them.
+  /// `char`, or an enum whose variants hold nothing.
   static bool isAtomicContents(ast::Type *ty);
   /// Why @p q may not be written over the array (or slice) @p inner, which
   /// is a value: its elements' form goes in its brackets, and the array is

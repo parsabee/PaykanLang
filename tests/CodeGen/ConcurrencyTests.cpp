@@ -1419,7 +1419,7 @@ TEST(Concurrency, ParallelForWritesABufferOfTheEnclosingFunction) {
   EXPECT_EQ(r.StdOut, "7200000 72\n");
 }
 
-// -- Counted cells, atomic arrays and compareExchange's write-back (#368)
+// -- Counted cells, arrays of cells and compareExchange's write-back (#368)
 
 // A cell has one owner, which frees it: the one the `move`s carry over to
 // the field of a class, and the frozen object's and the `mutex` cell's own
