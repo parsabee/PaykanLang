@@ -113,8 +113,72 @@ TEST(Array, FixedSizeArrayLength) {
   // The length is an integer literal.
   auto name = parseWithDiags("fn f(n: int, xs: [int; n]) {}\n");
   EXPECT_FALSE(name.Ok);
-  EXPECT_NE(name.Text.find("expected the array's length, an integer or '_'"), std::string::npos)
+  EXPECT_NE(name.Text.find("expected the array's length, an integer or '_'"),
+            std::string::npos)
       << name.Text;
+}
+
+// A malformed array type is a syntax error at the token that breaks it,
+// and a suffix after the element's name is no array type at all.
+TEST(Array, MalformedArrayTypes) {
+  struct Case {
+    const char *Type;
+    const char *Error;
+  };
+  for (const Case &c :
+       {Case{"int[3]", "2:10: error: unexpected '['; expected '=' (a variable "
+                       "declaration needs an initial value)"},
+        Case{"int[]", "2:10: error: unexpected '['; expected '='"},
+        Case{"[int 3]", "2:12: error: unexpected integer literal; expected ';' "
+                        "and the array's length ('[T; n]'), or ']' to close "
+                        "a slice type ('[T]')"},
+        Case{"[int, 3]", "2:11: error: unexpected ','; expected ';' and the "
+                         "array's length"},
+        Case{"[int; 3", "2:15: error: unexpected '='; expected ']' to close "
+                        "the array type"},
+        Case{"[int;]", "2:12: error: unexpected ']'; expected the array's "
+                       "length, an integer or '_'"},
+        Case{"[; 3]", "2:8: error: unexpected ';'; expected a type"},
+        Case{"[]", "2:8: error: unexpected ']'; expected a type"},
+        Case{"[int; 3; 2]", "2:14: error: unexpected ';'; expected ']' to "
+                            "close the array type"},
+        Case{"[int; 3]]", "2:15: error: unexpected ']'; expected '='"}}) {
+    auto r = parseWithDiags(std::string("fn main() -> int {\n  xs: ") + c.Type +
+                            " = None;\n  return 0;\n}\n");
+    EXPECT_FALSE(r.Ok) << c.Type;
+    EXPECT_NE(r.Text.find(c.Error), std::string::npos) << c.Type << "\n"
+                                                       << r.Text;
+  }
+}
+
+// A qualifier inside the brackets is the element's, and one before them
+// the array's (which Sema refuses: an array is a value).
+TEST(Array, AQualifierInsideTheBracketsIsTheElements) {
+  auto [ok, driver] = parse(R"(class N { v: int; }
+fn f(a: [shared N; 3], b: [atomic int; 4], c: [mutex N; 2], d: atomic [int; 4],
+     e: view [shared mutable N]) { }
+)");
+  ASSERT_TRUE(ok);
+  const FuncDecl *f = driver->getRoot()->getFuncDecls().back();
+  ASSERT_EQ(f->getParams().size(), 5u);
+  auto elementQualifier = [&](size_t i) -> std::string {
+    Type *t = f->getParams()[i].ParamType;
+    Type *elem = nullptr;
+    if (auto *fixed = dyn_cast<FixedArrayType>(t))
+      elem = fixed->getElementType();
+    else if (auto *slice = dyn_cast<ArrayType>(t))
+      elem = slice->getElementType();
+    auto *q = elem ? dyn_cast<QualifiedType>(elem) : nullptr;
+    return q ? std::string(q->getQualifier().spelling()) : "";
+  };
+  EXPECT_EQ(elementQualifier(0), "shared");
+  EXPECT_EQ(elementQualifier(1), "atomic");
+  EXPECT_EQ(elementQualifier(2), "mutex");
+  EXPECT_EQ(elementQualifier(4), "shared mutable");
+  auto *outer = dyn_cast<QualifiedType>(f->getParams()[3].ParamType);
+  ASSERT_NE(outer, nullptr);
+  EXPECT_EQ(outer->getQualifier().spelling(), "atomic");
+  EXPECT_TRUE(isa<FixedArrayType>(outer->getInnerType()));
 }
 
 TEST(Array, ArrayTypeAsParam) {
