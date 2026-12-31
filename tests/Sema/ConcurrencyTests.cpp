@@ -1389,13 +1389,10 @@ fn main() -> int {
   parallel for i in 0..4 { for j in 0..2 { break; } }
   return total;
 })");
-  // The eleven rejections, and the task `t` of line 31 that the body may
-  // not await (line 32) and the function never does: the handle check.
-  EXPECT_EQ(r.ErrorCount, 12u) << r.Diagnostics;
-  EXPECT_NE(r.Diagnostics.find(":34:3: error: future 't' is not awaited before "
-                               "this 'return'"),
-            std::string::npos)
-      << r.Diagnostics;
+  // The eleven rejections, and nothing of the future `t` of line 31 that
+  // the body may not await (line 32): the refused `await` is the error.
+  EXPECT_EQ(r.ErrorCount, 11u) << r.Diagnostics;
+  EXPECT_EQ(r.Diagnostics.find(":34:3:"), std::string::npos) << r.Diagnostics;
   const std::string read =
       "cannot be used in a 'parallel for' body: an iteration uses only "
       "values, arrays of values and 'atomic' variables of the enclosing "
@@ -4856,6 +4853,44 @@ async fn main() -> int {
 // are followed as a call is; a task that waits for nothing is started.  A
 // future that leaves the block does so as an argument, here of a function
 // that awaits it, which the block cannot call either.
+// An `await` refused where it is written (a `lock` block, a `parallel
+// for` body) is the one error: its future is read as its value after it,
+// never as a future that has no value yet or was never awaited.
+TEST(Concurrency, ARefusedAwaitIsTheOneError) {
+  auto r = semaCheck(R"(class Counts { total: int; }
+class Node { id: int; }
+async fn quiet(n: int) -> int { return n + 1; }
+async fn mk(n: int) -> Node { return Node(n); }
+fn main() -> int {
+  let counts: mutex Counts = Counts(0);
+  lock counts as c: inout {
+    let u = quiet(1);
+    await u;
+    c.total = u;
+    let w = mk(1);
+    let n = await w;
+    c.total += n.id + w.id;
+  }
+  total = 0;
+  parallel for i in 0..4 {
+    let t = quiet(i);
+    await t;
+    total += t;
+  }
+  return total;
+}
+)");
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  const std::string inLock = "error: 'await' cannot be used in a 'lock' "
+                             "block: the task would wait while it holds the "
+                             "lock";
+  expectErrors(r, {(":9:5: " + inLock).c_str(), (":12:13: " + inLock).c_str(),
+                   ":17:13: error: a task cannot be started in a 'parallel "
+                   "for' body",
+                   ":18:5: error: 'await' cannot be used in a 'parallel for' "
+                   "body"});
+}
+
 TEST(Concurrency, ALockBlockStartsNoTaskThatWaits) {
   auto r = semaCheck(R"(class Counts { total: int; }
 class Job { c: mutex Counts; n: int; }

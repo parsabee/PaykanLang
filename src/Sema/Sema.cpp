@@ -3149,15 +3149,24 @@ ast::Type *Sema::ExprChecker::visitUnaryExpr(ast::UnaryExpr *node) {
   if (node->getOpcode() == ast::UnaryOpcode::Await) {
     S.LiteralExpectation = nullptr;
     S.VariantExpectation = nullptr;
+    // The future awaited (`await t`, `await move t`).  Where the `await`
+    // is refused, it is its value after (noteAwaitRefused), never reported
+    // again as a future.
+    const ast::Expr *named = operand;
+    if (const auto *mv = ast::dyn_cast<ast::UnaryExpr>(operand);
+        mv && mv->getOpcode() == ast::UnaryOpcode::Move)
+      named = mv->getOperand();
     if (!S.ParallelStack.empty()) {
       S.error(node->getLocation(),
               "'await' cannot be used in a 'parallel for' body");
+      S.noteAwaitRefused(named);
       return nullptr;
     }
     if (S.LockDepth > 0) {
       S.error(node->getLocation(), "'await' cannot be used in a 'lock' "
                                    "block: the task would wait while it "
                                    "holds the lock");
+      S.noteAwaitRefused(named);
       return nullptr;
     }
     if (S.CurrentClassCtx &&
@@ -3169,14 +3178,11 @@ ast::Type *Sema::ExprChecker::visitUnaryExpr(ast::UnaryExpr *node) {
                        : "an object is destroyed where its last reference "
                          "goes") +
                   ", which waits for no task");
+      S.noteAwaitRefused(named);
       return nullptr;
     }
     // A task variable awaited in an operand that runs on some paths only
     // (`await t`, `await move t`) is left running on the others.
-    const ast::Expr *named = operand;
-    if (const auto *mv = ast::dyn_cast<ast::UnaryExpr>(operand);
-        mv && mv->getOpcode() == ast::UnaryOpcode::Move)
-      named = mv->getOperand();
     if (const auto *task = ast::dyn_cast<ast::Identifier>(named);
         task && S.ConditionalOperand > 0 && !task->isFunctionRef()) {
       ast::Type *held = S.CurrentScope->lookup(task->getName());

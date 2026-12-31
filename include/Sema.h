@@ -1057,6 +1057,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// A use of the future variable @p e names reported as an error: read as
   /// its value after, never again as one its scope leaves unawaited.
   void noteFutureReported(const ast::Expr *e);
+  /// After an `await` of @p e refused where it is written (a `lock` block,
+  /// a `parallel for` body, a `__deinit__`): the future @p e names is its
+  /// value from here on, a variable of that type, which no path or loop
+  /// check follows.
+  void noteAwaitRefused(const ast::Expr *e);
   /// How many operands being checked run on some paths only (a branch of a
   /// conditional, the right of `&&` and `||`): an `await` of a task variable
   /// there would leave it unspent on the others.

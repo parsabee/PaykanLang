@@ -2324,6 +2324,21 @@ void Sema::noteFutureReported(const ast::Expr *e) {
         MovedState{id->getLocation(), false, "await"};
 }
 
+void Sema::noteAwaitRefused(const ast::Expr *e) {
+  const auto *id = ast::dyn_cast<ast::Identifier>(e);
+  if (!id || id->isFunctionRef() || !CurrentScope)
+    return;
+  Scope *owner = CurrentScope->findOwner(id->getName());
+  ast::Type *held = owner ? owner->lookup(id->getName()) : nullptr;
+  const auto *tt = held ? ast::dyn_cast<ast::TaskType>(held) : nullptr;
+  if (!tt || !tt->getInnerType())
+    return;
+  const std::string key = varKey(owner, id->getName());
+  owner->retype(id->getName(), tt->getInnerType());
+  TaskLocals.erase(key);
+  MovedVars.erase(key);
+}
+
 std::string Sema::varKey(const Scope *owner, std::string_view name) {
   std::string key(name);
   key += '#';
