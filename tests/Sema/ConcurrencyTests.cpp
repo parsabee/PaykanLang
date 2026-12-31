@@ -2553,6 +2553,36 @@ TEST(Concurrency, AnAtomicFnIsWhereACellOfSelfIsWritten) {
                       "object, and a 'view fn' writes nothing of it: declare "
                       "an 'atomic fn' to write its object's 'atomic' fields"});
 
+  // An element of a cell array and a cell part of a tuple are the object's
+  // cells too, stored to, added to or exchanged; reading and cloning them
+  // write nothing.
+  auto parts = semaCheck(R"(class Stats {
+  hits: [atomic int; 3];
+  pair: (atomic int, int);
+  view fn peek() -> int { return self.hits[1] + self.pair.0; }
+  view fn a() { self.hits[0] = 1; }
+  view fn b() { self.hits[1] += 2; }
+  view fn c() -> int { return self.hits[2].exchange(5); }
+  view fn d() -> bool { e = 0; return self.hits[2].compareExchange(e, 5); }
+  view fn f() -> int { return self.pair.0.exchange(3); }
+  view fn g() -> [atomic int; 3] { return self.hits.clone(); }
+  atomic fn h() -> int {
+    self.hits[0] += 1;
+    return self.hits[2].exchange(4) + self.pair.0.exchange(1);
+  }
+})");
+  const std::string ofView = "' is a cell of a 'view fn''s object, and a "
+                             "'view fn' writes nothing of it: declare an "
+                             "'atomic fn' to write its object's 'atomic' "
+                             "fields";
+  expectErrors(parts, {(":5:17: error: 'self.hits[0]" + ofView).c_str(),
+                       (":6:17: error: 'self.hits[1]" + ofView).c_str(),
+                       (":7:31: error: 'self.hits[2]" + ofView).c_str(),
+                       (":8:39: error: 'self.hits[2]" + ofView).c_str(),
+                       (":9:31: error: 'self.pair.0" + ofView).c_str()});
+  EXPECT_EQ(parts.ErrorCount, 5u) << parts.Diagnostics;
+  expectCleanLines(parts, {":4:", ":10:", ":12:", ":13:"});
+
   auto both = semaCheck(R"(class Stats {
   served: atomic int;
   atomic view fn bump() { self.served += 1; }

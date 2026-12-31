@@ -985,11 +985,10 @@ ast::Type *Sema::checkAtomicMethodCall(ast::MethodCallExpr *node,
   }
   // Both change what the cell holds, so a frozen object's is not theirs.
   // (`let` stops at the cell, and a cell field of a `let` object is the
-  // object's own: neither refuses them.)
-  if (const auto *ma =
-          ast::dyn_cast<ast::MemberAccessExpr>(node->getReceiver());
-      ma && !checkCellWritable(ma->getReceiver(), node->getReceiver(),
-                               node->getLocation()))
+  // object's own: neither refuses them.)  The cell is a field, an element
+  // or a tuple's part of whatever the receiver's chain starts at.
+  if (!checkCellWritable(node->getReceiver(), node->getReceiver(),
+                         node->getLocation()))
     return nullptr;
   const size_t want = exchange ? 1 : 2;
   if (node->getNumArguments() != want) {
