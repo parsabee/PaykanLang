@@ -67,7 +67,7 @@ TEST(Traits, BoundedGenericsRun) {
     class B extn A;
     impl B { fn __init__() { __super__(7); } }
     fn greet<T is Named>(x: view T) -> Str { return "hi " + x.name(); }
-    fn total<T is Into<int>>(xs: view T[]) -> int {
+    fn total<T is Into<int>>(xs: view [T]) -> int {
       t = 0;
       i = 0;
       while (i < xs.len()) { t = t + xs[i].into(); i = i + 1; }
@@ -86,7 +86,7 @@ TEST(Traits, BoundedGenericsRun) {
       a = A(1);
       b = B();
       h = Holder<A>(B());
-      ab: A[2] = [A(1), B()];
+      ab: [A; 2] = [A(1), B()];
       io::println(greet(a) + " " + greet(b) + " " + Str(total(ab)) + " " +
               h.label() + " " + Str(a.same(b)) + " " + Str(a.same(A(1))));
       io::println(show("s"));

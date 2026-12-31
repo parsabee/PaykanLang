@@ -1470,7 +1470,7 @@ name holds, and a snapshot is taken by naming the number's type
 own, never for a handle, where advising its value would freeze the number the
 cell held.  Owner, 2026-12-18: there is **no handle**.  A cell is the storage
 it names, so a copy would be a second cell holding the first's value, which is
-no counter at all: `atomic T` and `atomic T[n]` are move-only, reached by
+no counter at all: `atomic T` and `[atomic T; n]` are move-only, reached by
 `move`, by a `view` parameter, or as a new cell made from a value, as C++'s
 `std::atomic` and Rust's `AtomicUsize` are.  The snapshot (`let v: int = n`) is
 what stands in for the copy.  **And `let` stops at the cell**, as it stops at a

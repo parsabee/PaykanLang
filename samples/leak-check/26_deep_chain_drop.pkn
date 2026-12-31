@@ -48,7 +48,7 @@ impl Tree {
 }
 
 class Link {
-  slots: Obj?[3];
+  slots: [Obj?; 3];
 }
 
 class Chain {

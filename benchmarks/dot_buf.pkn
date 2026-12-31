@@ -16,7 +16,7 @@ fn fill(a: inout mem::Buffer<float>, b: inout mem::Buffer<float>, n: int)
   }
 }
 
-fn main(args: view Str[]) -> int {
+fn main(args: view [Str]) -> int {
   let n = bench::arg(args, 1, 33554432);
   let reps = bench::arg(args, 2, 3);
   a = mem::Buffer<float>();

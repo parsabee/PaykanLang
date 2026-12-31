@@ -4,7 +4,7 @@ fn main() -> int {
   let t: (int, (Str, bool)) = (1, ("x", True));
   inner: view (Str, bool) = t.1;
   let flag: bool = t.1.1;
-  let pairs: (int, Str)[2] = [(1, "a"), (2, "b")];
+  let pairs: [(int, Str); 2] = [(1, "a"), (2, "b")];
   second: view Str = pairs[1].1;
   return t.0 + pairs[0].0;
 }

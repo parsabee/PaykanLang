@@ -9,7 +9,7 @@ class Node {
   name: Str;
 }
 class Bag {
-  items: int[4];
+  items: [int; 4];
   fn clear() { self.items = [0; 4]; }
 }
 struct Pair {

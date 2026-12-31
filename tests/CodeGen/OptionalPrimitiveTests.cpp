@@ -114,7 +114,7 @@ TEST(OptionalPrimitive, MatchBindingIsAPlainValue) {
       }
       io::println(o);
       total = 0;
-      xs: int?[4] = [1, 2, 3, None];
+      xs: [int?; 4] = [1, 2, 3, None];
       i = 0;
       while (i < xs.len()) {
         match xs[i] {
@@ -273,8 +273,8 @@ TEST(OptionalPrimitive, SmallOptionalsKeepTheirNeighbours) {
       io::println(m.f); io::println(m.d); io::println(m.s); io::println(m.e);
       m.c = False; m.b = None; m.n = 9;
       io::println(m.a); io::println(m.b); io::println(m.c); io::println(m.d); io::println(Str(m.n));
-      bs: bool?[8] = [True; 8];
-      cs: char?[8] = ['a'; 8];
+      bs: [bool?; 8] = [True; 8];
+      cs: [char?; 8] = ['a'; 8];
       i: int = 0;
       while (i < 8) {
         if (i % 4 == 0) { bs[i] = None; cs[i] = 'z'; }
@@ -298,14 +298,14 @@ TEST(OptionalPrimitive, ArraysOfOptionalPrimitives) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
     fn main() -> int {
-      xs: int?[4] = [1, 2, None, 4];
+      xs: [int?; 4] = [1, 2, None, 4];
       xs[1] = None;
       xs[2] = 30;
       i = 0;
       while (i < xs.len()) { io::println(xs[i]); i = i + 1; }
       last = xs[xs.len() - 1];
       io::println(last);
-      fs: float?[2] = [1, None];
+      fs: [float?; 2] = [1, None];
       io::println(fs[0]);
       io::println(fs[1]);
       return 0;
@@ -319,7 +319,7 @@ TEST(OptionalPrimitive, ArraysOfOptionalPrimitives) {
 TEST(OptionalPrimitive, TupleElements) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
-    fn find(xs: view int[], key: int) -> (int?, Str) {
+    fn find(xs: view [int], key: int) -> (int?, Str) {
       i = 0;
       while (i < xs.len()) {
         if (xs[i] == key) { return (i, "found"); }
@@ -329,7 +329,7 @@ TEST(OptionalPrimitive, TupleElements) {
       return (none, "missing");
     }
     fn main() -> int {
-      xs: int[3] = [4, 5, 6];
+      xs: [int; 3] = [4, 5, 6];
       a = find(xs, 6);
       b = find(xs, 9);
       io::println(a.0); io::println(a.1);
@@ -451,8 +451,8 @@ TEST(OptionalPrimitive, AViewReadsAsAnOptional) {
     fn ds(n: view Str?) -> Str {
       match n { x: view Str { return x + "!"; } None { return "none"; } }
     }
-    fn da(n: view Node[2]?) -> Str {
-      match n { x: view Node[2] { return Str(x[1].v); } None { return "none"; } }
+    fn da(n: view [Node; 2]?) -> Str {
+      match n { x: view [Node; 2] { return Str(x[1].v); } None { return "none"; } }
     }
     fn h<T is Showable>(x: view T?) -> Str {
       match x { y: view T { return Str(y); } None { return "none"; } }
@@ -463,7 +463,7 @@ TEST(OptionalPrimitive, AViewReadsAsAnOptional) {
     fn sp(n: view P) -> Str { m: view P? = n; return dp(n) + dp(m); }
     fn st(n: view (Node, int)) -> Str { m: view (Node, int)? = n; return dt(n) + dt(m); }
     fn ss(n: view Str) -> Str { m: view Str? = n; return ds(n) + ds(m); }
-    fn sa(n: view Node[2]) -> Str { m: view Node[2]? = n; return da(n) + da(m); }
+    fn sa(n: view [Node; 2]) -> Str { m: view [Node; 2]? = n; return da(n) + da(m); }
     fn viaFn(n: view Node) -> Str { f: (view Node?) -> Str = dn; return f(n); }
     fn either(a: view Node, b: view Node, c: bool) -> Str { return dn(if c then a else b); }
     class Holder { p: P; view fn get() -> Str => dp(self.p) + dn(self.p.n); }
@@ -540,7 +540,7 @@ TEST(OptionalPrimitive, ArraysHoldOptionalsInline) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
     fn main() -> int {
-      xs: int?[9] = [0; 9];
+      xs: [int?; 9] = [0; 9];
       i = 0;
       while (i < xs.len()) {
         if (i % 3 == 0) { xs[i] = None; } else { xs[i] = i; }
@@ -555,9 +555,9 @@ TEST(OptionalPrimitive, ArraysHoldOptionalsInline) {
       }
       io::println(Str<int>(sum) + " " + Str<int>(nones));
       io::println(xs[0]); io::println(xs[1]);
-      cs: char?[3] = ['a', None, 'c'];
-      bs: bool?[3] = [True, None, False];
-      fs: float?[3] = [1, None, -0.5];
+      cs: [char?; 3] = ['a', None, 'c'];
+      bs: [bool?; 3] = [True, None, False];
+      fs: [float?; 3] = [1, None, -0.5];
       j = 0;
       while (j < 3) { io::print(cs[j]); io::print(" "); io::print(bs[j]); io::print(" "); io::println(fs[j]); j = j + 1; }
       cs[1] = 'b';
@@ -609,7 +609,7 @@ TEST(OptionalPrimitive, GenericStackPopsAnOptional) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
     class Stack<T is Copyable> {
-      items: T[8];
+      items: [T; 8];
       n: int;
       fn push(x: T) {
         self.items[self.n] = x;
@@ -629,7 +629,7 @@ TEST(OptionalPrimitive, GenericStackPopsAnOptional) {
       }
     }
     class Slots<T is Copyable> {
-      s: T?[3];
+      s: [T?; 3];
       fn put(i: int, x: T) { self.s[i] = x; }
       fn get(i: int) -> T? { return self.s[i]; }
     }

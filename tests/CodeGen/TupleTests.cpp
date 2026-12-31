@@ -129,7 +129,7 @@ TEST(Tuple, TupleInArray) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     fn main() -> int {
-      pairs: (int, Str)[3] = [(1, "one"), (2, "two"), (3, "three")];
+      pairs: [(int, Str); 3] = [(1, "one"), (2, "two"), (3, "three")];
       io::println(pairs[2].1);
       io::println(pairs[0]);
       io::println(Str<int>(pairs.len()));
@@ -436,8 +436,8 @@ TEST(Tuple, LiteralsTakeTheDestinationsOptionalElementTypes) {
     class Node { v: int; }
     impl Node { fn __init__(v: int) { self.v = v; } }
     class Holder {
-      t: (Str, int?)[3];
-      fn put(xs: (Str, int?)[3]) { self.t = move xs; }
+      t: [(Str, int?); 3];
+      fn put(xs: [(Str, int?); 3]) { self.t = move xs; }
     }
 
     impl Holder {
@@ -445,8 +445,8 @@ TEST(Tuple, LiteralsTakeTheDestinationsOptionalElementTypes) {
     }
     fn which(n: view Node?) -> Str { match n { x: view Node { return "node"; } None { return "none"; } } }
     fn val(n: int?) -> Str { match n { x: int { return Str<int>(x); } None { return "none"; } } }
-    fn count(xs: view (Str, int?)[]) -> int { return xs.len(); }
-    fn mk() -> (Node?, int)[2] { return [(None, 1), (Node(2), 2)]; }
+    fn count(xs: view [(Str, int?)]) -> int { return xs.len(); }
+    fn mk() -> [(Node?, int); 2] { return [(None, 1), (Node(2), 2)]; }
     fn main() -> int {
       b: (Node?, int) = (None, 1);
       a: (int?, Str) = (None, "a");
@@ -454,14 +454,14 @@ TEST(Tuple, LiteralsTakeTheDestinationsOptionalElementTypes) {
       ps = mk();
       io::println(which(ps[0].0) + " " + which(ps[1].0));
       nb: int? = None;
-      tbl: (Str, int?)[3] = [("a", 1), ("b", nb), ("c", None)];
+      tbl: [(Str, int?); 3] = [("a", 1), ("b", nb), ("c", None)];
       io::println(val(tbl[0].1) + " " + val(tbl[1].1) + " " + val(tbl[2].1));
       h = Holder();
       h.put([("m", 4), ("n", nb), ("q", 6)]);
       h.t[1] = ("o", 5);
       h.t[2] = ("p", None);
       io::println(val(h.t[0].1) + " " + val(h.t[1].1) + " " + val(h.t[2].1));
-      nodes: Node?[2] = [None, Node(1)];
+      nodes: [Node?; 2] = [None, Node(1)];
       io::println(which(nodes[0]) + " " + which(nodes[1]));
       return count([("x", 1), ("y", nb), ("z", None)]);
     }
@@ -528,7 +528,7 @@ TEST(Tuple, ArrayOfTuplesWithReferenceElements) {
   auto r = compileAndRun(std::string(kNode) + R"(import ::io;
     struct NodeRef { n: shared mutable Node; }
     fn main() -> int {
-      xs: (Str, NodeRef)[3] = [("a", NodeRef(Node(1))), ("b", NodeRef(Node(2))),
+      xs: [(Str, NodeRef); 3] = [("a", NodeRef(Node(1))), ("b", NodeRef(Node(2))),
                                ("c", NodeRef(Node(3)))];
       io::println(xs[1]);
       io::println(xs[2].0 + Str<int>(xs[2].1.n.v));
@@ -561,7 +561,7 @@ TEST(Tuple, RepeatedTupleArrayLiteral) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     fn main() -> int {
-      xs: (int, Str)[3] = [(0, "k"); 3];
+      xs: [(int, Str); 3] = [(0, "k"); 3];
       xs[1] = (1, xs[1].1 + "!");
       io::println(xs[0]);
       io::println(xs[1]);
@@ -603,7 +603,7 @@ TEST(Tuple, TupleFieldIsReleasedWithItsObject) {
       io::println(h.t);
       m = make("m");
       io::println(m.t);
-      hs: Holder[2] = [Holder("p"), Holder("q")];
+      hs: [Holder; 2] = [Holder("p"), Holder("q")];
       io::println(hs[1].t.0);
       return 0;
     }
@@ -753,13 +753,13 @@ TEST(Tuple, GenericClassOfATuple) {
 TEST(Tuple, GenericViewResultOfATupleType) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    fn first<T>(xs: view T[]) -> view T { return xs[0]; }
+    fn first<T>(xs: view [T]) -> view T { return xs[0]; }
     fn same<T>(x: view T) -> view T { return x; }
     fn main() -> int {
-      nums: (int, float)[3] = [(1, 1.5), (2, 2.5), (3, 3.5)];
+      nums: [(int, float); 3] = [(1, 1.5), (2, 2.5), (3, 3.5)];
       g = first(nums);
       io::println(g);
-      strs: (Str, int)[2] = [("p", 1), ("q", 2)];
+      strs: [(Str, int); 2] = [("p", 1), ("q", 2)];
       io::println(first(strs));
       io::println(Str<int>(first(strs).1) + first(strs).0);
       io::println(same(("s", 5)));

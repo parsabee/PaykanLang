@@ -75,7 +75,7 @@ fn main() -> int {
 )pkn"},
     {"copy of a value that holds a unique part (a struct, a tuple, an array)",
      By::Sema, "error",
-     "cannot copy 't': 'Node[2]' holds move-only elements ('Node'); write 'move t' to transfer it",
+     "cannot copy 't': '[Node; 2]' holds move-only elements ('Node'); write 'move t' to transfer it",
      R"pkn(class Node { key: int; }
 fn main() -> int {
   let t = [Node(1), Node(2)];
@@ -259,7 +259,7 @@ fn main() -> int {
      "cannot copy 'xs[0]' (a unique 'Node?'); an element leaves its array by 'mem::replace' or 'mem::take'",
      R"pkn(class Node { key: int; }
 fn main() -> int {
-  xs: Node?[2] = [Node(1), None];
+  xs: [Node?; 2] = [Node(1), None];
   let a = xs[0];
   return 0;
 }
@@ -548,11 +548,19 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"qualifier on a value",
+    {"qualifier on an array",
      By::Sema, "error",
-     "'shared' qualifies a reference; 'int[3]' is a value",
+     "'shared' cannot qualify an array, which is a value ('[int; 3]'): write 'shared mem::Box<[int; 3]>' to share it",
      R"pkn(fn main() -> int {
-  let p: shared int[3] = [1, 2, 3];
+  let p: shared [int; 3] = [1, 2, 3];
+  return 0;
+}
+)pkn"},
+    {"qualifier on an array",
+     By::Sema, "error",
+     "'mutex' cannot qualify an array, which is a value ('[int; 2]'): write '[atomic int; 2]' for an array of cells, or 'mutex mem::Box<[int; 2]>' to lock it",
+     R"pkn(fn main() -> int {
+  let p: mutex [int; 2] = [1, 2];
   return 0;
 }
 )pkn"},
@@ -564,7 +572,7 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"qualifier on a struct, tuple or array that holds references",
+    {"qualifier on a struct or tuple that holds references",
      By::Sema, "error",
      "'atomic' qualifies a reference; 'Pair' is a value: box it ('mem::Box<Pair>') to share what it holds",
      R"pkn(class Node { key: int; }
@@ -574,12 +582,12 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"qualifier on a struct, tuple or array that holds references",
+    {"qualifier on an array",
      By::Sema, "error",
-     "'atomic' qualifies a reference; 'Node[3]' is a value: hold it in a class to share what it holds",
+     "'atomic' cannot qualify an array, which is a value ('[Node; 3]'): write '[atomic Node; 3]' for an array of 'atomic' elements, or 'atomic mem::Box<[Node; 3]>' to share it frozen",
      R"pkn(class Node { key: int; }
 fn main() -> int {
-  let p: atomic Node[3] = [Node(1), Node(2), Node(3)];
+  let p: atomic [Node; 3] = [Node(1), Node(2), Node(3)];
   return 0;
 }
 )pkn"},
@@ -828,7 +836,7 @@ fn main() -> int {
     {"write through an immutable reference (a field, a method that is no `view fn`, an `inout` argument, an element, a nested field, a `shared` field, a `shared` reference)",
      By::Sema, "error",
      "'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); cannot assign to its elements",
-     R"pkn(class Config { xs: int[2]; }
+     R"pkn(class Config { xs: [int; 2]; }
 fn main() -> int {
   cfg: shared = Config([1, 2]);
   cfg.xs[0] = 1;
@@ -1103,19 +1111,19 @@ fn main() -> int {
 )pkn"},
     {"an `atomic` array used whole",
      By::Sema, "error",
-     "'seen' is an 'atomic bool[64]': it is read by element",
+     "'seen' is an '[atomic bool; 64]': it is read by element",
      R"pkn(fn main() -> int {
-  seen: atomic bool[64] = [False; 64];
-  let s: bool[64] = seen;
+  seen: [atomic bool; 64] = [False; 64];
+  let s: [bool; 64] = seen;
   return 0;
 }
 )pkn"},
     {"lending an `atomic`",
      By::Sema, "error",
-     "'seen[3]' is an element of an 'atomic bool[64]': it is no cell of its own and cannot be passed to 'inout' parameter 'b'",
+     "'seen[3]' is an element of an '[atomic bool; 64]': it is no cell of its own and cannot be passed to 'inout' parameter 'b'",
      R"pkn(fn flip(b: inout bool) { b = True; }
 fn main() -> int {
-  seen: atomic bool[64] = [False; 64];
+  seen: [atomic bool; 64] = [False; 64];
   flip(seen[3]);
   return 0;
 }
@@ -1142,9 +1150,9 @@ fn main() -> int {
 )pkn"},
     {"lending an `atomic`",
      By::Sema, "error",
-     "'seen[3]' is an element of an 'atomic bool[64]': it is no cell of its own; declare 'h' with its type to read it",
+     "'seen[3]' is an element of an '[atomic bool; 64]': it is no cell of its own; declare 'h' with its type to read it",
      R"pkn(fn main() -> int {
-  seen: atomic bool[64] = [False; 64];
+  seen: [atomic bool; 64] = [False; 64];
   h = seen[3];
   return 0;
 }
@@ -1520,12 +1528,12 @@ async fn main() -> int {
 )pkn"},
     {"send check: an argument of an `async fn` (a `shared` field, a nested one, a `shared` reference, a function value, an `Obj`, an array's elements, an element of a tuple's element, a part of each element of an array, a `weak` field)",
      By::Sema, "error",
-     "cannot send 'a' (a 'shared Cache[2]'): it holds 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "cannot send 'a' (a '[shared Cache; 2]'): it holds 'shared Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
-async fn run(a: shared Cache[2]) -> int { return 1; }
+async fn run(a: [shared Cache; 2]) -> int { return 1; }
 async fn main() -> int {
   let c: shared = Cache(0);
-  let a: shared Cache[2] = [c, c];
+  let a: [shared Cache; 2] = [c, c];
   let t = run(a);
   return await t;
 }
@@ -1543,12 +1551,12 @@ async fn main() -> int {
 )pkn"},
     {"send check: an argument of an `async fn` (a `shared` field, a nested one, a `shared` reference, a function value, an `Obj`, an array's elements, an element of a tuple's element, a part of each element of an array, a `weak` field)",
      By::Sema, "error",
-     "cannot send 'a' (a '(int, shared Cache)[2]'): element '[].1' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "cannot send 'a' (a '[(int, shared Cache); 2]'): element '[].1' is 'shared Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
-async fn run(a: (int, shared Cache)[2]) -> int { return 1; }
+async fn run(a: [(int, shared Cache); 2]) -> int { return 1; }
 async fn main() -> int {
   let c: shared = Cache(0);
-  let a: (int, shared Cache)[2] = [(1, c), (2, c)];
+  let a: [(int, shared Cache); 2] = [(1, c), (2, c)];
   let t = run(a);
   return await t;
 }
@@ -1978,7 +1986,7 @@ fn main() -> int { return 0; }
     {"borrowed parameter of an `async fn`",
      By::Sema, "error",
      "parameter 'xs' of 'async fn' 'f' cannot be 'view': a task outlives the call that starts it",
-     R"pkn(async fn f(xs: view int[4]) -> int { return xs[0]; }
+     R"pkn(async fn f(xs: view [int; 4]) -> int { return xs[0]; }
 fn main() -> int { return 0; }
 )pkn"},
     {"receiver of an async method (borrowed by the task, or of a form that cannot cross)",
@@ -2148,7 +2156,7 @@ fn main() -> int {
     {"outer variable assigned (an object, a number), moved, bound `inout` or passed `inout`",
      By::Sema, "error",
      "'ys' is passed 'inout' in a 'parallel for' body: what the enclosing function holds changes only by a reduction of a variable, or at the loop's variable in an array",
-     R"pkn(fn fill(p: inout int[]) { p[0] = 1; }
+     R"pkn(fn fill(p: inout [int]) { p[0] = 1; }
 fn main() -> int {
   ys = [0; 4];
   parallel for i in 0..4 {

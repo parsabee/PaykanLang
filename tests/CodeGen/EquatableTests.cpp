@@ -65,8 +65,8 @@ fn main() -> int {
   io::println(op);
   io::println(on);
   io::println(op.toString() + " " + Str((op, on)));
-  let pa: P[2] = [p, P(5, 0)];
-  let pb: P[2] = [q, P(5, 1)];
+  let pa: [P; 2] = [p, P(5, 0)];
+  let pb: [P; 2] = [q, P(5, 1)];
   io::println(Str(pa == pb) + " " + Str(pa.equals([q, P(6, 1)])));
   return 0;
 }
@@ -159,9 +159,9 @@ TEST(Equatable, TheBuiltinEqualsAndArrays) {
   auto r = compileAndRun(R"pkn(import ::io;
 struct S { n: int; s: Str; }
 fn main() -> int {
-  let a: int[3] = [1, 2, 3];
-  let b: int[3] = [1, 2, 3];
-  let c: Str[2] = ["x", "y"];
+  let a: [int; 3] = [1, 2, 3];
+  let b: [int; 3] = [1, 2, 3];
+  let c: [Str; 2] = ["x", "y"];
   io::println(Str(a == b) + " " + Str(a != [1, 2, 4]) + " " +
               Str(c == ["x", "y"]) + " " + Str(c.equals(["x", "z"])));
   io::println(Str((1).equals(1)) + " " + Str((1, "a").equals((1, "b"))) + " " +

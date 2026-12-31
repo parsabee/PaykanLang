@@ -15,7 +15,7 @@ import ::io;
 // The path of the scratch file `name`: in the first argument's directory
 // (the samples harnesses pass a fresh one per run, `// args: {tmpdir}`, so
 // parallel runs never share a file), else in /tmp.
-fn scratchPath(args: view Str[], name: Str) -> Str {
+fn scratchPath(args: view [Str], name: Str) -> Str {
   if args.len() > 1 {
     return args[1] + "/" + name;
   }
@@ -86,7 +86,7 @@ fn printFile(path: view Str) -> int {
   return 0;
 }
 
-fn main(args: view Str[]) -> int {
+fn main(args: view [Str]) -> int {
   let src = scratchPath(args, "paykan_copy_src.txt");
   let dst = scratchPath(args, "paykan_copy_dst.txt");
 

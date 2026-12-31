@@ -151,7 +151,7 @@ fn main() -> int {
            "int', expected '(view int) -> Str'",
            ":25:15: error: method 'toString' of 'int' is not generic and takes "
            "no type arguments",
-           ":25:42: error: method 'len' of 'int[3]' is not generic and takes "
+           ":25:42: error: method 'len' of '[int; 3]' is not generic and takes "
            "no type arguments",
            ":25:59: error: method 'toInt' of 'Str' is not generic and takes no "
            "type arguments",
@@ -687,7 +687,7 @@ TEST(GenericMethods, ALambdaCapturesAsInAnyMethod) {
   auto r = semaCheck(R"pkn(import ::io;
 class Counter { n: int; }
 impl Counter {
-  shared fn each<U>(xs: view U[], f: (view U) -> int) -> int {
+  shared fn each<U>(xs: view [U], f: (view U) -> int) -> int {
     let add = fn(k: int) { self.n = self.n + k; };
     for i in 0..xs.len() { add(f(xs[i])); }
     return self.n;

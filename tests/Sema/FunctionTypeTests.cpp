@@ -68,7 +68,7 @@ fn main() -> int {
   g = square;
   h = twice(add);                        // a function value is Copyable
   k: (int) -> int = fn(x: int) -> int { return x; };
-  fs: ((int) -> int)[2] = [square, fn(x: int) -> int { return x + n; }];
+  fs: [(int) -> int; 2] = [square, fn(x: int) -> int { return x + n; }];
   b = Button("ok", fn(l: Str) { io::println(l + s); });
   b.onClick("clicked ");
   o = Op("add", fn(a: int, b: int) -> int { return a + b; });
@@ -116,7 +116,7 @@ fn main() -> int {
 
 TEST(FunctionType, WhatIsNotAValue) {
   auto r = semaCheck(R"(
-fn first<T>(xs: view T[]) -> view T { return xs[0]; }
+fn first<T>(xs: view [T]) -> view T { return xs[0]; }
 fn peek(s: view Str) -> view Str { return s; }
 class C { x: int; fn m() -> int { return self.x; } }
 fn main() -> int {
@@ -194,7 +194,7 @@ fn main() -> int {
   c.cb("x");
   o: ((int) -> int)? = None;
   o(1);
-  fs: ((int) -> int)[1] = [square];
+  fs: [(int) -> int; 1] = [square];
   fs[0]("a");
   r = fs[0](1).len();
   return 0;
@@ -232,7 +232,7 @@ fn main() -> int {
   n = 1;
   p = P(1);
   node: shared mutable = Node(1);
-  xs: int[2] = [1, 2];
+  xs: [int; 2] = [1, 2];
   w = fn() { n = 2; };
   u = fn() { bump(n); };
   q = fn() { p.x = 2; };
@@ -269,7 +269,7 @@ class C {
   fn change() -> () -> void { return fn() { self.x = self.x + 1; }; }
 }
 impl P { fn m() -> () -> int { return fn() -> int { return self.x; }; } }
-fn f(v: view Str, k: inout int, xs: view int[]) -> () -> int {
+fn f(v: view Str, k: inout int, xs: view [int]) -> () -> int {
   loc: view = v;
   g = fn() -> int { return v.len(); };
   h = fn() -> int { return k; };
@@ -421,7 +421,7 @@ fn main() -> int {
 
 TEST(FunctionType, GenericsTakeFunctionTypes) {
   auto r = semaCheck(R"(
-fn mapAll<T, U>(xs: view T[], f: (view T) -> U) -> U {
+fn mapAll<T, U>(xs: view [T], f: (view T) -> U) -> U {
   return f(xs[0]);
 }
 class Handler<T> { on: (T) -> T; }

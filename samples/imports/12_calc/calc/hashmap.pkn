@@ -98,12 +98,12 @@ fn charOrd(c: char) -> int {
 }
 
 // Eight empty buckets: a head each, with no key.
-fn heads() -> Entry[8] {
+fn heads() -> [Entry; 8] {
   return [Entry("", 0.0); 8];
 }
 
 class HashMap {
-  buckets: Entry[8];
+  buckets: [Entry; 8];
   size: int;
 
   // djb2 over the key's character ordinals, folded into the bucket range.

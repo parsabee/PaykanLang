@@ -531,7 +531,7 @@ through `T_CLASS` by name, not by index).
 | 7 | `T_CLASS` | `Mod, Str name` | a user class; `mod` 0 → described by a `CLASS` record here, else by that module's blob |
 | 8 | `T_ENUM` | `Mod, Str name` | likewise |
 | 9 | `T_OPAQUE` | `Mod, uleb id` | a module-private class seen only as the type of a private field of a public class (#19): an object reference with no name or members; `id` = position among the module's private classes sorted by name |
-| 10 | `T_ARRAY` | `Ty elem, uleb n (≥1)` | `T[n]` |
+| 10 | `T_ARRAY` | `Ty elem, uleb n (≥1)` | `[T; n]` |
 | 11 | `T_OPTIONAL` | `Ty inner` | `T?` |
 | 12 | `T_TUPLE` | `uleb n (≥2), Ty[n]` | `(T1, …)` |
 | 13 | `T_PARAM` | `uleb index` | the *index*-th type parameter of the enclosing template/trait/impl record or `TMPL` body |

@@ -53,7 +53,7 @@ TEST(OptionalPrimitive, ParamsReturnsFieldsArraysTuples) {
       h.c = None;
       r = half(4);
       t = take(1);                           // int literal -> float?
-      xs: int?[3] = [1, None, 2];            // literal elements are boxed
+      xs: [int?; 3] = [1, None, 2];            // literal elements are boxed
       xs[0] = None;
       xs[2] = 3;
       p: (int?, Str) = (1, "a");
@@ -196,8 +196,8 @@ TEST(OptionalPrimitive, NoReboxingBetweenOptionals) {
 }
 
 TEST(OptionalPrimitive, PrimitiveArrayIsNotAnOptionalArray) {
-  expectError(inMain("xs: int[1] = [1];\n ys: int?[1] = xs;"),
-              "does not match declared type 'int?[1]'");
+  expectError(inMain("xs: [int; 1] = [1];\n ys: [int?; 1] = xs;"),
+              "does not match declared type '[int?; 1]'");
 }
 
 TEST(OptionalPrimitive, MatchArmMustNameThePrimitive) {

@@ -207,7 +207,7 @@ TEST(ConcurrencyInterchange, ParallelFor) {
   parser::ParserDriver driver("recursive-descent");
   ast::TranslationUnit *tu =
       parseProgram(driver,
-                   "fn f(xs: view float[]) -> float {\n"
+                   "fn f(xs: view [float]) -> float {\n"
                    "  s = 0.0;\n"
                    "  parallel for i in 0..xs.len() { s += xs[i]; }\n"
                    "  parallel for i in 0..=3 step 2 { s += 1.0; }\n"

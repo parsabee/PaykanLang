@@ -1737,7 +1737,7 @@ Error:
 
 ### Atomic arrays
 
-`atomic T[n]` is one cell of `n` atomic elements, used by element: `a[i]` is an atomic load,
+`[atomic T; n]` is one cell of `n` atomic elements, used by element: `a[i]` is an atomic load,
 `a[i] = v` an atomic store, `a[i] += v` and `-=` one atomic add or subtract of a number's
 element, and
 `a[i].exchange(v)` and `a[i].compareExchange(expected, desired)` work as on a single cell.
@@ -1853,7 +1853,7 @@ A [fixed array](09-arrays.md) holds such values: `Counter[2]` for a struct with 
 each element's cells are its own, reached where they stand (`cs[1].hits += 10`,
 `bump(ts[0].0)`); an element is taken out by `mem::replace`. A cell is no element of its own,
 so `[c, d]` with `c` and `d` cells is refused (`'c' is an 'atomic int', a cell, and an array's
-element is no cell of its own: a struct's field holds one, 'atomic int[n]' is one cell of n
+element is no cell of its own: a struct's field holds one, '[atomic int; n]' is one cell of n
 numbers, and 'int(c)' reads the number it holds`). A tuple literal's element takes a place's
 cell as a variable does: `(move c, "t")` holds `c`'s cell, `(c, "t")` is refused as a copy of
 it, and into a tuple of numbers (`t: (int, Str) = (c, "t")`) the element reads the number.

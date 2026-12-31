@@ -536,7 +536,7 @@ The syntax errors of a result, each at the offending token:
   `T` than a function type or a result stays an error: there are no other
   parenthesised types.
 
-- `T[n]` is an array of `n` elements (an integer literal, at least 1: `a
+- `[T; n]` is an array of `n` elements (an integer literal, at least 1: `a
   fixed-size array has at least one element`), `T[]` a slice and `T?` an
   optional type; the suffixes nest left to right (`Node?[3]`,
   `(int, Str)[2]`, `int[3][]` is a slice of `int[3]`s).  A run of lengths is
@@ -1000,10 +1000,10 @@ A parenthesised expression is just the inner expression (no node is
 created); `(a)` is a 1-tuple nowhere. A tuple literal has at least two
 elements.
 
-An array literal `[e1, ..., en]` is a `T[n]`, an array of its own length.
+An array literal `[e1, ..., en]` is a `[T; n]`, an array of its own length.
 Where it flows into a typed slot (a declaration's type, an argument, a
 return, a field), `T` is the slot's element type, and into a slice it is a
-`T[n]` of the slice's `T`. Anywhere else `T` is its elements' common type:
+`[T; n]` of the slice's `T`. Anywhere else `T` is its elements' common type:
 `int` and `float` give `float` (`[1, 2.5]` is a `float[2]`), and classes
 their nearest common ancestor, inside tuples and arrays too. `[]` parses, but Sema rejects it (`an empty
 array literal has no type: an array has at least one element`).
@@ -1101,7 +1101,7 @@ column, as `--dump-ast` prints them. Rules that every frontend follows:
   binding to its block's `}`.
 - Builtin and bootstrap types resolved at parse time (`int`, `Str`, ...)
   carry no location; `ClassType` stubs, `ArrayType` (`T[]`),
-  `FixedArrayType` (`T[n]`), `OptionalType`, `TupleType`, `GenericType`,
+  `FixedArrayType` (`[T; n]`), `OptionalType`, `TupleType`, `GenericType`,
   `QualifiedType` (from its qualifier to the end of the inner type, or the
   qualifier alone when the type is inferred) nodes created by the parser
   carry the location of their annotation (an `AtomicType`, which Sema makes

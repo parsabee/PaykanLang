@@ -33,7 +33,7 @@ impl Box<T> {
   view fn get() -> T { return self.v; }
 }
 
-fn sum(xs: view u16[3]) -> u16 {
+fn sum(xs: view [u16; 3]) -> u16 {
   t: u16 = 0;
   i = 0;
   while i < 3 {
@@ -105,11 +105,11 @@ fn main() -> int {
   let tu = (unsigned(-1), i8(-5), f16(0.1));
   io::println(tu.toString() + " "
       + Str(tu == (unsigned(-1), i8(-5), f16(0.1))));
-  let xs: u16[3] = [65535, 1, 2];
+  let xs: [u16; 3] = [65535, 1, 2];
   let bx = Box<u8>(200);
   let k: u8 = bx.get() + 100;  // 44
   let big = Box<unsigned>(unsigned(-1));
-  let arr: u8[3] = [1, 2, 255];
+  let arr: [u8; 3] = [1, 2, 255];
   let m: u32 = 7;
   seven: Str = "other";
   match m {

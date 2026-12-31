@@ -154,7 +154,7 @@ TEST(QualifiedPart, ATemplatesSharedValuesCloneAsTheirCopy) {
     impl Cloneable for Node;
     fn viaVar<T is Cloneable>(v: T) -> T { x: T = move v; return x.clone(); }
     fn viaTuple<T is Cloneable>(p: (T, int)) -> T { return p.0.clone(); }
-    fn viaArray<T is Cloneable>(v: T) -> T { xs: T[2] = [v.clone(), move v]; return xs[1].clone(); }
+    fn viaArray<T is Cloneable>(v: T) -> T { xs: [T; 2] = [v.clone(), move v]; return xs[1].clone(); }
     fn main() -> int {
       s: shared mutable Node = Node(0);
       viaVar(s).id = 1;
@@ -163,7 +163,7 @@ TEST(QualifiedPart, ATemplatesSharedValuesCloneAsTheirCopy) {
       io::print(" " + Str(s.id));
       viaArray(s).id = 3;
       io::print(" " + Str(s.id));
-      arr: shared mutable Node[2] = [s, s];
+      arr: [shared mutable Node; 2] = [s, s];
       l = cl::listOf<shared mutable Node>(arr);
       l.get(0).id = 5;
       io::print(" " + Str(s.id));
@@ -212,7 +212,7 @@ TEST(QualifiedPart, AFreshValueTakesTheBorrowsFormAtRunTime) {
 TEST(QualifiedPart, CellsAreMadeWhereValuesBecomeThem) {
   auto r = compileAndRun(R"(import ::io;
     class Node { v: int; }
-    fn sum<T>(xs: T[4]) -> int {
+    fn sum<T>(xs: [T; 4]) -> int {
       total = 0;
       parallel for i in 0..4 { total += 1; }
       return total;
@@ -439,14 +439,14 @@ TEST(QualifiedPart, ACopyableArgumentsFormIsCopiedOutOfABorrow) {
     class Node { v: int; }
     class Box<T is Copyable> { v: T; view fn get() -> T { return self.v; } }
     impl Box<T is Copyable> { fn __init__(v: T) { self.v = move v; } }
-    fn first<T is Copyable>(xs: view T[]) -> T { return xs[0]; }
+    fn first<T is Copyable>(xs: view [T]) -> T { return xs[0]; }
     fn keep<T is Copyable>(x: view T) -> T { let k = x; return k; }
     fn main() -> int {
       s: shared mutable Node = Node(1);
       let b = Box<shared mutable Node>(s);
       let g = b.get();
       g.v = 2;
-      let a: shared mutable Node[2] = [s, s];
+      let a: [shared mutable Node; 2] = [s, s];
       let t = first<shared mutable Node>(a);
       let k = keep<shared mutable Node>(s);
       k.v += 1;

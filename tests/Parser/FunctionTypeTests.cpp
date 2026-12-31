@@ -58,13 +58,13 @@ fn main() -> int {
 }
 
 TEST(FunctionType, SuffixesNeedParentheses) {
-  // `(int) -> int[]` returns an `int[]`; the array and the optional of a
+  // `(int) -> [int]` returns an `[int]`; the array and the optional of a
   // function type are written in parentheses.
   auto dump = dumpAST(R"(
 fn main() -> int {
-  xs: ((int) -> int)[2] = [f, g];
+  xs: [(int) -> int; 2] = [f, g];
   o: ((int) -> int)? = None;
-  s: (int) -> int[] = h;
+  s: (int) -> [int] = h;
   return 0;
 }
 )");

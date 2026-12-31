@@ -116,7 +116,7 @@ class _Hidden { v: int; }
 struct _Pt { x: int; }
 fn make() -> _Hidden { return _Hidden(1); }
 fn take(h: _Hidden, k: int) {}
-fn takeList(hs: _Pt[2]) -> int { return hs[0].x; }
+fn takeList(hs: [_Pt; 2]) -> int { return hs[0].x; }
 class Pub {
   h: _Hidden;
   __mine: _Hidden;

@@ -127,7 +127,7 @@ public:
     NK_SliceType,
     // The two `atomic` cells, adjacent: AtomicType::classof is their range.
     NK_AtomicCellType,  // `atomic int` (the concurrency prototype)
-    NK_AtomicArrayType, // `atomic int[4]`: one cell of atomic elements
+    NK_AtomicArrayType, // `[atomic int; 4]`: one cell of atomic elements
     NK_TaskType,      // the result of an async call (the concurrency prototype)
     NK_QualifiedType, // `shared T`, `const T`, ... as written (the prototype)
     NK_PoisonType,
@@ -609,7 +609,7 @@ using TypeParamBounds = std::vector<std::vector<Type *>>;
 
 // Free function declaration:  fn name(params) -> retType { body }
 //
-// A generic function (`fn first<T>(xs: view T[]) -> T`) carries its type
+// A generic function (`fn first<T>(xs: view [T]) -> T`) carries its type
 // parameter names in TypeParams.  Such a declaration is a template: Sema never
 // checks it directly but instantiates it per distinct type-argument tuple by
 // cloning it with the type parameters substituted (see ASTClone.h).
@@ -2362,7 +2362,7 @@ public:
   }
 };
 
-// `T[]` as written (e.g. `view int[]`): the type of a `view` or `inout`
+// `[T]` as written (e.g. `view [int]`): the type of a `view` or `inout`
 // parameter that is a slice, which Sema resolves to the canonical SliceType.
 class ArrayType : public Type {
   Type *ElementType;
@@ -2376,7 +2376,7 @@ public:
   static bool classof(const ASTNode *N) { return N->getKind() == NK_ArrayType; }
 };
 
-// Fixed-size array type: `T[n]`, n (at least 1) elements of T held inline.
+// Fixed-size array type: `[T; n]`, n (at least 1) elements of T held inline.
 // It is a value: copying one copies its elements, and it is not an Obj.  The
 // parser allocates a source-located node per annotation and
 // Sema resolves it to the canonical instance of
@@ -2384,12 +2384,12 @@ public:
 class FixedArrayType : public Type {
   Type *ElementType;
   int64_t Length;
-  /// The elements' qualifier (#368): `shared Node[4]` is four `shared`
+  /// The elements' qualifier (#368): `[shared Node; 4]` is four `shared`
   /// references.  Unique unless the canonical type says otherwise.
   Qualifier ElemQual;
 
 public:
-  /// The length of `T[_]`, which a variable declaration infers from its
+  /// The length of `[T; _]`, which a variable declaration infers from its
   /// initializer (Sema replaces it with the initializer's).
   static constexpr int64_t kInferredLength = -1;
 
@@ -2509,7 +2509,7 @@ public:
   }
 };
 
-/// `atomic T[n]`: one cell of `n` atomic elements, a runtime object of its
+/// `[atomic T; n]`: one cell of `n` atomic elements, a runtime object of its
 /// own (PaykanAtomicArray).  It is used by element -- `a[i]` is an atomic
 /// load, `a[i] = v` a store -- and never read whole, so a place of this
 /// type is **always** its handle, whatever is wanted of it.  That is why it
@@ -2980,7 +2980,7 @@ std::vector<ImplDecl *> listImpls(ASTContext &ctx,
 // Array literal expression: `[a, b, c]`, or `[v; n]`, `n` copies of one
 // value (`n` an integer literal).
 //
-// Sema types it as a `T[n]` (Sema rejects `[]`, which parses): the length is
+// Sema types it as a `[T; n]` (Sema rejects `[]`, which parses): the length is
 // the number of elements, or the repeat count.  A Copyable repeated value is
 // evaluated once and copied into each element; any other is evaluated for
 // each element, first to last (isEachElement), so `[Node(); 3]` holds three
@@ -3037,7 +3037,7 @@ public:
   }
 };
 
-// Tuple type: (T1, T2, ...)  (e.g. (int, Str), (int, (Str, bool))[2])
+// Tuple type: (T1, T2, ...)  (e.g. (int, Str), [(int, (Str, bool)); 2])
 //
 // A fixed-arity (>= 2), heterogeneous, immutable product type.  A tuple is a
 // value held in place (isMemType): its elements laid out like a C struct's
@@ -3241,9 +3241,9 @@ public:
   static bool classof(const ASTNode *N) { return N->getKind() == NK_NoneType; }
 };
 
-// The type of a `view T[]` or `inout T[]` parameter: a slice, the address of
+// The type of a `view [T]` or `inout [T]` parameter: a slice, the address of
 // a fixed-size array's elements and their number (docs/language/09-arrays.md,
-// "Slices").  It is spelled `T[]` with the parameter's mode; Sema gives it to
+// "Slices").  It is spelled `[T]` with the parameter's mode; Sema gives it to
 // the parameter, so a slice is indexed, measured with `len()` and passed to
 // another slice parameter, and nothing else.  One canonical instance per
 // element type (ASTContext::getSliceType).
@@ -3465,7 +3465,7 @@ inline bool isValueOptional(const Type *ty) {
 
 /// Returns true for an optional of a value held in memory, a tuple's, a
 /// struct's, a tagged union's or a fixed-size array's (`(int, Str)?`,
-/// `Point?`, `int[3]?`): held in place as a presence flag and the value
+/// `Point?`, `[int; 3]?`): held in place as a presence flag and the value
 /// (laid out as the tuple `(bool, T)`), None all zeros.
 inline bool isMemOptional(const Type *ty) {
   auto *ot = dyn_cast<OptionalType>(ty);
@@ -3502,7 +3502,7 @@ inline bool isCountedRef(const Type *ty) {
 }
 
 /// Returns true for a type whose values are held in memory, in place: a
-/// fixed-size array (`T[n]`), a tuple (a struct is one), a function value,
+/// fixed-size array (`[T; n]`), a tuple (a struct is one), a function value,
 /// or the optional of a tuple.  A copy copies its bytes and retains the
 /// references among them.
 inline bool isMemType(const Type *ty) {

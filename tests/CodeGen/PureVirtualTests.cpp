@@ -120,7 +120,7 @@ fn main() -> int {
 
 TEST(PureVirtual, ArrayOfDifferentSubclasses) {
   expectRunsOnEveryFrontend("Array", withShapes(R"(
-fn total(shapes: view Shape[]) -> float {
+fn total(shapes: view [Shape]) -> float {
   sum = 0.0;
   i = 0;
   while i < shapes.len() {
@@ -130,7 +130,7 @@ fn total(shapes: view Shape[]) -> float {
   return sum;
 }
 fn main() -> int {
-  shapes: Shape[3] = [Square("a", 1.0), Rect("b", 2.0, 3.0), Square("c", 2.0)];
+  shapes: [Shape; 3] = [Square("a", 1.0), Rect("b", 2.0, 3.0), Square("c", 2.0)];
   i = 0;
   while i < shapes.len() {
     io::println(shapes[i].label());
@@ -366,7 +366,7 @@ class Tagged<T> extn Named {
   view fn name() -> Str { return "tag " + self.tag.toString(); }
 }
 fn main() -> int {
-  xs: Named[2] = [Tagged<int>(1), Tagged<Str>("two")];
+  xs: [Named; 2] = [Tagged<int>(1), Tagged<Str>("two")];
   io::println(xs[0].name() + ", " + xs[1].name());
   return 0;
 }

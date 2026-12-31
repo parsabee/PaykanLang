@@ -2,7 +2,7 @@
 // monotonic clock (clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW), macOS).
 
 // The n-th argument as an int, or @p dflt.
-fn arg(args: view Str[], i: int, dflt: int) -> int {
+fn arg(args: view [Str], i: int, dflt: int) -> int {
   if args.len() <= i { return dflt; }
   match args[i].toInt() {
     v: int { return v; }

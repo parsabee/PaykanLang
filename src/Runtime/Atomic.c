@@ -205,7 +205,7 @@ int64_t PaykanAtomic_fcompare_exchange(PaykanObject *cell, double *expected,
   return 0;
 }
 
-// -- `atomic T[n]`: one object of n atomic elements, used by element.
+// -- `[atomic T; n]`: one object of n atomic elements, used by element.
 
 typedef struct PaykanAtomicArray {
   PaykanMethod *vtable; // points to PaykanAtomicArray_vtable

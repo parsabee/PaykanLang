@@ -84,9 +84,9 @@ fn main() -> int {
       + Str(st.served.compareExchange(found, 0)) + " " + Str(st.served));
 
   // an array is one cell of atomic elements, used by element
-  let seen: atomic bool[4] = [False; 4];
+  let seen: [atomic bool; 4] = [False; 4];
   let first = seen[2].exchange(True);
-  let hits: atomic int[2] = [1, 2];
+  let hits: [atomic int; 2] = [1, 2];
   hits[0] += 2;
   parallel for i in 0..3 { hits[1] += 1; }
   io::println("seen " + Str(seen[2]) + " " + Str(first) + " " + Str(seen.len())

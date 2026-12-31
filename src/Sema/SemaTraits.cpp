@@ -535,7 +535,7 @@ bool Sema::checkBlockTraits() {
       params.insert(*p);
     // Its trait's arguments as a bound's are: what names no parameter
     // resolved, and what does looked at for what no argument changes
-    // (`Conv<T[]>`).  A block that fails is no instance's conformance, and
+    // (`Conv<[T]>`).  A block that fails is no instance's conformance, and
     // one whose check waits for the conformances fails there
     // (checkPendingBounds).
     const ast::Decl *const savedOf = std::exchange(CheckingBoundsOf, im);
@@ -647,7 +647,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     const ast::Type *element = inner;
     if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(inner))
       element = ft->getElementType();
-    // `atomic A`, `atomic A[4]`: a parameter's, or what is said of it.  An
+    // `atomic A`, `[atomic A; 4]`: a parameter's, or what is said of it.  An
     // optional is no number, whatever it holds (`atomic A?`), nor is an
     // `atomic` (`atomic atomic A`), and `Self`, a class or a struct, is
     // never one.

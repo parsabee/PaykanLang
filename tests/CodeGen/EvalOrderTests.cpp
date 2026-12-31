@@ -89,8 +89,8 @@ TEST(EvalOrder, MemArgumentIsTheValueRead) {
 TEST(EvalOrder, EveryValueHeldInMemory) {
   expectOutput("kinds", R"(enum E { A(n: int), B }
 fn firstT(t: (int, int), x: int) -> int => t.0;
-fn firstA(a: int[3], x: int) -> int => a[0];
-fn bumpA(a: inout int[3]) -> int { a = [9, 9, 9]; return 0; }
+fn firstA(a: [int; 3], x: int) -> int => a[0];
+fn bumpA(a: inout [int; 3]) -> int { a = [9, 9, 9]; return 0; }
 fn tag(e: E, x: int) -> Str => e.toString();
 fn bumpE(e: inout E) -> int { e = E::B; return 0; }
 fn main() -> int {
@@ -194,8 +194,8 @@ fn main() -> int {
 // arguments, or given through an `inout` result.
 TEST(EvalOrder, ViewsSlicesAndNesting) {
   expectOutput("views", R"(fn look(p: view P, x: int) -> int => p.a;
-fn total(xs: view int[], x: int) -> int => xs[0] + xs[2];
-class Arr { a: int[3]; }
+fn total(xs: view [int], x: int) -> int => xs[0] + xs[2];
+class Arr { a: [int; 3]; }
 fn resetArr(h: shared mutable Arr) -> int { h.a = [9, 9, 9]; return 0; }
 fn apply(f: () -> int) -> int => f();
 struct Slot { p: P; q: P; }
@@ -221,25 +221,25 @@ fn main() -> int {
 // program knows, its references kept and let go of after the call, through
 // a function, a method, a constructor and a function value alike.
 TEST(EvalOrder, ASlicePassedOnIsTheValueRead) {
-  expectOutput("slices", R"(class A { xs: int[3]; ss: Str[3]; }
+  expectOutput("slices", R"(class A { xs: [int; 3]; ss: [Str; 3]; }
 class K {
   n: int;
-  view fn pick(ss: view Str[], x: int) -> Str => ss[2] + "";
+  view fn pick(ss: view [Str], x: int) -> Str => ss[2] + "";
 }
 class Kept { s: Str; }
-impl Kept { fn __init__(ss: view Str[], x: int) { self.s = ss[1] + ""; } }
-fn total(xs: view int[], x: int) -> int => xs[0] + xs[1] + xs[2];
-fn names(ss: view Str[], x: int) -> Str => ss[0] + ss[2];
+impl Kept { fn __init__(ss: view [Str], x: int) { self.s = ss[1] + ""; } }
+fn total(xs: view [int], x: int) -> int => xs[0] + xs[1] + xs[2];
+fn names(ss: view [Str], x: int) -> Str => ss[0] + ss[2];
 fn resetA(a: shared mutable A) -> int {
   a.xs = [9, 9, 9];
   a.ss = ["z" + Str(1), "z" + Str(2), "z" + Str(3)];
   return 0;
 }
-fn ints(xs: view int[], a: shared mutable A) -> int => total(xs, resetA(a));
-fn strs(ss: view Str[], a: shared mutable A) -> Str => names(ss, resetA(a));
-fn method(ss: view Str[], a: shared mutable A) -> Str => K(0).pick(ss, resetA(a));
-fn made(ss: view Str[], a: shared mutable A) -> Str => Kept(ss, resetA(a)).s;
-fn value(ss: view Str[], a: shared mutable A) -> Str {
+fn ints(xs: view [int], a: shared mutable A) -> int => total(xs, resetA(a));
+fn strs(ss: view [Str], a: shared mutable A) -> Str => names(ss, resetA(a));
+fn method(ss: view [Str], a: shared mutable A) -> Str => K(0).pick(ss, resetA(a));
+fn made(ss: view [Str], a: shared mutable A) -> Str => Kept(ss, resetA(a)).s;
+fn value(ss: view [Str], a: shared mutable A) -> Str {
   f = names;
   return f(ss, resetA(a));
 }
@@ -360,20 +360,20 @@ fn mk(c: inout int) -> Pt { c = c + 1; return Pt(1, Qy(5)); }
 fn mkCell(c: inout int) -> Cell { c = c + 1; return Cell(c, "x"); }
 fn main() -> int {
   c = Counter(0);
-  xs: int[3] = [100, 200, 300];
+  xs: [int; 3] = [100, 200, 300];
   xs[c.next()] += 1;
   io::println(Str(xs[0]) + " " + Str(xs[1]) + " " + Str(xs[2]) + " " + Str(c.k));
-  ss: Str[2] = ["a", "b"];
+  ss: [Str; 2] = ["a", "b"];
   ss[c.next() - 1] += "z";
   io::println(ss[0] + " " + ss[1] + " " + Str(c.k));
   h = Holder(Cell(1, "p"), Cell(2, "q"), 0);
   h.get(c.next() - 2).n *= 10;
   h.get(1).s += "!";
   io::println(Str(h.a.n) + " " + Str(h.b.n) + " " + h.b.s + " " + Str(h.calls) + " " + Str(c.k));
-  grid: int[2][2] = [[1, 2], [3, 4]];
+  grid: [[int; 2]; 2] = [[1, 2], [3, 4]];
   grid[c.next() - 3][c.next() - 3] *= 3;
   io::println(Str(grid[0][1]) + " " + Str(grid[1][0]) + " " + Str(c.k));
-  ps: Pt[2] = [Pt(1, Qy(1)), Pt(2, Qy(2))];
+  ps: [Pt; 2] = [Pt(1, Qy(1)), Pt(2, Qy(2))];
   ps[c.next() - 5].q.y -= 7;
   ps[c.next() - 5].x -= 7;
   io::println(Str(ps[0].q.y) + " " + Str(ps[1].q.y) + " " + Str(ps[0].x) + " " + Str(ps[1].x) + " " + Str(c.k));

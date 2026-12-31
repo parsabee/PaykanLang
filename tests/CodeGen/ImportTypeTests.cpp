@@ -65,14 +65,14 @@ impl Item { fn __init__(v: int) { self.v = v; } }
 class Bag {
   kind: Kind;
   first: Item;
-  view fn items() -> Item[3] { return [Item(1), Item(2), Item(3)]; }
+  view fn items() -> [Item; 3] { return [Item(1), Item(2), Item(3)]; }
   view fn kindOf() -> Kind { return self.kind; }
 }
 
 impl Bag {
   fn __init__() { self.kind = Kind::Big; self.first = Item(10); }
 }
-fn total(xs: view Item[]) -> int {
+fn total(xs: view [Item]) -> int {
   s: int = 0; i: int = 0;
   while i < xs.len() { s = s + xs[i].v; i = i + 1; }
   return s;
@@ -82,7 +82,7 @@ fn total(xs: view Item[]) -> int {
 import lib;
 fn main() -> int {
   b: lib::Bag = lib::Bag();
-  xs: lib::Item[3] = b.items();
+  xs: [lib::Item; 3] = b.items();
   k: lib::Kind = b.kindOf();
   bonus: int = 0;
   if k == lib::Kind::Big { bonus = 100; }
@@ -285,17 +285,17 @@ TEST(Module, AnImportedModulesFixedSizeArrays) {
   auto tmpDir = paykan::test::tempDir() / "pkn_cg_imported_arrays";
   std::filesystem::remove_all(tmpDir);
   writeTempFile(tmpDir.string(), "lib/geo.pkn",
-                R"(struct Tri { sides: int[3]; tags: Str[2]; }
-enum Shape { Poly(pts: int[4]), Dot }
-trait Rows { view fn r() -> view int[3]; fn put(xs: inout int[]); }
+                R"(struct Tri { sides: [int; 3]; tags: [Str; 2]; }
+enum Shape { Poly(pts: [int; 4]), Dot }
+trait Rows { view fn r() -> view [int; 3]; fn put(xs: inout [int]); }
 class G is Rows {
-  cells: int[3];
-  view fn r() -> view int[3] { return self.cells; }
-  fn put(xs: inout int[]) { xs[0] = self.cells[0]; }
+  cells: [int; 3];
+  view fn r() -> view [int; 3] { return self.cells; }
+  fn put(xs: inout [int]) { xs[0] = self.cells[0]; }
 }
-fn row(m: inout int[2][3], i: int) -> inout int[3] { return m[i]; }
-fn maybe(n: int) -> int[2]? { if n > 0 { return [n, n]; } return None; }
-fn pair(n: int) -> (int, int[2]) { return (n, [n, n + 1]); }
+fn row(m: inout [[int; 3]; 2], i: int) -> inout [int; 3] { return m[i]; }
+fn maybe(n: int) -> [int; 2]? { if n > 0 { return [n, n]; } return None; }
+fn pair(n: int) -> (int, [int; 2]) { return (n, [n, n + 1]); }
 fn sides<T is Rows>(t: view T) -> int { return t.r()[1]; }
 )");
   auto mainPath = writeTempFile(tmpDir.string(), "main.pkn", R"(import ::io;
@@ -303,7 +303,7 @@ import ::collections as cl;
 import lib::geo as g;
 fn main() -> int {
   t = g::Tri([3, 4, 5], ["a", "b"]);
-  ts: g::Tri[2] = [t.clone(), g::Tri([6, 7, 8], ["c", "d"])];
+  ts: [g::Tri; 2] = [t.clone(), g::Tri([6, 7, 8], ["c", "d"])];
   ts[1].sides[0] = 60;
   io::println(Str(ts[0].sides[2] + ts[1].sides[0]) + ts[1].tags[0]);
   s = g::Shape::Poly([1, 2, 3, 4]);
@@ -316,7 +316,7 @@ fn main() -> int {
   r: inout = g::row(m, 1);
   r[2] = 66;
   io::println(m[1][2]);
-  match g::maybe(4) { v: int[2] { io::println(v[1]); } None { } }
+  match g::maybe(4) { v: [int; 2] { io::println(v[1]); } None { } }
   io::println(g::pair(5).1[1]);
   return 0;
 }

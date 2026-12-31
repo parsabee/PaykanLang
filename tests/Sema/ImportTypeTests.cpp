@@ -80,8 +80,8 @@ static const char *const kShapesModule =
     "  view fn make() -> Zeta { return Zeta(); }\n"
     "  view fn take(z: Zeta) -> int { return z.v; }\n"
     "  view fn kindOf() -> Kind { return self.kind; }\n"
-    "  view fn many() -> Zeta[2] { return [Zeta(), Zeta()]; }\n"
-    "  view fn count(zs: view Zeta[]) -> int { return zs.len(); }\n"
+    "  view fn many() -> [Zeta; 2] { return [Zeta(), Zeta()]; }\n"
+    "  view fn count(zs: view [Zeta]) -> int { return zs.len(); }\n"
     "}\n"
     "impl Alpha {\n"
     "  fn __init__() { self.kind = Kind::Round; }\n"
@@ -172,7 +172,7 @@ TEST(Module, ArrayOfModuleLocalClassReturnAndParamOk) {
 import shapes;
 fn main() -> int {
   a: shapes::Alpha = shapes::Alpha();
-  zs: shapes::Zeta[2] = a.many();
+  zs: [shapes::Zeta; 2] = a.many();
   first: view shapes::Zeta = zs[0];
   return a.count(zs) + first.v;
 }
@@ -379,7 +379,7 @@ TEST(Module, UnknownExportedTypeErr) {
 
   paykan::sema::Sema::ModuleInfo info;
   info.ExportedFunctions.push_back(
-      {"ghost", "Ghost", {"int", "Phantom[2]"}, {}});
+      {"ghost", "Ghost", {"int", "[Phantom; 2]"}, {}});
   paykan::sema::Sema::ModuleInfo::ClassInfo ci;
   ci.Name = "Holder";
   ci.OriginModule = "lib";
@@ -405,7 +405,7 @@ fn main() -> int { return 0; }
        {"import of module 'lib': return type of function 'ghost' has unknown "
         "type 'Ghost'",
         "import of module 'lib': parameter 2 of function 'ghost' has unknown "
-        "type 'Phantom[2]'",
+        "type '[Phantom; 2]'",
         "import of module 'lib': field 'f' of class 'Holder' has unknown "
         "type 'Spectre'",
         "import of module 'lib': return type of method 'Holder.m' has "
@@ -1633,7 +1633,7 @@ async fn main() -> int {
 
 // ─── `atomic` types in another module's signatures and fields ───────────────
 //
-// A cell's type is spelled `atomic int`, and `atomic int[3]` for a cell of
+// A cell's type is spelled `atomic int`, and `[atomic int; 3]` for a cell of
 // an array (docs/language/19-concurrency.md), and the grammar an importer
 // reads a module's types by had no production for it: every export that
 // named one was `has unknown type 'atomic int'`, so no module could export
@@ -1642,12 +1642,12 @@ async fn main() -> int {
 static const char *const kCellsModule = R"(// A module of cells.
 fn bump(c: view atomic int) { c += 1; }
 fn fresh(v: int) -> atomic int { return v; }
-fn total(a: view atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
+fn total(a: view [atomic int; 3]) -> int { return a[0] + a[1] + a[2]; }
 fn pass() -> (atomic int) -> atomic int { return fn(c: atomic int) -> atomic int { return move c; }; }
 async fn later(v: int) -> f32 { return f32(v); }
 class Session { closed: atomic int; id: int; }
 impl Session { fn __deinit__() { self.closed += 1; } }
-class Tally { hits: atomic u8[3]; done: atomic bool; }
+class Tally { hits: [atomic u8; 3]; done: atomic bool; }
 class Opt<T> { v: T?; }
 class Kept<T> { v: T; }
 fn empty() -> Opt<atomic char> { return Opt<atomic char>(None); }
@@ -1670,7 +1670,7 @@ async fn main() -> int {
   k += 1;
   { let s = x::Session(0, 4); s.closed += 1; }
   { let d = Timed(0, 5, 6); d.ticks += 1; d.closed += 1; }
-  hits: atomic int[3] = [0; 3];
+  hits: [atomic int; 3] = [0; 3];
   hits[1] += x::total(hits);
   let t = x::Tally([u8(0); 3], False);
   t.hits[2] += 1;
@@ -1684,7 +1684,7 @@ async fn main() -> int {
   let o = x::empty();
   let kept = x::kept();
   kept.v += 1;
-  let mine = x::Kept<atomic bool[2]>([False; 2]);
+  let mine = x::Kept<[atomic bool; 2]>([False; 2]);
   mine.v[1] = True;
   return n;
 }
@@ -1705,7 +1705,7 @@ TEST(Module, AnImportedAtomicTypeIsTheModules) {
   auto main = writeFile(tmp, "main.pkn", R"(import cells as x;
 fn main() -> int {
   n: atomic int = 0;
-  a: atomic int[3] = [0; 3];
+  a: [atomic int; 3] = [0; 3];
   x::bump("s");
   x::bump(a);
   let i = x::total(n);
@@ -1725,17 +1725,17 @@ fn main() -> int {
       diagSummary(r.Diagnostics),
       "main.pkn:5:11: error: argument 1 of 'x::bump' has type 'Str', "
       "expected 'atomic int'\n"
-      "main.pkn:6:11: error: argument 1 of 'x::bump' has type 'atomic "
-      "int[3]', expected 'atomic int'\n"
+      "main.pkn:6:11: error: argument 1 of 'x::bump' has type '[atomic "
+      "int; 3]', expected 'atomic int'\n"
       "main.pkn:7:20: error: argument 1 of 'x::total' has type 'atomic int', "
-      "expected 'atomic int[3]'\n"
+      "expected '[atomic int; 3]'\n"
       "main.pkn:8:3: error: initializer of type 'atomic int' does not match "
       "declared type 'Str' for variable 's'\n"
       "main.pkn:9:3: error: initializer of type '(atomic int) -> atomic int' "
       "does not match declared type 'Str' for variable 'f'\n"
       "main.pkn:10:3: error: initializer of type 'future f32' does not "
       "match declared type 'Str' for variable 't'\n"
-      "main.pkn:11:16: error: 'x::Tally(...).hits' is an 'atomic u8[3]': it "
+      "main.pkn:11:16: error: 'x::Tally(...).hits' is an '[atomic u8; 3]': it "
       "is read by element\n"
       "main.pkn:12:3: error: initializer of type 'atomic char?' does not "
       "match declared type 'Str' for variable 'o'\n")
@@ -1748,7 +1748,7 @@ fn main() -> int {
 // (Sema::checkInterfaceTypes): what a cell holds is a number, a `bool` or a
 // `char`, by name, and its one length makes it a cell of an array; `?`
 // after it is the optional handle of a template's `T?`, which takes the
-// suffixes any type does (`T?[2]`, `T?[]`), and a qualifier before it the
+// suffixes any type does (`[T?; 2]`, `[T?]`), and a qualifier before it the
 // one a template's member writes (`shared T`).  Anything else is no type:
 // an object in a cell, an array or a slice of handles, a length of zero.
 TEST(Module, ACellsExportedSpellingIsReadBack) {
@@ -1784,18 +1784,19 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
                                           "atomic f32",
                                           "atomic bool",
                                           "atomic char",
-                                          "atomic int[3]",
-                                          "atomic bool[64]",
+                                          "[atomic int; 3]",
+                                          "[atomic bool; 64]",
                                           "atomic int?",
-                                          "atomic f32[2]?",
-                                          "(atomic int, atomic char[2])",
+                                          "[atomic f32; 2]?",
+                                          "(atomic int, [atomic char; 2])",
                                           "(atomic int) -> atomic int",
                                           "shared atomic int",
-                                          "shared atomic int[2]",
-                                          "atomic int?[2]",
-                                          "atomic int?[]",
-                                          "atomic bool[3]?[2]",
-                                          "atomic atomic u8[2]?"};
+                                          "shared [atomic int; 2]",
+                                          "[atomic int?; 2]",
+                                          "[atomic int?]",
+                                          "[[atomic bool; 3]?; 2]",
+                                          "atomic [atomic u8; 2]?",
+                                          "[[atomic int; 3]; 2]"};
   // As typeName names each type; a declaration's qualifier is no part of
   // it.
   const std::vector<std::string> named = {"atomic int",
@@ -1803,18 +1804,19 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
                                           "atomic f32",
                                           "atomic bool",
                                           "atomic char",
-                                          "atomic int[3]",
-                                          "atomic bool[64]",
+                                          "[atomic int; 3]",
+                                          "[atomic bool; 64]",
                                           "atomic int?",
-                                          "atomic f32[2]?",
-                                          "(atomic int, atomic char[2])",
+                                          "[atomic f32; 2]?",
+                                          "(atomic int, [atomic char; 2])",
                                           "(atomic int) -> atomic int",
                                           "atomic int",
-                                          "atomic int[2]",
-                                          "atomic int?[2]",
-                                          "atomic int?[]",
-                                          "atomic bool[3]?[2]",
-                                          "atomic u8[2]?"};
+                                          "[atomic int; 2]",
+                                          "[atomic int?; 2]",
+                                          "[atomic int?]",
+                                          "[[atomic bool; 3]?; 2]",
+                                          "[atomic u8; 2]?",
+                                          "[[atomic int; 3]; 2]"};
   std::string expected;
   for (size_t i = 0; i < named.size(); ++i) {
     const std::string n = std::to_string(i);
@@ -1831,9 +1833,10 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
   // (`atomic Str`, `atomic Obj` and `atomic atomic int` are no cells: they
   // are the frozen object and the cell under its qualifier, read as those.)
   for (const char *bad :
-       {"atomic", "atomic ", "atomic  int", "atomic void", "atomic int[]",
-        "atomic int[0]", "atomic int[3", "atomic int[2][3]", "atomic int[2][]",
-        "atomic int?[0]", "atomic int x"}) {
+       {"atomic", "atomic ", "atomic  int", "atomic void", "[atomic int]",
+        "[atomic int; 0]", "[atomic int; 3", "[atomic int 3]",
+        "[[atomic int; 2]]", "[atomic int?; 0]", "atomic int x",
+        "atomic int[3]"}) {
     SCOPED_TRACE(bad);
     const std::string what = "parameter 1 of function 'p0' has unknown type '" +
                              std::string(bad) + "'";
@@ -1991,8 +1994,8 @@ fn tup(s: shared Node) -> (int, shared Node ! err::Status) { return (1, r(s)); }
 fn fun() -> (shared Node) -> shared Node ! err::Status { return r; }
 fn bx(s: shared Node) -> Box<shared Node> { return Box<shared Node>(s); }
 fn apply(f: (shared Node ! err::Status) -> int, s: shared Node) -> int { return f(s); }
-fn many(xs: view (shared Node ! err::Status)[]) -> int { return 0; }
-fn arr(s: shared Node) -> (shared Node ! err::Status)[2] { return [r(s), r(s)]; }
+fn many(xs: view [shared Node ! err::Status]) -> int { return 0; }
+fn arr(s: shared Node) -> [shared Node ! err::Status; 2] { return [r(s), r(s)]; }
 )";
 
 static const char *const kSharedResultsMain = R"(import ::error as err;
@@ -2109,7 +2112,7 @@ TEST(Module, AnImportedResultKeepsItsValuesQualifier) {
       // An array of results is spelled with the value's form inside the
       // parentheses (#519), as the source writes it.
       "main.pkn:58:49: error: argument 1 of 'm::many' has type 'int', "
-      "expected '(shared Node ! Status)[]'\n";
+      "expected '[shared Node ! Status]'\n";
   EXPECT_EQ(diagSummary(r.Diagnostics), imported);
 
   // The same with the module and the program in one file: the same errors,

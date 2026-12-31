@@ -68,7 +68,7 @@ TEST(SizedTypes, ALiteralTakesTheTypeItsContextExpects) {
     k = takes(0, 1);  l = takes(255, 0.5);
     p = P(1, -2);
     a = 0;  b = -1;  g = 2.5;
-    m: u8[2] = [1, 2];
+    m: [u8; 2] = [1, 2];
     n: (u8, f16) = (3, 0.5);
     o: u8? = 7;
     q: i8 = -(-5);
@@ -224,19 +224,19 @@ TEST(SizedTypes, AnArrayLiteralsNumberLiteralTakesTheOtherElementsType) {
   // literal parts and a nested array literal's included, and to a call
   // (`fill`) as an array of it.  `int` and `float` still promote.
   expectOk(R"(
-    fn fill<T>(xs: view T[], v: T) -> int { return 1; }
+    fn fill<T>(xs: view [T], v: T) -> int { return 1; }
     fn main() -> int {
       x: i32 = 7;  y: u8 = 1;  f: f32 = 0.5;  n = 4;
-      a = [x, 5];  a2: i32[2] = a;
-      b = [5, y, -0];  b2: u8[3] = b;
-      c = [f, 1, 2.5];  c2: f32[3] = c;
+      a = [x, 5];  a2: [i32; 2] = a;
+      b = [5, y, -0];  b2: [u8; 3] = b;
+      c = [f, 1, 2.5];  c2: [f32; 3] = c;
       p: (i32, u8) = (1, 2);
-      d = [(x, 5), p];  d2: (i32, u8)[2] = d;
-      e = [p, (3, 4)];  e2: (i32, u8)[2] = e;
-      g = [[y, 1], [2, 3]];  g2: u8[2][2] = g;
-      h = [n, 2.5];  h2: float[2] = h;
-      k = [(x, 5), (x, 6)];  k2: (i32, int)[2] = k;
-      m = [None, y, 9];  m2: u8?[3] = m;
+      d = [(x, 5), p];  d2: [(i32, u8); 2] = d;
+      e = [p, (3, 4)];  e2: [(i32, u8); 2] = e;
+      g = [[y, 1], [2, 3]];  g2: [[u8; 2]; 2] = g;
+      h = [n, 2.5];  h2: [float; 2] = h;
+      k = [(x, 5), (x, 6)];  k2: [(i32, int); 2] = k;
+      m = [None, y, 9];  m2: [u8?; 3] = m;
       return fill([y, 1], 2);
     }
   )");
@@ -249,9 +249,9 @@ TEST(SizedTypes, AnArrayLiteralsNumberLiteralTakesTheOtherElementsType) {
               "array literal has inconsistent element types: 'u8' and 'float'");
   expectError(inMain("y: u8 = 1; n = 5; a = [y, n];"),
               "array literal has inconsistent element types: 'u8' and 'int'");
-  expectError(inMain("a = [5, 6]; b: u8[2] = a;"),
-              "initializer of type 'int[2]' does not match declared type "
-              "'u8[2]' for variable 'b'");
+  expectError(inMain("a = [5, 6]; b: [u8; 2] = a;"),
+              "initializer of type '[int; 2]' does not match declared type "
+              "'[u8; 2]' for variable 'b'");
 }
 
 TEST(SizedTypes, ArithmeticHasTheOperandsTypeAndComparisonsAreBool) {
@@ -280,8 +280,8 @@ TEST(SizedTypes, AnUnsignedTypeHasNoNegation) {
 }
 
 TEST(SizedTypes, AnIndexIsAnInt) {
-  expectError(inMain("xs: int[3] = [1, 2, 3]; i: u8 = 1; x = xs[i];"), "u8");
-  expectOk(inMain("xs: u8[3] = [1, 2, 3]; i: u8 = 1; x: u8 = xs[int(i)];"));
+  expectError(inMain("xs: [int; 3] = [1, 2, 3]; i: u8 = 1; x = xs[i];"), "u8");
+  expectOk(inMain("xs: [u8; 3] = [1, 2, 3]; i: u8 = 1; x: u8 = xs[int(i)];"));
 }
 
 // -- conversions
@@ -565,10 +565,10 @@ TEST(SizedTypes, Int64MinIsStillWrittenAsAnExpression) {
 TEST(SizedTypes, WideLiteralsNeverReachIntConsumers) {
   for (const char *stmt :
        {"for i in 0..10 step -0x8000_0000_0000_0000 { }",
-        "let a: int[4] = [1, 2, 3, 4]; let x = a[0x8000_0000_0000_0000];",
-        "let a: int[4] = [1, 2, 3, 4]; let x = a[-0x8000_0000_0000_0000];",
-        "a: int[4] = [1, 2, 3, 4]; a[-0x8000_0000_0000_0000] = 1;",
-        "a: int[4] = [1, 2, 3, 4]; a[0xFFFF_FFFF_FFFF_FFFF] = 1;"}) {
+        "let a: [int; 4] = [1, 2, 3, 4]; let x = a[0x8000_0000_0000_0000];",
+        "let a: [int; 4] = [1, 2, 3, 4]; let x = a[-0x8000_0000_0000_0000];",
+        "a: [int; 4] = [1, 2, 3, 4]; a[-0x8000_0000_0000_0000] = 1;",
+        "a: [int; 4] = [1, 2, 3, 4]; a[0xFFFF_FFFF_FFFF_FFFF] = 1;"}) {
     auto r = semaCheck(inMain(stmt));
     EXPECT_FALSE(r.Ok) << stmt;
     EXPECT_NE(r.Diagnostics.find("does not fit in 'int'"), std::string::npos)
@@ -612,8 +612,8 @@ TEST(SizedTypes, AWideLiteralConvertsAsAnUnsigned) {
 
 TEST(SizedTypes, TheSizedTypesTakeEightByteSlots) {
   // A fixed-size array's element size is the type's slot: 8 bytes for every
-  // numeric type, 1 for bool and char, so `u8[3]` is three 8-byte slots and
-  // initializes from three elements like `int[3]`.
-  expectOk(inMain("a: u8[3] = [1, 2, 3]; b: f16[2] = [0.5, 1.5]; "
-                  "c: unsigned[1] = [0]; n = a.len() + b.len() + c.len();"));
+  // numeric type, 1 for bool and char, so `[u8; 3]` is three 8-byte slots and
+  // initializes from three elements like `[int; 3]`.
+  expectOk(inMain("a: [u8; 3] = [1, 2, 3]; b: [f16; 2] = [0.5, 1.5]; "
+                  "c: [unsigned; 1] = [0]; n = a.len() + b.len() + c.len();"));
 }

@@ -4592,12 +4592,37 @@ void Sema::adoptLateImpls(size_t late, const PendingInstantiation &base) {
       LateImpls[i].Base = base;
 }
 
+ast::Type *Sema::cellPattern(ast::Type *p) {
+  std::vector<int64_t> lengths;
+  ast::Type *elem = p;
+  ast::Qualifier held;
+  while (auto *f = elem ? ast::dyn_cast<ast::FixedArrayType>(elem) : nullptr) {
+    lengths.push_back(f->getLength());
+    held = f->getElemQual();
+    elem = f->getElementType();
+  }
+  if (lengths.empty())
+    return p;
+  // The element's `atomic`, written (`[atomic T; 2]`) or resolved.
+  if (auto *q = ast::dyn_cast<ast::QualifiedType>(elem);
+      held.isUnique() && q && q->getQualifier().Form == ast::QualForm::Atomic) {
+    held = q->getQualifier();
+    elem = q->getInnerType();
+  }
+  if (held.Form != ast::QualForm::Atomic || !elem)
+    return p;
+  for (auto it = lengths.rbegin(); it != lengths.rend(); ++it)
+    elem = Ctx.getFixedArrayType(elem, *it);
+  return Ctx.getQualifiedType(held, elem);
+}
+
 bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
                       const StringSet &typeParams,
                       StringMap<ast::Type *> &bindings,
                       InferenceConflict &conflict) {
   if (!pattern || !actual)
     return true;
+  pattern = cellPattern(pattern);
   // A `None` argument says nothing about a type parameter (#394): it is the
   // absent value of whatever optional the parameter turns out to be.  One
   // left open by it must be written (`first<int>(None)`).
@@ -4611,10 +4636,10 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
   // `(shared Node) -> int`, #368), T is the plain type, as the form is the
   // pattern's.
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(pattern)) {
-    // `atomic T` and `atomic T[2]` are the cell where T is a number
-    // (resolveQualifiedAnnotation): given a cell, a place's or an `atomic`
-    // result, T binds to what it holds, as `first<int>(a)` writes it
-    // (#435).
+    // `atomic T`, and `[atomic T; 2]` as cellPattern writes it, are the
+    // cell where T is a number (resolveQualifiedAnnotation): given a cell,
+    // a place's or an `atomic` result, T binds to what it holds, as
+    // `first<int>(a)` writes it (#435).
     if (auto *at = ast::dyn_cast<ast::AtomicType>(actual);
         at && qt->getQualifier().Form == ast::QualForm::Atomic) {
       ast::Type *inner = qt->getInnerType();
@@ -4741,10 +4766,10 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
   }
 
   if (auto *at = ast::dyn_cast<ast::ArrayType>(pattern)) {
-    // A fixed-size array or a slice passed for a slice (`view T[]`) gives
+    // A fixed-size array or a slice passed for a slice (`view [T]`) gives
     // its element type.
-    // Its elements' form is the element's (#368): `view T[]` against a
-    // `shared Node[2]` binds T to `shared Node`.
+    // Its elements' form is the element's (#368): `view [T]` against a
+    // `[shared Node; 2]` binds T to `shared Node`.
     if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(actual))
       return unifyTypes(
           at->getElementType(),
@@ -4759,7 +4784,7 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
   }
 
   if (auto *pf = ast::dyn_cast<ast::FixedArrayType>(pattern)) {
-    // `T[2]` (`view T[2]`) against a fixed-size array gives its element
+    // `[T; 2]` (`view [T; 2]`) against a fixed-size array gives its element
     // type, in its form, as a slice pattern does (#435).  Another length is
     // the argument check's.
     if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(actual))
@@ -5055,7 +5080,7 @@ ast::Type *Sema::literalPartsRetyped(ast::Expr *e) {
 ast::Type *Sema::typeLiteralParts(ast::Expr *e, ast::Type *want) {
   want = literalSlot(want);
   // A tuple or an array literal, of literals alone too, goes by its parts:
-  // @p want may be as written (`u8[]` of `fn put<U>(xs: view u8[], u: U)`),
+  // @p want may be as written (`[u8]` of `fn put<U>(xs: view [u8], u: U)`),
   // which the literal's own check does not take for a slice.
   auto *al = ast::dyn_cast<ast::ArrayLiteralExpr>(e);
   auto *lit = ast::dyn_cast<ast::TupleLiteralExpr>(e);
@@ -5065,7 +5090,7 @@ ast::Type *Sema::typeLiteralParts(ast::Expr *e, ast::Type *want) {
   if (al) {
     ast::Type *slot = want ? ast::stripOptional(want) : nullptr;
     ast::Type *elem = nullptr;
-    // (A slice is as written here, `T[]`: a resolved one is no array's
+    // (A slice is as written here, `[T]`: a resolved one is no array's
     // element, and no parameter's pattern.)
     if (auto *ft = slot ? ast::dyn_cast<ast::FixedArrayType>(slot) : nullptr)
       elem = ft->getElementType();
@@ -5131,7 +5156,7 @@ bool Sema::inferTypeArgs(const std::string &templateName,
   };
   // A cell of an array, typed as its handle for this (it is never read
   // whole), goes to a parameter that is a cell, which takes the handle as
-  // it does once the instance is known (an `atomic T[2]` takes T from it,
+  // it does once the instance is known (an `[atomic T; 2]` takes T from it,
   // unifyTypes); any other parameter would read it, which is refused before
   // anything is made.  (A bare `T` is either, as above.)
   bool cellsOk = true;
@@ -5248,7 +5273,7 @@ bool Sema::inferTypeArgs(const std::string &templateName,
   // A literal of numbers takes the type the rest give its part of the
   // parameter, as an operator's literal operand takes the other operand's:
   // typed again against it, which it can be, as it reads and moves nothing
-  // (`mem::replace(xs[0], 5)` with `xs: u8[2]` is `mem::replace<u8>`), and
+  // (`mem::replace(xs[0], 5)` with `xs: [u8; 2]` is `mem::replace<u8>`), and
   // taken into it as into any slot (its elements into a tuple's cells); a
   // tuple literal holding one is then of the type its elements have.  Its
   // own type binds what the rest leave open, before the slot does (an

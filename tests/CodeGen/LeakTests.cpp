@@ -58,13 +58,13 @@ TEST(Leak, StrOfInt) {
   g.expectNoLeaks("StrOfInt");
 }
 
-// -- int[n] array literal (samples/leak-check/04)
+// -- [int; n] array literal (samples/leak-check/04)
 
 TEST(Leak, IntArrayLiteral) {
   LeakGuard g;
   auto r = compileAndRun(R"(
     fn main() -> int {
-      a: int[3] = [1, 2, 3];
+      a: [int; 3] = [1, 2, 3];
       return 0;
     }
   )");
@@ -78,7 +78,7 @@ TEST(Leak, ObjArray) {
   LeakGuard g;
   auto r = compileAndRun(R"(
     fn main() -> int {
-      arr: Obj[1] = ["x"];
+      arr: [Obj; 1] = ["x"];
       return 0;
     }
   )");
@@ -534,7 +534,7 @@ TEST(Leak, MatchOnBorrowedFieldBox) {
 TEST(Leak, CallRootedSubscriptReceiver) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    fn makeArr() -> Str[3] { return [Str(1), Str(2), Str(3)]; }
+    fn makeArr() -> [Str; 3] { return [Str(1), Str(2), Str(3)]; }
     fn makeStr() -> Str { return "a" + "b"; }
     fn main() -> int {
       x: Str = makeArr()[0];
@@ -549,7 +549,7 @@ TEST(Leak, CallRootedSubscriptReceiver) {
 }
 
 // Array / tuple arguments to user-defined METHODS.  A by-value parameter
-// holding references (a tuple, a `Str[2]`) is the method's own copy, whose
+// holding references (a tuple, a `[Str; 2]`) is the method's own copy, whose
 // references it releases on exit; a slice parameter borrows the caller's
 // array.  Every argument form (local, literal, call result, field) is
 // released exactly once.
@@ -558,9 +558,9 @@ TEST(Leak, RefTypedArgsToUserMethods) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Bag {
-      xs: int[2];
-      view fn sum(ys: view int[]) -> int { return ys[0] + ys[1]; }
-      view fn names(ns: Str[2]) -> int { ns[1] = "m"; return ns.len(); }
+      xs: [int; 2];
+      view fn sum(ys: view [int]) -> int { return ys[0] + ys[1]; }
+      view fn names(ns: [Str; 2]) -> int { ns[1] = "m"; return ns.len(); }
       view fn first(t: (int, Str)) -> Str { return t.1.clone(); }
       view fn own() -> int { return self.sum(self.xs); }     // field argument
     }
@@ -568,10 +568,10 @@ TEST(Leak, RefTypedArgsToUserMethods) {
     impl Bag {
       fn __init__() { self.xs = [1, 2]; }
     }
-    fn mk() -> int[2] { return [10, 20]; }
+    fn mk() -> [int; 2] { return [10, 20]; }
     fn main() -> int {
       b: Bag = Bag();
-      v: int[2] = [3, 4];
+      v: [int; 2] = [3, 4];
       io::println(Str<int>(b.sum(v)));                         // local argument
       io::println(Str<int>(v.len()));                          // local still alive
       io::println(Str<int>(b.sum([5, 6])));                    // literal argument

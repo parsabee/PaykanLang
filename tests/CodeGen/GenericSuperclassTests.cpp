@@ -59,7 +59,7 @@ fn main() -> int {
   let a = IntBox(1, 2);
   let n = Named("hi");
   io::println(show(a) + " / " + n.describe() + " / " + n.get());
-  let items: Base<int>[2] = [IntBox(3, 4), Base(7)];
+  let items: [Base<int>; 2] = [IntBox(3, 4), Base(7)];
   io::println(items[0].describe() + " / " + items[1].describe());
   match items[0] {
     x: view IntBox { io::println("an intbox " + Str(x.w)); }
@@ -181,7 +181,7 @@ class Circle extn shapes::Shape<float> {
   view fn area() -> float { return 3.0 * self.size * self.size; }
 }
 class Twice<T is Copyable> extn shapes::Scaled<T>;
-fn total(xs: view shapes::Shape<int>[]) -> int {
+fn total(xs: view [shapes::Shape<int>]) -> int {
   t = 0;
   i = 0;
   while i < xs.len() {
@@ -193,7 +193,7 @@ fn total(xs: view shapes::Shape<int>[]) -> int {
 fn main() -> int {
   let c = Circle(2.0);
   let t = Twice(4, 5);
-  let all: shapes::Shape<int>[2] = [shapes::Square(2), Twice(7, 1)];
+  let all: [shapes::Shape<int>; 2] = [shapes::Square(2), Twice(7, 1)];
   io::println(Str(c.area()) + " " + Str(t.area()) + " " + t.name() + " " +
               Str(total(all)) + " " + all[0].name());
   return 0;

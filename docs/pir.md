@@ -53,7 +53,7 @@ Paykan types lower as: `int`→`i64`, `float`→`f64`, `bool`→`bool`,
 `Str`, and the optional of one)→`box` when stored (variable, field,
 parameter, return value, array or tuple element) and `obj` when used
 as a raw receiver.  A `T?` of a reference type is a `box` that may be `null`.
-A fixed-size array `T[n]` is `mem` storage holding its `n` elements one after
+A fixed-size array `[T; n]` is `mem` storage holding its `n` elements one after
 another, each laid out as its type is stored (8 bytes for an `i64`, `f64` or
 `box`, 1 for a `bool` or a `char`, an optional's size, a row's `mem`):
 `int[3]` is `mem(24, 8)`, `bool[2]` is `mem(2, 1)`, `int[2][3]` is
@@ -1174,7 +1174,7 @@ CodeGen enforced, now in one place.
   `PaykanAtomic_exchange`, and `x.compareExchange(e, d)`
   `PaykanAtomic_compare_exchange` with the address of a slot holding
   `e`, whose `i64` is `cast` to the `bool`; the slot's value, the one
-  found on a failure, is then stored back to `e`.  An `atomic T[n]` place
+  found on a failure, is then stored back to `e`.  An `[atomic T; n]` place
   holds the handle of `PaykanAtomicArray_new(n, kind)`, whose elements
   the same operations reach with an index (`PaykanAtomicArray_load`,
   `_store`, `_add`, `_exchange`, `_compare_exchange`, and `f...` for a

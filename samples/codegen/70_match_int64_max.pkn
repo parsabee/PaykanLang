@@ -96,7 +96,7 @@ fn uns(n: unsigned) -> int {
 }
 
 // Arms that continue and break a loop.
-fn loop(xs: int[6]) -> int {
+fn loop(xs: [int; 6]) -> int {
   seen = 0;
   for i in 0..6 {
     match xs[i] {
@@ -109,7 +109,7 @@ fn loop(xs: int[6]) -> int {
   return seen;
 }
 
-fn row(name: Str, f: (int) -> int, xs: int[6]) {
+fn row(name: Str, f: (int) -> int, xs: [int; 6]) {
   out = move name;
   for i in 0..6 { out = out + " " + Str(f(xs[i])); }
   io::println(out);

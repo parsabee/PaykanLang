@@ -208,7 +208,7 @@ TEST(SizedTypes, PrintingAndParsing) {
 TEST(SizedTypes, UnsignedParsesRefuseEverySign) {
   LeakGuard g;
   auto r = compileAndRun(wrapMain(R"(
-    signs: Str[4] = ["+1", "-0", "+0", "-1"];
+    signs: [Str; 4] = ["+1", "-0", "+0", "-1"];
     i = 0;
     while i < signs.len() {
       s: view = signs[i];
@@ -289,7 +289,7 @@ TEST(SizedTypes, SizedValuesInAggregatesGenericsAndMatch) {
                     "class Box<T is Copyable> { v: T; }\n"
                     "impl Box<T> { fn __init__(v: T) { self.v = v; } "
                     "view fn get() -> T { return self.v; } }\n"
-                    "fn sum(xs: view u16[3]) -> u16 { t: u16 = 0; i = 0; "
+                    "fn sum(xs: view [u16; 3]) -> u16 { t: u16 = 0; i = 0; "
                     "while i < 3 { t = t + xs[i]; i = i + 1; } return t; }\n"
                     "fn bump(n: inout u8) { n = n + 1; }\n" +
                     wrapMain(R"(
@@ -299,9 +299,9 @@ TEST(SizedTypes, SizedValuesInAggregatesGenericsAndMatch) {
     io::println(Str(p.r));
     t = (unsigned(-1), i8(-5), f16(0.1));
     io::println(t.toString() + " " + Str(t == (unsigned(-1), i8(-5), f16(0.1))));
-    xs: u16[3] = [65535, 1, 2];
+    xs: [u16; 3] = [65535, 1, 2];
     io::println(Str(sum(xs)));
-    ys: f16[2] = [0.1, 0.2];
+    ys: [f16; 2] = [0.1, 0.2];
     io::println(Str(ys[0] + ys[1]));
     b = Box<u8>(200);
     io::println(Str(b.get() + 100));
@@ -353,7 +353,7 @@ fn main() -> int {
               + " " + Str(0x8000_0000_0000_0000));
   let top: unsigned = 0x8000_0000_0000_0000;
   io::println(Str(top > 1) + " " + Str(top / 2));
-  let arms: unsigned[6] = [0, 1, 0x7FFF_FFFF_FFFF_FFFF, 0x8000_0000_0000_0000,
+  let arms: [unsigned; 6] = [0, 1, 0x7FFF_FFFF_FFFF_FFFF, 0x8000_0000_0000_0000,
                            0xFFFF_FFFF_FFFF_FFFF, 7];
   for i in 0..6 { io::println(arm(arms[i])); }
   let f: f32 = 18446744073709551615;

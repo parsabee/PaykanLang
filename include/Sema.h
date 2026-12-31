@@ -899,7 +899,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// Whether @p e is a literal of literals holding a number (`5`, `(7,
   /// 8)`, `[1, 2]`, `(1, "a")`): it reads and moves nothing, so an inferred
   /// call types it again after the other arguments, against the type they
-  /// give its parameter (`mem::replace(xs[0], 5)` with `xs: u8[2]`), as an
+  /// give its parameter (`mem::replace(xs[0], 5)` with `xs: [u8; 2]`), as an
   /// operator's literal operand takes the other operand's.
   static bool isLiteralOfNumbers(const ast::Expr *e);
   /// Whether @p e holds a literal of numbers nothing else in it gives a
@@ -918,7 +918,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   ast::Type *literalPartsRetyped(ast::Expr *e);
   /// Adds to @p out the names in @p t where inference can bind a type
   /// parameter (unifyTypes): a named type, and the parts of a slice, fixed
-  /// array, qualified type (`atomic T[2]` among them), result's value,
+  /// array, qualified type (`[atomic T; 2]` among them), result's value,
   /// tuple, optional, function or generic type.
   static void inferableNames(ast::Type *t, StringSet &out);
   /// Whether @p types name every one of @p params where inference can bind
@@ -1076,6 +1076,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// `char`, an enum whose variants hold nothing, or a fixed-size array of
   /// them.
   static bool isAtomicContents(ast::Type *ty);
+  /// Why @p q may not be written over the array (or slice) @p inner, which
+  /// is a value: its elements' form goes in its brackets, and the array is
+  /// shared or locked in a `mem::Box`; empty when @p inner is no array.
+  static std::string arrayQualifierRefusal(ast::Qualifier q, ast::Type *inner);
   /// Error at @p loc (and false) when @p name was moved.  @p owner: the
   /// scope that declares it, where the current one does not reach it (a
   /// capture, checked in the lambda's body against the moves of the body
@@ -1418,10 +1422,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   bool lostSuperclassMismatch(ast::Type *dst, ast::Type *srcTy) const;
 
   // An array or tuple literal flowing into a slot whose element types it
-  // must take: `[1, 2]` into `int?[]` and `(1, "a")` into `(int?, Str)` box
+  // must take: `[1, 2]` into `[int?]` and `(1, "a")` into `(int?, Str)` box
   // their primitives (Expr::CoercedType), a `None` element takes the slot's
   // `T?` (`(None, 1)` into `(Node?, int)`), and nested literals are adopted
-  // recursively (`[("a", 1), ("b", n)]` into `(Str, int?)[]`).  The literal
+  // recursively (`[("a", 1), ("b", n)]` into `[(Str, int?)]`).  The literal
   // is retyped to hold the destination's types at those positions.  Returns
   // the literal's (possibly new) type; @p srcTy otherwise.
   ast::Type *adoptLiteralElements(ast::Type *dst, ast::Type *srcTy,
@@ -1569,7 +1573,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   enum class PartKind {
     TypeArgument, // `List<shared Node>`
     TupleElement, // `(int, shared Node)`, `(mutex Node, int)`
-    ArrayElement, // `shared Node[4]`, `shared Node[]`
+    ArrayElement, // `[shared Node; 4]`, `[shared Node]`
     FunctionPart, // `(shared Node) -> shared mutable Node`
     // No part: a whole place's type, a trait requirement's parameter or
     // result, as checkBoundArgument looks at it (checkRequirement).  Its
@@ -1660,12 +1664,6 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   size_t PartBase = 0;
   size_t SlotBase = 0;
   bool inTypePart() const { return PartFrames.size() > PartBase; }
-  /// `shared X[n]` (or `shared X[]`, through optionals) as the array of
-  /// `shared X` it is (#368): resolved @p ty with @p q on its innermost
-  /// elements, or nullptr when it is no array of references, or (@p failed
-  /// set, and reported) when the elements' own qualifier does not join.
-  ast::Type *qualifyElements(ast::Qualifier q, ast::Type *ty,
-                             ast::SourceLocation loc, bool &failed);
   /// Whether qualifier @p q may be written on a part of @p kind; else
   /// reports why at @p loc.
   bool checkPartQualifier(ast::Qualifier q, PartKind kind,
@@ -1708,12 +1706,12 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
 
   // -- Arrays (docs/language/09-arrays.md)
   //
-  // A fixed-size array `T[n]` is a value, of scalars, enums, references,
-  // values or other such arrays; a slice `T[]` is a `view` or `inout`
+  // A fixed-size array `[T; n]` is a value, of scalars, enums, references,
+  // values or other such arrays; a slice `[T]` is a `view` or `inout`
   // parameter's type only.
 
   /// Set around the resolveType of a `view` or `inout` parameter's type:
-  /// only there is `T[]` (a slice) a type.
+  /// only there is `[T]` (a slice) a type.
   bool SliceAllowed = false;
   /// Set around the resolveType of a local's annotation, a parameter's type
   /// and a result's (allowFuture): only there is `future T` a type.
@@ -1733,7 +1731,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// it has an initializer: only there can a length be `_` (inferred).
   bool InferredLengthAllowed = false;
   /// The most elements a fixed-size array holds, counted across its rows
-  /// (`int[2][3]` holds 6).
+  /// (`[[int; 3]; 2]` holds 6).
   static constexpr int64_t kMaxFixedArrayElements = 16384;
   /// The bytes @p ty takes inline in a fixed-size array; -1 when it cannot
   /// be an element (yet) or holds over kMaxFixedArrayElements elements.
@@ -2034,7 +2032,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     ast::Type *visitInto(ast::Expr *e, ast::Type *expected, bool soft = false) {
       // A literal flowing into a cell makes a new one holding it, so it
       // takes the contents' type (#434), as a declaration's initializer
-      // does: `[0; 4]` into an `atomic u8[4]` is a `u8[4]`.
+      // does: `[0; 4]` into an `[atomic u8; 4]` is a `[u8; 4]`.
       if (ast::isa<ast::ArrayLiteralExpr>(e) || isNumericLiteral(e))
         expected = S.cellContents(expected);
       S.SoftExpectation =
@@ -3532,7 +3530,7 @@ private:
   std::unordered_map<const ast::Decl *, std::vector<const ast::ImplDecl *>>
       RejectedBlocks;
   /// @p im as it is written, `impl Conv<Undefined> for Box<T>` or
-  /// `impl Box<T is Nope>`; an `is` entry's as `is Conv<T[]>`.
+  /// `impl Box<T is Nope>`; an `is` entry's as `is Conv<[T]>`.
   std::string writtenBlock(const ast::ImplDecl *im) const;
   /// Why @p ty does not implement @p trait when a block of its template
   /// that would give it was refused (RejectedBlocks, or RefusedImpls by
@@ -4272,7 +4270,7 @@ private:
   /// The traits of the module's templates' blocks, each once, at its block,
   /// once every type of the module is declared and before any instance's
   /// copy is checked: what no instance changes (`Conv<Other<Node>>`,
-  /// `Conv<T[]>`), as a bound's are (checkBoundTrait).  A block that fails
+  /// `Conv<[T]>`), as a bound's are (checkBoundTrait).  A block that fails
   /// is refused (RefusedImpls): its copies are follow-ons.
   bool checkBlockTraits();
   /// Whether every name in the type annotation @p ann names a type: one of
@@ -4535,9 +4533,9 @@ private:
   /// of @p params, for what resolveType finds wrong whatever the parameters
   /// are, in the order it looks: a part that names none, resolved (a copy)
   /// as every use resolves it (`(A, Other<Node>)`); a form no type
-  /// argument takes (`A[]`, `A[4]`, `atomic (A, int)`, `atomic Other<A>`,
+  /// argument takes (`[A]`, `[A; 4]`, `atomic (A, int)`, `atomic Other<A>`,
   /// `atomic A?`, `atomic Self` of a trait's requirement, `mutex Gen<A>`,
-  /// `mutex A`, `shared (A, int)`, `(view shared A) -> int`, `A[3] !
+  /// `mutex A`, `shared (A, int)`, `(view shared A) -> int`, `[A; 3] !
   /// err::Status`, a function value where `Hashable` is needed); a template,
   /// by its name and arity; and the bounds that the template's arguments naming
   /// no parameter, or an object, do not meet (`cl::HashMap<float, A>`,
@@ -4556,8 +4554,8 @@ private:
   /// or another (an array, `atomic`), each the optional of one too.
   enum class BoundShape { Param, Object, Value, Function, Other };
   BoundShape boundShape(const ast::Type *ann) const;
-  /// The error for `atomic` of @p type, which is no number, `bool` or
-  /// `char`, nor a fixed array of them; with how an object crosses threads
+  /// The error for `atomic` of @p type, which is no number, `bool`, `char`
+  /// or enum without fields; with how an object crosses threads
   /// when it is one (@p object).
   static std::string notAtomicContentsError(const std::string &type,
                                             bool object);
@@ -5540,7 +5538,7 @@ private:
   /// The type arguments of the template instance whose code is being
   /// checked (#368), or nullptr in the program's own code.  In a template's
   /// code a reference whose Copyable form a type argument gave (a `T` with
-  /// T = `shared Node`, Qualifier::FromArgument; an element of a `T[]`) is
+  /// T = `shared Node`, Qualifier::FromArgument; an element of a `[T]`) is
   /// cloned and moved as its copy, the same object, and a `view` passes the
   /// form on to the template it calls; in the program's own code `s.clone()`
   /// of a `shared` variable is its class's clone.
@@ -5776,6 +5774,11 @@ private:
     ast::Type *Second = nullptr;
   };
 
+  /// The pattern @p p as unifyTypes and the argument checks match a cell
+  /// by: `[atomic T; 2]`, an array of cells where T is a number, as `atomic`
+  /// over the array of Ts (`[[atomic T; 3]; 2]` over `[[T; 3]; 2]`); any
+  /// other pattern as it is.
+  ast::Type *cellPattern(ast::Type *p);
   /// Structural unification of a template parameter type @p pattern (which
   /// may mention type parameters as ClassType stubs) against a canonical
   /// argument type @p actual, extending @p bindings.  Returns false, filling
@@ -5916,7 +5919,7 @@ public:
 
   /// How run() checks the program's entry point, `main` (#132).  A module
   /// that is imported, or analysed on its own, needs none; a program that is
-  /// built or run needs `fn main() -> int` or `fn main(args: view Str[]) ->
+  /// built or run needs `fn main() -> int` or `fn main(args: view [Str]) ->
   /// int`.
   enum class EntryPoint {
     None,       ///< no check (the default; imported modules)

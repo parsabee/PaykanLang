@@ -1884,7 +1884,7 @@ private:
   }
   /// Whether an argument @p e is passed as a value held in memory: not one
   /// that becomes a new `atomic` cell where it is passed (a box), as a
-  /// plain array given to an `atomic T[n]` parameter does.
+  /// plain array given to an `[atomic T; n]` parameter does.
   bool isMemArg(ast::Expr *e) const {
     return !e->getNewAtomicCell() && ast::isMemType(argType(e));
   }

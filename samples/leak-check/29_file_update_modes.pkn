@@ -49,7 +49,7 @@ import ::error as err;
 // The path of the scratch file `name`: in the first argument's directory
 // (the samples harnesses pass a fresh one per run, `// args: {tmpdir}`, so
 // parallel runs never share a file), else in /tmp.
-fn scratchPath(args: view Str[], name: Str) -> Str {
+fn scratchPath(args: view [Str], name: Str) -> Str {
   if args.len() > 1 {
     return args[1] + "/" + name;
   }
@@ -93,7 +93,7 @@ fn show(path: view Str) {
   }
 }
 
-fn main(args: view Str[]) -> int {
+fn main(args: view [Str]) -> int {
   let w = scratchPath(args, "pkn_update_w.txt");
   fill(w, "old\n");
   match io::open(w, io::Mode::WriteUpdate) {

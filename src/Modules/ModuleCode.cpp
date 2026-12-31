@@ -297,8 +297,8 @@ struct Held {
   pir::Type Ty = pir::Type::Void; ///< a Value's
 };
 
-/// Where the name of what a cell holds ends in @p rest: at its length or a
-/// suffix, a type argument's brackets aside.
+/// Where the name of what a cell holds ends in @p rest: at a suffix or at
+/// the end of the array element it is, a type argument's brackets aside.
 size_t cellNameEnd(std::string_view rest) {
   size_t depth = 0, i = 0;
   for (; i < rest.size(); ++i) {
@@ -306,7 +306,7 @@ size_t cellNameEnd(std::string_view rest) {
       ++depth;
     else if (rest[i] == '>' && depth > 0)
       --depth;
-    else if (depth == 0 && (rest[i] == '[' || rest[i] == '?'))
+    else if (depth == 0 && (rest[i] == '?' || rest[i] == ';' || rest[i] == ']'))
       break;
   }
   return i;
@@ -336,19 +336,46 @@ bool namesCell(std::string_view rest, const DescribedTypes &types) {
          among(types.Enums, name);
 }
 
-/// Whether the IFACE type @p type is a cell and nothing more: `atomic` and
-/// the name of what it holds, then the one length of a cell of an array
-/// (`atomic int`, `atomic int[4]`, `atomic $m::Tag`), behind the qualifiers
-/// a template writes before its type argument, if it has any (`atomic
-/// atomic int[2]`, an `atomic T`; `@shared atomic int[2]`, the argument of
-/// a `Slot<shared T>`).  A suffix after a cell is no part of it: `atomic
-/// int?[2]` is an array, of optional handles.
+/// The element of the IFACE fixed-size array @p type (`[E; N]`), or
+/// nothing when @p type is none: its length is the digits after its last
+/// "; ", before its closing bracket.
+std::optional<std::string_view> fixedArrayElement(std::string_view type) {
+  if (!type.starts_with('[') || !type.ends_with(']'))
+    return std::nullopt;
+  const size_t semi = type.rfind("; ");
+  if (semi == std::string_view::npos)
+    return std::nullopt;
+  const std::string_view length =
+      type.substr(semi + 2, type.size() - semi - 3);
+  if (length.empty() ||
+      !std::all_of(length.begin(), length.end(), [](char c) {
+        return std::isdigit(static_cast<unsigned char>(c)) != 0;
+      }))
+    return std::nullopt;
+  return type.substr(1, semi - 1);
+}
+
+/// Whether the whole IFACE type @p type is one cell: `atomic` and the name
+/// of what it holds (`atomic int`, `atomic $m::Tag`), or an array of cells,
+/// its cells written inside its brackets (`[atomic int; 4]`, `[[atomic int;
+/// 3]; 2]`), which is one cell of its numbers.
+bool cellOnly(std::string_view type, const DescribedTypes &types) {
+  if (std::optional<std::string_view> elem = fixedArrayElement(type))
+    return cellOnly(*elem, types);
+  if (!namesCell(type, types))
+    return false;
+  type.remove_prefix(std::string_view("atomic ").size());
+  const size_t name = cellNameEnd(type);
+  return name > 0 && name == type.size();
+}
+
+/// Whether the IFACE type @p type is a cell and nothing more (cellOnly),
+/// behind the qualifiers a template writes before its type argument, if it
+/// has any (`atomic atomic int`, an `atomic T`; `@shared atomic int`, the
+/// argument of a `Slot<shared T>`).  A suffix after a cell is no part of
+/// it: `atomic int?` is an optional handle, and `[atomic int?; 2]` an array
+/// of them.
 bool isCell(std::string_view type, const DescribedTypes &types) {
-  static constexpr std::string_view kAtomic = "atomic ";
-  const auto nameEnd = cellNameEnd;
-  const auto names = [&](std::string_view rest) {
-    return namesCell(rest, types);
-  };
   static constexpr std::string_view kQualifiers[] = {
       "atomic ", "shared mutable ", "mutex ", "shared "};
   for (bool qualified = true; qualified;) {
@@ -356,7 +383,7 @@ bool isCell(std::string_view type, const DescribedTypes &types) {
     // The `@` of a type argument's own qualifier.
     if (type.starts_with('@'))
       type.remove_prefix(1);
-    if (names(type))
+    if (namesCell(type, types))
       break; // the cell itself, not a qualifier before it
     for (std::string_view q : kQualifiers)
       if (type.starts_with(q)) {
@@ -365,21 +392,7 @@ bool isCell(std::string_view type, const DescribedTypes &types) {
         break;
       }
   }
-  if (!names(type))
-    return false;
-  type.remove_prefix(kAtomic.size());
-  const auto digit = [](char c) {
-    return std::isdigit(static_cast<unsigned char>(c)) != 0;
-  };
-  const size_t name = nameEnd(type);
-  if (name == 0)
-    return false;
-  type.remove_prefix(name);
-  if (type.empty())
-    return true;
-  // The one length, the cell's own.
-  return type.size() > 2 && type.front() == '[' && type.back() == ']' &&
-         std::all_of(type.begin() + 1, type.end() - 1, digit);
+  return cellOnly(type, types);
 }
 
 /// How a value of the IFACE type @p type is held (sema::pirType,
@@ -387,21 +400,20 @@ bool isCell(std::string_view type, const DescribedTypes &types) {
 /// floating-point one in an `f64`, `bool`, `char` and `void` in their own,
 /// `Str`, `Obj` and a class @p types describes in a `box`, an enum without
 /// payloads in an `i64`; a struct, a tagged union, a tuple, a fixed-size
-/// array and a function value in memory; `T[]` as a slice; the optional
+/// array and a function value in memory; `[T]` as a slice; the optional
 /// of a type held in a `box` or in memory as that type is, of one held in
-/// a scalar in its optional (`opt_i64` ...); and a cell (`atomic int`,
-/// `atomic int[4]`, one cell of four elements) by its handle, a `box`, so
-/// its optional is one too, and an array or a slice of those what an array
-/// or a slice is; a qualified type as its type is.  Nothing for a name that
+/// a scalar in its optional (`opt_i64` ...); and a cell (`atomic int`, or
+/// `[atomic int; 4]`, one cell of four numbers) by its handle, a `box`, so
+/// its optional is one too, and an array or a slice of cell handles what
+/// an array or a slice is; a qualified type as its type is.  Nothing for a name that
 /// is none of these (one the interface does not describe).
 std::optional<Held> heldAs(std::string_view type, const DescribedTypes &types) {
   using pir::Type;
-  // Before the suffixes: the length of `atomic int[4]` is the cell's, and
-  // so is the one of `shared atomic int[4]`, which is no array of anything.
+  // Before the brackets: `[atomic int; 4]` is one cell, not an array.
   if (isCell(type, types))
     return Held{Held::Value, Type::Box};
   // A qualified type is held as its type is (`shared Node` as `Node`, a
-  // `box`; `shared Node[4]` as an array): the qualifier says who may write
+  // `box`): the qualifier says who may write
   // it, not how it is held.
   for (bool qualified = true; qualified;) {
     qualified = false;
@@ -418,26 +430,9 @@ std::optional<Held> heldAs(std::string_view type, const DescribedTypes &types) {
         break;
       }
   }
-  // A tuple's or a function type's name starts with its parenthesis: what
-  // follows the matching one says which (` -> R` a function type's), and
-  // whether the name is a slice or an array of it, or its optional.
-  if (type.starts_with('(')) {
-    size_t depth = 0, close = std::string_view::npos;
-    for (size_t i = 0; i < type.size() && close == std::string_view::npos; ++i)
-      if (type[i] == '(')
-        ++depth;
-      else if (type[i] == ')' && --depth == 0)
-        close = i;
-    if (close == std::string_view::npos)
-      return std::nullopt;
-    const std::string_view rest = type.substr(close + 1);
-    if (!rest.starts_with(" ->") && rest.ends_with("[]"))
-      return Held{Held::Slice};
-    return Held{Held::Memory};
-  }
-  if (type.ends_with("[]"))
-    return Held{Held::Slice};
-  if (type.ends_with(']')) // `T[N]`
+  // A tuple's or a function type's name starts with its parenthesis: either
+  // is held in memory, and so is its optional.
+  if (type.starts_with('('))
     return Held{Held::Memory};
   if (type.ends_with('?')) {
     // No optional is of an optional (Sema refuses `T??`): the type inside
@@ -454,6 +449,11 @@ std::optional<Held> heldAs(std::string_view type, const DescribedTypes &types) {
       return std::nullopt;
     return Held{Held::Value, optional};
   }
+  // `[E; N]` an array, in memory; `[E]` a slice.
+  if (fixedArrayElement(type))
+    return Held{Held::Memory};
+  if (type.starts_with('[') && type.ends_with(']'))
+    return Held{Held::Slice};
   static const std::pair<std::string_view, Type> kBuiltins[] = {
       {names::kTypeInt, Type::I64},   {names::kTypeI8, Type::I64},
       {names::kTypeI16, Type::I64},   {names::kTypeI32, Type::I64},

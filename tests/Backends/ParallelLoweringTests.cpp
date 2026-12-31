@@ -601,7 +601,7 @@ fn @main() -> i64 {
 // A dot product: the bounds checks call the runtime's panic, which does not
 // make a body heavy.
 //
-//   fn dot(xs: view float[], ys: view float[]) -> float {
+//   fn dot(xs: view [float], ys: view [float]) -> float {
 //     s = 0.0;
 //     parallel for i in 0..xs.len() { s += xs[i] * ys[i]; }
 //     return s;

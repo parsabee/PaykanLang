@@ -33,7 +33,7 @@ In detail:
 | Category | Types | Storage | On assignment / passing |
 |----------|-------|---------|--------------------------|
 | **Value** | `int`, `float`, `bool`, `char`, the sized numeric types (`u8`, `f32`, …, each in an 8-byte slot), `enum`, and their optionals `int?`, `float?`, `bool?`, `char?`, `u8?` | Stack / register (inline in a field) | Copied bit-for-bit; independent thereafter |
-| **Array** | `T[n]` of any element type | Inline in the variable, the field or the enclosing array | Elements copied when Copyable (`shared` elements, and the `shared` references their structs hold, retained); moved otherwise |
+| **Array** | `[T; n]` of any element type | Inline in the variable, the field or the enclosing array | Elements copied when Copyable (`shared` elements, and the `shared` references their structs hold, retained); moved otherwise |
 | **Tuple** | `(T1, T2, ...)` of any element types | Inline in the variable, the field or the enclosing array or tuple | Elements copied when Copyable (`shared` elements, and the `shared` references their structs hold, retained); moved otherwise |
 | **Struct** | `struct Name { ... }` of any field types | Inline, like a tuple of its fields | Fields copied when Copyable (`shared` references retained); moved otherwise |
 | **Function value** | `(T1, T2) -> R`: a lambda or a named function | Inline, 16 bytes: the code's address and a reference to its closure, a heap object holding the captured variables (copied when the lambda is made; none when nothing is captured) | Moved: the code and the closure go together; the captures are released with the closure |
@@ -506,7 +506,7 @@ another does.
   ([Copyable](06-traits.md#copyable)).
 - **Move-only** values are a unique reference (a `T`, a class's reference without
   `shared`), a `Str`, a container (`collections::List<T>`, `memory::Buffer<T>`, of numbers
-  too), an `atomic` cell (`atomic int`, `atomic T[n]`: it is the storage it names, so a copy
+  too), an `atomic` cell (`atomic int`, `[atomic T; n]`: it is the storage it names, so a copy
   would be a second cell), a [future](19-concurrency.md#futures-future-t), and every struct, tuple, array, optional or enum
   holding one.
 
@@ -988,7 +988,7 @@ through it: `concat` appends to it in place, where `s + "b"` reads `s` and makes
 string. A `shared Str` is read only (`'s' is immutable (a 'shared Str'; write 'shared
 mutable Str' to change it); 'concat' is not a 'view fn'`).
 
-An array `T[n]` is a value, not an object: it has no box and no count of its own, and lives
+An array `[T; n]` is a value, not an object: it has no box and no count of its own, and lives
 where its variable or field does, inline in the stack frame, in the object or in the value
 holding it (a struct, a tuple, an optional). How it treats its
 **elements** depends on the element type:

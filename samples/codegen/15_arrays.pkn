@@ -6,7 +6,7 @@
 //         expressions, constant and non-constant elements, array in while
 //         loop (manual iteration), multi-element str concat from subscript
 //         results, bool array elements, float array elements, inferred
-//         lengths (`T[_]`), 2D arrays (`T[n][m]`) and slices of rows,
+//         lengths (`T[_]`), 2D arrays (`[T; n][m]`) and slices of rows,
 //         Str.concat() via vtable.
 // Exercises: array literals (primitive constant, primitive non-constant,
 //            object), subscripts (int, float, bool, Str, class), len() on
@@ -45,7 +45,7 @@ impl Labeled {
 
 // ---- Helper functions -------------------------------------------------------
 
-fn sumArray(a: view int[]) -> int {
+fn sumArray(a: view [int]) -> int {
   total: int = 0;
   i: int = 0;
   while i < a.len() {
@@ -55,15 +55,15 @@ fn sumArray(a: view int[]) -> int {
   return total;
 }
 
-fn firstStr(a: view Str[]) -> view Str {
+fn firstStr(a: view [Str]) -> view Str {
   return a[0];
 }
 
-fn makePoints() -> Point[3] {
+fn makePoints() -> [Point; 3] {
   return [Point(1, 2), Point(3, 4), Point(5, 6)];
 }
 
-fn concatAll(a: view Str[]) -> Str {
+fn concatAll(a: view [Str]) -> Str {
   result: Str = "";
   i: int = 0;
   while i < a.len() {
@@ -74,8 +74,8 @@ fn concatAll(a: view Str[]) -> Str {
 }
 
 // matMul: multiply two 2x2 int matrices (slices of rows of two)
-fn matMul(A: view int[2][], B: view int[2][]) -> int[2][2] {
-  C: int[2][2] = [[0; 2]; 2];
+fn matMul(A: view [[int; 2]], B: view [[int; 2]]) -> [[int; 2]; 2] {
+  C: [[int; 2]; 2] = [[0; 2]; 2];
   i: int = 0;
   while i < C.len() {
     j: int = 0;
@@ -101,7 +101,7 @@ fn matMul(A: view int[2][], B: view int[2][]) -> int[2][2] {
 fn main() -> int {
   // --- 1. Int array literal (constant elements) ------------------------------
   io::println("=== int array ===");
-  let nums: int[5] = [10, 20, 30, 40, 50];
+  let nums: [int; 5] = [10, 20, 30, 40, 50];
   io::println(Str(nums.len()));          // 5
   io::println(Str<int>(nums[0]));            // 10
   io::println(Str(nums[2]));            // 30
@@ -109,13 +109,13 @@ fn main() -> int {
 
   // --- 2. Float array literal -----------------------------------------------
   io::println("=== float array ===");
-  let fs: float[3] = [1.5, 2.5, 3.5];
+  let fs: [float; 3] = [1.5, 2.5, 3.5];
   io::println(Str(fs.len()));            // 3
   io::println(Str<float>(fs[1]));            // 2.5
 
   // --- 3. Bool array literal ------------------------------------------------
   io::println("=== bool array ===");
-  let bs: bool[4] = [1 == 1, 1 == 0, 1 == 1, 1 == 1];
+  let bs: [bool; 4] = [1 == 1, 1 == 0, 1 == 1, 1 == 1];
   io::println(Str(bs.len()));            // 4
   io::println(Str<bool>(bs[0]));             // True
   io::println(Str(bs[1]));             // False
@@ -123,7 +123,7 @@ fn main() -> int {
 
   // --- 4. Str array literal (object array) ----------------------------------
   io::println("=== str array ===");
-  let words: Str[3] = ["hello", "world", "paykan"];
+  let words: [Str; 3] = ["hello", "world", "paykan"];
   io::println(Str(words.len()));         // 3
   io::println(words[0]);                      // hello
   io::println(words[1]);                      // world
@@ -131,14 +131,14 @@ fn main() -> int {
 
   // --- 5. Method call on Str array element ----------------------------------
   io::println("=== str element method ===");
-  let strs: Str[_] = ["foo", "bar", "baz"];
+  let strs: [Str; _] = ["foo", "bar", "baz"];
   io::println(strs[0].toString());            // foo
   io::println(Str<int>(strs[1].len()));    // 3
   io::println(Str(strs[2].len()));   // 3
 
   // --- 6. User-class array --------------------------------------------------
   io::println("=== Point array ===");
-  let pts: Point[3] = [Point(0, 0), Point(3, 4), Point(6, 8)];
+  let pts: [Point; 3] = [Point(0, 0), Point(3, 4), Point(6, 8)];
   io::println(Str<int>(pts.len()));           // 3
   io::println(pts[0].toString());             // (0,0)
   io::println(pts[1].toString());             // (3,4)
@@ -151,44 +151,44 @@ fn main() -> int {
 
   // --- 8. len() -------------------------------------------------------------
   io::println("=== len ===");
-  let a1: int[_] = [1, 2, 3];
-  let a2: int[_] = [1, 2, 3, 4, 5, 6, 7];
+  let a1: [int; _] = [1, 2, 3];
+  let a2: [int; _] = [1, 2, 3, 4, 5, 6, 7];
   io::println(Str(a1.len()));            // 3
   io::println(Str<int>(a2.len()));            // 7
 
   // --- 9. Array as function parameter (a slice) ------------------------------
   io::println("=== array param ===");
-  let data: int[5] = [1, 2, 3, 4, 5];
+  let data: [int; 5] = [1, 2, 3, 4, 5];
   io::println(Str(sumArray(data)));     // 15
 
-  let arr2: int[3] = [10, 20, 30];
+  let arr2: [int; 3] = [10, 20, 30];
   io::println(Str<int>(sumArray(arr2)));     // 60
   io::println(Str(sumArray([7, 8])));   // 15
 
   // --- 10. Array as function return value -----------------------------------
   io::println("=== array return ===");
-  let returned: Point[3] = makePoints();
+  let returned: [Point; 3] = makePoints();
   io::println(Str(returned.len()));      // 3
   io::println(returned[0].toString());        // (1,2)
   io::println(returned[2].toString());        // (5,6)
 
   // --- 11. Str array helpers ------------------------------------------------
   io::println("=== str array helpers ===");
-  let greetings: Str[3] = ["hi", "hey", "hello"];
+  let greetings: [Str; 3] = ["hi", "hey", "hello"];
   io::println(firstStr(greetings));           // hi
   io::println(concatAll(greetings));          // hiheyhello
 
   // --- 12. Int array with non-constant elements (via variables) -------------
   io::println("=== computed int array ===");
   let base: int = 5;
-  let computed: int[4] = [base, base + 1, base + 2, base + 3];
+  let computed: [int; 4] = [base, base + 1, base + 2, base + 3];
   io::println(Str<int>(computed.len()));       // 4
   io::println(Str(computed[0]));         // 5
   io::println(Str<int>(computed[3]));         // 8
 
   // --- 13. Labeled class array with describe() calls -----------------------
   io::println("=== Labeled array ===");
-  let labels: Labeled[3] =
+  let labels: [Labeled; 3] =
       [Labeled("x", 10), Labeled("y", 20), Labeled("z", 30)];
   i: int = 0;
   while i < labels.len() {
@@ -199,15 +199,15 @@ fn main() -> int {
 
   // --- 14. Array subscript in expressions -----------------------------------
   io::println("=== subscript in expressions ===");
-  let ns: int[5] = [3, 7, 2, 8, 1];
+  let ns: [int; 5] = [3, 7, 2, 8, 1];
   io::println(Str<int>(ns[0] + ns[1]));      // 10
   io::println(Str(ns[3] - ns[2]));      // 6
   io::println(Str<bool>(ns[4] < ns[0]));     // True
 
   // --- 15. Two arrays with the same constant elements -----------------------
   io::println("=== same constant arrays ===");
-  let ia1: int[3] = [100, 200, 300];
-  let ia2: int[3] = [100, 200, 300];
+  let ia1: [int; 3] = [100, 200, 300];
+  let ia2: [int; 3] = [100, 200, 300];
   io::println(Str(ia1[0] + ia2[0]));    // 200
   io::println(Str<int>(ia1.len() + ia2.len()));  // 6
 
@@ -221,10 +221,10 @@ fn main() -> int {
 
   // --- 17. Multidimensional arrays (int[3][3]) ------------------------------
   io::println("=== 2D int array ===");
-  let row0: int[3] = [1, 2, 3];
-  let row1: int[3] = [4, 5, 6];
-  let row2: int[3] = [7, 8, 9];
-  let matrix: int[3][3] = [row0, row1, row2];
+  let row0: [int; 3] = [1, 2, 3];
+  let row1: [int; 3] = [4, 5, 6];
+  let row2: [int; 3] = [7, 8, 9];
+  let matrix: [[int; 3]; 3] = [row0, row1, row2];
   io::println(Str<int>(matrix.len()));        // 3
   io::println(Str(matrix[0][0]));        // 1
   io::println(Str<int>(matrix[1][1]));        // 5
@@ -252,9 +252,9 @@ fn main() -> int {
 
   // --- 20. Array of Str arrays (Str[2][3]) ----------------------------------
   io::println("=== 2D Str array ===");
-  let s0: Str[3] = ["a", "b", "c"];
-  let s1: Str[3] = ["d", "e", "f"];
-  let grid: Str[2][3] = [move s0, move s1];
+  let s0: [Str; 3] = ["a", "b", "c"];
+  let s1: [Str; 3] = ["d", "e", "f"];
+  let grid: [[Str; 3]; 2] = [move s0, move s1];
   io::println(Str(grid.len()));          // 2
   io::println(grid[0][0]);                    // a
   io::println(grid[1][2]);                    // f
@@ -263,9 +263,9 @@ fn main() -> int {
   // A = [[1,2],[3,4]]   B = [[5,6],[7,8]]
   // C = [[19,22],[43,50]]
   io::println("=== mat mul ===");
-  let MA: int[2][2] = [[1, 2], [3, 4]];
-  let MB: int[_][_] = [[5, 6], [7, 8]];
-  let C: int[2][2] = matMul(MA, MB);
+  let MA: [[int; 2]; 2] = [[1, 2], [3, 4]];
+  let MB: [[int; _]; _] = [[5, 6], [7, 8]];
+  let C: [[int; 2]; 2] = matMul(MA, MB);
   io::println(Str<int>(C[0][0]));   // 19
   io::println(Str(C[0][1]));   // 22
   io::println(Str<int>(C[1][0]));   // 43
@@ -273,9 +273,9 @@ fn main() -> int {
 
   // --- 22. 2D array of Point rows (Point[2][2]) ------------------------------
   io::println("=== 2D Point array ===");
-  let pr0: Point[2] = [Point(0, 0), Point(1, 0)];
-  let pr1: Point[2] = [Point(0, 1), Point(1, 1)];
-  let grid2: Point[2][2] = [move pr0, move pr1];
+  let pr0: [Point; 2] = [Point(0, 0), Point(1, 0)];
+  let pr1: [Point; 2] = [Point(0, 1), Point(1, 1)];
+  let grid2: [[Point; 2]; 2] = [move pr0, move pr1];
   io::println(Str<int>(grid2.len()));         // 2
   io::println(grid2[0][0].toString());        // (0,0)
   io::println(grid2[1][1].toString());        // (1,1)

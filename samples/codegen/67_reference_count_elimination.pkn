@@ -109,7 +109,7 @@ struct Slot {
 }
 
 class Shelf {
-  items: Slot[2];
+  items: [Slot; 2];
 }
 
 /// Replaces the shelf's first element.
@@ -139,7 +139,7 @@ fn firstName(s: shared mutable Shelf) -> Str {
 }
 
 class Bag {
-  items: Node?[2];
+  items: [Node?; 2];
 }
 
 /// Empties the bag: each element loses its holder.

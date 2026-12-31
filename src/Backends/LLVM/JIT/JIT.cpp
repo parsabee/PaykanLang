@@ -451,7 +451,7 @@ llvm::Expected<int> runModule(std::unique_ptr<llvm::Module> module,
 
   int rc;
   if (mainParamCount == 2) {
-    // main(args: view Str[]): a slice of the arguments' strings.
+    // main(args: view [Str]): a slice of the arguments' strings.
     std::vector<PaykanShared *> argv;
     argv.reserve(args.size());
     for (const auto &s : args)

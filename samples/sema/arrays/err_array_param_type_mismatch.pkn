@@ -1,5 +1,5 @@
 // ERROR: passing an int[3] to a function that expects a Str[] slice
-fn process(words: view Str[]) -> int {
+fn process(words: view [Str]) -> int {
   return 0;
 }
 

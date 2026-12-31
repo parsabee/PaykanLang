@@ -569,24 +569,31 @@ class Node { n: int; }
 fn main() -> int {
   let a: mutex char = 'a';
   let b: mutex Color = Color::Red;
-  let c: mutex int[2] = [1, 2];
+  let c: mutex [int; 2] = [1, 2];
   let d: mutex Sh = Sh::E;
   let e: mutex int? = None;
-  let f: mutex Str[2] = ["a", "b"];
+  let f: mutex [Str; 2] = ["a", "b"];
   let g: mutex mem::Box<P> = mem::Box<P>(P(1));
   let h: mutex Node? = None;
   let i: mutex Str = "s";
   return 0;
 })");
   const std::string kMutex = "error: 'mutex' holds an object, not '";
+  const std::string kArray = "error: 'mutex' cannot qualify an array, which "
+                             "is a value ('";
   EXPECT_EQ(r.ErrorCount, 6u) << r.Diagnostics;
   expectErrors(
       r, {(":7:3: " + kMutex + "char': share it as 'atomic char'").c_str(),
           (":8:3: " + kMutex + "Color': share it as 'atomic Color'").c_str(),
-          (":9:3: " + kMutex + "int[2]': share it as 'atomic int[2]'").c_str(),
+          (":9:3: " + kArray +
+           "[int; 2]'): write '[atomic int; 2]' for an array of cells, or "
+           "'mutex mem::Box<[int; 2]>' to lock it")
+              .c_str(),
           (":10:3: " + kMutex + "Sh': lock a 'mem::Box<Sh>'").c_str(),
           (":11:3: " + kMutex + "int?': lock a 'mem::Box<int?>'").c_str(),
-          (":12:3: " + kMutex + "Str[2]': hold it in a class, and lock that")
+          (":12:3: " + kArray +
+           "[Str; 2]'): write '[mutex Str; 2]' for an array of 'mutex' "
+           "elements, or 'mutex mem::Box<[Str; 2]>' to lock it")
               .c_str()});
   expectCleanLines(r, {":13:", ":14:", ":15:"});
 }
@@ -595,10 +602,11 @@ fn main() -> int {
 // qualifier, wherever it is declared: a variable, a parameter, a field or
 // a result.  `shared`, `shared mutable` and `atomic` qualify a reference,
 // `atomic` over a value being the cell instead (`atomic int`,
-// `atomic int[2]`); a `mutex` holds an object.  A value that
-// holds a reference gets the hint to box it.  (`shared Node[2]` is an array
-// of two shared references, #368: `shared` binds to the elements; `atomic`
-// covers the whole type.)  A `Str`, an optional reference and a `mem::Box`
+// `[atomic int; 2]`); a `mutex` holds an object.  A value that
+// holds a reference gets the hint to box it.  (An array's elements are
+// qualified inside its brackets, `[shared Node; 2]`, #368; a qualifier on a
+// whole array is refused, naming the box that shares it.)  A `Str`, an
+// optional reference and a `mem::Box`
 // are references and take every form; a `mem::Box` is written through
 // `get()` wherever the reference it holds is written, and read by `value()`.
 TEST(Qualifier, ValuesTakeNoQualifier) {
@@ -619,15 +627,15 @@ fn main() -> int {
   let cp: P = P(1);
   let t: shared (int, int) = (1, 2);
   let ta: atomic (int, int) = (1, 2);
-  let arr: int[2] = [1, 2];
-  let aa: atomic int[2] = [1, 2];
+  let arr: [int; 2] = [1, 2];
+  let aa: [atomic int; 2] = [1, 2];
   let l: mutex int = 1;
   let lp: mutex P = P(1);
   let lt: mutex (int, int) = (1, 2);
   let bp: atomic Pair = Pair(Node(4), 1);
   let ct: (int, Node) = (1, Node(2));
   let sm: shared mutable P = P(1);
-  let san: atomic Node[2] = [Node(1), Node(2)];
+  let san: atomic [Node; 2] = [Node(1), Node(2)];
   return 0;
 })");
   EXPECT_EQ(r.ErrorCount, 15u) << r.Diagnostics;
@@ -636,28 +644,30 @@ fn main() -> int {
       "error: 'shared mutable' qualifies a reference; '";
   const std::string kAtomic = "error: 'atomic' qualifies a reference; '";
   const std::string kMutex = "error: 'mutex' holds an object, not '";
+  const char *const kAtomicArray =
+      ":26:3: error: 'atomic' cannot qualify an array, which is a value "
+      "('[Node; 2]'): write '[atomic Node; 2]' for an array of 'atomic' "
+      "elements, or 'atomic mem::Box<[Node; 2]>' to share it frozen";
   expectErrors(
-      r, {(":4:19: " + kShared + "(int, int)' is a value").c_str(),
-          (":5:6: " + kShared + "P' is a value").c_str(),
-          (":7:1: " + kShared + "int' is a value").c_str(),
-          (":10:3: " + kShared + "int' is a value").c_str(),
-          (":11:3: " + kShared + "bool' is a value").c_str(),
-          (":13:3: " + kAtomic + "P' is a value").c_str(),
-          (":14:3: " + kShared + "P' is a value").c_str(),
-          (":16:3: " + kShared + "(int, int)' is a value").c_str(),
-          (":17:3: " + kAtomic + "(int, int)' is a value").c_str(),
-          (":20:3: " + kMutex + "int': share it as 'atomic int'").c_str(),
-          (":21:3: " + kMutex + "P': lock a 'mem::Box<P>'").c_str(),
-          (":22:3: " + kMutex + "(int, int)': lock a 'mem::Box<(int, int)>'")
-              .c_str(),
-          (":23:3: " + kAtomic +
-           "Pair' is a value: box it ('mem::Box<Pair>') to share what it "
-           "holds")
-              .c_str(),
-          (":25:3: " + kSharedMutable + "P' is a value").c_str(),
-          (":26:3: " + kAtomic +
-           "Node[2]' is a value: hold it in a class to share what it holds")
-              .c_str()});
+      r,
+      {(":4:19: " + kShared + "(int, int)' is a value").c_str(),
+       (":5:6: " + kShared + "P' is a value").c_str(),
+       (":7:1: " + kShared + "int' is a value").c_str(),
+       (":10:3: " + kShared + "int' is a value").c_str(),
+       (":11:3: " + kShared + "bool' is a value").c_str(),
+       (":13:3: " + kAtomic + "P' is a value").c_str(),
+       (":14:3: " + kShared + "P' is a value").c_str(),
+       (":16:3: " + kShared + "(int, int)' is a value").c_str(),
+       (":17:3: " + kAtomic + "(int, int)' is a value").c_str(),
+       (":20:3: " + kMutex + "int': share it as 'atomic int'").c_str(),
+       (":21:3: " + kMutex + "P': lock a 'mem::Box<P>'").c_str(),
+       (":22:3: " + kMutex + "(int, int)': lock a 'mem::Box<(int, int)>'")
+           .c_str(),
+       (":23:3: " + kAtomic +
+        "Pair' is a value: box it ('mem::Box<Pair>') to share what it "
+        "holds")
+           .c_str(),
+       (":25:3: " + kSharedMutable + "P' is a value").c_str(), kAtomicArray});
   // A value declared plainly, including one that holds a reference.  (The
   // cells of lines 12 and 19 are a `let` of their own, which warns.)
   expectCleanLines(r, {":6:", ":9:", ":15:", ":18:", ":24:"});
@@ -717,7 +727,7 @@ fn main() -> int {
   let a: atomic Node = Node(2);
   let s: atomic Str = "s";
   let o: atomic Node? = Node(3);
-  let c: atomic int[2] = [1, 2];
+  let c: [atomic int; 2] = [1, 2];
   return a.id + s.len() + c[0];
 })");
   EXPECT_TRUE(refs.Ok) << refs.Diagnostics;

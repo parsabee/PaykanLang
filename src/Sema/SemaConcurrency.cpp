@@ -28,7 +28,7 @@ std::string at(ast::SourceLocation loc) {
 /// A value of plain parts: a number, bool, char, a result or an enum whose
 /// variants' fields are plain (a payload's reference would be counted from
 /// every iteration's thread, `E<shared mutable Node>`).  With @p cells, a
-/// part may be a cell too (`Counter[4]` with a `hits: atomic int` field):
+/// part may be a cell too (`[Counter; 4]` with a `hits: atomic int` field):
 /// the iterations reach it where it stands, by its atomic operations, as
 /// they do an `atomic` variable; one an iteration would copy is no part of
 /// it.
@@ -490,8 +490,10 @@ ast::AtomicArrayType *Sema::arrayCellArg(const ast::Expr *arg, ast::Type *ty) {
 bool Sema::checkArrayCellArg(const ast::Expr *arg, ast::AtomicArrayType *cell,
                              ast::Type *param) {
   // A template's parameter may be a cell under the qualifier it writes
-  // (`shared T` of a `Kept<atomic int[2]>`), and `atomic T` is the cell
-  // itself where T is a number (resolveQualifiedAnnotation).
+  // (`shared T` of a `Kept<[atomic int; 2]>`), and `atomic T` and `[atomic
+  // T; 2]` are the cell itself where T is a number
+  // (resolveQualifiedAnnotation, cellPattern).
+  param = param ? cellPattern(param) : param;
   if (const auto *q =
           param ? ast::dyn_cast<ast::QualifiedType>(param) : nullptr) {
     if (q->getQualifier().Form == ast::QualForm::Atomic)
@@ -3333,13 +3335,13 @@ ast::Qualifier Sema::qualifierOf(const ast::Expr *e) {
       part = st->getElemQual();
     if (!part.isUnique()) {
       // A type argument's form, in a template's code (an element of a
-      // `T[]` with T = `shared Node`).
+      // `[T]` with T = `shared Node`).
       part.FromArgument = isArgumentForm(
           part, const_cast<ast::SubscriptExpr *>(se)->getResolvedType());
       return part;
     }
     // An element of a fixed-size array (a value) follows the variable that
-    // holds the array; a slice's its array's writability (`inout T[]`).
+    // holds the array; a slice's its array's writability (`inout [T]`).
     ast::Qualifier q = qualifierOf(se->getArray());
     if (q.Form == ast::QualForm::Unique)
       q.Mutable = valueRootWritable(se->getArray());
@@ -3430,6 +3432,9 @@ std::string Sema::qualifierRefusal(ast::Qualifier q, ast::Type *inner,
     if (!bt || bt->getTypeKind() != ast::BuiltinType::Void)
       return qualifierRefusal(q, ft->getSuccessType(), false, weakDecl, code);
   }
+  // An array is a value, its elements' form in its brackets.
+  if (std::string why = arrayQualifierRefusal(q, inner); !why.empty())
+    return why;
   // A future is its one owner's, which awaits it, as the parser says of a
   // written one (`shared future int`).
   if (ast::isa<ast::TaskType>(inner))
@@ -3450,26 +3455,21 @@ std::string Sema::qualifierRefusal(ast::Qualifier q, ast::Type *inner,
   // is shared by its copies, and nothing changes it.
   if (ast::isFunctionValue(inner))
     return functionValueQualifierError(q, typeName(inner));
-  // (No box holds a fixed-size array yet.)
   const std::string boxed = "mem::Box<" +
                             (code ? code->adviceName(typeName(inner))
                                   : plainAdviceName(typeName(inner))) +
                             ">";
   const std::string value =
       "'" + typeName(inner) + "' is a value" +
-      (!sharesStorage(inner) ? ""
-       : ast::isa<ast::FixedArrayType>(inner)
-           ? ": hold it in a class to share what it holds"
+      (!sharesStorage(inner)
+           ? ""
            : ": box it ('" + boxed + "') to share what it holds");
   // A tagged union is no cell's contents, as an enum without fields is: a
   // cell holds one number, and a variant's fields are more than its tag.
-  // (So is an array of one, and `atomic Shape?` is the optional of a cell.)
+  // (`atomic Shape?` is the optional of a cell.)
   if (q.Form == ast::QualForm::Atomic) {
     ast::Type *contents = ast::stripOptional(inner);
-    const ast::Type *element = contents;
-    if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(contents))
-      element = ft->getElementType();
-    if (const auto *et = ast::dyn_cast<ast::EnumType>(element);
+    if (const auto *et = ast::dyn_cast<ast::EnumType>(contents);
         et && et->hasPayloads())
       for (size_t i = 0; i < et->getNumVariants(); ++i)
         if (et->getPayload(i))
@@ -3490,17 +3490,13 @@ std::string Sema::qualifierRefusal(ast::Qualifier q, ast::Type *inner,
     return {};
   case ast::QualForm::Mutex:
     // A lock guards an object.  A number is shared as a cell, which its
-    // atomic operations change; any other value is locked in a box (a
-    // fixed-size array or a task, which no box holds, in a class).
+    // atomic operations change; any other value is locked in a box.
     if (isValue || !ast::isRefType(inner)) {
       const std::string name = typeName(inner);
       return std::string("'") + q.spelling() + "' holds an object, not '" +
              name + "': " +
              (isAtomicContents(inner) ? "share it as 'atomic " + name + "'"
-              : ast::isa<ast::FixedArrayType>(inner) ||
-                      ast::isa<ast::TaskType>(inner)
-                  ? std::string("hold it in a class, and lock that")
-                  : "lock a '" + boxed + "'");
+                                      : "lock a '" + boxed + "'");
     }
     return {};
   }
@@ -3558,66 +3554,12 @@ std::string Sema::partQualifierRefusal(ast::Qualifier q, PartKind kind) {
                        "does not write";
     return {};
   case PartKind::ArrayElement:
-    // (An array's type says no more than one form, the elements': the
-    // array syntax that tells them apart is still to come.)
-    if (q.Form != ast::QualForm::Shared)
-      return spelled + " cannot qualify an array's element yet: an array's "
-                       "element is 'shared' or 'shared mutable' (a frozen "
-                       "object or a cell goes in a tuple's element or a "
-                       "struct's field)";
-    return {};
   case PartKind::TupleElement:
   case PartKind::FunctionPart:
   case PartKind::Whole:
     return {}; // the declaration's (qualifierRefusal)
   }
   return {};
-}
-
-ast::Type *Sema::qualifyElements(ast::Qualifier q, ast::Type *ty,
-                                 ast::SourceLocation loc, bool &failed) {
-  if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty)) {
-    ast::Type *inner = qualifyElements(q, ot->getInnerType(), loc, failed);
-    return inner ? Ctx.getOptionalType(inner) : nullptr;
-  }
-  // The innermost array's elements, joined with their own qualifier (a
-  // template's `shared T[4]` with T = `shared Node`).
-  auto element = [&](ast::Type *elem, ast::Qualifier held,
-                     ast::Qualifier &out) {
-    if (!ast::isRefType(elem))
-      return false;
-    if (joinQualifiers(q, held, out) &&
-        checkPartQualifier(out, PartKind::ArrayElement, loc))
-      return true;
-    if (!failed)
-      error(loc, std::string("'") + q.spelling() +
-                     "' cannot qualify elements held '" + held.spelling() +
-                     "': a type takes one qualifier");
-    failed = true;
-    return false;
-  };
-  if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty)) {
-    if (ast::isa<ast::FixedArrayType>(ft->getElementType())) {
-      ast::Type *inner = qualifyElements(q, ft->getElementType(), loc, failed);
-      return inner ? Ctx.getFixedArrayType(inner, ft->getLength()) : nullptr;
-    }
-    ast::Qualifier out;
-    return element(ft->getElementType(), ft->getElemQual(), out)
-               ? Ctx.getFixedArrayType(ft->getElementType(), ft->getLength(),
-                                       out)
-               : nullptr;
-  }
-  if (auto *st = ast::dyn_cast<ast::SliceType>(ty)) {
-    if (ast::isa<ast::FixedArrayType>(st->getElementType())) {
-      ast::Type *inner = qualifyElements(q, st->getElementType(), loc, failed);
-      return inner ? Ctx.getSliceType(inner) : nullptr;
-    }
-    ast::Qualifier out;
-    return element(st->getElementType(), st->getElemQual(), out)
-               ? Ctx.getSliceType(st->getElementType(), out)
-               : nullptr;
-  }
-  return nullptr;
 }
 
 bool Sema::isOwnedBinder(const ast::Expr *e) {

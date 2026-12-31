@@ -26,7 +26,7 @@ fn firstOf<T>(a: Maybe<T>, b: Maybe<T>) -> Maybe<T> {
 }
 
 /// The sum of the values in @p ms.
-fn total(ms: view Maybe<int>[]) -> int {
+fn total(ms: view [Maybe<int>]) -> int {
   sum = 0;
   for i in 0..ms.len() {
     sum += orElse(ms[i], 0);

@@ -71,7 +71,7 @@ fn show(o: int?) -> Str {
 // ---- float?, char?, bool? --------------------------------------------------
 
 // The mean of the first `count` elements of `xs`; None for none of them.
-fn mean(xs: view int[], count: int) -> float? {
+fn mean(xs: view [int], count: int) -> float? {
   if count == 0 { return None; }
   sum = 0;
   i = 0;
@@ -153,7 +153,7 @@ fn main() -> int {
   io::println("equal: " + Str<bool>(a == b));
   io::println("equal to None: " + Str(a == None));
 
-  sparse: int?[3] = [1, 2, 3];
+  sparse: [int?; 3] = [1, 2, 3];
   sparse[1] = None;
   io::print("sparse: ");
   io::print(sparse[0]);

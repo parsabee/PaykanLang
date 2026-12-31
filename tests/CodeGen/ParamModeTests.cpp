@@ -123,11 +123,11 @@ TEST(ParamMode, ViewParametersArePassedByValue) {
       if loud { s = s + Str(end); }
       return s;
     }
-    fn at<T is Copyable>(xs: view T[], i: view int) -> T { return xs[i]; }
+    fn at<T is Copyable>(xs: view [T], i: view int) -> T { return xs[i]; }
     fn main() -> int {
       let k = 3;
       c: Counter = Twice(k);
-      ns: int[2] = [4, 5];
+      ns: [int; 2] = [4, 5];
       io::println(Str(c.add(k)) + " " + Str(scale(1.5, 2)) + " " +
               name(Color::Green, True, '!') + " " + Str(at(ns, 1)) + " " +
               Str(k));
@@ -163,7 +163,7 @@ TEST(ParamMode, InoutParametersChangeTheCallersVariables) {
     }
     fn split(lo: inout int, hi: inout int, v: int) { lo, hi = (v / 10, v % 10); }
     fn readBack(n: inout int) -> int { n = 41; return n + 1; }
-    fn count<T>(xs: view T[], total: inout int) { total = total + xs.len(); }
+    fn count<T>(xs: view [T], total: inout int) { total = total + xs.len(); }
     fn main() -> int {
       k = 1; bump(k); twice(k);
       a = 1; b = 2; swap(a, b);
@@ -174,7 +174,7 @@ TEST(ParamMode, InoutParametersChangeTheCallersVariables) {
       lo = 0; hi = 0; split(lo, hi, 47);
       r = 0; s = readBack(r);
       i = 0; total = 0;
-      pair: int[2] = [1, 2];
+      pair: [int; 2] = [1, 2];
       while i < 3 { count(pair, total); i = i + 1; }
       io::println(Str(k) + " " + Str(a) + Str(b) + " " + Str(x) + " " + Str(f) +
               " " + Str(ch) + " " + Str(c == Color::Red) + " " + Str(lo) +
@@ -296,18 +296,18 @@ TEST(ParamMode, ViewParametersOfReferenceTypes) {
     }
     class Fast extn Counter;
     impl Fast { fn __init__(n: int) { __super__(n); } }
-    fn sum(c: view Counter, xs: view int[], s: view Str) -> int {
+    fn sum(c: view Counter, xs: view [int], s: view Str) -> int {
       return c.n + xs.len() + s.len() + xs[0];
     }
-    fn passOn(c: view Counter, xs: view int[]) -> int {
+    fn passOn(c: view Counter, xs: view [int]) -> int {
       return sum(c, xs, "ab");
     }
-    fn size<T>(xs: view T[]) -> int { return xs.len(); }
+    fn size<T>(xs: view [T]) -> int { return xs.len(); }
     fn main() -> int {
       c = Counter(30);
       c.tick();
-      names: Str[2] = ["a", "b"];
-      cs: Counter[3] = [Counter(1), Counter(2), Counter(3)];
+      names: [Str; 2] = ["a", "b"];
+      cs: [Counter; 3] = [Counter(1), Counter(2), Counter(3)];
       io::println(Str(sum(c, [1, 2], "abc")) + " " + Str(sum(Fast(4), [5], "")) +
               " " + Str(passOn(c, [7])) + " " + Str(size(names)) +
               Str(size(cs)));
@@ -359,7 +359,7 @@ TEST(ParamMode, InoutParametersOfReferenceTypes) {
     fn clear(o: inout Counter?) { o = None; }
     fn fill(o: inout Counter?) { o = Counter(5); }
     fn pair(t: inout (int, Str)) { t = (t.0 + 1, t.1 + "?"); }
-    fn refill(xs: inout int[]) { xs[1] = xs[0] + 8; xs[0] = xs.len(); }
+    fn refill(xs: inout [int]) { xs[1] = xs[0] + 8; xs[0] = xs.len(); }
     fn seen(c: inout Counter, other: shared mutable Counter) -> int {
       c = Counter(0);
       return other.n;
@@ -383,7 +383,7 @@ TEST(ParamMode, InoutParametersOfReferenceTypes) {
       fill(o);
       t = (1, "t");
       pair(t);
-      xs: int[2] = [1, 7];
+      xs: [int; 2] = [1, 7];
       refill(xs);
       y: shared mutable = Counter(4);
       z = y;
@@ -448,7 +448,7 @@ TEST(LocalBorrow, ViewLocalsOfReferenceTypes) {
       c: Counter = Fast(3);
       v: view = c;
       s: view = "abc";
-      xs: view int[2] = [4, 5];
+      xs: view [int; 2] = [4, 5];
       o: view Counter? = c;
       kind = "plain";
       match v { f: view Fast { kind = "fast " + Str(f.n); } _ { } }
@@ -475,10 +475,10 @@ TEST(LocalBorrow, LiteralsHoldTheirElements) {
     class Named { name: Str; n: int; }
     impl Named {
       view fn pair() -> (Str, int) { return (self.name + "!", self.n); }
-      view fn sizes() -> int[2] { return [self.name.len(), self.n]; }
+      view fn sizes() -> [int; 2] { return [self.name.len(), self.n]; }
     }
     fn tup(s: view Str) -> (Str, int) { return (s + "", s.len()); }
-    fn arr(k: view int) -> int[3] { return [k; 3]; }
+    fn arr(k: view int) -> [int; 3] { return [k; 3]; }
     fn wrap(n: Node) -> (Node, (Node, int)) { return (n.clone(), (move n, 1)); }
     fn main() -> int {
       t = tup(Str(12));
@@ -547,7 +547,7 @@ TEST(LocalBorrow, InoutLocalsWriteThrough) {
       ht: inout = h.total;
       ht = 5;
       h.addTo(3);
-      xs: int[2] = [1, 2];
+      xs: [int; 2] = [1, 2];
       ys: inout = xs;
       ys[1] = 3;
       ys = [ys[1], 8];
@@ -987,7 +987,7 @@ TEST(BorrowedResult, ViewResultsAreRead) {
       fn __init__(n: int) { self.n = n; }
     }
     class Box {
-      c: Counter; xs: int[2];
+      c: Counter; xs: [int; 2];
       view fn peek() -> view Counter { return self.c; }
       view fn first() -> view int { return self.xs[0]; }
     }

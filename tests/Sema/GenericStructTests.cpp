@@ -119,7 +119,7 @@ fn main() -> int {
   b.set(Pair(5, 6));
   h = Holder(9);
   h.p.a = 10;
-  bs: Box<int>[2] = [Box(1), Box(2)];
+  bs: [Box<int>; 2] = [Box(1), Box(2)];
   bs[1].v = 7;
   t = (Pair(1.5, 'c'), Box(True));
   n: int = firstOf(f).len();
@@ -177,7 +177,7 @@ fn main() -> int {
   q: Pair = Pair(1, 2);
   r: Plain<int> = Plain<int>(1);
   s = Plain<int>(1);
-  b: Bad<int[2]> = Bad<int[2]>([1, 2]);
+  b: Bad<[int; 2]> = Bad<[int; 2]>([1, 2]);
   return 0;
 }
 )");
@@ -187,7 +187,7 @@ fn main() -> int {
                 "arguments (write 'Pair<...>')",
                 "'Plain' is not a generic struct and takes no type arguments",
                 "'Plain' is not generic and takes no type arguments"});
-  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics; // `Bad<int[2]>` is fine
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics; // `Bad<[int; 2]>` is fine
 }
 
 TEST(GenericStruct, Inference) {

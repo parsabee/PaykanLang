@@ -115,7 +115,7 @@ TEST(Archetype, ACopyOutOfABorrowIsReported) {
   auto r =
       semaCheck(R"(class Box<T> { v: T; view fn get() -> T { return self.v; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
-fn first<T>(xs: view T[]) -> T { return xs[0]; }
+fn first<T>(xs: view [T]) -> T { return xs[0]; }
 fn keep<T>(x: view T) -> T { let k = x; return k; }
 fn sink<T>(x: T) -> int { return 0; }
 fn pass<T>(x: view T) -> int { return sink(x); }
@@ -210,13 +210,13 @@ TEST(Archetype, ACopyableArgumentsFormIsCopiedOutOfABorrow) {
   auto r = semaCheck(R"(class Node { v: int; }
 class Box<T is Copyable> { v: T; view fn get() -> T { return self.v; } }
 impl Box<T is Copyable> { fn __init__(v: T) { self.v = move v; } }
-fn first<T is Copyable>(xs: view T[]) -> T { return xs[0]; }
+fn first<T is Copyable>(xs: view [T]) -> T { return xs[0]; }
 fn keep<T is Copyable>(x: view T) -> T { let k = x; return k; }
 fn main() -> int {
   s: shared mutable Node = Node(1);
   let b = Box<shared mutable Node>(s);
   let g = b.get();
-  let a: shared mutable Node[2] = [s, s];
+  let a: [shared mutable Node; 2] = [s, s];
   let t = first<shared mutable Node>(a);
   let k = keep<shared mutable Node>(s);
   return g.v + t.v + k.v;
@@ -292,7 +292,7 @@ impl R<U> {
 class Needs<X is Copyable> { x: X; }
 class Holder<B> { n: Needs<B>?; }
 fn sig<A, B>(x: Needs<B>?) -> int { return 0; }
-fn three<T>(v: T) -> T[3] { return [v; 3]; }
+fn three<T>(v: T) -> [T; 3] { return [v; 3]; }
 fn cap<T>(key: T) -> () -> int { return fn() -> int => count(key); }
 fn count<T>(x: view T) -> int { return 1; }
 fn twice(x) => (x, x);
@@ -310,7 +310,7 @@ fn main() -> int { return 0; }
        "'Needs', which needs it",
        ":8:14: error: 'B' is not 'Copyable': declare 'B is Copyable' for "
        "'Needs', which needs it",
-       ":9:37: error: 'T' is not 'Copyable': declare 'T is Copyable' to "
+       ":9:39: error: 'T' is not 'Copyable': declare 'T is Copyable' to "
        "repeat it",
        ":10:62: error: 'T' is not 'Copyable': declare 'T is Copyable' to "
        "capture it",
@@ -464,7 +464,7 @@ fn main() -> int { return 0; }
 TEST(Archetype, AConditionalIsEachOfItsBranches) {
   auto once = semaCheck(R"(class Node { v: int; }
 fn m(x: Node, c: bool, d: bool) -> int { let y = if c then x else if d then x else x; return 0; }
-fn n(xs: Node[2], c: bool) -> int { let z = if c then xs[0] else xs[0]; return z.v; }
+fn n(xs: [Node; 2], c: bool) -> int { let z = if c then xs[0] else xs[0]; return z.v; }
 fn main() -> int { return m(Node(1), True, False) + n([Node(1), Node(2)], True); }
 )");
   EXPECT_EQ(count(once.Diagnostics, "cannot copy 'x'"), 1u) << once.Diagnostics;
@@ -513,7 +513,7 @@ impl Cloneable for Box<T>;
 impl Box<T> { fn dup(x: T) -> (T, T) { return (x, x); } }
 class Need<U is Hashable> { u: U; }
 fn f<T is Hashable>(n: view Need<shared T>, x: T) -> (T, T) { return (x, x); }
-fn g<T is Cloneable>(xs: view T[]) -> (T, T) { let c = xs[0].clone(); return (c, c); }
+fn g<T is Cloneable>(xs: view [T]) -> (T, T) { let c = xs[0].clone(); return (c, c); }
 fn keys<K is Hashable & Copyable, V>(k: shared K, v: V) -> (V, V) { return (v, v); }
 fn main() -> int { return 0; }
 )");

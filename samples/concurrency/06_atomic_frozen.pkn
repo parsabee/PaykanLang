@@ -14,7 +14,7 @@ class Limits {
 class Config {
   name: Str;
   limits: Limits;
-  weights: float[4];
+  weights: [float; 4];
 }
 
 // A frozen configuration, shared read-only by every task: no counts inside.

@@ -490,7 +490,7 @@ TEST(AtomicFloat, ACompareExchangeThatFailsWritesTheValueFound) {
   discard(c);
 }
 
-// -- `atomic T[n]`
+// -- `[atomic T; n]`
 
 TEST(AtomicArray, IsUsedByElementAndFreedByItsLastHandle) {
   TrackingHeap heap;

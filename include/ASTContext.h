@@ -229,10 +229,10 @@ public:
   ClassType *getStrTy() const { return StrTy; }
 
   /// Return the canonical FixedArrayType of @p length elements of type
-  /// @p elemTy (`int[3]`), creating it on first use.  @p elemTy must itself
+  /// @p elemTy (`[int; 3]`), creating it on first use.  @p elemTy must itself
   /// be canonical (a builtin singleton, a registered ClassType/EnumType, or
   /// another canonical type), so that type identity is pointer identity.
-  /// @p elemQual is the elements' qualifier (#368): `shared Node[4]`.
+  /// @p elemQual is the elements' qualifier (#368): `[shared Node; 4]`.
   FixedArrayType *getFixedArrayType(Type *elemTy, int64_t length,
                                     Qualifier elemQual = {});
   /// The canonical slice of @p elemTy (see ast::SliceType); Sema-internal.

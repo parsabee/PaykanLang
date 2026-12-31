@@ -391,7 +391,7 @@ TEST(Poison, AClassThatLostItsSuperclassMismatchesNoClass) {
                      "  y: Animal? = Puppy();\n"
                      "  x = Puppy();\n"
                      "  n = adopt(Puppy());\n"
-                     "  a: Animal[2] = [Puppy(), Animal()];\n"
+                     "  a: [Animal; 2] = [Puppy(), Animal()];\n"
                      "  l = collections::List<Animal>();\n"
                      "  l.push(Puppy());\n"
                      "  return n;\n"

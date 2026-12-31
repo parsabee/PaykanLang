@@ -49,7 +49,7 @@ TEST(FunctionType, LambdasNamedFunctionsAndCalls) {
       g = square;
       h = twice(fn(x: int) -> int { return x + n; });
       k: (int) -> int = fn(x: int) -> int { return x; };
-      fs: ((int) -> int)[2] = [square, fn(x: int) -> int { return x + n; }];
+      fs: [(int) -> int; 2] = [square, fn(x: int) -> int { return x + n; }];
       b = Button("ok", fn(l: Str) { io::println(l + s); });
       b.onClick("clicked ");
       o = Op("add", fn(a: int, b: int) -> int { return a + b; });
@@ -85,13 +85,13 @@ TEST(FunctionType, CapturesAreCopiedAndReleased) {
       shared fn make() -> () -> int { return fn() -> int { return self.n + 1; }; }
       shared fn adder() -> (int) -> void { return fn(d: int) { self.n = self.n + d; }; }
     }
-    fn makeAdders(base: int) -> ((int) -> int)[2] {
+    fn makeAdders(base: int) -> [(int) -> int; 2] {
       return [fn(x: int) -> int { return x + base; }, fn(x: int) -> int { return x * base; }];
     }
     fn compose(f: (int) -> int, g: (int) -> int) -> (int) -> int {
       return fn(x: int) -> int { return g(f(x)); };
     }
-    fn mapAll(xs: view int[], f: (int) -> int) -> int {
+    fn mapAll(xs: view [int], f: (int) -> int) -> int {
       total = 0;
       i = 0;
       while i < xs.len() { total = total + f(xs[i]); i = i + 1; }   // a copy out of the view
@@ -100,7 +100,7 @@ TEST(FunctionType, CapturesAreCopiedAndReleased) {
     fn describe(n: shared Node) -> (Str) -> Str {
       p = P(1, 2);
       t = (Named(n, "t"), 0);
-      xs: int[2] = [3, 4];
+      xs: [int; 2] = [3, 4];
       return fn(prefix: Str) -> Str {
         inner = fn() -> int { return p.x + t.0.label.len() + xs[1]; };
         return prefix + n.toString() + Str(inner()) + t.0.node.toString();
@@ -198,7 +198,7 @@ TEST(FunctionType, ValuesHeldInPlaceCrossTheCall) {
       byView = fn(p: view P) -> int { return p.x + p.name.len(); };
       byInout = fn(p: inout P) { p.x = p.x * 10; p.name = "changed"; };
       tup = fn(t: (int, Str)) -> (Str, int) { return (t.1.clone(), t.0); };
-      arr = fn(a: int[2], s: view Str[]) -> int[2] { return [a[1] + s.len(), a[0]]; };
+      arr = fn(a: [int; 2], s: view [Str]) -> [int; 2] { return [a[1] + s.len(), a[0]]; };
       objs = fn(n: Node, m: view Node) -> Node { return Node(n.n + m.n); };
       p = P(1, "a");
       q = byVal(p.clone());
@@ -232,13 +232,13 @@ TEST(FunctionType, CallsOfValuesWithReferenceAndMemoryResults) {
     fn mkP(x: int) -> P { return P(x, "p" + Str(x)); }
     fn mkF() -> (int) -> int { return sq; }
     fn main() -> int {
-      fs: (() -> Str)[1] = [mkS];
+      fs: [() -> Str; 1] = [mkS];
       a = fs[0]();
       io::println(fs[0]());
       io::println(fs[0]() + "!" + a);
-      ns: ((int) -> Node)[1] = [mkNode];
+      ns: [(int) -> Node; 1] = [mkNode];
       io::println(Str(ns[0](3).get()) + " " + Str(ns[0](4).v));
-      ps: ((int) -> P)[1] = [mkP];
+      ps: [(int) -> P; 1] = [mkP];
       p = ps[0](7);
       t: ((int) -> Str, int) = (fn(x: int) -> Str { return "t" + Str(x); }, 0);
       io::println(p.name + " " + Str(p.x) + " " + t.0(8) + " " + Str(mkF()(5)) + " " + ps[0](1).name);
@@ -333,7 +333,7 @@ TEST(FunctionType, FunctionValuesAreValues) {
       v = square;
       swapIn(v);
       io::println(Str(v(2)) + " " + Str(callView(v)));
-      fs: ((int) -> int)[3] = [square, adder(1), cube];
+      fs: [(int) -> int; 3] = [square, adder(1), cube];
       t = (fs[1], 7);
       return t.0(t.1);
     }
@@ -386,7 +386,7 @@ class Button {
 }
 struct Op { name: Str; run: (int, int) -> int; }
 fn makeCounter(start: int) -> () -> int { return fn() -> int { return start + 1; }; }
-fn applyAll(xs: view int[], f: view (int) -> int) -> int {
+fn applyAll(xs: view [int], f: view (int) -> int) -> int {
   t = 0; i = 0;
   while i < xs.len() { t = t + f(xs[i]); i = i + 1; }
   return t;

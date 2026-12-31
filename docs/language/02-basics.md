@@ -518,7 +518,7 @@ Output:
 
 ### Arrays
 
-`T[n]` holds exactly `n` elements of type `T`, stored in the variable itself. An array
+`[T; n]` holds exactly `n` elements of type `T`, stored in the variable itself. An array
 literal is an array of its own length. See [Arrays](09-arrays.md) for the full array system.
 
 ```pkn

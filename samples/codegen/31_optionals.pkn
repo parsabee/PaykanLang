@@ -99,7 +99,7 @@ fn main() -> int {
   io::println(s);                                // text
 
   io::println("=== array of optionals ===");
-  slots: Node?[2] = [None, Node(42)];
+  slots: [Node?; 2] = [None, Node(42)];
   slots[0] = Node(7);
   slots[1] = None;
   io::println(describe(slots[0]));               // found 7

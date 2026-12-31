@@ -42,7 +42,7 @@ fn main() -> int {
   }
   io::println(line);
 
-  let words: Str[7] = ["1", "2", "x", "3", "", "4", "5"];
+  let words: [Str; 7] = ["1", "2", "x", "3", "", "4", "5"];
   total = 0;
   i = 0;
   while i < words.len() {

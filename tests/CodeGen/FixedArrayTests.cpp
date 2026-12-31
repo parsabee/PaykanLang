@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// Fixed-size arrays, `T[n]` (docs/language/09-arrays.md): values held in `mem`
-// slots, copied whole, read and written in place.  Every test runs on the
+// Fixed-size arrays, `[T; n]` (docs/language/09-arrays.md): values held in
+// `mem` slots, copied whole, read and written in place.  Every test runs on the
 // backend the suite is built for (llvm and c) and checks zero live heap blocks.
 // The index panic is a death test in DriverTests.cpp.
 
@@ -31,11 +31,11 @@ void expectOutput(const std::string &body, const std::string &expected) {
 
 TEST(FixedArray, ElementsOfEveryScalarType) {
   expectOutput(R"(
-    xs: int[3] = [1, 2, 3];
-    fs: float[2] = [1, 2.5];
-    bs: bool[2] = [True, False];
-    cs: char[3] = ['a', 'b', 'c'];
-    es: Color[2] = [Color::Blue, Color::Red];
+    xs: [int; 3] = [1, 2, 3];
+    fs: [float; 2] = [1, 2.5];
+    bs: [bool; 2] = [True, False];
+    cs: [char; 3] = ['a', 'b', 'c'];
+    es: [Color; 2] = [Color::Blue, Color::Red];
     xs[1] = xs[0] + xs[2];
     fs[0] = fs[0] / 4.0;
     bs[1] = not bs[1];
@@ -55,10 +55,10 @@ TEST(FixedArray, ElementsOfEveryScalarType) {
 // declaring by assignment all copy the bytes.
 TEST(FixedArray, CopiesAreIndependent) {
   expectOutput(R"(
-    a: int[3] = [1, 2, 3];
+    a: [int; 3] = [1, 2, 3];
     b = a;
     b[0] = 10;
-    c: int[3] = b;
+    c: [int; 3] = b;
     c[1] = 20;
     a = c;
     a[2] = 30;
@@ -73,18 +73,18 @@ TEST(FixedArray, CopiesAreIndependent) {
 // replaces.
 TEST(FixedArray, AssignedLiteralReadsTheOldValue) {
   expectOutput(R"(
-    xs: int[3] = [1, 2, 3];
+    xs: [int; 3] = [1, 2, 3];
     xs = [xs[2], xs[0], xs[1]];
     io::println(Str(xs[0]) + " " + Str(xs[1]) + " " + Str(xs[2]));
   )",
                "3 1 2\n");
 }
 
-// `int[2][3]` is two `int[3]`s: grid[i][j] with i < 2 and j < 3.  A row is a
-// value too.
+// `[[int; 3]; 2]` is two `[int; 3]`s: grid[i][j] with i < 2 and j < 3.  A row
+// is a value too.
 TEST(FixedArray, ArraysOfArrays) {
   expectOutput(R"(
-    grid: int[2][3] = [[1, 2, 3], [4, 5, 6]];
+    grid: [[int; 3]; 2] = [[1, 2, 3], [4, 5, 6]];
     row = grid[1];
     row[0] = 40;
     grid[0] = row;
@@ -110,7 +110,7 @@ TEST(FixedArray, ArraysOfArrays) {
 // cannot change while it is in use.
 TEST(FixedArray, LocalBorrows) {
   expectOutput(R"(
-    xs: int[3] = [1, 2, 3];
+    xs: [int; 3] = [1, 2, 3];
     r: inout = xs;
     r[0] = 100;
     r = [7, 8, 9];
@@ -128,26 +128,26 @@ TEST(FixedArray, LocalBorrows) {
 TEST(FixedArray, ParametersAndResults) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    fn total(xs: view int[3]) -> int { return xs[0] + xs[1] + xs[2]; }
-    fn bumped(xs: int[3]) -> int[3] {
+    fn total(xs: view [int; 3]) -> int { return xs[0] + xs[1] + xs[2]; }
+    fn bumped(xs: [int; 3]) -> [int; 3] {
       xs[0] = xs[0] + 100;
       return xs;
     }
-    fn swap(a: inout int[3], b: inout int[3]) {
+    fn swap(a: inout [int; 3], b: inout [int; 3]) {
       tmp = a;
       a = b;
       b = tmp;
     }
-    fn unit() -> float[2][2] { return [[1, 0], [0, 1]]; }
+    fn unit() -> [[float; 2]; 2] { return [[1, 0], [0, 1]]; }
     class Stats { n: int; }
     impl Stats {
-      fn __init__(xs: view int[3]) { self.n = total(xs); }
-      view fn doubled(xs: int[3]) -> int[3] {
+      fn __init__(xs: view [int; 3]) { self.n = total(xs); }
+      view fn doubled(xs: [int; 3]) -> [int; 3] {
         return [xs[0] * 2, xs[1] * 2, self.n];
       }
     }
     fn main() -> int {
-      xs: int[3] = [1, 2, 3];
+      xs: [int; 3] = [1, 2, 3];
       ys = bumped(xs);
       io::println(Str(xs[0]) + " " + Str(ys[0]) + " " + Str(total(ys)) + " " +
               Str(total([4, 5, 6])));
@@ -178,7 +178,7 @@ TEST(FixedArray, AnElementIsAnInoutPlace) {
     import ::memory as mem;
     class Node { v: int; }
     struct P { s: Str; n: int; }
-    class Bag { items: Str[3]; }
+    class Bag { items: [Str; 3]; }
     impl Bag {
       fn __init__() { self.items = ["a", "b", "c"]; }
       fn at(i: int) -> inout Str { return self.items[i]; }
@@ -186,26 +186,26 @@ TEST(FixedArray, AnElementIsAnInoutPlace) {
     fn bump(n: inout int) { n = n + 1; }
     fn grow(s: inout Str) { s = s + "!"; }
     fn main() -> int {
-      xs: Node?[3] = [None, Node(1), None];
+      xs: [Node?; 3] = [None, Node(1), None];
       let a = mem::take(xs[1]);
       match a { n: view Node { io::print(Str(n.v)); } None { io::print("-"); } }
       match xs[1] { n: view Node { io::println(" kept"); } None { io::println(" taken"); } }
-      ns: int[2] = [1, 2];
+      ns: [int; 2] = [1, 2];
       i = 1;
       bump(ns[0]); bump(ns[i]); bump(ns[i]);
-      ps: P[2] = [P("x", 1), P("y", 2)];
+      ps: [P; 2] = [P("x", 1), P("y", 2)];
       grow(ps[1].s);
       bump(ps[0].n);
-      grid: int[2][2] = [[1, 2], [3, 4]];
+      grid: [[int; 2]; 2] = [[1, 2], [3, 4]];
       bump(grid[1][0]);
       io::println(Str(ns[0]) + Str(ns[1]) + " " + ps[1].s + Str(ps[0].n) + " " +
                   Str(grid[1][0]));
-      ss: Str[2] = ["p", "q"];
+      ss: [Str; 2] = ["p", "q"];
       e: inout Str = ss[1];
       e = e + "q";
       let old = mem::replace(ss[0], "r");
       mem::swap(ss[0], ss[1]);
-      ys: Node?[2] = [Node(5), None];
+      ys: [Node?; 2] = [Node(5), None];
       match ys[0] { n: inout Node { n = Node(n.v + 10); } None { } }
       match ys[0] { n: view Node { io::print(Str(n.v) + " "); } None { } }
       b = Bag();
@@ -223,7 +223,7 @@ TEST(FixedArray, AnElementIsAnInoutPlace) {
 
 TEST(FixedArray, IndexesComputedAtRunTime) {
   expectOutput(R"(
-    sq: int[5] = [0; 5];
+    sq: [int; 5] = [0; 5];
     i = 0;
     while i < sq.len() {
       sq[i] = i * i;
@@ -245,27 +245,27 @@ TEST(FixedArray, IndexesComputedAtRunTime) {
 // the ones it replaces.
 TEST(FixedArray, ElementsOfReferenceTypes) {
   expectOutput(R"(
-    ss: Str[3] = ["a", "b", "c"];
+    ss: [Str; 3] = ["a", "b", "c"];
     ss[1] = ss[0] + ss[2];
     ss[2] = ss[2].clone();
     copy = ss.clone();
     copy[0] = "z";
     ss = ss.clone();
     io::println(ss[0] + ss[1] + ss[2] + " " + copy[0] + copy[1]);
-    grid: Str[2][3] = [["a", "b", "c"], ["d", "e", "f"]];
+    grid: [[Str; 3]; 2] = [["a", "b", "c"], ["d", "e", "f"]];
     row = grid[1].clone();
     grid[0] = row.clone();
     grid = [grid[1].clone(), [row[2].clone(), row[1].clone(), row[0].clone()]];
     grid[1][1] = "E";
     io::println(grid[0][0] + grid[1][1] + grid[1][2] + row[1]);
-    os: Str?[2] = [None, "x"];
+    os: [Str?; 2] = [None, "x"];
     match os[1] {
       s: view Str { io::println("some " + s); }
       None { io::println("none"); }
     }
-    ts: (int, Str)[2] = [(1, "one"), (2, "two")];
+    ts: [(int, Str); 2] = [(1, "one"), (2, "two")];
     io::println(ts[1].1);
-    big: Str[6] = ["1", "2", "3", "4", "5", "6"];
+    big: [Str; 6] = ["1", "2", "3", "4", "5", "6"];
     b2 = big.clone();
     b2[5] = "x";
     r: inout = big;
@@ -296,19 +296,19 @@ TEST(FixedArray, TemporariesAndScopesLetGoOfTheirElements) {
     }
     class Kennel { first: Str; }
     impl Kennel {
-      fn __init__(dogs: view Animal[2]) { self.first = dogs[0].speak(); }
-      fn pair(extra: Str[2]) -> Str[2] { return [self.first.clone(), extra[1].clone()]; }
+      fn __init__(dogs: view [Animal; 2]) { self.first = dogs[0].speak(); }
+      fn pair(extra: [Str; 2]) -> [Str; 2] { return [self.first.clone(), extra[1].clone()]; }
     }
-    fn names() -> Str[2] { return ["ann", "bob"]; }
-    fn shout(xs: Str[2]) -> Str[2] {
+    fn names() -> [Str; 2] { return ["ann", "bob"]; }
+    fn shout(xs: [Str; 2]) -> [Str; 2] {
       xs[1] = xs[1] + "!";
       return xs;
     }
-    fn rename(xs: inout Str[2]) { xs[0] = "q"; }
-    fn find(xs: Str[5], s: Str) -> int {
+    fn rename(xs: inout [Str; 2]) { xs[0] = "q"; }
+    fn find(xs: [Str; 5], s: Str) -> int {
       i = 0;
       while i < xs.len() {
-        pair: Str[2] = [xs[i].clone(), s.clone()];
+        pair: [Str; 2] = [xs[i].clone(), s.clone()];
         if pair[0] == pair[1] {
           return i;
         }
@@ -320,7 +320,7 @@ TEST(FixedArray, TemporariesAndScopesLetGoOfTheirElements) {
       i = 0;
       hits = 0;
       while names()[0] == "ann" and i < 3 {
-        pair: Str[2] = [Str(i), "x"];
+        pair: [Str; 2] = [Str(i), "x"];
         i = i + 1;
         if i == 2 {
           continue;
@@ -337,7 +337,7 @@ TEST(FixedArray, TemporariesAndScopesLetGoOfTheirElements) {
       io::println(ns[0] + ns[1] + " " + shout(ns.clone())[1] + " " +
               Str(names().len()) + " " + Str(names()[1].len()));
       rename(ns);
-      zoo: Animal[2] = [Dog("rex"), Animal("cat")];
+      zoo: [Animal; 2] = [Dog("rex"), Animal("cat")];
       zoo[1] = Dog("fido");
       k = Kennel(zoo);
       p = k.pair(move ns);
@@ -362,28 +362,28 @@ TEST(FixedArray, TemporariesAndScopesLetGoOfTheirElements) {
 TEST(FixedArray, Fields) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    class Grid { cells: int[2][3]; tags: Str[2]; }
+    class Grid { cells: [[int; 3]; 2]; tags: [Str; 2]; }
     impl Grid {
       fn set(r: int, c: int, v: int) { self.cells[r][c] = v; }
       view fn at(r: int, c: int) -> int { return self.cells[r][c]; }
       fn rename(i: int, s: Str) { self.tags[i] = move s; }
-      view fn row(r: int) -> int[3] { return self.cells[r]; }
+      view fn row(r: int) -> [int; 3] { return self.cells[r]; }
     }
-    class Named { names: Str[6]; }
+    class Named { names: [Str; 6]; }
     impl Named {
       fn __init__() { self.names = ["a", "b", "c", "d", "e", "f"]; }
     }
-    class More extn Named { extra: Str[1]; }
+    class More extn Named { extra: [Str; 1]; }
     impl More {
       fn __init__() {
         __super__();
         self.extra = ["x"];
       }
     }
-    class Box<T> { xs: T[2]; }
+    class Box<T> { xs: [T; 2]; }
     fn mk() -> Grid { return Grid([[1, 2, 3], [4, 5, 6]], ["p", "q"]); }
-    fn total(xs: view int[3]) -> int { return xs[0] + xs[1] + xs[2]; }
-    fn clear(ts: inout Str[2]) { ts = ["", ts[0].clone()]; }
+    fn total(xs: view [int; 3]) -> int { return xs[0] + xs[1] + xs[2]; }
+    fn clear(ts: inout [Str; 2]) { ts = ["", ts[0].clone()]; }
     fn main() -> int {
       g = Grid([[1, 2, 3], [4, 5, 6]], ["p", "q"]);
       g.set(1, 2, 60);
@@ -422,15 +422,15 @@ TEST(FixedArray, Fields) {
 TEST(FixedArray, SliceParameters) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    class Counter { n: int; tags: Str[2]; }
+    class Counter { n: int; tags: [Str; 2]; }
     impl Counter {
-      fn __init__(xs: view int[]) {
+      fn __init__(xs: view [int]) {
         self.n = xs.len();
         self.tags = ["a", "b"];
       }
-      view fn total(xs: view int[]) -> int { return self.n + sum(xs); }
+      view fn total(xs: view [int]) -> int { return self.n + sum(xs); }
     }
-    fn sum(xs: view int[]) -> int {
+    fn sum(xs: view [int]) -> int {
       t = 0;
       i = 0;
       while i < xs.len() {
@@ -439,29 +439,29 @@ TEST(FixedArray, SliceParameters) {
       }
       return t;
     }
-    fn double(xs: inout int[]) {
+    fn double(xs: inout [int]) {
       i = 0;
       while i < xs.len() {
         xs[i] = xs[i] * 2;
         i = i + 1;
       }
     }
-    fn first(ss: view Str[]) -> int { return ss[0].len() + ss.len(); }
-    fn rename(ss: inout Str[], s: Str) { ss[ss.len() - 1] = move s; }
-    fn count<T>(xs: view T[]) -> int { return xs.len(); }
-    fn pass(xs: view int[]) -> int { return sum(xs) + count(xs); }
+    fn first(ss: view [Str]) -> int { return ss[0].len() + ss.len(); }
+    fn rename(ss: inout [Str], s: Str) { ss[ss.len() - 1] = move s; }
+    fn count<T>(xs: view [T]) -> int { return xs.len(); }
+    fn pass(xs: view [int]) -> int { return sum(xs) + count(xs); }
     fn main() -> int {
-      a: int[3] = [1, 2, 3];
-      b: int[5] = [1; 5];
+      a: [int; 3] = [1, 2, 3];
+      b: [int; 5] = [1; 5];
       double(a);
       io::println(Str(sum(a)) + " " + Str(sum(b)) + " " + Str(sum([10, 20])) +
               " " + Str(pass(a)) + " " + Str(count(b)));
-      ss: Str[2] = ["ab", "c"];
+      ss: [Str; 2] = ["ab", "c"];
       rename(ss, "zzz");
       io::println(Str(first(ss)) + " " + ss[1] + " " + Str(first(["hello"])));
       c = Counter(b);
       rename(c.tags, "B" + c.tags[1]);
-      grid: int[2][3] = [[1, 2, 3], [4, 5, 6]];
+      grid: [[int; 3]; 2] = [[1, 2, 3], [4, 5, 6]];
       io::println(Str(c.total(a)) + " " + Str(c.total([1])) + " " + c.tags[1] +
               " " + Str(sum(grid[1])));
       return 0;
@@ -478,7 +478,7 @@ TEST(FixedArray, SliceParameters) {
 TEST(FixedArray, OptionalElements) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    fn total(xs: view int?[]) -> int {
+    fn total(xs: view [int?]) -> int {
       t = 0;
       i = 0;
       while i < xs.len() {
@@ -491,12 +491,12 @@ TEST(FixedArray, OptionalElements) {
       return t;
     }
     fn main() -> int {
-      os: int?[3] = [1, None, 3];
+      os: [int?; 3] = [1, None, 3];
       os[0] = None;
       os[2] = os[2];
-      fs: float?[2] = [2, None];
-      bs: bool?[2] = [None, True];
-      cs: char?[1] = ['x'];
+      fs: [float?; 2] = [2, None];
+      bs: [bool?; 2] = [None, True];
+      cs: [char?; 1] = ['x'];
       copy = os;
       copy[1] = 7;
       io::println(Str(total(os)) + " " + Str(total(copy)) + " " +
@@ -534,16 +534,16 @@ TEST(FixedArray, InferredLengths) {
     impl B {
       fn __init__(n: int) { __super__(n); }
     }
-    fn fill<T is Copyable>(v: T) -> T[3] { return [v, v, v]; }
-    fn rows() -> int[2][3] { return [[1, 2, 3], [4, 5, 6]]; }
+    fn fill<T is Copyable>(v: T) -> [T; 3] { return [v, v, v]; }
+    fn rows() -> [[int; 3]; 2] { return [[1, 2, 3], [4, 5, 6]]; }
     fn main() -> int {
-      x: int[_][_] = [[1, 2, 3], [4, 5, 6]];
-      y: A[_] = [B(1), A(2), B(3)];
-      z: float[_] = fill<float>(1.5);
-      w: int[2][_] = rows();
-      let v: char[_] = ['h', 'i'];
-      f: float[_] = [1, 2];
-      copy: int[_][_] = [x[1], x[0], [7, 8, 9]];
+      x: [[int; _]; _] = [[1, 2, 3], [4, 5, 6]];
+      y: [A; _] = [B(1), A(2), B(3)];
+      z: [float; _] = fill<float>(1.5);
+      w: [[int; _]; 2] = rows();
+      let v: [char; _] = ['h', 'i'];
+      f: [float; _] = [1, 2];
+      copy: [[int; _]; _] = [x[1], x[0], [7, 8, 9]];
       io::println(Str(x.len()) + " " + Str(x[1].len()) + " " + Str(x[1][2]) + " " +
               y[0].tag() + y[1].tag() + y[2].tag() + " " + Str(z.len()) +
               Str(z[2]) + " " + Str(w[1][0]) + " " + Str(v[1]) + " " +
@@ -559,11 +559,11 @@ TEST(FixedArray, InferredLengths) {
 
 // `[v; n]` is n copies of v: a zero fills the whole array (all 16384 slots
 // of the largest), any other value is stored in every slot, and an `int`
-// into a `float[n]` is promoted.
+// into a `[float; n]` is promoted.
 TEST(FixedArray, RepeatLiteralsOfScalars) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    fn sum(xs: view int[]) -> int {
+    fn sum(xs: view [int]) -> int {
       t = 0;
       i = 0;
       while i < xs.len() {
@@ -573,7 +573,7 @@ TEST(FixedArray, RepeatLiteralsOfScalars) {
       return t;
     }
     fn main() -> int {
-      zs: int[16384] = [0; 16384];
+      zs: [int; 16384] = [0; 16384];
       zs[16383] = 5;
       io::println(Str(zs.len()) + " " + Str(zs[0]) + " " + Str(zs[8191]) + " " +
               Str(sum(zs)));
@@ -583,7 +583,7 @@ TEST(FixedArray, RepeatLiteralsOfScalars) {
       fives = [5; 5];
       io::println(Str(sum(sevens)) + " " + Str(sum(fives)) + " " +
               Str(sum([2; 3])) + " " + Str(sevens.len()));
-      fs: float[4] = [0; 4];
+      fs: [float; 4] = [0; 4];
       fs[1] = 1.5;
       gs = [2.5; 3];
       bs = [True; 5];
@@ -647,17 +647,17 @@ TEST(FixedArray, RepeatLiteralsOfReferences) {
       refs = [Ref(k); 3];
       refs[0].n.v = 43;
       io::println(Str(refs[1].n.v) + " " + Str(refs[2].n.v) + " " + Str(k.v));
-      grid: Str[3][3] = [[s + "!"; 3]; 3];
+      grid: [[Str; 3]; 3] = [[s + "!"; 3]; 3];
       grid[1][1] = "x";
       grid[2] = [grid[1][1].clone(); 3];
       io::println(grid[0][1] + grid[1][1] + grid[1][0] + grid[2][2]);
-      os: int?[4] = [None; 4];
+      os: [int?; 4] = [None; 4];
       os[2] = 5;
-      ps: float?[2] = [1; 2];
+      ps: [float?; 2] = [1; 2];
       io::println(os[0]);
       io::println(os[2]);
       io::println(ps[1]);
-      ns: Node?[3] = [None; 3];
+      ns: [Node?; 3] = [None; 3];
       ns[1] = mem::replace(nodes[0], Node(0));
       match ns[1] {
         n: view Node { io::println("node " + Str(n.v)); }
@@ -685,7 +685,7 @@ TEST(FixedArray, RepeatLiteralsOfReferences) {
     auto e = compileAndRun(std::string(R"(
       fn main() -> int {
         s = "ab";
-        grid: Str[2][2] = [["x"; 2]; 2];
+        grid: [[Str; 2]; 2] = [["x"; 2]; 2];
         xs = [)") + v + R"(; 3];
         return 0;
       }
@@ -712,9 +712,9 @@ TEST(FixedArray, StructAndVariantFields) {
   auto r = compileAndRun(R"(import ::io;
     import ::collections as cl;
     class Node { v: int; }
-    struct P { a: int[3]; names: Str[2]; }
-    struct R { nodes: Node[2]; n: int; }
-    enum Sh { Tri(sides: int[3], tags: Str[2]), Dot }
+    struct P { a: [int; 3]; names: [Str; 2]; }
+    struct R { nodes: [Node; 2]; n: int; }
+    enum Sh { Tri(sides: [int; 3], tags: [Str; 2]), Dot }
     fn bump(n: inout int) { n = n + 1; }
     fn grow(p: inout P) { p.a[2] = p.a[2] * 10; }
     fn main() -> int {
@@ -760,46 +760,46 @@ TEST(FixedArray, TupleElementsOptionalsAndTypeArguments) {
     class Bad is Raisable { view fn message() -> Str => "bad"; }
     class Holder<T is Copyable> { v: T; view fn get() -> T => self.v; }
     fn id<T>(x: T) -> T { return x; }
-    fn pick(c: bool) -> Str[2] ! Bad {
+    fn pick(c: bool) -> [Str; 2] ! Bad {
       if c { return ["p", "q"]; }
       raise Bad();
     }
-    fn mk(n: int) -> int[2]? {
+    fn mk(n: int) -> [int; 2]? {
       if n > 0 { return [n, n + 1]; }
       return None;
     }
-    fn show(o: view Str[2]?) {
-      match o { v: view Str[2] { io::println(v[0] + v[1]); } None { io::println("none"); } }
+    fn show(o: view [Str; 2]?) {
+      match o { v: view [Str; 2] { io::println(v[0] + v[1]); } None { io::println("none"); } }
     }
     fn main() -> int {
       t = (1, ["a", "b"]);
       n, names = move t;
       io::println(Str(n) + names[1]);
-      u: (int[2], Str) = ([4, 5], "u");
+      u: ([int; 2], Str) = ([4, 5], "u");
       io::println(Str(u.0[1]) + u.1);
       a = [7, 8];
-      o: int[2]? = a;
-      match o { v: int[2] { io::println(v[1]); } None { io::println(0); } }
-      match mk(3) { v: int[2] { io::println(v[0] + v[1]); } None { io::println(0); } }
-      match mk(0) { v: int[2] { io::println(v[0]); } None { io::println("none"); } }
-      so: Str[2]? = ["s", "t"];
+      o: [int; 2]? = a;
+      match o { v: [int; 2] { io::println(v[1]); } None { io::println(0); } }
+      match mk(3) { v: [int; 2] { io::println(v[0] + v[1]); } None { io::println(0); } }
+      match mk(0) { v: [int; 2] { io::println(v[0]); } None { io::println("none"); } }
+      so: [Str; 2]? = ["s", "t"];
       show(so);
       so = None;
       show(so);
       h = Holder([1, 2, 3]);
       io::println(h.get()[2]);
-      l = cl::List<Str[2]>();
+      l = cl::List<[Str; 2]>();
       l.push(["x", "yy"]);
       l.push(["zzz", "w"]);
       io::println(l.at(1)[0] + Str(l.len()));
-      m = cl::HashMap<Str, int[2]>();
+      m = cl::HashMap<Str, [int; 2]>();
       m.put("k", [10, 11]);
       io::println(m.get("k")[1]);
       let b = mem::Box(["p", "q"]);
       io::println(b.get()[1]);
       io::println(id([6, 7])[0]);
-      match pick(True) { v: Str[2] { io::println(v[1]); } !e: Bad { io::println(e.message()); } }
-      match pick(False) { v: Str[2] { io::println(v[1]); } !e: Bad { io::println(e.message()); } }
+      match pick(True) { v: [Str; 2] { io::println(v[1]); } !e: Bad { io::println(e.message()); } }
+      match pick(False) { v: [Str; 2] { io::println(v[1]); } !e: Bad { io::println(e.message()); } }
       return 0;
     }
   )");
@@ -815,15 +815,15 @@ TEST(FixedArray, TupleElementsOptionalsAndTypeArguments) {
 TEST(FixedArray, Conditionals) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    fn pick(c: bool, a: int[2], b: int[2]) -> int[2] {
+    fn pick(c: bool, a: [int; 2], b: [int; 2]) -> [int; 2] {
       return if c then a else b;
     }
-    fn mk(n: int) -> int[2] { return [n, n + 1]; }
+    fn mk(n: int) -> [int; 2] { return [n, n + 1]; }
     fn main() -> int {
       c = 2;
       k = if c > 1 then [1, 2] else [3, 4];
       io::println(Str(k[0]) + " " + Str(pick(c < 1, [1, 2], [3, 4])[0]));
-      j: int[2] = if c < 1 then mk(10) else mk(20);
+      j: [int; 2] = if c < 1 then mk(10) else mk(20);
       io::println(j[1]);
       a = ["p", "qq"];
       b = ["rrr", "s"];
@@ -909,7 +909,7 @@ TEST(FixedArray, AConditionalTakesTheJoinAsItsArmsWould) {
     }
     fn optArm(c: bool, d: bool) -> Str {
       let a = if c then (if d then [Sub()] else None) else [Base()];
-      match a { v: view Base[1] { return v[0].name(); } None { return "-"; } }
+      match a { v: view [Base; 1] { return v[0].name(); } None { return "-"; } }
     }
     fn ints(c: bool, d: bool) -> Str {
       let a = if c then (if d then [1, 2] else [3, 4]) else [None, 5];
@@ -945,17 +945,17 @@ TEST(FixedArray, AConditionalTakesTheJoinAsItsArmsWould) {
 TEST(FixedArray, BorrowedResults) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    struct Pair { names: Str[2]; n: int; }
-    fn names(p: view Pair) -> view Str[2] { return p.names; }
-    fn namesMut(p: inout Pair) -> inout Str[2] { return p.names; }
-    fn row(m: view int[2][3], i: int) -> view int[3] { return m[i]; }
-    fn rowMut(m: inout int[2][3], i: int) -> inout int[3] { return m[i]; }
-    fn total(xs: view int[3]) -> int { return xs[0] + xs[1] + xs[2]; }
-    fn fill(xs: inout int[]) { xs[0] = 100; }
+    struct Pair { names: [Str; 2]; n: int; }
+    fn names(p: view Pair) -> view [Str; 2] { return p.names; }
+    fn namesMut(p: inout Pair) -> inout [Str; 2] { return p.names; }
+    fn row(m: view [[int; 3]; 2], i: int) -> view [int; 3] { return m[i]; }
+    fn rowMut(m: inout [[int; 3]; 2], i: int) -> inout [int; 3] { return m[i]; }
+    fn total(xs: view [int; 3]) -> int { return xs[0] + xs[1] + xs[2]; }
+    fn fill(xs: inout [int]) { xs[0] = 100; }
     class Grid {
-      cells: int[3];
-      view fn r() -> view int[3] { return self.cells; }
-      fn w() -> inout int[3] { return self.cells; }
+      cells: [int; 3];
+      view fn r() -> view [int; 3] { return self.cells; }
+      fn w() -> inout [int; 3] { return self.cells; }
     }
     fn main() -> int {
       p = Pair(["ab", "c"], 1);
@@ -989,25 +989,25 @@ TEST(FixedArray, TraitRequirements) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     trait Rows {
-      view fn sum(xs: view int[]) -> int;
-      view fn second(a: int[3]) -> int;
-      view fn made() -> int[3];
-      fn put(xs: inout int[]);
-      view fn r() -> view int[3];
-      fn w() -> inout int[3];
+      view fn sum(xs: view [int]) -> int;
+      view fn second(a: [int; 3]) -> int;
+      view fn made() -> [int; 3];
+      fn put(xs: inout [int]);
+      view fn r() -> view [int; 3];
+      fn w() -> inout [int; 3];
     }
     class C is Rows {
-      cells: int[3];
-      view fn sum(xs: view int[]) -> int {
+      cells: [int; 3];
+      view fn sum(xs: view [int]) -> int {
         t = 0;
         for i in 0..xs.len() { t = t + xs[i]; }
         return t;
       }
-      view fn second(a: int[3]) -> int => a[1];
-      view fn made() -> int[3] => [1, 2, 3];
-      fn put(xs: inout int[]) { xs[0] = 42; }
-      view fn r() -> view int[3] { return self.cells; }
-      fn w() -> inout int[3] { return self.cells; }
+      view fn second(a: [int; 3]) -> int => a[1];
+      view fn made() -> [int; 3] => [1, 2, 3];
+      fn put(xs: inout [int]) { xs[0] = 42; }
+      view fn r() -> view [int; 3] { return self.cells; }
+      fn w() -> inout [int; 3] { return self.cells; }
     }
     fn through<T is Rows>(t: inout T) -> int {
       a = t.made();
@@ -1043,32 +1043,32 @@ TEST(FixedArray, ASlicesElementIsAnInoutPlace) {
       fn grow() { self.x = self.x + 1; self.name = self.name + "!"; }
     }
     fn bump(n: inout int) { n = n + 1; }
-    fn twice(xs: inout int[]) {
+    fn twice(xs: inout [int]) {
       xs[0] = xs[0] * 2;
       bump(xs[0]);
       bump(xs[xs.len() - 1]);
     }
-    fn first(xs: inout int[]) -> inout int { return xs[0]; }
-    fn viaLocal(xs: inout int[]) {
+    fn first(xs: inout [int]) -> inout int { return xs[0]; }
+    fn viaLocal(xs: inout [int]) {
       r: inout = xs[1];
       r = r + 100;
     }
-    fn swapEnds(xs: inout Node[]) { mem::swap(xs[0], xs[2]); }
-    fn takeFirst(xs: inout Node?[]) -> Node? { return mem::take(xs[0]); }
-    fn bumpFirst(xs: inout Node?[]) {
+    fn swapEnds(xs: inout [Node]) { mem::swap(xs[0], xs[2]); }
+    fn takeFirst(xs: inout [Node?]) -> Node? { return mem::take(xs[0]); }
+    fn bumpFirst(xs: inout [Node?]) {
       match xs[0] {
         n: inout Node { n = Node(n.n + 1); }
         _ { }
       }
     }
-    fn ps(xs: inout P[]) {
+    fn ps(xs: inout [P]) {
       xs[0].grow();
       bump(xs[1].x);
       old = mem::replace(xs[1].name, "new");
       xs[0].name = xs[0].name + old;
     }
-    fn fill(xs: inout int[]) { xs[0] = 9; }
-    fn rows(m: inout int[3][]) {
+    fn fill(xs: inout [int]) { xs[0] = 9; }
+    fn rows(m: inout [[int; 3]]) {
       fill(m[1]);
       bump(m[0][2]);
     }
@@ -1080,7 +1080,7 @@ TEST(FixedArray, ASlicesElementIsAnInoutPlace) {
       io::println(Str(xs[0]) + " " + Str(xs[1]) + " " + Str(xs[2]));
       ns = [Node(1), Node(2), Node(3)];
       swapEnds(ns);
-      os: Node?[2] = [Node(1), None];
+      os: [Node?; 2] = [Node(1), None];
       bumpFirst(os);
       let t = takeFirst(os);
       match t { n: view Node { io::print(Str(n.n)); } _ { } }

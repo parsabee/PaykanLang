@@ -21,7 +21,7 @@ TEST(Let, LocalsHoldValuesAndReferences) {
       let s = "n=" + Str(n);
       let p: Point = Point(1);
       let base: Obj? = Point(5);
-      let xs: int[3] = [n, 4, p.x];
+      let xs: [int; 3] = [n, 4, p.x];
       let o: int? = None;
       p.x = p.x + n;
       { let n = 10; io::println(Str(n)); }

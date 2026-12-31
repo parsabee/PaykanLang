@@ -33,7 +33,7 @@ fn below(a: char, b: char) -> bool {
   return a < b;
 }
 
-fn bits(a: char, vs: int[11], op: int) -> Str {
+fn bits(a: char, vs: [int; 11], op: int) -> Str {
   out = "";
   for i in 0..11 {
     let b = char(vs[i]);

@@ -48,7 +48,7 @@ fn main() -> int {
     x: view Animal { io::println(x.name); }
     None { io::println("empty"); }
   }
-  let any: Obj?[2] = [None, "s"];
+  let any: [Obj?; 2] = [None, "s"];
   io::println(any[0] == None and any[1] != None);
   return 0;
 }

@@ -448,7 +448,7 @@ inline constexpr const char *kPaykanPrint = "Paykan_print";
 inline constexpr const char *kPaykanPrintln = "Paykan_println";
 inline constexpr const char *kPaykanErrPrint = "Paykan_printerr";
 inline constexpr const char *kPaykanErrPrintln = "Paykan_printerrln";
-// Program arguments (the entry point's, for `main(args: view Str[])`)
+// Program arguments (the entry point's, for `main(args: view [Str])`)
 inline constexpr const char *kPaykanArgsNew = "Paykan_args_new";
 inline constexpr const char *kPaykanArgsFree = "Paykan_args_free";
 

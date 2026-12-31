@@ -586,35 +586,25 @@ std::string typeName(Type *ty) {
     }
     return s + ") -> " + qualified(fnt->getResultQual(), fnt->getReturnType());
   }
-  // An array's or a slice's elements, in their qualifier (#368): before a
-  // primary type, `shared Node[4]`; inside the parentheses of a result,
-  // whose value it qualifies, `(shared Node ! E)[]` (#519).
-  auto elements = [&](const Qualifier &q, Type *elem) {
-    std::string s = q.spelling();
-    if (s.empty())
-      return suffixed(elem);
-    if (isa<FunctionType>(elem) || isa<FallibleType>(elem) ||
-        isa<ErrorSetType>(elem))
-      return "(" + s + " " + typeName(elem) + ")";
-    return s + " " + typeName(elem);
+  // An array's or a slice's elements, in their qualifier (#368), inside its
+  // brackets: `[shared Node; 4]`, `[int ! E]`.
+  auto length = [](const FixedArrayType *f) {
+    return f->isInferred() ? std::string("_") : std::to_string(f->getLength());
   };
   if (auto *at = dyn_cast<ArrayType>(ty))
-    return suffixed(at->getElementType()) + "[]";
-  if (auto *ft = dyn_cast<FixedArrayType>(ty)) {
-    // An array of arrays is written with its first index's length first, as
-    // it is parsed: two `int[3]`s are `int[2][3]`.
-    std::string lengths;
-    Type *elem = ft;
-    Qualifier elemQual;
-    for (auto *f = ft; f; f = dyn_cast<FixedArrayType>(f->getElementType())) {
-      lengths += "[" +
-                 (f->isInferred() ? std::string("_")
-                                  : std::to_string(f->getLength())) +
-                 "]";
-      elem = f->getElementType();
-      elemQual = f->getElemQual();
-    }
-    return elements(elemQual, elem) + lengths;
+    return "[" + typeName(at->getElementType()) + "]";
+  if (auto *ft = dyn_cast<FixedArrayType>(ty))
+    return "[" + qualified(ft->getElemQual(), ft->getElementType()) + "; " +
+           length(ft) + "]";
+  // A cell of an array of numbers is an array of cells, written so:
+  // `[atomic int; 4]`, `[[atomic int; 4]; 2]`.
+  if (auto *aa = dyn_cast<AtomicArrayType>(ty)) {
+    auto cells = [&](auto &self, Type *t) -> std::string {
+      if (auto *f = dyn_cast<FixedArrayType>(t))
+        return "[" + self(self, f->getElementType()) + "; " + length(f) + "]";
+      return "atomic " + typeName(t);
+    };
+    return cells(cells, aa->getInnerType());
   }
   if (auto *ot = dyn_cast<OptionalType>(ty))
     return suffixed(ot->getInnerType()) + "?";
@@ -631,7 +621,7 @@ std::string typeName(Type *ty) {
   }
   // A slice is spelled as its parameter's type is, its mode aside.
   if (auto *st = dyn_cast<SliceType>(ty))
-    return elements(st->getElemQual(), st->getElementType()) + "[]";
+    return "[" + qualified(st->getElemQual(), st->getElementType()) + "]";
   if (auto *gt = dyn_cast<GenericType>(ty)) {
     // An annotation not resolved yet: `Box<int>`, a bound `Into<int>`.
     std::string s = gt->getName() + "<";

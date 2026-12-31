@@ -33,10 +33,10 @@ class Box<T> {
 class Scene {
   main: Shape;
   extra: Shape?;
-  all: Shape[2];
+  all: [Shape; 2];
 }
 
-fn total(shapes: view Shape[]) -> float {
+fn total(shapes: view [Shape]) -> float {
   return shapes[0].area() + shapes[1].area();
 }
 

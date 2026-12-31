@@ -108,7 +108,7 @@ TEST(Char, OrderingIsByCode) {
   auto r = compileAndRun(R"(
     import ::io;
     fn bits(a: char, op: int) -> Str {
-      codes: int[6] = [0, 1, 127, 128, 200, 255];
+      codes: [int; 6] = [0, 1, 127, 128, 200, 255];
       out = "";
       for i in 0..6 {
         b = char(codes[i]);
@@ -121,7 +121,7 @@ TEST(Char, OrderingIsByCode) {
       return out;
     }
     fn main() -> int {
-      codes: int[6] = [0, 1, 127, 128, 200, 255];
+      codes: [int; 6] = [0, 1, 127, 128, 200, 255];
       for i in 0..6 {
         a = char(codes[i]);
         io::println(bits(a, 0) + " " + bits(a, 1) + " " + bits(a, 2) + " " +

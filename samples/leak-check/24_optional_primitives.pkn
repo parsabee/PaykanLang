@@ -58,7 +58,7 @@ fn main() -> int {
   h.f = 0.5;
   h.f = None;
 
-  xs: int?[3] = [1, 2, None];
+  xs: [int?; 3] = [1, 2, None];
   xs[0] = 5;
   xs[1] = None;
 

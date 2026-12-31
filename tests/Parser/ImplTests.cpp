@@ -59,7 +59,7 @@ TEST(Impl, MalformedBlocksAreRejected) {
            "impl A { static view fn f() {} }", // static and view
            "impl A { fn f() {} ",              // unclosed
            "impl Box<int> { fn f() {} }",      // a type, not a parameter
-           "impl Box<T[2]> { fn f() {} }",
+           "impl Box<[T; 2]> { fn f() {} }",
            "impl Box<Str> { fn f() {} }",
            "impl Box<a::T> { fn f() {} }",
            "impl Box? { fn f() {} }",
@@ -83,7 +83,7 @@ TEST(Impl, TypeInPlaceOfAParameterIsLocated) {
   for (const Case &c :
        {Case{"impl Box<int> { fn f() {} }", 10, "int"},
         Case{"impl Box<Str> { fn f() {} }", 10, "Str"},
-        Case{"impl Box<T[2]> { fn f() {} }", 10, "T[2]"},
+        Case{"impl Box<[T; 2]> { fn f() {} }", 10, "[T; 2]"},
         Case{"impl Showable for Box<T, float>;", 26, "float"},
         Case{"impl Box<List<int>> { fn f() {} }", 10, "List<int>"}}) {
     auto r = parseWithDiags(std::string("class Box<T> { v: T; }\n") + c.Src +

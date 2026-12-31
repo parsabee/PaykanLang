@@ -29,7 +29,7 @@
 import ::io;
 
 // `x << n` and `x >> n` for each count, as `<<`/`>>` pairs.
-fn shifts<T>(name: Str, x: T, counts: unsigned[8]) {
+fn shifts<T>(name: Str, x: T, counts: [unsigned; 8]) {
   line = name + ":";
   for i in 0..8 {
     line = line + " " + Str(x << counts[i]) + "/" + Str(x >> counts[i]);
@@ -66,10 +66,10 @@ fn main() -> int {
 
   let top: unsigned = 0x8000_0000_0000_0000;
   let max: unsigned = 0xFFFF_FFFF_FFFF_FFFF;
-  let c8: unsigned[8] = [0, 1, 7, 8, 63, 64, top, max];
-  let c16: unsigned[8] = [0, 1, 15, 16, 63, 64, top, max];
-  let c32: unsigned[8] = [0, 1, 31, 32, 63, 64, top, max];
-  let c64: unsigned[8] = [0, 1, 63, 64, 65, 127, top, max];
+  let c8: [unsigned; 8] = [0, 1, 7, 8, 63, 64, top, max];
+  let c16: [unsigned; 8] = [0, 1, 15, 16, 63, 64, top, max];
+  let c32: [unsigned; 8] = [0, 1, 31, 32, 63, 64, top, max];
+  let c64: [unsigned; 8] = [0, 1, 63, 64, 65, 127, top, max];
   shifts("u8", u8(0x81), c8);
   shifts("u16", u16(0x8001), c16);
   shifts("u32", u32(0x8000_0001), c32);
@@ -108,7 +108,7 @@ fn main() -> int {
   io::println(Str(clear(u8(0xFF), u8(0x0F))) + " "
       + Str(clear(unsigned(0xFFFF), unsigned(0xFF))));
 
-  let bytes: u8[3] = [97, 98, 99];
+  let bytes: [u8; 3] = [97, 98, 99];
   h: unsigned = 5381;
   for i in 0..3 {
     h = ((h << 5) + h) ^ unsigned(bytes[i]);

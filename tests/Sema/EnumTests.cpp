@@ -157,7 +157,7 @@ fn main() -> int {
     a: int { }
     t: (int, Str) { }
     o: E? { }
-    k: int[3] { }
+    k: [int; 3] { }
     Q { }
     _ { }
   }
@@ -172,7 +172,7 @@ fn main() -> int {
         "one of its variants, such as 'A'",
         "7:5: error: 'E?' is not a variant of enum 'E': an arm names one of "
         "its variants, such as 'A'",
-        "8:5: error: 'int[3]' is not a variant of enum 'E': an arm names one "
+        "8:5: error: '[int; 3]' is not a variant of enum 'E': an arm names one "
         "of its variants, such as 'A'",
         "9:5: error: 'Q' is not a variant of enum 'E'\n"})
     EXPECT_NE(r.Diagnostics.find(d), std::string::npos) << d << "\n"
@@ -488,7 +488,7 @@ TEST(Enum, GenericVariantsInstantiate) {
     f = Result<int, Str>::Ok(1);
     a = b;
     a = Maybe::Nothing;
-    xs: Maybe<Str>[2] = [Maybe::Just("x"), Maybe::Nothing];
+    xs: [Maybe<Str>; 2] = [Maybe::Just("x"), Maybe::Nothing];
     o: Maybe<int>? = Maybe::Nothing;
     same = a == Maybe::Nothing;
     match a { j: Just { n: int = j.value; } Nothing { } }

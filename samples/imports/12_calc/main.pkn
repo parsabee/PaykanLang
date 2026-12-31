@@ -85,7 +85,7 @@ import calc::utils;
 // first. It is generic: `Ring<(Str, float)>` below holds the statement history,
 // and any other element type works the same way.
 class Ring<T> {
-  items: T[16];
+  items: [T; 16];
   count: int; // how many slots are in use: all of them once the buffer is full
   start: int; // index of the oldest item once the buffer is full
 
@@ -356,7 +356,7 @@ fn isOption(a: view Str) -> bool {
   return utils::startsWith(a, "-") and a.len() > 1;
 }
 
-fn main(args: view Str[]) -> int {
+fn main(args: view [Str]) -> int {
   quiet = False;
   runDemo = True;
   nexprs = 0;

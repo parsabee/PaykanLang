@@ -50,7 +50,7 @@ fn main() -> int {
   let head = Node(10);
   head.next = Node(11);        // field owns the temporary
   head.next = None;            // releases Node(11)
-  xs: Node?[3] = [None, Node(20), None];
+  xs: [Node?; 3] = [None, Node(20), None];
   xs[1] = None;                // releases Node(20)
   xs[2] = Node(21);            // destroyed with the array
   s: Str? = "str";

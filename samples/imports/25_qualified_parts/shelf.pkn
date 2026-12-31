@@ -10,7 +10,7 @@ class Item {
 
 class Shelf {
   items: cl::List<shared mutable Item>;
-  ends: shared mutable Item?[2];
+  ends: [shared mutable Item?; 2];
 }
 
 // The item's count, and the item itself, the caller's object.
@@ -25,7 +25,7 @@ fn apply(f: (shared mutable Item) -> shared mutable Item,
 }
 
 // The total of the items' counts.
-fn total(xs: view shared mutable Item[]) -> int {
+fn total(xs: view [shared mutable Item]) -> int {
   t = 0;
   for k in 0..xs.len() {
     t += xs[k].n;

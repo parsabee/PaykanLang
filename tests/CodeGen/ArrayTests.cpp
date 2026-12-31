@@ -11,11 +11,11 @@ static std::string wrapMain(const std::string &body) {
   return "import ::io; fn main() -> int {\n" + body + "\n  return 0;\n}\n";
 }
 
-// -- int[n] subscript assignment
+// -- [int; n] subscript assignment
 
 TEST(ArrayAssign, IntArray) {
   auto r = compileAndRun(wrapMain(R"(
-    arr: int[3] = [10, 20, 30];
+    arr: [int; 3] = [10, 20, 30];
     arr[0] = 99;
     arr[2] = 42;
     io::println(Str<int>(arr[0]));
@@ -28,7 +28,7 @@ TEST(ArrayAssign, IntArray) {
 
 TEST(ArrayAssign, IntArrayLoopOverwrite) {
   auto r = compileAndRun(wrapMain(R"(
-    arr: int[5] = [0; 5];
+    arr: [int; 5] = [0; 5];
     i: int = 0;
     while i < 5 {
       arr[i] = i * i;
@@ -44,11 +44,11 @@ TEST(ArrayAssign, IntArrayLoopOverwrite) {
   EXPECT_EQ(r.StdOut, "0\n1\n4\n9\n16\n");
 }
 
-// -- float[n] subscript assignment
+// -- [float; n] subscript assignment
 
 TEST(ArrayAssign, FloatArray) {
   auto r = compileAndRun(wrapMain(R"(
-    arr: float[3] = [1.0, 2.0, 3.0];
+    arr: [float; 3] = [1.0, 2.0, 3.0];
     arr[1] = 9.5;
     io::println(Str<float>(arr[0]));
     io::println(Str<float>(arr[1]));
@@ -58,11 +58,11 @@ TEST(ArrayAssign, FloatArray) {
   EXPECT_EQ(r.StdOut, "1\n9.5\n3\n");
 }
 
-// -- bool[n] subscript assignment
+// -- [bool; n] subscript assignment
 
 TEST(ArrayAssign, BoolArray) {
   auto r = compileAndRun(wrapMain(R"(
-    arr: bool[3] = [True, False, True];
+    arr: [bool; 3] = [True, False, True];
     arr[0] = False;
     arr[2] = False;
     io::println(Str<bool>(arr[0]));
@@ -73,11 +73,11 @@ TEST(ArrayAssign, BoolArray) {
   EXPECT_EQ(r.StdOut, "False\nFalse\nFalse\n");
 }
 
-// -- Str[n] subscript assignment
+// -- [Str; n] subscript assignment
 
 TEST(ArrayAssign, StrArray) {
   auto r = compileAndRun(wrapMain(R"(
-    arr: Str[3] = ["a", "b", "c"];
+    arr: [Str; 3] = ["a", "b", "c"];
     arr[1] = "hello";
     io::println(arr[0]);
     io::println(arr[1]);
@@ -89,7 +89,7 @@ TEST(ArrayAssign, StrArray) {
 
 TEST(ArrayAssign, StrArrayMultipleWrites) {
   auto r = compileAndRun(wrapMain(R"(
-    arr: Str[3] = ["x", "y", "z"];
+    arr: [Str; 3] = ["x", "y", "z"];
     arr[0] = "first";
     arr[0] = "second";
     io::println(arr[0]);
@@ -132,7 +132,7 @@ TEST(RefField, SubscriptObjectArrayField) {
 class Foo { v: int; }
 impl Foo { fn __init__(x: int){ self.v = x; } }
 class Box {
-  items: Foo[2];
+  items: [Foo; 2];
   view fn second() -> int { return self.items[1].v; }   // subscript a member-access array
 }
 
@@ -151,13 +151,13 @@ fn main() -> int {
 }
 
 TEST(RefField, NestedArrayOfArraysField) {
-  // An array-of-arrays field (int[3][3]): the outer element is itself an
+  // An array-of-arrays field ([[int; 3]; 3]): the outer element is itself an
   // array, so a row read out of the field is a copy of it.
   auto r = compileAndRun(R"(import ::io;
 class Grid {
-  rows: int[3][3];
+  rows: [[int; 3]; 3];
   view fn at(r: int, c: int) -> int {
-    row: int[3] = self.rows[r];   // subscript the outer 2-D field
+    row: [int; 3] = self.rows[r];   // subscript the outer 2-D field
     return row[c];
   }
 }
@@ -167,7 +167,7 @@ impl Grid {
     self.rows = [[0; 3]; 3];
     i: int = 0;
     while i < 3 {
-      row: int[3] = [0; 3];
+      row: [int; 3] = [0; 3];
       j: int = 0;
       while j < 3 { row[j] = i * 3 + j; j = j + 1; }
       self.rows[i] = row;
@@ -188,22 +188,22 @@ fn main() -> int {
 }
 
 TEST(RefField, ThreeDimArrayLiteralsAndSubscripts) {
-  // int[2][2][2] spelled at several use sites (annotations, a slice
+  // [[[int; 2]; 2]; 2] spelled at several use sites (annotations, a slice
   // parameter, a return type, nested literals) must all agree on one
   // canonical type so the nested element reads/writes lower consistently at
   // every depth.
   auto r = compileAndRun(R"(import ::io;
-fn corner(c: view int[2][2][]) -> int { return c[1][1][1]; }
-fn build() -> int[2][2][2] {
-  cube: int[2][2][2] = [[[1, 2], [3, 4]], [[0, 0], [0, 0]]];
+fn corner(c: view [[[int; 2]; 2]]) -> int { return c[1][1][1]; }
+fn build() -> [[[int; 2]; 2]; 2] {
+  cube: [[[int; 2]; 2]; 2] = [[[1, 2], [3, 4]], [[0, 0], [0, 0]]];
   cube[1] = [[5, 6], [7, 8]];
   return cube;
 }
 fn main() -> int {
-  c: int[2][2][2] = build();
+  c: [[[int; 2]; 2]; 2] = build();
   io::println(Str<int>(corner(c)));         // 8
   c[0][1][0] = 30;
-  plane: int[2][2] = c[0];
+  plane: [[int; 2]; 2] = c[0];
   io::println(Str<int>(plane[1][0]));       // 30
   c[1] = [[9, 10], [11, 12]];
   io::println(Str<int>(c[1][0][0]));        // 9
@@ -257,7 +257,7 @@ TEST(RefField, ObjectElementFieldSubscriptAssign) {
 class Foo { v: int; }
 impl Foo { fn __init__(x: int){ self.v = x; } }
 class Box {
-  items: Foo[2];
+  items: [Foo; 2];
   fn set1(f: Foo) { self.items[1] = move f; }
   fn get1() -> int { return self.items[1].v; }
 }
@@ -283,22 +283,22 @@ fn main() -> int {
 TEST(ArrayPromotion, IntElementsIntoFloatArray) {
   auto r = compileAndRun(R"(import ::io;
     class C {
-      fs: float[2];
-      view fn sum(ys: view float[]) -> float { return ys[0] + ys[1]; }
+      fs: [float; 2];
+      view fn sum(ys: view [float]) -> float { return ys[0] + ys[1]; }
     }
 
     impl C {
       fn __init__() { self.fs = [1, 2]; }
     }
-    fn total(zs: view float[]) -> float { return zs[0] + zs[1]; }
-    fn mk() -> float[2] { return [7, 8]; }
+    fn total(zs: view [float]) -> float { return zs[0] + zs[1]; }
+    fn mk() -> [float; 2] { return [7, 8]; }
     fn main() -> int {
-      xs: float[2] = [1, 2];           // all-int literal into float[2]
+      xs: [float; 2] = [1, 2];           // all-int literal into [float; 2]
       io::println(Str<float>(xs[0] + xs[1]));
-      ys: float[2] = [1, 2.5];         // mixed literal
+      ys: [float; 2] = [1, 2.5];         // mixed literal
       io::println(Str<float>(ys[0] + ys[1]));
       n: int = 4;
-      zs: float[2] = [n, n + 1];       // non-constant int elements
+      zs: [float; 2] = [n, n + 1];       // non-constant int elements
       io::println(Str<float>(zs[0] + zs[1]));
       xs[0] = 10;                      // subscript store
       io::println(Str<float>(xs[0]));
@@ -309,7 +309,7 @@ TEST(ArrayPromotion, IntElementsIntoFloatArray) {
       io::println(Str<float>(total([3, 4]))); // function argument
       io::println(Str<float>(c.sum([5, 6]))); // method argument
       io::println(Str<float>(mk()[1]));      // returned literal
-      grid: float[2][1] = [[1], [2]];  // nested literals
+      grid: [[float; 1]; 2] = [[1], [2]];  // nested literals
       io::println(Str<float>(grid[0][0] + grid[1][0]));
       return 0;
     }

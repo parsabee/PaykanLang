@@ -28,7 +28,7 @@ class Item {
 }
 class Shelf {
   items: cl::List<shared mutable Item>;
-  ends: shared mutable Item?[2];
+  ends: [shared mutable Item?; 2];
 }
 
 fn drain(q: shared mutable Queue) -> int {
@@ -246,7 +246,7 @@ fn nextIndex(i: inout int) -> int {
 // The place a swap fills is not evaluated again to check it.
 fn swapOnce() -> int {
   h: shared mutable H = H(Node(1));
-  arr: Node[2] = [Node(10), Node(20)];
+  arr: [Node; 2] = [Node(10), Node(20)];
   i = 0;
   mem::swap(h.n, arr[nextIndex(i)]);
   return i;

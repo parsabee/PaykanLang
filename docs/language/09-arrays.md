@@ -1,6 +1,6 @@
 # Arrays
 
-An array `T[n]` holds exactly `n` values of one type `T`. Its length is part of its type,
+An array `[T; n]` holds exactly `n` values of one type `T`. Its length is part of its type,
 and it is a **value**: it is stored inline, in its variable, its field or the array that
 holds it, and assigning it copies its elements. A function takes an array of any length
 through a slice parameter, `view T[]` or `inout T[]`. This chapter shows how to create,
@@ -12,7 +12,7 @@ Storage that grows is the standard library's: see `List<T>` in
 
 ## Creating arrays
 
-The type of an array of `n` values of type `T` is written `T[n]`. An array literal lists its
+The type of an array of `n` values of type `T` is written `[T; n]`. An array literal lists its
 elements in square brackets; its element type is inferred from them, and its length is the
 number of elements:
 
@@ -38,7 +38,7 @@ Output:
 the first prime is 2
 ```
 
-The length is part of the type: an `int[4]` is not an `int[3]`, and a literal for a `T[n]`
+The length is part of the type: an `int[4]` is not an `int[3]`, and a literal for a `[T; n]`
 has exactly `n` elements (`names: Str[2] = ["Ada"]` is an error). Write `_` for a length to
 take it from the initializer, as `sizes` does. An array has at least one element, so `[]` is
 an error. The elements of a literal must have a common type: `int`s and `float`s mix into
@@ -369,7 +369,7 @@ and are `view fn`s ([Classes](05-classes.md#methods-that-only-read-view-fn)).
 
 ## Quick Summary
 
-- Type notation: `T[n]`, `n` an integer literal of at least 1 (`int[3]`, `Str[2]`,
+- Type notation: `[T; n]`, `n` an integer literal of at least 1 (`int[3]`, `Str[2]`,
   `Point[4]`).
 - Arrays of arrays: `int[2][3]` is two `int[3]`s, indexed `grid[i][j]`.
 - Literals: `[e1, e2, e3]` is an array of its own length; `[1, 2, 3]` is an `int[3]`.
@@ -421,7 +421,7 @@ operand's (`[y, 5]` with `y: u8` is a `u8[2]`, and `[p, (x, 5)]` with `p: (i32, 
 [Errors](20-errors.md#conversions)). Elements without one are an error: `array literal has
 inconsistent element types: 'int' and 'Str'`.
 
-A literal that flows into a `T[n]` (a declaration's type, an assignment, an argument, a
+A literal that flows into a `[T; n]` (a declaration's type, an assignment, an argument, a
 return, a field) has exactly `n` elements, and each takes the element type `T` where it
 needs it: `xs: float[2] = [1, 2]`, `ns: Node?[2] = [None, n]`.
 
@@ -462,7 +462,7 @@ initializer, which gives it`), and so is an initializer that gives no length: `x
 
 The count `n` of `[v; n]` is an integer literal of at least 1, and `[v; n]` types as the
 literal `[v, ..., v]` of `n` elements would: on its own `[0; 3]` is an `int[3]`; flowing
-into a `T[n]`, `v` takes the element type `T` (`[0; 4]` into a `float[4]` is four `0.0`s,
+into a `[T; n]`, `v` takes the element type `T` (`[0; 4]` into a `float[4]` is four `0.0`s,
 `[None; 8]` into an `int?[8]` eight `None`s); and it gives a `_` length its count.
 
 ```pkn
@@ -872,7 +872,7 @@ Output:
 - An argument is an array (a variable, a row such as `grid[1]`, a field), a literal, which
   is an array of its own length, or a slice passed on.
 - The array's element type must be the slice's exactly: an `int[3]` is not a `float[]`.
-- `int[3][]` is a slice of `int[3]`s: it takes an `int[n][3]` of any `n`.
+- `int[3][]` is a slice of `int[3]`s: it takes an `[int; n][3]` of any `n`.
 - A slice can only be indexed, measured with `len()` and passed on. It cannot be stored,
   copied, returned or printed (`a slice ('int[]') can only be indexed, measured with 'len()'
   or passed to a 'view' or 'inout' array parameter`).

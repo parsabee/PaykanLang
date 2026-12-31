@@ -627,10 +627,10 @@ TEST(Driver, EntryPointIsCheckedWithASourceLocation) {
     int CheckOnlyExit;
   };
   const std::string none = ":1:1: error: program has no entry point 'fn "
-                           "main() -> int' (or 'fn main(args: view Str[]) -> "
+                           "main() -> int' (or 'fn main(args: view [Str]) -> "
                            "int')";
   const std::string must = ":1:1: error: the program's entry point must be "
-                           "'fn main() -> int' or 'fn main(args: view Str[]) "
+                           "'fn main() -> int' or 'fn main(args: view [Str]) "
                            "-> int', not ";
   const std::vector<Case> cases = {
       {"", none, 0},
@@ -638,8 +638,8 @@ TEST(Driver, EntryPointIsCheckedWithASourceLocation) {
       {"fn main() -> Str { return \"\"; }\n", must + "'fn main() -> Str'", 1},
       {"fn main(n: int) -> int { return n; }\n", must + "'fn main(int) -> int'",
        1},
-      {"fn main(args: inout Str[]) -> int { return 0; }\n",
-       must + "'fn main(inout Str[]) -> int'", 1},
+      {"fn main(args: inout [Str]) -> int { return 0; }\n",
+       must + "'fn main(inout [Str]) -> int'", 1},
   };
   for (const auto &fe : frontends) {
     const std::string paykan = std::string(kPaykan) + " --frontend=" + fe;
@@ -800,7 +800,7 @@ TEST(Driver, ProgramArgumentsFollowTheSourceFile) {
   // Everything after the source file is the program's, even if it looks
   // like an option.
   auto src =
-      writeTmp("fn main(args: view Str[]) -> int { return args.len(); }");
+      writeTmp("fn main(args: view [Str]) -> int { return args.len(); }");
   auto [rc, out] = run(paykanRun() + " " + src + " --dump-ast -O2 x 2>&1");
   std::filesystem::remove(src);
   EXPECT_EQ(rc, 4) << out;
@@ -832,7 +832,7 @@ TEST(Driver, IntModByZeroTraps) {
 TEST(Driver, FixedArrayIndexOutOfBoundsPanics) {
   REQUIRE_BACKEND();
   auto src = writeTmp("fn main() -> int {\n"
-                      "  xs: int[3] = [1, 2, 3];\n"
+                      "  xs: [int; 3] = [1, 2, 3];\n"
                       "  i = 3;\n"
                       "  return xs[i];\n"
                       "}\n");
@@ -843,9 +843,9 @@ TEST(Driver, FixedArrayIndexOutOfBoundsPanics) {
             std::string::npos)
       << out;
   // A slice checks every index, a constant one too, against its length.
-  src = writeTmp("fn at(xs: view int[]) -> int { return xs[2]; }\n"
+  src = writeTmp("fn at(xs: view [int]) -> int { return xs[2]; }\n"
                  "fn main() -> int {\n"
-                 "  xs: int[2] = [1, 2];\n"
+                 "  xs: [int; 2] = [1, 2];\n"
                  "  return at(xs);\n"
                  "}\n");
   auto [sliceRc, sliceOut] = run(paykanRun() + " " + src + " 2>&1");
@@ -1283,7 +1283,7 @@ static std::string everyChainKind(int links) {
       "impl P {\n"
       "  view fn m() -> P { return P(self.x + 1); }\n"
       "  view fn t() -> (P, int) { return (P(self.x + 1), 0); }\n"
-      "  view fn a() -> P[1] { return [P(self.x + 1)]; }\n"
+      "  view fn a() -> [P; 1] { return [P(self.x + 1)]; }\n"
       "  view fn g() -> () -> P { n = self.x; return fn() -> P { return "
       "P(n + 1); }; }\n"
       "  view fn c() -> C { return mk(self.x + 1); }\n"
@@ -1294,7 +1294,7 @@ static std::string everyChainKind(int links) {
       "class C { x: int; f: () -> C; p: P;\n"
       "  view fn m() -> C { return mk(self.x + 1); }\n"
       "  view fn t() -> (C, int) { return (mk(self.x + 1), 0); }\n"
-      "  view fn a() -> C[1] { return [mk(self.x + 1)]; }\n"
+      "  view fn a() -> [C; 1] { return [mk(self.x + 1)]; }\n"
       "  view fn g() -> () -> C { n = self.x; return fn() -> C { return "
       "mk(n + 1); }; }\n"
       "}\n"
@@ -1841,7 +1841,7 @@ TEST(Driver, EmitCOmitsUnusedEntities) {
 TEST(Driver, EmitCStoresFloatsInPlaceWithoutBitCasts) {
   REQUIRE_BACKEND();
   auto src = writeTmp("import ::io; fn main() -> int { t = (1.5, 2);"
-                      "  xs: float[2] = [0.5, t.0]; o: float? = t.0;"
+                      "  xs: [float; 2] = [0.5, t.0]; o: float? = t.0;"
                       "  io::println(Str<float>(t.0 + xs[1])); io::println(t);"
                       "  return 0; }");
   auto [rc, out] = run(std::string(kPaykan) + " --emit-c " + src + " 2>&1");
@@ -2243,7 +2243,7 @@ TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
          "impl Conv<cl::List<Node>> for Box<T is Hashable> {\n"
          "  view fn cv() -> int { return 1; }\n"
          "}\n"
-         "class Hold<T> { m: cl::List<T[]>; }\n"
+         "class Hold<T> { m: cl::List<[T]>; }\n"
          "fn helper(x: int) -> int { return x; }\n"
          "fn typed<T>(x: T) -> int { return helper<int>(1); }\n"
          "fn absent<T>(x: T) -> int { return cl::nope<int>(1); }\n";
@@ -2276,9 +2276,9 @@ TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
           "in 'impl lib::g::Conv<List<Node>> for Box<T is Hashable>', and "
           "'Mine' is not 'Hashable'\n",
           "lib/g.pkn:8:17: error: field 'm' in class 'Hold<int>' type "
-          "argument 1 of '::collections::List' has type 'int[]': a slice can "
+          "argument 1 of '::collections::List' has type '[int]': a slice can "
           "only be a 'view' or 'inout' parameter, and an array has a length "
-          "('int[3]')\n",
+          "('[int; 3]')\n",
           "lib/g.pkn:10:35: error: 'lib::g::helper' is not generic and takes "
           "no type arguments\n",
           "lib/g.pkn:11:36: error: call to undeclared generic function or "
@@ -3203,7 +3203,7 @@ class Disk {
 struct Pair { name: Str; disk: Disk; }
 enum Shape { Named(s: Str), Sized(n: int), Empty }
 class Towers {
-  piles: Disk?[3];
+  piles: [Disk?; 3];
   moves: int;
 }
 impl Towers {
@@ -3362,7 +3362,7 @@ TEST(Driver, BuildProducesAStandaloneExecutable) {
     std::ofstream ofs(src);
     ofs << "import ::io; class Box { v: int; }\n"
            "impl Box { fn __init__(v: int) { self.v = v; } }\n"
-           "fn main(args: view Str[]) -> int { b = Box(40); "
+           "fn main(args: view [Str]) -> int { b = Box(40); "
            "io::println(args[1]); return b.v + args.len(); }";
   }
   auto buildAndRun = [&](const std::string &opt) {
@@ -3467,7 +3467,7 @@ TEST(Driver, BuildRejectsAStrayArgument) {
 TEST(Driver, RunForwardsArgumentsAndTracksTheHeap) {
   REQUIRE_BACKEND();
   auto src = writeTmp(
-      "import ::io; fn main(args: view Str[]) -> int { io::println(args[1]); "
+      "import ::io; fn main(args: view [Str]) -> int { io::println(args[1]); "
       "return args.len(); }");
   auto [rc, out] = run(paykanRun() + " --track-heap " + src + " hello 2>&1");
   std::filesystem::remove(src);
@@ -3606,7 +3606,7 @@ TEST(Driver, AProgramOutOfMemoryPanicsAfterItsOutput) {
   auto src = (dir / "oom.pkn").string();
   std::ofstream(src) << "import ::collections; import ::io;\n"
                         "class Node { next: Node?; }\n"
-                        "fn main(args: view Str[]) -> int {\n"
+                        "fn main(args: view [Str]) -> int {\n"
                         "  io::println(\"start\");\n"
                         "  if args[1] == \"map\" {\n"
                         "    m = collections::HashMap<int, int>(); i = 0;\n"
@@ -3690,7 +3690,7 @@ TEST(Driver, FileUpdateModesKeepEveryWrite) {
          "  match fill(path) { _ { } }\n"
          "  match change(path, mode) { _ { } }\n"
          "}\n"
-         "fn main(args: view Str[]) -> int {\n"
+         "fn main(args: view [Str]) -> int {\n"
          "  update(args[1] + \"/w.txt\", io::Mode::WriteUpdate);\n"
          "  update(args[1] + \"/r.txt\", io::Mode::ReadUpdate);\n"
          "  update(args[1] + \"/a.txt\", io::Mode::AppendUpdate);\n"
@@ -3836,7 +3836,7 @@ TEST(Driver, ABufferSlotNeverSetPanicsOnEveryPath) {
   std::ofstream(src) << "import ::io; import ::memory;\n"
                         "enum Shape { Named(s: Str), Empty }\n"
                         "struct Handler { id: int; run: () -> int; }\n"
-                        "fn main(args: view Str[]) -> int {\n"
+                        "fn main(args: view [Str]) -> int {\n"
                         "  io::println(\"start\");\n"
                         "  if args[1] == \"union\" {\n"
                         "    b = memory::Buffer<Shape>();\n"
@@ -3900,7 +3900,7 @@ TEST(Driver, CharOfASizedIntegerPanicsNamingItsSource) {
   auto src = (dir / "chars.pkn").string();
   std::ofstream(src)
       << "import ::io;\n"
-         "fn main(args: view Str[]) -> int {\n"
+         "fn main(args: view [Str]) -> int {\n"
          "  io::println(\"start\");\n"
          "  n: int = 300;  w: i32 = 300;  b: i8 = -1;\n"
          "  h: u16 = 256;  u = unsigned(-1);  y: u8 = 200;\n"
@@ -3974,7 +3974,7 @@ TEST(Driver, AnImportsNativeOfARuntimeFunctionIsDeclaredForEveryModule) {
          "fn report(on: bool) { if on { dump(); } }\n";
   auto src = (dir / "main.pkn").string();
   std::ofstream(src) << "import ::io;\nimport na;\n"
-                        "fn at(xs: view int[], i: int) -> int { return "
+                        "fn at(xs: view [int], i: int) -> int { return "
                         "xs[i]; }\n"
                         "fn main() -> int {\n"
                         "  x: float = 7.5;\n"
@@ -5312,7 +5312,7 @@ TEST(Driver, TheEnvironmentLeavesAProgramsArgumentsAlone) {
   REQUIRE_BACKEND();
   auto dir = freshDir("no_args");
   std::ofstream(dir / "args.pkn")
-      << "import ::io;\nfn main(args: view Str[]) -> int {\n"
+      << "import ::io;\nfn main(args: view [Str]) -> int {\n"
          "  io::println(Str(args.len()) + \" \" + args[0]);\n  return 0;\n}\n";
   auto b = run("cd " + dir.string() + " && " + paykanRun() +
                " build args.pkn -o args 2>&1");
@@ -5608,9 +5608,9 @@ TEST(Driver, ABorrowALaterArgumentWritesIsASemaError) {
   std::ofstream(src)
       << "struct P { a: int; }\n"
          "fn look(p: view P, x: int) -> int => p.a;\n"
-         "fn sum(xs: view int[], x: int) -> int => xs[0];\n"
+         "fn sum(xs: view [int], x: int) -> int => xs[0];\n"
          "fn bump(p: inout P) -> int { p = P(9); return 0; }\n"
-         "fn bumpA(a: inout int[3]) -> int { a = [9, 9, 9]; return 0; }\n"
+         "fn bumpA(a: inout [int; 3]) -> int { a = [9, 9, 9]; return 0; }\n"
          "fn main() -> int {\n"
          "  p = P(1);\n"
          "  arr = [1, 2, 3];\n"
@@ -5654,10 +5654,10 @@ TEST(Driver, ACopiedSliceIsWarnedAboutWhereverTheProgramIsCompiled) {
       << "import ::io;\n"
          "\n"
          "class Counts {\n"
-         "  xs: int[3];\n"
+         "  xs: [int; 3];\n"
          "}\n"
          "\n"
-         "fn total(xs: view int[], x: int) -> int => xs[0] + xs[1] + xs[2] + "
+         "fn total(xs: view [int], x: int) -> int => xs[0] + xs[1] + xs[2] + "
          "x;\n"
          "\n"
          "fn reset(c: shared mutable Counts) -> int {\n"
@@ -5665,7 +5665,7 @@ TEST(Driver, ACopiedSliceIsWarnedAboutWhereverTheProgramIsCompiled) {
          "  return 0;\n"
          "}\n"
          "\n"
-         "fn sum(xs: view int[], c: shared mutable Counts) -> int => total(xs, "
+         "fn sum(xs: view [int], c: shared mutable Counts) -> int => total(xs, "
          "reset(c)); // xs as passed\n"
          "\n"
          "fn main() -> int {\n"
@@ -5679,7 +5679,7 @@ TEST(Driver, ACopiedSliceIsWarnedAboutWhereverTheProgramIsCompiled) {
       "of slice 'xs': they are copied to the heap before the call to "
       "'total'\n"
       " 13 | \n"
-      " 14 | fn sum(xs: view int[], c: shared mutable Counts) -> int => "
+      " 14 | fn sum(xs: view [int], c: shared mutable Counts) -> int => "
       "total(xs, "
       "reset(c)); // xs as passed\n"
       "    |                                                                  "

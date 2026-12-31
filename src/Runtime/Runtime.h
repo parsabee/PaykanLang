@@ -822,7 +822,7 @@ double PaykanAtomic_fexchange(PaykanObject *cell, double value);
 int64_t PaykanAtomic_fcompare_exchange(PaykanObject *cell, double *expected,
                                        double desired);
 
-/// `atomic T[n]`: one object of @p len atomic elements, all zero, used by
+/// `[atomic T; n]`: one object of @p len atomic elements, all zero, used by
 /// element (docs/design/concurrency.md, "`atomic`").  An index out of range
 /// stops the program.
 PaykanShared *PaykanAtomicArray_new(int64_t len, int64_t kind);
@@ -1052,7 +1052,7 @@ void Paykan_flush(void);
 
 // -- Program arguments
 //
-// `fn main(args: view Str[])` is passed a slice of the program's arguments:
+// `fn main(args: view [Str])` is passed a slice of the program's arguments:
 // one string per argv entry, or none for a program the plugin host runs
 // with no arguments (it starts it with one empty argv[0], as not every
 // system starts a program with argc == 0, and says so in a private

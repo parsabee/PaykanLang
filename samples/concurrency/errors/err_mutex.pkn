@@ -4,7 +4,7 @@
 import ::io;
 
 class Counts {
-  hits: int[16];
+  hits: [int; 16];
   total: int;
 }
 

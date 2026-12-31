@@ -31,7 +31,7 @@ impl Square {
   }
 }
 
-fn total(shapes: view Shape[]) -> float {
+fn total(shapes: view [Shape]) -> float {
   sum = 0.0;
   i = 0;
   while i < shapes.len() {

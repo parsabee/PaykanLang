@@ -55,7 +55,7 @@ class Watcher {
 fn main() -> int {
   counts = collections::HashMap<Str, int>();
   io::println(Str(counts.len()) + " " + Str(counts.isEmpty()));
-  words: Str[7] = ["a", "bb", "a", "ccc", "bb", "a", "dddd"];
+  words: [Str; 7] = ["a", "bb", "a", "ccc", "bb", "a", "dddd"];
   i: int = 0;
   while i < words.len() {
     counts.put(words[i].clone(), counts.getOr(words[i], 0) + 1);

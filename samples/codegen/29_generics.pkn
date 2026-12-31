@@ -46,7 +46,7 @@ impl Pair<K, V> {
 }
 
 class Stack<T> {
-  items: T[4];
+  items: [T; 4];
   count: int;
   fn push(v: T) {
     self.items[self.count] = move v;
@@ -73,7 +73,7 @@ impl Holder {
   fn __init__(n: int) { self.b = Box<int>(n); }
 }
 
-fn first<T>(xs: view T[]) -> view T {
+fn first<T>(xs: view [T]) -> view T {
   return xs[0];
 }
 
@@ -123,7 +123,7 @@ fn main() -> int {
   let h = Holder(40);                          // instantiation as a field type
   io::println(Str(h.get().get() + 2));         // 42
 
-  let arr: Box<int>[2] = [Box<int>(1), Box<int>(2)];
+  let arr: [Box<int>; 2] = [Box<int>(1), Box<int>(2)];
   io::println(Str<int>(arr[1].get()));              // 2
 
   io::println(describe(bi));                      // Box<int> holding 3

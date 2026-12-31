@@ -880,7 +880,7 @@ not found: /tmp/x: error 2
   assigned inside `__init__`, or passed to the default one. An assignment in every arm of an
   exhaustive `match` counts ([Exhaustiveness and Control
   Flow](08-match.md#exhaustiveness-and-control-flow)).
-- Field types may be builtins, `Str`, fixed-size arrays (`T[n]`), other class types, enums,
+- Field types may be builtins, `Str`, fixed-size arrays (`[T; n]`), other class types, enums,
   tuples, structs, optionals and function types; not a slice (`T[]`). A field holding an
   object follows the object it is part of: it is written through the owner of that object
   (or through `self` in a method that may change it) and read through a `shared` reference,

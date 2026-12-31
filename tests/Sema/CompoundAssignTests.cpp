@@ -19,13 +19,13 @@ namespace {
 /// `us`, a `u8` one `bs`, a `P` `p` and an `H` `h`.
 std::string inMain(const std::string &stmts) {
   return "class P { n: int; u: unsigned; }\n"
-         "class H { a: int[2]; }\n"
+         "class H { a: [int; 2]; }\n"
          "fn mk(a: int) -> P { return P(a, 1); }\n"
-         "fn arr(a: int) -> int[2] { return [a, a]; }\n"
+         "fn arr(a: int) -> [int; 2] { return [a, a]; }\n"
          "fn main() -> int {\n"
          "  xs = [1];\n"
-         "  us: unsigned[1] = [1];\n"
-         "  bs: u8[1] = [1];\n"
+         "  us: [unsigned; 1] = [1];\n"
+         "  bs: [u8; 1] = [1];\n"
          "  p = P(1, 1);\n"
          "  h = H([1, 2]);\n"
          "  " +

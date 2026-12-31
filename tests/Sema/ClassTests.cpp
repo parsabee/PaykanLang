@@ -719,8 +719,8 @@ TEST(Class, SuperCallLiteralsTakeTheParameterTypes) {
     class Node { v: int; }
     class Base;
     impl Base {
-      fn __init__(xs: float[2], link: Node?, pair: (Node?, int), q: int?,
-                  names: Str?[2]) {}
+      fn __init__(xs: [float; 2], link: Node?, pair: (Node?, int), q: int?,
+                  names: [Str?; 2]) {}
     }
     class Derived extn Base;
     impl Derived {
@@ -730,13 +730,13 @@ TEST(Class, SuperCallLiteralsTakeTheParameterTypes) {
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   auto bad = semaCheck(withClasses(R"(
     class Base;
-    impl Base { fn __init__(xs: float[2]) {} }
+    impl Base { fn __init__(xs: [float; 2]) {} }
     class Derived extn Base;
     impl Derived { fn __init__() { __super__([1, 2, 3]); } }
   )"));
   EXPECT_FALSE(bad.Ok);
   EXPECT_NE(bad.Diagnostics.find("array literal has 3 element(s), but "
-                                 "'float[2]' has 2"),
+                                 "'[float; 2]' has 2"),
             std::string::npos)
       << bad.Diagnostics;
 }
@@ -1731,7 +1731,7 @@ fn main() -> int { return C().n + D().n; }
 TEST(Class, InitWritesInAFieldReadNothing) {
   auto r = semaCheck(R"(
 struct P { x: int; y: int; }
-class D { p: P; grid: int[2][2]; arr: int[3]; n: int; }
+class D { p: P; grid: [[int; 2]; 2]; arr: [int; 3]; n: int; }
 impl D {
   fn __init__() {
     self.p.x = 1;
@@ -2501,8 +2501,8 @@ struct Calm { id: int; }
 impl Calm { fn __deinit__() { self.id = 0; } }
 fn clear(o: inout Loud?) { o = None; }
 fn main() -> int {
-  xs: Loud?[8] = [None; 8];
-  ys: Calm?[8] = [None; 8];
+  xs: [Loud?; 8] = [None; 8];
+  ys: [Calm?; 8] = [None; 8];
   parallel for i in 0..8 { xs[i] = None; }
   parallel for i in 0..8 { let old = mem::take(xs[i]); }
   parallel for i in 0..8 { clear(xs[i]); }
@@ -2750,7 +2750,7 @@ struct Loud { id: int; }
 impl Loud { fn __deinit__() { io::println("gone " + Str(self.id)); } }
 struct Pair { o: Loud?; n: int; }
 fn main() -> int {
-  ps: Pair[8] = [Pair(None, 0); 8];
+  ps: [Pair; 8] = [Pair(None, 0); 8];
   parallel for i in 0..8 { ps[i].n = i; }
   parallel for i in 0..8 { ps[i].o = None; }
   return 0;

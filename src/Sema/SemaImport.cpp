@@ -44,54 +44,49 @@ namespace sema {
 /// Parse one serialised type starting at @p pos in @p text, advancing @p pos
 /// past it.  Grammar (the output language of ast::typeName):
 ///
-///   type  := qual? base suffix*
+///   type  := qual? base '?'?
 ///   qual  := 'mutable ' | 'shared ' | 'shared mutable ' | 'atomic '
 ///          | 'mutex '                         -- a part's form (#368)
 ///   base  := '(' type (', ' type)+ ')'        -- tuple (arity >= 2)
-///          | 'atomic ' name ('[' INT ']')?    -- a cell, or one of an array
+///          | '[' type '; ' INT ']'            -- fixed-size array
+///          | '[' type ']'                     -- slice
+///          | 'atomic ' name                   -- a cell
 ///          | name                             -- builtin / class / enum
-///   suffix := '[]'                            -- slice of the type so far
-///           | '[' INT ']'+                    -- fixed-size array of it
-///           | '?'                             -- optional of the type so far
 ///   result := type ' ! ' errs | '! ' errs     -- a result (`! E`: no value)
 ///           | type (' | ' name)+              -- an error set's value
 ///   errs   := name (' | ' name)*              -- its errors
 ///
 /// (docs/language/20-errors.md.)  A result or a set value is parenthesised
-/// where a suffix follows it, `(int ! A)?`, as a function type is; its
-/// members are names, in any order (the set is made canonical again).
+/// where a `?` follows it, `(int ! A)?`, as a function type is; its members
+/// are names, in any order (the set is made canonical again).
 ///
-/// Suffixes apply left to right, mirroring how ast::typeName spells nesting:
-/// "Str?[]" is a slice of optional strings, "int[2]?" would be an optional
-/// array, and "(Node?, int)[3]" an array of tuples.  A cell (`atomic int`,
-/// docs/language/19-concurrency.md) holds what Sema::resolveAtomicAnnotation
-/// lets it: a number, a `bool`, a `char` or an enum without payloads, or a
-/// fixed array of them, whose
-/// one length is the cell's own (`atomic int[4]` is one cell of four
-/// elements, as the source grammar reads it).  The only suffix a cell takes
-/// is '?', the optional handle a template's `T?` makes of it: Sema has no
-/// array and no slice of handles.  The optional takes the suffixes of any
-/// type (`atomic int?[2]`, a template's `T?[2]`).  A name runs up to the
-/// next ',' or ')' at this nesting level or the next suffix.  A generic
+/// An array's brackets hold its element with the element's qualifier, as
+/// ast::typeName spells them: "[Str?]" is a slice of optional strings,
+/// "[shared Node; 4]" four shared references, and "[(Node?, int); 3]" an
+/// array of tuples.  A cell (`atomic int`, docs/language/19-concurrency.md)
+/// holds what Sema::resolveAtomicAnnotation lets it: a number, a `bool`, a
+/// `char` or an enum without payloads; "[atomic int; 4]" is an array of
+/// four cells.  The only suffix a cell takes is '?', the optional handle a
+/// template's `T?` makes of it.  A name runs up to the next ',', ')', ';'
+/// or ']' at this nesting level or the next suffix.  A generic
 /// instantiation's name carries its type arguments (`Pair<Str, int>`,
 /// `Box<Node?>`): everything between its '<' and the matching '>' is part of
 /// the name, which is registered under exactly that spelling.  Returns nullptr
 /// (leaving @p pos wherever it stopped) if the text is malformed or a base
 /// name is unknown in @p ctx.
-/// What the name of a cell's type starts with (`atomic int`, `atomic
-/// int[4]`): the word, then what it holds, a builtin type or an enum without
-/// payloads.  `atomic Node` is the qualifier of a frozen object instead, and
-/// `atomic atomic int[2]` is that qualifier over a cell.
+/// What the name of a cell's type starts with (`atomic int`): the word,
+/// then what it holds, a builtin type or an enum without payloads.  `atomic
+/// Node` is the qualifier of a frozen object instead.
 static constexpr std::string_view kExportedCell = "atomic ";
 
-/// Where the plain type name at @p pos in @p text ends: at the next ',' or
-/// ')' at this nesting level, the next suffix or space, or the end; a
-/// generic instantiation's type arguments (`Pair<Str, int>`) are part of
-/// it.  npos when its '<' and '>' do not match.
+/// Where the plain type name at @p pos in @p text ends: at the next ',',
+/// ')', ';' or ']' at this nesting level, the next suffix or space, or the
+/// end; a generic instantiation's type arguments (`Pair<Str, int>`) are
+/// part of it.  npos when its '<' and '>' do not match.
 static size_t exportedNameEnd(const std::string &text, size_t pos) {
   while (pos < text.size() && text[pos] != ',' && text[pos] != ')' &&
-         text[pos] != '[' && text[pos] != '?' && text[pos] != '>' &&
-         text[pos] != ' ') {
+         text[pos] != '[' && text[pos] != ']' && text[pos] != ';' &&
+         text[pos] != '?' && text[pos] != '>' && text[pos] != ' ') {
     if (text[pos] == '<') {
       // Instantiation name: skip to the matching '>' (the '>' of a function
       // type's '->' among the arguments is not one).
@@ -190,22 +185,16 @@ static ast::Qualifier readExportedQualifier(const std::string &text,
   return {};
 }
 
-/// Whether a length, `[4]`, is spelled at @p pos in @p text.
-static bool atExportedLength(const std::string &text, size_t pos) {
-  return pos + 1 < text.size() && text[pos] == '[' &&
-         std::isdigit(static_cast<unsigned char>(text[pos + 1]));
-}
-
-/// The length spelled at @p pos in @p text (atExportedLength), moving
-/// @p pos past it; 0, which no array has, when it is not one: it has no
-/// `]`, a character that is no digit, or more digits than an int64_t
-/// holds.
+/// The length spelled at @p pos in @p text, the digits before an array's
+/// `]`, moving @p pos past the `]`; 0, which no array has, when it is not
+/// one: it has no `]`, a character that is no digit, or more digits than
+/// an int64_t holds.
 static int64_t readExportedLength(const std::string &text, size_t &pos) {
   const size_t close = text.find(']', pos);
-  if (close == std::string::npos)
+  if (close == std::string::npos || close == pos)
     return 0;
   int64_t n = 0;
-  for (size_t i = pos + 1; i < close; ++i) {
+  for (size_t i = pos; i < close; ++i) {
     if (!std::isdigit(static_cast<unsigned char>(text[i])) ||
         n > (INT64_MAX - 9) / 10)
       return 0;
@@ -215,12 +204,10 @@ static int64_t readExportedLength(const std::string &text, size_t &pos) {
   return n;
 }
 
-/// As above, a type spelled with the qualifier written before it (#368):
-/// the qualifier is the elements' of the first array suffix when it is
-/// `shared` or `shared mutable` (`shared Node[4]`, four shared references, as
-/// the source grammar reads it), else it is left in @p qual for the slot
-/// the type fills (a tuple's element, a function type's parameter or
-/// result, a type argument, or the declaration itself).
+/// As above, a type spelled with the qualifier written before it (#368),
+/// which is left in @p qual for the slot the type fills (an array's element,
+/// a tuple's, a function type's parameter or result, a type argument, or
+/// the declaration itself).
 static ast::Type *parseExportedType(ast::ASTContext &ctx,
                                     const std::string &text, size_t &pos,
                                     ast::Qualifier &qual);
@@ -229,7 +216,8 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
                                          ast::Qualifier &qual);
 
 /// The name of one error at @p pos in @p text, moving @p pos past it: up to
-/// the next ' ', ',', ')' or '>' outside a generic instance's arguments.
+/// the next ' ', ',', ')', ';', ']' or '>' outside a generic instance's
+/// arguments.
 static ast::Type *parseExportedMember(ast::ASTContext &ctx,
                                       const std::string &text, size_t &pos) {
   const size_t start = pos;
@@ -244,7 +232,8 @@ static ast::Type *parseExportedMember(ast::ASTContext &ctx,
       if (depth == 0)
         break;
       --depth;
-    } else if (depth == 0 && (c == ' ' || c == ',' || c == ')')) {
+    } else if (depth == 0 && (c == ' ' || c == ',' || c == ')' ||
+                              c == ';' || c == ']')) {
       break;
     }
     ++pos;
@@ -341,7 +330,7 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     ty = ctx.getTaskType(result);
   } else if (std::string name; atExportedCell(&ctx, text, pos, &name, &pos)) {
     // A cell, as typeName spells one: what it holds by name, a builtin or
-    // an enum without payloads, then the length of a cell of an array.
+    // an enum without payloads.
     ast::BuiltinType::Kind kind;
     ast::Type *held = nullptr;
     if (ast::builtinKindOfName(name, kind)) {
@@ -351,12 +340,6 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     } else {
       held = ctx.lookupType(name);
     }
-    if (atExportedLength(text, pos)) {
-      const int64_t length = readExportedLength(text, pos);
-      if (length < 1)
-        return nullptr;
-      held = ctx.getFixedArrayType(held, length);
-    }
     ty = ctx.getAtomicType(held);
     // A handle takes no suffix but `?` (the caller finds another left); the
     // optional handle takes those of any type, below.
@@ -364,6 +347,37 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
       return ty;
     ++pos;
     ty = ctx.getOptionalType(ty);
+  } else if (pos < text.size() && text[pos] == '[') {
+    // `[T; n]`, an array, or `[T]`, a slice, its element's qualifier in its
+    // brackets; `[atomic int; 4]` is an array of cells.
+    ++pos;
+    ast::Qualifier elemQual;
+    ast::Type *elem = parseExportedType(ctx, text, pos, elemQual);
+    if (!elem || elem == ctx.getVoidTy())
+      return nullptr;
+    if (pos < text.size() && text[pos] == ']') {
+      ++pos;
+      if (ast::isa<ast::AtomicType>(elem))
+        return nullptr; // no slice of cells
+      ty = ctx.getSliceType(elem, elemQual);
+    } else {
+      if (text.compare(pos, 2, "; ") != 0)
+        return nullptr;
+      pos += 2;
+      const int64_t n = readExportedLength(text, pos);
+      if (n < 1)
+        return nullptr;
+      if (auto *cells = ast::dyn_cast<ast::AtomicType>(elem)) {
+        if (!elemQual.isUnique() ||
+            !(ast::isa<ast::AtomicCellType>(cells) ||
+              ast::isa<ast::AtomicArrayType>(cells)))
+          return nullptr;
+        ty = ctx.getAtomicType(
+            ctx.getFixedArrayType(cells->getInnerType(), n));
+      } else {
+        ty = ctx.getFixedArrayType(elem, n, elemQual);
+      }
+    }
   } else if (pos < text.size() && text[pos] == '(') {
     // `(T1, T2)`, a tuple type, or `(view T1, T2) -> R`, a function type
     // (`() -> R` takes no parameter), as typeName spells them; a function
@@ -416,8 +430,8 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     }
     if (anyMode)
       return nullptr;
-    // A result in parentheses keeps its qualifier there, the elements' of
-    // the array suffix after it: `(shared Node ! E)[]` (#519).
+    // A result in parentheses keeps its qualifier there, the slot's:
+    // `(shared Node ! E)?` (#519).
     if (elems.size() == 1 &&
         (ast::isa<ast::FunctionType>(elems[0]) ||
          ast::isa<ast::FallibleType>(elems[0]) ||
@@ -444,50 +458,20 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     if (!ty)
       return nullptr;
   }
-  // The qualifier the first array suffix takes for its elements.
-  auto elements = [&]() {
-    if (qual.Form != ast::QualForm::Shared)
-      return ast::Qualifier{};
-    return std::exchange(qual, ast::Qualifier{});
-  };
-  for (;;) {
-    // As the source: `void` takes no suffix.
-    if (ty == ctx.getVoidTy() && pos < text.size() &&
-        (text[pos] == '[' || text[pos] == '?'))
+  // As the source: `void` takes no `?`, and no optional is of an optional.
+  if (pos < text.size() && text[pos] == '?') {
+    if (ty == ctx.getVoidTy() || ast::isa<ast::OptionalType>(ty))
       return nullptr;
-    if (text.compare(pos, 2, "[]") == 0) {
-      pos += 2;
-      ty = ctx.getSliceType(ty, elements());
-    } else if (atExportedLength(text, pos)) {
-      // A run of lengths, first index first, as typeName writes it: two
-      // `int[3]`s are `int[2][3]`.
-      std::vector<int64_t> lengths;
-      while (atExportedLength(text, pos)) {
-        const int64_t n = readExportedLength(text, pos);
-        if (n < 1)
-          return nullptr;
-        lengths.push_back(n);
-      }
-      const ast::Qualifier elemQual = elements();
-      for (auto it = lengths.rbegin(); it != lengths.rend(); ++it)
-        ty = ctx.getFixedArrayType(
-            ty, *it, it == lengths.rbegin() ? elemQual : ast::Qualifier{});
-    } else if (pos < text.size() && text[pos] == '?') {
-      // As the source: no optional of an optional.
-      if (ast::isa<ast::OptionalType>(ty))
-        return nullptr;
-      ++pos;
-      ty = ctx.getOptionalType(ty);
-    } else {
-      break;
-    }
+    ++pos;
+    ty = ctx.getOptionalType(ty);
   }
   return ty;
 }
 
 /// Resolve a serialised type name — a builtin/class/enum name, optionally
-/// wrapped in "[]" array / "?" optional markers and/or "(T1, T2)" tuple
-/// parentheses, nested arbitrarily — to the canonical Type* in @p ctx.
+/// wrapped in "[T; n]" array, "[T]" slice, "?" optional markers and/or
+/// "(T1, T2)" tuple parentheses, nested arbitrarily — to the canonical
+/// Type* in @p ctx.
 /// Returns nullptr if any base name is unknown or the text is malformed.
 /// The qualifier written before it goes in @p qual, a declaration's; with
 /// none given, it is kept on the type as a template's type argument is (a
@@ -1114,7 +1098,7 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
   // signature (injectModule): every type an export names is a builtin or
   // one the interface describes.  A builtin's name or a record's (an
   // instantiation's too) is looked up as it is; only a type built of others
-  // (`T[]`, `T?`, a tuple, a function type, a cell) is parsed, each once, in
+  // (`[T]`, `T?`, a tuple, a function type, a cell) is parsed, each once, in
   // a context that knows the interface's types, made for the first one (most
   // interfaces have none).  A module's interface spells its imports' types
   // again and again, and a diagnostic's text is made only for the one that
@@ -1755,8 +1739,7 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
                              const std::string &what,
                              ast::Qualifier *qual = nullptr) -> ast::Type * {
     // The type as named in the messages, its qualifier aside; the
-    // qualifier read with it, so `shared Node[4]` is an array of shared
-    // references (#368).
+    // qualifier read with it (#368).
     std::string tyName;
     splitExportedQualifier(qualifiedName, tyName);
     ast::Qualifier q;

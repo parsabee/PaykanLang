@@ -49,7 +49,7 @@ fn mk() -> (Node?, int) {
 }
 
 // The first `count` pairs of `xs`.
-fn showPairs(xs: view (Str, int?)[], count: int) -> Str {
+fn showPairs(xs: view [(Str, int?)], count: int) -> Str {
   out = "";
   i = 0;
   while i < count {
@@ -60,7 +60,7 @@ fn showPairs(xs: view (Str, int?)[], count: int) -> Str {
   return out;
 }
 
-fn showNodes(xs: view Node?[]) -> Str {
+fn showNodes(xs: view [Node?]) -> Str {
   out = "";
   i = 0;
   while i < xs.len() {
@@ -76,7 +76,7 @@ fn showNodes(xs: view Node?[]) -> Str {
   return out;
 }
 
-fn showInts(xs: view int?[]) -> Str {
+fn showInts(xs: view [int?]) -> Str {
   out = "";
   i = 0;
   while i < xs.len() {
@@ -101,17 +101,17 @@ fn main() -> int {
 
   // An array literal of tuples mixing `int` and `int?` elements.
   let nb: int? = None;
-  tbl: (Str, int?)[4] = [("a", 1), ("b", nb), ("c", 3), ("", 0)];
+  tbl: [(Str, int?); 4] = [("a", 1), ("b", nb), ("c", 3), ("", 0)];
   io::println(showPairs(tbl, 3));
   tbl[3] = ("d", None);
   io::println(showPairs(tbl, 4));
 
   // `None` among class instances.
-  let nodes: Node?[3] = [Node(1), None, Node(3)];
+  let nodes: [Node?; 3] = [Node(1), None, Node(3)];
   io::println(showNodes(nodes));
 
   // Nested literals.
-  let nested: (Str, (int?, Node?))[2] =
+  let nested: [(Str, (int?, Node?)); 2] =
       [("a", (1, None)), ("b", (nb, Node(4)))];
   io::println(nested[0].toString() + " " + nested[1].toString());
 
@@ -119,7 +119,7 @@ fn main() -> int {
   s.p = (None, 7);
   io::println(s.p);
 
-  let grid: int?[2][2] = [[1, nb], [None, None]];
+  let grid: [[int?; 2]; 2] = [[1, nb], [None, None]];
   io::println(showInts(grid[0]) + " | " + showInts(grid[1]));
   return 0;
 }

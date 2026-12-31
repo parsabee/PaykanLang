@@ -394,7 +394,7 @@ fn nested(c: bool) -> int ! Fail {
   let t = [(mk(45), (mk(46), try g(c)))];
   return 0;
 }
-fn first(xs: Res[2]) -> int { return xs[0].id; }
+fn first(xs: [Res; 2]) -> int { return xs[0].id; }
 fn argument(c: bool) -> int ! Fail {
   return first([mk(70), Res(try g(c))]);
 }
@@ -977,7 +977,7 @@ impl Miss {
 impl Raisable for Miss;
 class K { v: int; }
 impl K { fn __init__(v: int) { self.v = v; } }
-class Holder { r: K? ! Miss; arr: (int ! Miss)[2]; }
+class Holder { r: K? ! Miss; arr: [int ! Miss; 2]; }
 impl Holder { fn __init__() { self.r = None; self.arr = [1, 2]; } }
 fn miss(n: int) -> int ! Miss { raise Miss(n); }
 fn missOuter(n: int) -> (int ! Miss) ! B { return miss(n); }
@@ -1012,7 +1012,7 @@ fn main() -> int {
   sh: shared mutable Holder = Holder();
   match sh.arr[1] { n: inout int { n = 22; } ! e: view Miss { } }
   show(sh.arr[1]);
-  xs: (int ! Miss)[2] = [miss(5), 6];
+  xs: [int ! Miss; 2] = [miss(5), 6];
   match xs[0] { n: int { } ! e: inout Miss { e = Miss(e.n + 50); } }
   show(xs[0]);
   nr = missOuter(3);
@@ -1050,8 +1050,8 @@ fn mkT(k: int) -> int ! S | T { raise T(k); }
 fn errV(n: int) -> ! S { raise S(n); }
 fn okV() -> ! S { }
 fn main() -> int {
-  xs: (int ! S | T)[4] = [1, mkS(2), 3, mkT(4)];
-  zs: (! S)[3] = [okV(), errV(7), okV()];
+  xs: [int ! S | T; 4] = [1, mkS(2), 3, mkT(4)];
+  zs: [! S; 3] = [okV(), errV(7), okV()];
   parallel for i in 0..4 {
     match xs[i] {
       n: inout int { n = n * 10; }
@@ -3097,7 +3097,7 @@ fn takeM(x: mutex Node ! D) { }
 fn takeO(o: (shared Node ! D)?) { }
 fn takeH(h: H) { }
 fn takeT(t: (shared Node ! D, int)) { }
-fn takeA(a: H[2]) { }
+fn takeA(a: [H; 2]) { }
 fn show(x: shared Node ! D) {
   match x { n: shared Node { io::print(Str(n.id) + " "); } ! e: D { } }
 }
@@ -3850,7 +3850,7 @@ fn r(s: shared K, fail: bool) -> shared K ! A | B {
 }
 fn rm(s: shared mutable K) -> shared mutable K ! A { return s; }
 fn id<T>(x: T) -> T { return x; }
-fn many(s: shared K) -> (shared K ! A | B)[2] {
+fn many(s: shared K) -> [shared K ! A | B; 2] {
   return [r(s, False), r(s, True)];
 }
 fn show(x: shared K ! A | B) {
