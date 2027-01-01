@@ -7,7 +7,7 @@ struct F {
 fn main() -> int {
   let a = Str(fn(x: int) => x);   // error: 'Str' cannot convert a value of type '(int) -> int', which does not implement trait 'Showable'
   let b = Str(F(1, fn(x: int) => x));   // error: 'Str' cannot convert a value of type 'F', which does not implement trait 'Showable': its field 'f' has type '(int) -> int', which does not implement it
-  let xs: int[3] = [1, 2, 3];
-  let c = Str(xs);   // error: 'Str' cannot convert a value of type 'int[3]', which does not implement trait 'Showable'
+  let xs: [int; 3] = [1, 2, 3];
+  let c = Str(xs);   // error: 'Str' cannot convert a value of type '[int; 3]', which does not implement trait 'Showable'
   return 0;
 }

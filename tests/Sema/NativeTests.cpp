@@ -36,13 +36,13 @@ TEST(Native, CallsAreTypeChecked) {
 
 TEST(Native, OtherTypesCannotCross) {
   for (const char *decl : {
-           "native fn f(xs: view int[]) = \"pk_f\";",
+           "native fn f(xs: view [int]) = \"pk_f\";",
            "native fn f(p: view P) = \"pk_f\";",
            "native fn f(t: view (int, int)) = \"pk_f\";",
            "native fn f(s: view Str?) = \"pk_f\";",
            "native fn f() -> int? = \"pk_f\";",
            "native fn f() -> P = \"pk_f\";",
-           "native fn f() -> Str[2] = \"pk_f\";",
+           "native fn f() -> [Str; 2] = \"pk_f\";",
        }) {
     auto r = semaCheck(std::string("class P { x: int; }\n") + decl +
                        "\nfn main() -> int { return 0; }");
@@ -166,11 +166,11 @@ TEST(Native, GenericInstancesTakeAnyType) {
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 
   r = semaCheck(R"(
-    native fn at<T>(xs: view T[], i: int) -> view T = "pk_at";
-    fn main() -> int { xs: int[2] = [1, 2]; return at<int>(xs, 0); }
+    native fn at<T>(xs: view [T], i: int) -> view T = "pk_at";
+    fn main() -> int { xs: [int; 2] = [1, 2]; return at<int>(xs, 0); }
   )");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Diagnostics.find("parameter 'xs' of type 'int[]' cannot cross "
+  EXPECT_NE(r.Diagnostics.find("parameter 'xs' of type '[int]' cannot cross "
                                "into C"),
             std::string::npos)
       << r.Diagnostics;

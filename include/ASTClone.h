@@ -80,7 +80,7 @@ struct WrittenDecl {
   const std::string *Head = nullptr;
   /// The same for the parts the annotation writes, a qualifier aside: a
   /// tuple's elements (`p: (S, T)`), an array's element, alone
-  /// (`xs: T[]`, with Array set), a result's success, alone
+  /// (`xs: [T]`, with Array set), a result's success, alone
   /// (`r: S ! A`, with Result set), or a function's result, alone
   /// (`f: fn(S) -> S`, with Function set).  None where it writes none: a
   /// type parameter whose argument is a tuple has no parts.

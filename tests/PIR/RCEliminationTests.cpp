@@ -444,7 +444,7 @@ fn @f(%p: ptr) -> void {
 }
 )",
        "%e"},
-      // `r: inout int[2] = h.b.xs` and a call: a hidden owned local holds
+      // `r: inout [int; 2] = h.b.xs` and a call: a hidden owned local holds
       // the object until r's scope ends.
       {"inout local", R"(
 fn @f(%h: box) -> i64 {

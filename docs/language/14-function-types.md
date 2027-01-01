@@ -71,7 +71,7 @@ class Button {
 fn main() -> int {
   let g: (int) -> int = square;          // a named function as a value
   let log: (view Str) -> void = greet;   // the modes are part of the type
-  let fs: ((int) -> int)[2] = [square, scale(8)];
+  let fs: [(int) -> int; 2] = [square, scale(8)];
   let pair: ((int) -> int, Str) = (move g, "square");
   log("there");
   io::println(Str(apply(pair.0, 3)) + " " + Str(fs[1](2)) + " " + Str(pair.0(5)) + " " + pair.1);
@@ -95,8 +95,8 @@ of the type: `(view Str) -> void` is not `(Str) -> void`.  The result is always 
 result is a copy`).
 
 `->` is right-associative, so `(int) -> (int) -> int` is a function returning a function.
-A suffix binds to the result: `(int) -> int[]` returns an `int[]`, which no result may be;
-write the function type in parentheses to give it a suffix, `((int) -> int)[3]` for an
+A suffix binds to the result: `(int) -> [int]` returns an `[int]`, which no result may be;
+write the function type in parentheses to give it a suffix, `[(int) -> int; 3]` for an
 array of three functions, `((int) -> int)?` for an optional one.
 
 A function that may fail has an error set in its type, after its result: `(Str) -> int !
@@ -384,7 +384,7 @@ class Handler { cb: ((Str) -> Str)?; }
 fn plus(a: int, b: int) -> int { return a + b; }
 
 fn main() -> int {
-  let ops: Op[2] = [Op("plus", plus), Op("times", fn(a: int, b: int) -> int { return a * b; })];
+  let ops: [Op; 2] = [Op("plus", plus), Op("times", fn(a: int, b: int) -> int { return a * b; })];
   let h = Handler(None);
   h.cb = fn(s: Str) -> Str { return s + "!"; };
   match h.cb {
@@ -450,7 +450,7 @@ import ::io;
 
 import ::collections;
 
-fn mapFirst<T, U>(xs: view T[], f: (view T) -> U) -> U { return f(xs[0]); }
+fn mapFirst<T, U>(xs: view [T], f: (view T) -> U) -> U { return f(xs[0]); }
 
 class Handler<T> { on: (T) -> T; }
 impl Handler<T> {

@@ -121,7 +121,7 @@ TEST(Generics, SameInstantiationIsSameClassType) {
 // the template stays in its own list.
 TEST(Generics, InstantiationsAreInjectedIntoTU) {
   auto r = check(withMain(std::string(kBox) + R"(
-    fn first<T>(xs: view T[]) -> view T { return xs[0]; }
+    fn first<T>(xs: view [T]) -> view T { return xs[0]; }
   )",
                           "a = Box<int>(1); b = Box<Str>(\"s\"); "
                           "c = first([1]); d = first<Str>([\"x\"]).len();"));
@@ -163,7 +163,7 @@ TEST(Generics, InstantiationAsFieldParamReturnAndArray) {
     }
     class Holder {
       b: Box<int>;
-      ps: Pair<Str, int>[2];
+      ps: [Pair<Str, int>; 2];
       fn get() -> Box<int> { return self.b.clone(); }
     }
 
@@ -175,13 +175,13 @@ TEST(Generics, InstantiationAsFieldParamReturnAndArray) {
     }
     fn unwrap(b: Box<int>) -> int { return b.get(); }
     fn nest(b: Box<Box<int>>) -> int { return b.get().get(); }
-    fn total(bs: view Box<int>[]) -> int { return bs[0].v + bs[1].v; }
+    fn total(bs: view [Box<int>]) -> int { return bs[0].v + bs[1].v; }
   )",
                               R"(
     h: Holder = Holder();
     n: int = unwrap(h.get());
     m: int = nest(Box<Box<int>>(h.get()));
-    arr: Box<int>[2] = [Box<int>(1), Box<int>(2)];
+    arr: [Box<int>; 2] = [Box<int>(1), Box<int>(2)];
     k: Str = Pair<Str, int>("a", 1).key();
     h.ps[1] = Pair<Str, int>("c", 3);
     j: int = total(arr) + h.ps[0].v;
@@ -209,12 +209,12 @@ TEST(Generics, MatchOnInstantiationArms) {
 // matches.
 TEST(Generics, AnOptionalOfAnOptionalArgumentIsRefused) {
   auto first = semaCheck(withMain(R"(
-    fn first<T is Cloneable>(xs: view T[], n: int) -> T? {
+    fn first<T is Cloneable>(xs: view [T], n: int) -> T? {
       if n == 0 { return None; }
       return xs[0].clone();
     }
   )",
-                                  R"(let a: int?[1] = [None];
+                                  R"(let a: [int?; 1] = [None];
     let f = first(a, 1);)"));
   EXPECT_FALSE(first.Ok);
   EXPECT_TRUE(has(first.Diagnostics,
@@ -1169,7 +1169,7 @@ TEST(Generics, WrongConstructorArgumentNamesInstantiation) {
 
 TEST(Generics, InferenceFromSliceAndBoxParams) {
   auto r = semaCheck(withMain(std::string(kBox) + R"(
-    fn first<T>(xs: view T[]) -> view T { return xs[0]; }
+    fn first<T>(xs: view [T]) -> view T { return xs[0]; }
     fn unbox<T>(b: Box<T>) -> T { return b.get().clone(); }
     fn pick<A, B>(a: A, b: B) -> B { return b; }
   )",
@@ -1180,7 +1180,7 @@ TEST(Generics, InferenceFromSliceAndBoxParams) {
     t: Str = unbox(Box<Str>("s"));
     f: float = pick("x", 1.5);
     e: int = first<int>([3]);
-    fs: float[2] = [1.5, 2];
+    fs: [float; 2] = [1.5, 2];
     g: float = first(fs);
   )"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
@@ -1256,13 +1256,13 @@ TEST(Generics, ALiteralArgumentTakesTheOtherArgumentsType) {
   const std::string decls =
       "import ::memory as mem;\n"
       "fn keep<T>(a: T, b: T) -> T { return b; }\n"
-      "fn both<T>(a: view T[2], b: view T[2]) -> int { return 1; }\n"
+      "fn both<T>(a: view [T; 2], b: view [T; 2]) -> int { return 1; }\n"
       "fn k<T>(c: atomic T, t: T) -> T { return t; }\n"
       "class Node { v: int; }\n";
   auto r = semaCheck(withMain(decls, R"(
-    xs: u8[2] = [1, 2];
+    xs: [u8; 2] = [1, 2];
     let old: u8 = mem::replace(xs[0], 255);
-    ps: (u8, i16)[1] = [(1, 2)];
+    ps: [(u8, i16); 1] = [(1, 2)];
     let op: (u8, i16) = mem::replace(ps[0], (7, -8));
     x: u8 = 1;
     let a: u8 = keep(x, 200);
@@ -1271,7 +1271,7 @@ TEST(Generics, ALiteralArgumentTakesTheOtherArgumentsType) {
     let q: (i8, f32) = keep(p, (7, 8));
     f: float = 1.5;
     let s: float = keep(5, f);
-    ar: i16[2] = [1, 2];
+    ar: [i16; 2] = [1, 2];
     let n = both([3, 4], ar);
     let kk: u8 = k(5, x);
     pair: (Node, int) = (Node(1), 2);
@@ -1309,7 +1309,7 @@ TEST(Generics, ALiteralArgumentTakesTheOtherArgumentsType) {
 // elements along a tuple pattern (`both((y, 9))`, an optional's too), and
 // the type of a part that names no type parameter (`k(1, 7)` for a `u8`,
 // and a tuple's or an array's of literals alone, `first((7, 9))`, `put([1,
-// 200], 3)` for a `u8[]`); an array literal of such tuples goes the same
+// 200], 3)` for a `[u8]`); an array literal of such tuples goes the same
 // way, and one whose other
 // elements typed its literals (`[p, (x, 6)]`) binds as any argument.  The
 // rest of the tuple is typed once (`next()` runs once).  A tuple whose
@@ -1322,13 +1322,13 @@ TEST(Generics, ALiteralInATupleArgumentTakesTheRestsType) {
       "fn both<T is Copyable>(p: (T, T)) -> T { return p.1; }\n"
       "fn opt<T is Copyable>(p: (T, T)?) -> int { return 1; }\n"
       "fn second<T, U>(p: (T, U), u: U) -> U { return u; }\n"
-      "fn last<T is Copyable>(xs: view T[], y: T) -> T { return y; }\n"
+      "fn last<T is Copyable>(xs: view [T], y: T) -> T { return y; }\n"
       "fn g<T>(a: T, b: (i32, u8)) -> u8 { return b.1; }\n"
       "fn h<T>(p: (T, u8)) -> u8 { return p.1; }\n"
       "fn k<T>(a: T, b: u8) -> u8 { return b; }\n"
       "fn ko<T>(a: T, b: T?) -> int { return 1; }\n"
-      "fn two<T is Copyable>(xs: view T[2], y: T) -> T { return y; }\n"
-      "fn put<U>(xs: view u8[], u: U) -> U { return u; }\n"
+      "fn two<T is Copyable>(xs: view [T; 2], y: T) -> T { return y; }\n"
+      "fn put<U>(xs: view [u8], u: U) -> U { return u; }\n"
       "fn first<U is Copyable>(p: (u8, U)) -> U { return p.1; }\n"
       "fn nest<U>(p: (U, (i16, u8))) -> int { return 1; }\n"
       "fn next() -> i32 { return 4; }\n";
@@ -1354,7 +1354,7 @@ TEST(Generics, ALiteralInATupleArgumentTakesTheRestsType) {
     let w = keep(move ct, (250, y));
     c8: atomic u8 = 1;
     let w8 = keep(move c8, 255);
-    ca: atomic u8[2] = [1, 2];
+    ca: [atomic u8; 2] = [1, 2];
     let wa = keep(move ca, [255, 254]);
     let ok = ko(p, (x, 5));
     let z: (i32, u8) = two([(x, 5), (x, 6)], p);
@@ -1442,7 +1442,7 @@ const char *kGenLib = R"(
 class Box<T> { v: T; view fn get() -> view T { return self.v; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn mk() -> Box<int> { return Box<int>(41); }
-fn first<T>(xs: view T[]) -> view T { return xs[0]; }
+fn first<T>(xs: view [T]) -> view T { return xs[0]; }
 )";
 } // namespace
 
@@ -1473,7 +1473,7 @@ TEST(Generics, ImportedTemplates) {
       // Inside this module's own templates.
       {"t5", "import lib::gen;\n"
              "fn wrap<T>(x: T) -> gen::Box<T> { return gen::Box<T>(move x); }\n"
-             "fn head<T>(xs: view T[]) -> view T { "
+             "fn head<T>(xs: view [T]) -> view T { "
              "return gen::first<T>(xs); }\n"
              "class W<T> { b: gen::Box<T>; }\n"
              "impl W<T> { fn __init__(x: T) { "
@@ -1534,7 +1534,7 @@ TEST(Generics, ImportedInstantiationsAreOneClass) {
 class Box<T> { v: T; view fn get() -> view T { return self.v; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn own() -> Box<int> { return Box<int>(1); }
-fn two<T>(b: Box<T>) -> T[2] { return [b.v.clone(), b.v.clone()]; }
+fn two<T>(b: Box<T>) -> [T; 2] { return [b.v.clone(), b.v.clone()]; }
 )");
   writeProjectFile(dir, "a.pkn",
                    "import lib::gen;\n"
@@ -1545,8 +1545,8 @@ import lib::gen;
 import a;
 fn main() -> int {
   s: gen::Box<Str> = a::mk();
-  t: Str[2] = gen::two(a::mk());
-  n: int[2] = gen::two(gen::own());
+  t: [Str; 2] = gen::two(a::mk());
+  n: [int; 2] = gen::two(gen::own());
   b: gen::Box<int> = gen::own();
   return b.get();
 }
@@ -1796,8 +1796,8 @@ TEST(Generics, ABoundThatIsATypeIsReportedOnceAsItIsWritten) {
       {"A is Str, B is Str & void", {{"2:1", "Str"}, {"2:1", "void"}}},
       {"A is Copyable?, B is Copyable?",
        {{"2:16", "Copyable?"}, {"2:32", "Copyable?"}}},
-      {"A is Copyable[4], B is (Copyable, int)",
-       {{"2:16", "Copyable[4]"}, {"2:34", "(Copyable, int)"}}},
+      {"A is [Copyable; 4], B is (Copyable, int)",
+       {{"2:16", "[Copyable; 4]"}, {"2:36", "(Copyable, int)"}}},
   };
   for (const Case &c : cases) {
     const std::string program =
@@ -2335,7 +2335,7 @@ TEST(Generics, ABoundThatNamesAParameterNamesTypesThereAre) {
 // parameter do not meet (`HPair<float, A>`, `X3<bool, A, NI>`), each
 // instance's (`(HN<int, A>, HN<A, int>)`).  Each reads as a use's error
 // does, with `A` for its argument.  (Base reported these with `Obj` for
-// `A`, `'Obj[]'`.)
+// `A`, `'[Obj]'`.)
 TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
   struct Case {
     std::string Bound;
@@ -2348,17 +2348,17 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
       "cannot qualify a type argument yet: a cell's contents are reached in "
       "a 'lock' block, which a template's code does not write";
   const std::vector<Case> cases = {
-      {"Conv<A[]>", "type argument 1 of trait 'Conv' has type 'A[]': a slice "
+      {"Conv<[A]>", "type argument 1 of trait 'Conv' has type '[A]': a slice "
                     "can only be a 'view' or 'inout' parameter, and an array "
-                    "has a length ('A[3]')"},
-      {"Conv<Other<A>[]>",
-       "type argument 1 of trait 'Conv' has type 'Other<A>[]': a slice can "
+                    "has a length ('[A; 3]')"},
+      {"Conv<[Other<A>]>",
+       "type argument 1 of trait 'Conv' has type '[Other<A>]': a slice can "
        "only be a 'view' or 'inout' parameter, and an array has a length "
-       "('Other<A>[3]')"},
-      {"Conv<(A[], int)>",
-       "type argument 1 of trait 'Conv' element 0 has type 'A[]': a slice can "
+       "('[Other<A>; 3]')"},
+      {"Conv<([A], int)>",
+       "type argument 1 of trait 'Conv' element 0 has type '[A]': a slice can "
        "only be a 'view' or 'inout' parameter, and an array has a length "
-       "('A[3]')"},
+       "('[A; 3]')"},
       {"Conv<atomic (A, int)>",
        "'atomic' qualifies a reference; '(A, int)' is a value: box it "
        "('mem::Box<(A, int)>') to share what it holds"},
@@ -2409,10 +2409,10 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
        "Copyable, and its copies share its closure"},
       {"Conv<(A, Other<Node>)>", nodeCopy},
       {"Conv<HPair<A, Other<Node>>>", nodeCopy},
-      {"Conv<(A, Node[])>",
-       "type argument 1 of trait 'Conv' element 1 has type 'Node[]': a slice "
+      {"Conv<(A, [Node])>",
+       "type argument 1 of trait 'Conv' element 1 has type '[Node]': a slice "
        "can only be a 'view' or 'inout' parameter, and an array has a length "
-       "('Node[3]')"},
+       "('[Node; 3]')"},
       {"Conv<(A, shared int)>",
        "'shared' qualifies a reference; 'int' is a value"},
       {"Conv<HPair<float, A>>", "'float' does not implement trait "
@@ -2445,11 +2445,12 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
       {"Conv<(HN<int, A>, HN<A, int>)>",
        "'int' does not implement trait 'Named', which 'HN' requires of 'V'"},
       // An array holds no more elements than the most, whatever `A` is.
-      {"Conv<(A) -> A[100000000000]>",
-       "type argument 1 of trait 'Conv' result has type 'A[100000000000]', "
+      {"Conv<(A) -> [A; 100000000000]>",
+       "type argument 1 of trait 'Conv' result has type '[A; 100000000000]', "
        "which is too big: a fixed-size array holds at most 16384 elements"},
-      {"Conv<(A) -> A[200][200]>",
-       "type argument 1 of trait 'Conv' result has type 'A[200][200]', which "
+      {"Conv<(A) -> [[A; 200]; 200]>",
+       "type argument 1 of trait 'Conv' result has type '[[A; 200]; 200]', "
+       "which "
        "is too big: a fixed-size array holds at most 16384 elements"},
   };
   for (const ParamBoundTemplate &t : paramBoundTemplates())
@@ -2476,7 +2477,7 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
 
 // A bound that names a parameter is not wrong where an argument makes it
 // right, however a form there reads for another: `atomic A` for an `int`,
-// `shared A` for an object, `A[]` as a borrow's slice, a fixed-size array
+// `shared A` for an object, `[A]` as a borrow's slice, a fixed-size array
 // (as a function value's result, a tuple's element, a type argument), a
 // qualifier a part takes,
 // `Copyable` of a shared object or of a struct's instance, and an
@@ -2485,15 +2486,15 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
 // `Conv<int>`).  Each is accepted with no use.
 TEST(Generics, ABoundAnArgumentMakesRightIsAccepted) {
   for (const char *bound : {"Conv<atomic A>",
-                            "Conv<atomic A[4]>",
-                            "Conv<A[4]>",
-                            "Conv<(A[2], int)>",
-                            "Conv<Other<A[2]>>",
+                            "Conv<[atomic A; 4]>",
+                            "Conv<[A; 4]>",
+                            "Conv<([A; 2], int)>",
+                            "Conv<Other<[A; 2]>>",
                             "Conv<shared A>",
                             "Conv<shared A?>",
-                            "Conv<(view A[]) -> int>",
-                            "Conv<(inout A[]) -> int>",
-                            "Conv<(A) -> A[4]>",
+                            "Conv<(view [A]) -> int>",
+                            "Conv<(inout [A]) -> int>",
+                            "Conv<(A) -> [A; 4]>",
                             "Conv<shared Other<A>>",
                             "Conv<(shared Other<A>, int)>",
                             "Conv<(A) -> shared mutable Other<A>>",
@@ -2550,7 +2551,7 @@ impl Conv<int ! err::Status> for N { view fn cv() -> int { return 4; } } impl Co
   // A fixed-size array is a success as any value is.
   {
     const std::string ok = decls +
-                           "fn f<A, B is Conv<A[3] ! err::Status>>(a: A, b: "
+                           "fn f<A, B is Conv<[A; 3] ! err::Status>>(a: A, b: "
                            "B) -> int { return 0; }\nfn main() -> int { "
                            "return 0; }\n";
     auto r = semaCheck(ok);
@@ -2696,7 +2697,7 @@ TEST(Generics, ABadTraitOfABlockIsReportedOnceAtTheBlock) {
        "type argument 1 of trait 'Conv' has unknown class type 'Undefined'"},
       {"Conv<(T, Undefined)>", "type argument 1 of trait 'Conv' element 1 has "
                                "unknown class type 'Undefined'"},
-      {"Conv<(view T) -> Undefined[4]>",
+      {"Conv<(view T) -> [Undefined; 4]>",
        "type argument 1 of trait 'Conv' result element has unknown class type "
        "'Undefined'"},
       {"Conv<Pt<Undefined>>", "type argument 1 of trait 'Conv' type argument 1 "
@@ -4251,14 +4252,14 @@ impl G<T> {
   static fn empty() -> G<T>? { return None; }
   static fn pair(a: T, b: T) -> (T, T) { return (move a, move b); }
   static fn with<U>(t: T, u: U) -> (T, U) { return (move t, move u); }
-  static fn of(xs: view T[]) -> int { return xs.len(); }
+  static fn of(xs: view [T]) -> int { return xs.len(); }
   static fn cv<U>(t: view T) -> U? { return None; }
 }
 impl G<T is Named> {
   static fn hi(t: view T) -> Str { return t.name(); }
   static fn tw(t: view T) -> int { return 1; }
 }
-impl G<T is Hashable> { static fn tw(t: view T[2]) -> int { return 2; } }
+impl G<T is Hashable> { static fn tw(t: view [T; 2]) -> int { return 2; } }
 class B<U> { v: U; }
 impl B<U> { static fn mk(u: U) -> B<U> { return B<U>(move u); } }
 enum M<T> { Just(v: T), Nothing }
@@ -5005,7 +5006,7 @@ fn main() -> int {
         ":10:11: error: '(int, Node)' " + unmet +
             "its element '.1' ('Node') is not Cloneable\n",
         ":11:11: error: 'Off' " + unmet + "'Off' opts out of 'Cloneable'\n",
-        ":12:11: error: 'Node[1]' " + unmet +
+        ":12:11: error: '[Node; 1]' " + unmet +
             "its elements ('Node') are not Cloneable\n"})
     EXPECT_EQ(countOf(r.Diagnostics, want), 1u) << want << r.Diagnostics;
   EXPECT_EQ(r.ErrorCount, 6u) << r.Diagnostics;

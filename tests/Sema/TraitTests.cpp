@@ -1079,10 +1079,10 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
       {"view fn cv(o: atomic SPair<Q>) -> int",
        "'atomic' qualifies a reference; 'SPair<Q>' is a value: box it "
        "('mem::Box<SPair<Q>>') to share what it holds"},
-      {"view fn cv(o: Q[]) -> int",
-       "parameter 'o' of method 'cv' of trait 'Conv' has type 'Q[]': a slice "
+      {"view fn cv(o: [Q]) -> int",
+       "parameter 'o' of method 'cv' of trait 'Conv' has type '[Q]': a slice "
        "can only be a 'view' or 'inout' parameter, and an array has a length "
-       "('Q[3]')"},
+       "('[Q; 3]')"},
       {"view fn cv(o: shared (Q) -> int) -> int",
        "a function value takes no qualifier ('shared (Q) -> int'): it is "
        "Copyable, and its copies share its closure"},
@@ -2161,26 +2161,26 @@ TEST(Trait, ABlocksTraitIsCheckedOnceAtTheBlock) {
        "requires of 'W': a unique reference, a 'Str' or a future is "
        "move-only\n"},
       {"class Box<T> { v: T; }\n"
-       "impl Conv<int[]> for Box<T> { view fn cv() -> int { return 1; } }\n"
+       "impl Conv<[int]> for Box<T> { view fn cv() -> int { return 1; } }\n"
        "fn main() -> int { return 0; }\n",
-       ":5:1: error: type argument 1 of trait 'Conv' has type 'int[]': a slice "
+       ":5:1: error: type argument 1 of trait 'Conv' has type '[int]': a slice "
        "can only be a 'view' or 'inout' parameter, and an array has a length "
-       "('int[3]')\n"},
+       "('[int; 3]')\n"},
       // A form wrong for every argument, worded with the parameter; an `is`
       // entry's too.
       {"class Box<T> { v: T; }\n"
-       "impl Conv<T[]> for Box<T> { view fn cv() -> int { return 1; } }\n"
+       "impl Conv<[T]> for Box<T> { view fn cv() -> int { return 1; } }\n"
        "fn main() -> int { let a = Box<int>(1); let b = Box<bool>(True); "
        "return 0; }\n",
-       ":5:1: error: type argument 1 of trait 'Conv' has type 'T[]': a slice "
+       ":5:1: error: type argument 1 of trait 'Conv' has type '[T]': a slice "
        "can only be a 'view' or 'inout' parameter, and an array has a length "
-       "('T[3]')\n"},
-      {"class L<T> is Conv<T[]> { v: T; }\n"
+       "('[T; 3]')\n"},
+      {"class L<T> is Conv<[T]> { v: T; }\n"
        "fn main() -> int { let a = L<int>(1); let b = L<bool>(True); return "
        "0; }\n",
-       ":4:15: error: type argument 1 of trait 'Conv' has type 'T[]': a slice "
+       ":4:15: error: type argument 1 of trait 'Conv' has type '[T]': a slice "
        "can only be a 'view' or 'inout' parameter, and an array has a length "
-       "('T[3]')\n"},
+       "('[T; 3]')\n"},
       {"class Box<T> { v: T; }\n"
        "impl Conv<atomic (T, int)> for Box<T> { view fn cv() -> int { return "
        "1; } }\n"

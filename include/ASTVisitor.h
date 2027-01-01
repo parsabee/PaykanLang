@@ -84,7 +84,6 @@ namespace ast {
   NODE(NK_StructType, StructType, StructType)                                  \
   NODE(NK_SliceType, SliceType, SliceType)                                     \
   NODE(NK_AtomicCellType, AtomicCellType, AtomicCellType)                      \
-  NODE(NK_AtomicArrayType, AtomicArrayType, AtomicArrayType)                   \
   NODE(NK_TaskType, TaskType, TaskType)                                        \
   NODE(NK_QualifiedType, QualifiedType, QualifiedType)                         \
   NODE(NK_PoisonType, PoisonType, PoisonType)                                  \

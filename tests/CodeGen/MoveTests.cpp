@@ -30,7 +30,7 @@ class Disk {
 struct Pair { name: Str; disk: Disk; }
 enum Shape { Named(s: Str), Sized(n: int), Empty }
 class Towers {
-  piles: Disk?[3];
+  piles: [Disk?; 3];
   moves: int;
 }
 impl Towers {

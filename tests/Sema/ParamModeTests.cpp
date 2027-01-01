@@ -95,7 +95,7 @@ TEST(ParamMode, ModesApplyToEveryType) {
 impl Counter {
   fn __init__(s: view Str) { self.n = s.len(); }
 }
-fn f(o: view int?, xs: inout int[], t: view (int, int), b: view Obj) { }
+fn f(o: view int?, xs: inout [int], t: view (int, int), b: view Obj) { }
 fn reset(c: inout Counter, s: inout Str) { c = Counter(s); s = "new"; }
 fn first<T is Copyable>(x: view T) -> T { return x; }
 fn swap<T>(a: inout T, b: inout T) { t = a.clone(); a = b.clone(); b = move t; }
@@ -104,7 +104,7 @@ impl Box<T> { fn __init__(v: view T) { self.n = 1; } }
 fn main() -> int {
   c = Counter("ab");
   s = "x";
-  xs: int[1] = [1];
+  xs: [int; 1] = [1];
   reset(c, s);
   f(None, xs, (1, 2), c);
   a = "a";
@@ -132,7 +132,7 @@ impl Counter {
 }
 fn reset(c: inout Counter) { c = Counter(); }
 fn bump(n: inout int) { n = n + 1; }
-fn look(c: view Counter, s: view Str, xs: view int[]) -> int {
+fn look(c: view Counter, s: view Str, xs: view [int]) -> int {
   c.tick();
   c.n = 2;
   xs[0] = 1;
@@ -411,12 +411,12 @@ fn both(a: view int, b: inout int) { }
 fn whole(a: view P, b: inout int) { }
 fn two(a: inout P, b: inout int) { }
 fn rev(a: inout int, b: view P) { }
-fn elem(a: view int, b: inout int[]) { }
+fn elem(a: view int, b: inout [int]) { }
 fn main() -> int {
   k = 1;
   p = P();
   q = Q();
-  xs: int[1] = [1];
+  xs: [int; 1] = [1];
   both(k, k);
   whole(p, p.x);
   two(p, p.x);
@@ -470,10 +470,10 @@ impl P {
 struct H { p: P; }
 class C { p: P; fn change() -> int { self.p = P(0); return 0; } }
 class K { n: int; fn tick() -> int { self.n = self.n + 1; return 0; } }
-fn sum(xs: view int[], k: int) -> int => xs[0] + k;
-fn bump(a: inout int[3]) -> int { a = [9, 9, 9]; return 0; }
-fn clear(xs: inout int[]) -> int { xs[0] = 0; return 0; }
-fn e4(xs: inout int[]) -> int => sum(xs, clear(xs));
+fn sum(xs: view [int], k: int) -> int => xs[0] + k;
+fn bump(a: inout [int; 3]) -> int { a = [9, 9, 9]; return 0; }
+fn clear(xs: inout [int]) -> int { xs[0] = 0; return 0; }
+fn e4(xs: inout [int]) -> int => sum(xs, clear(xs));
 fn bumpP(p: inout P) -> int { p = P(9); return 0; }
 fn bumpH(h: inout H) -> int { h = H(P(9)); return 0; }
 fn bumpN(n: inout int) -> int { n = 9; return 0; }
@@ -702,13 +702,13 @@ TEST(ParamMode, ALaterArgumentMayWriteWhatNoBorrowNames) {
   auto r = semaCheck(R"(struct P { a: int; }
 impl P { view fn show(x: int) -> int => self.a; }
 struct Two { x: P; y: P; }
-class C { p: P; xs: int[3]; }
+class C { p: P; xs: [int; 3]; }
 class V { n: int; view fn write(c: shared mutable C) -> int => 0; }
 class W extn V {
   n2: int;
   view fn write(c: shared mutable C) -> int { c.xs = [9, 9, 9]; return 0; }
 }
-fn sum(xs: view int[], k: int) -> int => xs[0] + k;
+fn sum(xs: view [int], k: int) -> int => xs[0] + k;
 fn bumpP(p: inout P) -> int { p = P(9); return 0; }
 fn look(p: view P, x: int) -> int => p.a;
 fn look2(x: int, p: view P) -> int => p.a;
@@ -716,9 +716,9 @@ fn first(p: P, x: int) -> int => p.a;
 fn add(a: int, b: int) -> int => a + b;
 fn resetC(c: shared mutable C) -> int { c.p = P(9); c.xs = [9, 9, 9]; return 0; }
 fn applyP(f: (inout P) -> int) -> int { q = P(0); return f(q); }
-fn gs(xs: view int[], f: () -> int) -> int => sum(xs, f());
+fn gs(xs: view [int], f: () -> int) -> int => sum(xs, f());
 fn gv(p: view P, c: shared mutable C) -> int => look(p, resetC(c));
-fn gw(xs: view int[], v: V, c: shared mutable C) -> int => sum(xs, v.write(c));
+fn gw(xs: view [int], v: V, c: shared mutable C) -> int => sum(xs, v.write(c));
 fn main() -> int {
   p = P(1);
   q = P(2);
@@ -778,9 +778,9 @@ fn main() -> int {
 // A slice parameter is borrowed until the call runs, so a call in a later
 // argument cannot write its array (docs/language/03-functions.md,
 // "Exclusivity").
-fn total(xs: view int[], x: int) -> int => xs[0];
+fn total(xs: view [int], x: int) -> int => xs[0];
 
-fn bumpA(a: inout int[3]) -> int {
+fn bumpA(a: inout [int; 3]) -> int {
   a = [9, 9, 9];
   return 0;
 }
@@ -996,7 +996,7 @@ impl Counter {
   fn __init__() { self.n = 0; }
 }
 fn bump(n: inout int) { n = n + 1; }
-fn fill(xs: inout int[]) { }
+fn fill(xs: inout [int]) { }
 fn main() -> int {
   v: view = Counter();
   v.tick();
@@ -1052,7 +1052,7 @@ fn main() -> int {
   e: Counter = v;
   xs = [v];
   t = (v, 1);
-  ys: Counter[1] = [Counter()];
+  ys: [Counter; 1] = [Counter()];
   ys[0] = v;
   h = Holder(v);
   h.c = v;
@@ -1064,7 +1064,7 @@ fn main() -> int {
   u = Str(s);
   io::println(v);
   m = k;
-  ints: int[1] = [k];
+  ints: [int; 1] = [k];
   ints[0] = k;
   return look(k) + look(v.n) + twice(m) + twice(k + 1);
 })");
@@ -1101,7 +1101,7 @@ TEST(LocalBorrow, LiteralsTakeNoSharingViewElements) {
 impl Named {
   view fn pair() -> (int, int) { return (self.n, self.name.len()); }
 }
-fn arr(n: view int) -> int[2] { return [n, 1]; }
+fn arr(n: view int) -> [int; 2] { return [n, 1]; }
 fn tup(s: view Str) -> (int, Str) { return (s.len(), Str(s.len())); }
 fn main() -> int {
   k: view = 3;
@@ -1112,15 +1112,15 @@ fn main() -> int {
 class Named { name: Str; n: int; }
 impl Named {
   view fn pair() -> (Str, int) { return (self.name, self.n); }
-  view fn names() -> Str[2] { return [self.name, "x"]; }
-  view fn me() -> Named[1] { return [self]; }
+  view fn names() -> [Str; 2] { return [self.name, "x"]; }
+  view fn me() -> [Named; 1] { return [self]; }
 }
-fn arr(s: view Str) -> Str[2] { return [s, "x"]; }
-fn rep(s: view Str) -> Str[3] { return [s; 3]; }
+fn arr(s: view Str) -> [Str; 2] { return [s, "x"]; }
+fn rep(s: view Str) -> [Str; 3] { return [s; 3]; }
 fn nest(s: view Str) -> ((Str, int), (Str, Str)) { return ((s, 1), (s, "y")); }
 fn main() -> int {
   v: view = Node(0);
-  ys: Node[1] = [v];
+  ys: [Node; 1] = [v];
   w = [(1, v)];
   return 0;
 })");
@@ -1128,13 +1128,13 @@ fn main() -> int {
       "; it cannot be stored, only read or passed to a 'view' parameter";
   for (const std::string &diag :
        {":4:42: error: 'self' is read-only in 'view fn pair'" + kStore,
-        ":5:39: error: 'self' is read-only in 'view fn names'" + kStore,
-        ":6:38: error: 'self' is read-only in 'view fn me'" + kStore,
-        ":8:41: error: 's' is a 'view' parameter" + kStore,
-        ":9:41: error: 's' is a 'view' parameter" + kStore,
+        ":5:41: error: 'self' is read-only in 'view fn names'" + kStore,
+        ":6:40: error: 'self' is read-only in 'view fn me'" + kStore,
+        ":8:43: error: 's' is a 'view' parameter" + kStore,
+        ":9:43: error: 's' is a 'view' parameter" + kStore,
         ":10:61: error: 's' is a 'view' parameter" + kStore,
         ":10:69: error: 's' is a 'view' parameter" + kStore,
-        ":13:18: error: 'v' is a 'view' local" + kStore,
+        ":13:20: error: 'v' is a 'view' local" + kStore,
         ":14:12: error: 'v' is a 'view' local" + kStore})
     EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
                                                            << r.Diagnostics;
@@ -1191,7 +1191,7 @@ class C {
 fn twice(n: int) -> int { return 2 * n; }
 fn sumP(p: P) -> int { return p.x + p.y; }
 fn sumQ(q: Q) -> int { return q.x; }
-fn total(xs: view int[], f: view (int) -> int) -> int {
+fn total(xs: view [int], f: view (int) -> int) -> int {
   t = 0; i = 0;
   while i < xs.len() { t = t + f(xs[i]); i = i + 1; }
   return t;

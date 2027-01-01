@@ -1,4 +1,4 @@
-// Isolates: an Obj[1] holding a single reference-counted element.
+// Isolates: an [Obj; 1] holding a single reference-counted element.
 // Runtime allocation site: the stored string (PaykanString_new, String.c);
 // the array holds its reference inline, in its one slot.
 //
@@ -6,6 +6,6 @@
 // released at end of scope).
 
 fn main() -> int {
-  let a: Obj[1] = ["x"];
+  let a: [Obj; 1] = ["x"];
   return 0;
 }

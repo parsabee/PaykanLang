@@ -17,7 +17,8 @@ struct Point {
 fn main() -> int {
   let http = options::parsePort("http");
   let gopher = options::parsePort("gopher");
-  let ports: options::Maybe<int>[3] = [http, gopher, options::Maybe::Just(443)];
+  let ports: [options::Maybe<int>; 3] =
+      [http, gopher, options::Maybe::Just(443)];
   io::println(http.toString() + " " + gopher.toString() + " "
       + Str(options::orElse(ports[2], 0)) + " | " + Str(options::total(ports)));
 

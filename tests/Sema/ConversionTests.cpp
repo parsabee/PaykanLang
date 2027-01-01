@@ -577,7 +577,7 @@ TEST(Conversion, StrOfAStrReadsAView) {
     expectOk("class K { s: Str; view fn get() -> Str => " + f +
              "(self.s); }\n" + inMain(""));
     expectOk(inMain("s = \"a\"; y: view = s; t = " + f + "(y);"));
-    expectOk("fn first(xs: view Str[]) -> Str => " + f + "(xs[0]);\n" +
+    expectOk("fn first(xs: view [Str]) -> Str => " + f + "(xs[0]);\n" +
              inMain(""));
   }
   // A generic `view T` at `T` = `Str` reads it the same way.
@@ -662,8 +662,8 @@ TEST(Conversion, StrOfAValueWithoutATextNamesThePart) {
       "'Str' cannot convert a value of type 'F', which does not implement "
       "trait 'Showable': its field 'f' has type '(int) -> int', which does not "
       "implement it");
-  only("xs: int[3] = [1, 2, 3]; x = Str(xs);",
-       "'Str' cannot convert a value of type 'int[3]', which does not "
+  only("xs: [int; 3] = [1, 2, 3]; x = Str(xs);",
+       "'Str' cannot convert a value of type '[int; 3]', which does not "
        "implement trait 'Showable'");
   only("x = Str((1, fn() {}));",
        "'Str' cannot convert a value of type '(int, () -> void)', which does "
@@ -673,9 +673,9 @@ TEST(Conversion, StrOfAValueWithoutATextNamesThePart) {
        "'Str' cannot convert a value of type 'G', which does not implement "
        "trait 'Showable': its field 'f' of variant 'B' has type '() -> void', "
        "which does not implement it");
-  expectOneErrorIn("fn s(v: view int[]) -> Str { return Str(v); }\n" +
+  expectOneErrorIn("fn s(v: view [int]) -> Str { return Str(v); }\n" +
                        inMain(""),
-                   "'Str' cannot convert a value of type 'int[]', which does "
+                   "'Str' cannot convert a value of type '[int]', which does "
                    "not implement trait 'Showable'");
   // Checked per instantiation: the note names it.
   auto g = semaCheck(decls + inMain("x = show(fn() {});"));
@@ -768,8 +768,8 @@ TEST(Conversion, StrPlusAValueWithATextNeedsStr) {
   expectOneError("x = \"a\" + (1, 2);",
                  "operator '+' is not defined for types 'Str' and '(int, int)' "
                  "(convert the '(int, int)' with 'Str(...)')");
-  expectOneError("xs: int[3] = [1, 2, 3]; x = \"a\" + xs;",
-                 "operator '+' is not defined for types 'Str' and 'int[3]'");
+  expectOneError("xs: [int; 3] = [1, 2, 3]; x = \"a\" + xs;",
+                 "operator '+' is not defined for types 'Str' and '[int; 3]'");
   expectOneError("f = fn(n: int) => n; x = \"a\" + f;",
                  "operator '+' is not defined for types 'Str' and "
                  "'(int) -> int'");

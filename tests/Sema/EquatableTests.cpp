@@ -36,8 +36,8 @@ fn main() -> int {
   let o: P? = None;
   let q: P? = P(1, 2.0);
   let d = o == q and o == None and C(1) == C(1);
-  let x: int[3] = [1, 2, 3];
-  let y: int[3] = [1, 2, 4];
+  let x: [int; 3] = [1, 2, 3];
+  let y: [int; 3] = [1, 2, 4];
   let e = x != y and x.equals(y) and (1).equals(2) and (1, 2).equals((1, 2));
   let f = P(1, 2.0).equals(P(1, 2.0)) and Dir::N.equals(Dir::S);
   return 0;
@@ -58,7 +58,7 @@ fn main() -> int {
   let b2 = H(inc) == H(inc);
   let b3 = K::B != K::B;
   let b4 = H(inc).equals(H(inc));
-  let fa: ((int) -> int)[2] = [inc, inc];
+  let fa: [(int) -> int; 2] = [inc, inc];
   let b5 = fa == fa;
   let b6 = (1, inc) == (1, inc);
   return 0;
@@ -76,8 +76,8 @@ fn main() -> int {
           "Equatable; write its 'equals' in an 'impl Equatable for K' block",
           ":9:12: error: 'H' has no method 'equals': its field 'f' has type "
           "'(int) -> int', which is not Equatable",
-          ":11:12: error: operator '==' is not defined for type '((int) -> "
-          "int)[2]': its element has type '(int) -> int', which is not "
+          ":11:12: error: operator '==' is not defined for type '[(int) -> "
+          "int; 2]': its element has type '(int) -> int', which is not "
           "Equatable",
           ":12:12: error: operator '==' is not defined for type '(int, (int) "
           "-> int)': its element 1 has type '(int) -> int', which is not "
@@ -87,15 +87,15 @@ fn main() -> int {
 
 // A slice is not Equatable, whatever its elements: neither `==` nor `equals`.
 TEST(Equatable, ASliceIsNotEquatable) {
-  auto r = semaCheck(R"(fn same(a: view int[], b: view int[]) -> bool {
+  auto r = semaCheck(R"(fn same(a: view [int], b: view [int]) -> bool {
   return a == b or a.equals(b);
 }
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
   expectAll(r, {":2:10: error: operator '==' is not defined for types "
-                "'int[]' and 'int[]'",
-                ":2:20: error: 'int[]' has no method 'equals' with these "
+                "'[int]' and '[int]'",
+                ":2:20: error: '[int]' has no method 'equals' with these "
                 "arguments (a slice has 'len()')"});
   EXPECT_EQ(r.ErrorCount, 2) << r.Diagnostics;
 }
@@ -146,7 +146,7 @@ fn main() -> int {
                 "-> int', which is not Equatable",
                 ":7:11: error: 'G' does not implement trait 'Equatable', "
                 "which 'same' requires of 'T': 'G' opts out of 'Equatable'",
-                ":8:11: error: '((int) -> int)[2]' does not implement trait "
+                ":8:11: error: '[(int) -> int; 2]' does not implement trait "
                 "'Equatable', which 'same' requires of 'T': its element has "
                 "type '(int) -> int', which is not Equatable",
                 ":9:11: error: '(int) -> int' does not implement trait "

@@ -61,7 +61,7 @@ impl Child {
   fn __init__() { self.k = 0; }
 }
 class Counter {
-  n: int; c: Child; xs: int[1];
+  n: int; c: Child; xs: [int; 1];
   fn tick() { self.n = self.n + 1; }
   view fn a() { self.n = 1; }
   view fn b() { self.tick(); }
@@ -84,7 +84,7 @@ impl Counter {
   fn __init__() { self.n = 0; self.c = Child(); self.xs = [1]; }
 }
 fn bump(n: inout int) { n = n + 1; }
-fn fill(xs: inout int[]) { }
+fn fill(xs: inout [int]) { }
 fn keep(c: Child) { }
 fn main() -> int { return 0; }
 )");

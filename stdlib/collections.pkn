@@ -245,7 +245,7 @@ impl List<T is Cloneable> {
 // So are the other struct containers below, through the object each holds.
 
 // A list of clones of the elements of `xs`.
-fn listOf<T is Cloneable>(xs: view T[]) -> List<T> {
+fn listOf<T is Cloneable>(xs: view [T]) -> List<T> {
   out = List<T>();
   i = 0;
   while i < xs.len() {

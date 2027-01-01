@@ -372,7 +372,7 @@ spells before the part as `ast::typeName` does: a tuple's element `(int,
 shared Node)`, a type argument `List<shared mutable Node>`, a function type's
 parameter and result `(shared Node) -> shared mutable Node`, and an array's
 elements, whose `shared` or `shared mutable` is written before the type
-(`shared Node[4]`, four shared references), as the source grammar reads
+(`[shared Node; 4]`, four shared references), as the source grammar reads
 it.  A declaration's qualifier that a template's type argument gave a
 member of an instance (the `T` result of `get` in `List<shared mutable
 Node>`) is written with a leading `@`, `@shared mutable Node`, and the
@@ -381,20 +381,19 @@ keeps it, and the clone of the value is its copy).
 
 A cell (docs/language/19-concurrency.md, "`atomic` cells") is spelled as a
 declaration writes it too: `atomic` and the name of the number type, `bool`
-or `char` it holds, `atomic int`, then one length for a cell of an array,
-`atomic int[4]` (one cell of four elements, no array of four cells: the
-length belongs to the cell, as the source grammar reads it).  The handle
+or `char` it holds, `atomic int`, and brackets around it for an array of
+cells or a slice of them, `[atomic int; 4]` and `[atomic int]` (four cells,
+each element a cell of its own, as the source grammar reads it).  The handle
 is the type of a parameter, a result or a class's field, and a part of
-another type where Sema lets it be one: a tuple's element, a function
-type's parameter and result `(atomic int) -> atomic int`, a type argument
-`Slot<atomic int[3]>`.  A `?`
+another type where Sema lets it be one: a tuple's element, an array's, a
+function type's parameter and result `(atomic int) -> atomic int`, a type
+argument `Slot<[atomic int; 3]>`.  A `?`
 after it is the optional handle a template's `T?` makes of a cell, `atomic
-int?`, the only suffix a cell takes (Sema has no array and no slice of
-handles); the optional handle takes the suffixes of any type, `atomic
-int?[2]` for a template's `T?[2]`.  A qualifier before a cell is the one a
+int?`; the optional handle takes the suffixes of any type, `[atomic
+int?; 2]` for a template's `[T?; 2]`.  A qualifier before a cell is the one a
 template writes on its type argument, `shared atomic int` for a `shared
-T`, `atomic atomic int[2]` for an `atomic T`, and with the
-`@` of a type argument's own, `@shared atomic int[2]`.  `atomic` reads as
+T`, `atomic atomic int` for an `atomic T`, and with the
+`@` of a type argument's own, `@shared atomic int`.  `atomic` reads as
 the cell when the name directly after it is a number type, `bool`, `char`
 or `void`, and as the qualifier of a frozen object otherwise (`atomic Str`,
 `atomic Config`), the two being one word in the source as well.  An
@@ -531,14 +530,14 @@ through `T_CLASS` by name, not by index).
 | 7 | `T_CLASS` | `Mod, Str name` | a user class; `mod` 0 → described by a `CLASS` record here, else by that module's blob |
 | 8 | `T_ENUM` | `Mod, Str name` | likewise |
 | 9 | `T_OPAQUE` | `Mod, uleb id` | a module-private class seen only as the type of a private field of a public class (#19): an object reference with no name or members; `id` = position among the module's private classes sorted by name |
-| 10 | `T_ARRAY` | `Ty elem, uleb n (≥1)` | `T[n]` |
+| 10 | `T_ARRAY` | `Ty elem, uleb n (≥1)` | `[T; n]` |
 | 11 | `T_OPTIONAL` | `Ty inner` | `T?` |
 | 12 | `T_TUPLE` | `uleb n (≥2), Ty[n]` | `(T1, …)` |
 | 13 | `T_PARAM` | `uleb index` | the *index*-th type parameter of the enclosing template/trait/impl record or `TMPL` body |
 | 14 | `T_APPLY` | `Mod, Str tmpl, uleb n, Ty[n]` | a generic application `Box<int>`, `List<Pair<K,V>>`. Concrete iff no `T_PARAM` is reachable; a concrete application's identity is its canonical instantiation name (§4.4) |
 | 15 | `T_TRAIT_OBJ` | `Mod, Str trait, uleb n, Ty[n]` | reserved for #147 (bumps the interface minor when first written) |
 | 16 | `T_WEAK` | `Ty inner` | reserved for #99 |
-| 17 | `T_SLICE` | `Ty elem` | `T[]`, the slice of a `view` or `inout` parameter |
+| 17 | `T_SLICE` | `Ty elem` | `[T]`, the slice of a `view` or `inout` parameter |
 
 ### 3.5 `DECLS`
 
@@ -663,7 +662,7 @@ verified PIR"; this design reads that as "ships what importers specialise
 
 | Name in a template body | Resolved at export to |
 |---|---|
-| a type annotation (`T`, `T[3]`, `point::Point`, `Box<T>`, `Node<T>?`) | `Ty` |
+| a type annotation (`T`, `[T; 3]`, `point::Point`, `Box<T>`, `Node<T>?`) | `Ty` |
 | a callee | `Callee`: this module's function/ctor, another module's function `(Mod, name)`, a template, a builtin (`len`, conversions; `println` and `open` once were, and are now `::io` functions), `__super__`, a type parameter used as a value (kept so the importer reports it), or `UNRESOLVED(name)` |
 | `Enum::Variant` (qualified or not) | `(Ty, variant index)` |
 | a module constant, a class static, a static call (#170/#167) | `(Mod, name)` / a `TYPE` identifier |
@@ -1701,11 +1700,10 @@ rebuilt and a prebuilt file is an error at the import, under
   their own, `Str`, `Obj` and a class `box`, an enum without payloads
   `i64`, the optional of a reference `box` and of a scalar or such an enum
   its optional type (`opt_i64`, ...), a `weak` field `weak`, a cell and its
-  optional the `box` of its handle (`atomic int`, and `atomic int[4]`, whose
-  length is the cell's: it is no array held in memory, behind a qualifier
-  either, where an array of optional handles, `atomic int?[2]`, is one); a
+  optional the `box` of its handle (`atomic int`); a
   struct, a
-  tagged union, a tuple, a fixed-size array, a function value and the
+  tagged union, a tuple, a fixed-size array (of cells too, `[atomic int; 4]`
+  holding four handles), a function value and the
   optional of one are held in memory, so a parameter of one is its address
   (`ptr`) and a result of one is written where a last `ptr` parameter
   points, the function returning `void`; a slice parameter is its address

@@ -48,11 +48,11 @@ fn main() -> int {
   l.a.shift(10);
   t = (P(1, 2), 3);
   t.0.shift(5);
-  let arr: P[2] = [P(1, 1), P(2, 2)];
+  let arr: [P; 2] = [P(1, 1), P(2, 2)];
   arr[1].shift(7);
   q = P(0, 0);
   q.shift(1);
-  qs: P[2] = [P(1, 1), P(2, 2)];
+  qs: [P; 2] = [P(1, 1), P(2, 2)];
   qs[0].shift(1);
   return p.sum() + l.a.sum() + t.0.sum() + arr[1].sum() + q.x + qs[0].x;
 }
@@ -169,14 +169,14 @@ fn bump(n: inout int) { n = n + 1; }
 TEST(Struct, StructInEveryTypePosition) {
   auto r = semaCheck(R"(
 struct P { x: int; }
-class Holder { p: P; ps: P[2]; view fn get() -> P { return self.p; } }
+class Holder { p: P; ps: [P; 2]; view fn get() -> P { return self.p; } }
 class Box<T> { v: T; }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn f(a: P, b: view P, c: inout P) -> P { c.x = b.x; return a; }
 fn g() -> (P, int) { return (P(1), 2); }
-fn h(xs: view P[]) -> int { return xs[0].x + xs.len(); }
+fn h(xs: view [P]) -> int { return xs[0].x + xs.len(); }
 fn main() -> int {
-  xs: P[3] = [P(1), P(2), P(3)];
+  xs: [P; 3] = [P(1), P(2), P(3)];
   t: (P, P) = (P(1), P(2));
   b = Box<P>(P(1));
   c = Box(P(2));
@@ -216,7 +216,7 @@ fn main() -> int { return 0; }
 // be optional; a field is never `void`.
 TEST(Struct, AFieldMayBeAnArrayAndAStructOptional) {
   auto r = semaCheck(R"(
-struct A { xs: int[3]; g: Str[2][2]; }
+struct A { xs: [int; 3]; g: [[Str; 2]; 2]; }
 struct B { x: int; }
 fn main() -> int {
   b: B? = None;
@@ -590,7 +590,7 @@ fn main() -> int {
   m = "b";
   bump(mk().x);
   k: inout int = mk().x;
-  xs: A[2] = [mk(), mk()];
+  xs: [A; 2] = [mk(), mk()];
   bump(xs[0].x);
   return a.x;
 }

@@ -89,7 +89,7 @@ import ::collections;
 
 fn main() -> int {
   counts = collections::HashMap<Str, int>();
-  let words: Str[5] = ["to", "be", "or", "not", "to"];
+  let words: [Str; 5] = ["to", "be", "or", "not", "to"];
   i: int = 0;
   while i < words.len() {
     counts.put(words[i].clone(), counts.getOr(words[i], 0) + 1);   // the map owns its keys

@@ -59,11 +59,11 @@ them explicitly:
 ```pkn
 import ::io;
 
-fn lastOf<T>(xs: view T[]) -> view T {
+fn lastOf<T>(xs: view [T]) -> view T {
   return xs[xs.len() - 1];
 }
 
-fn indexOf<T is Equatable>(xs: view T[], x: view T) -> int? {
+fn indexOf<T is Equatable>(xs: view [T], x: view T) -> int? {
   i = 0;
   while i < xs.len() {
     if xs[i] == x { return i; }
@@ -72,7 +72,7 @@ fn indexOf<T is Equatable>(xs: view T[], x: view T) -> int? {
   return None;
 }
 
-fn three<T is Cloneable>(x: T) -> T[3] {
+fn three<T is Cloneable>(x: T) -> [T; 3] {
   return [x.clone(), x.clone(), move x];
 }
 
@@ -81,7 +81,7 @@ fn main() -> int {
   io::println(lastOf(["x", "y"]));
   io::println(indexOf(["a", "b", "c"], "c"));
   io::println(indexOf([1, 2], 5));
-  let words = three<Str>("ab");      // a Str[3]
+  let words = three<Str>("ab");      // a [Str; 3]
   io::println(Str(words.len()) + " " + lastOf(words));
   io::println(Str(three(7)[1] + 1 == 8));
   return 0;
@@ -99,7 +99,7 @@ None
 True
 ```
 
-A slice parameter (`view T[]`, see [Slices](09-arrays.md#slices)) takes `T` from the
+A slice parameter (`view [T]`, see [Slices](09-arrays.md#slices)) takes `T` from the
 array's elements, so `lastOf` works on an array of any type and length. `lastOf` returns a
 `view` of the caller's element, and `indexOf` an `int?` that is `None` when the value is
 not there; it compares with `==`, which a `T` has only under `T is Equatable`
@@ -317,7 +317,7 @@ per instance only too, since an archetype meets both.
 
 `tasks` remembers the tasks it removes, so the last removal can be undone. The history is a
 `Stack<Task>`, and since nothing about a stack depends on what it holds, `Stack<T>` is
-generic. It keeps its items in a `T?[8]` with a count, so its empty slots are `None`.
+generic. It keeps its items in a `[T?; 8]` with a count, so its empty slots are `None`.
 `push` returns `False` when the stack is full, and `pop` returns `T?`, `None` when the stack
 is empty. `push` stores its item with `move`: `x` is the stack's own, and a move-only value
 goes into a slot only by `move` ([Memory](16-memory.md#ownership-transfers)); for an `int`
@@ -333,7 +333,7 @@ import ::io;
 import ::memory as mem;
 
 class Stack<T> {
-  items: T?[8];
+  items: [T?; 8];
   count: int;
 
   fn push(x: T) -> bool {
@@ -368,7 +368,7 @@ impl Task {
 }
 
 class TaskList {
-  tasks: Task[8];
+  tasks: [Task; 8];
   count: int;
   removed: Stack<Task>;
 
@@ -528,7 +528,7 @@ class Twice<T is Copyable> extn Shape<T> {
   view fn area() -> T { return self.size; }
 }
 
-fn total(xs: view Shape<int>[]) -> int {
+fn total(xs: view [Shape<int>]) -> int {
   t = 0;
   i = 0;
   while i < xs.len() {
@@ -539,7 +539,7 @@ fn total(xs: view Shape<int>[]) -> int {
 }
 
 fn main() -> int {
-  let shapes: Shape<int>[2] = [Square(3), Twice(4)];
+  let shapes: [Shape<int>; 2] = [Square(3), Twice(4)];
   io::println(Str(total(shapes)) + " " + shapes[0].name() + " " + shapes[1].name());
   return 0;
 }
@@ -615,7 +615,7 @@ Nothing }`): see [Generic Enums](07-enums.md#generic-enums).
 ## Declaring a Generic Function
 
 ```pkn
-fn first<T>(xs: view T[]) -> view T { return xs[0]; }
+fn first<T>(xs: view [T]) -> view T { return xs[0]; }
 
 fn unbox<T>(b: Box<T>) -> T { return b.get(); }
 
@@ -798,7 +798,7 @@ Type arguments are accepted wherever a type is written:
 b: Box<int> = Box<int>(3);            // variable annotation and constructor
 p: Pair<Str, int> = Pair<Str, int>("age", 42);
 nested: Box<Box<int>> = Box<Box<int>>(b);
-arr: Box<int>[2] = [Box<int>(1), Box<int>(2)];   // array of instantiations
+arr: [Box<int>; 2] = [Box<int>(1), Box<int>(2)];   // array of instantiations
 
 class Holder {
   b: Box<int>;                         // field
@@ -834,10 +834,10 @@ unbox(Box<int>(4));       // T = int, found through Box<T>
 first<Str>(words);        // explicit — always allowed
 ```
 
-Inference looks through slices (`view T[]`, against an array's elements),
-fixed arrays (`T[2]` or `view T[2]`, against a fixed array's elements),
-cells (`atomic T` against a cell or an `atomic` result, `atomic T[2]` against a cell of an
-array or an array value; a number gives an `atomic T` nothing, so `k(5, 2.5)` with
+Inference looks through slices (`view [T]`, against an array's elements),
+fixed arrays (`[T; 2]` or `view [T; 2]`, against a fixed array's elements),
+cells (`atomic T` against a cell or an `atomic` result, `[atomic T; 2]` against an array of
+cells or of numbers; a number gives an `atomic T` nothing, so `k(5, 2.5)` with
 `fn k<T>(c: atomic T, t: T)` is `k<float>`),
 tuples (`(A, B)`, element by element), optionals (`T?` against a `U?` or a
 plain `U`), function types (`(T) -> U`, parameter by parameter and the
@@ -851,7 +851,7 @@ carries no information about `T`: `unwrapOr(None, Node(3))` infers `T = Node` fr
 second argument, but `wrap(None)` alone cannot be inferred and needs
 `wrap<Node>(None)`. A literal of numbers (`5`, `2.5`, `(7, 8)`, `[3, 4]`) takes the
 type the other arguments give its parameter, as an operator's literal operand takes the
-other operand's: `mem::replace(xs[0], 5)` with `xs: u8[2]` is `mem::replace<u8>`, and
+other operand's: `mem::replace(xs[0], 5)` with `xs: [u8; 2]` is `mem::replace<u8>`, and
 `keep(p, (7, 8))` with `p: (i8, f32)` is `keep<(i8, f32)>`. So does one in a tuple beside
 other elements, which the rest of the arguments or the tuple's own elements give a type:
 `keep(p, (x, 5))` with `p: (i32, u8)` is `keep<(i32, u8)>`, and `both((y, 9))` with `fn
@@ -859,7 +859,7 @@ both<T>(p: (T, T))` and `y: u8` is `both<u8>`. Where the parameter's type names 
 parameter (`b: u8` of `fn k<T>(a: T, b: u8)`), the literal is of that type, as any call's
 argument is; so are the literals of a tuple or an array where their part names none
 (`first((7, 9))` with `fn first<U>(p: (u8, U))` gives a `(u8, int)`, and `[1, 2]` for an
-`xs: view u8[]` is a `u8[2]`). Otherwise it is exact: a
+`xs: view [u8]` is a `[u8; 2]`). Otherwise it is exact: a
 parameter that appears twice must be deduced as the same type, and no promotion or
 subtyping is applied: two literals of different types are a conflict (`same(1, 2.0)`
 below), and a literal that does not fit the type the others give is an error (`keep(x,
@@ -896,13 +896,14 @@ A conversion's argument flows into no one type (`Str(x)` takes any `Showable`), 
 gives a call in it nothing: `Str(none())` is the same error as `x = none()`, and
 `Str(first(vals))` takes `T` from `vals` alone.
 
-A cell a place names (`a: atomic int[2]`, `n: atomic int`), given to a bare `T`, gives `T`
-only where nothing else does. Then `T` is what the cell holds, which the call reads: `id(n)`
-with `fn id<T>(x: T) -> T` is `id<int>`, and `id(a)` is an error, a cell of an array being
-read by element only. Where the slot or another argument makes `T` the cell's type, the
-call is that instance, as written: `b: Bx<atomic int[2]> = Bx(move a)` is
-`Bx<atomic int[2]>(move a)`, and `two(freshArr(1), a)`, with `freshArr` returning an
-`atomic int[2]`, is `two<atomic int[2]>(freshArr(1), a)`, which refuses to copy `a`. A
+A cell a place names (`n: atomic int`), given to a bare `T`, gives `T` only where nothing
+else does. Then `T` is what the cell holds, which the call reads: `id(n)` with
+`fn id<T>(x: T) -> T` is `id<int>`. An array of cells (`a: [atomic int; 2]`) is a move-only
+value, so `id(a)` is refused as a copy of it, and `id(move a)` is `id<[atomic int; 2]>`.
+Where the slot or another argument makes `T` the cell's type, the call is that instance, as
+written: `b: Bx<[atomic int; 2]> = Bx(move a)` is
+`Bx<[atomic int; 2]>(move a)`, and `two(freshArr(1), a)`, with `freshArr` returning an
+`[atomic int; 2]`, is `two<[atomic int; 2]>(freshArr(1), a)`, which refuses to copy `a`. A
 `move` of a cell hands the cell over, so `keep(move n)` is `keep<atomic int>`.
 
 A generic **class** may be constructed without type arguments when they can be
@@ -913,7 +914,7 @@ default `__init__` ([The default `__init__`](05-classes.md#the-default-__init__)
 ## Type Parameters Are Types
 
 Inside a generic declaration `T` stands for the type argument and nothing
-else. It can be used in annotations, `T[3]`, `view T[]`, `Box<T>`, tuple types
+else. It can be used in annotations, `[T; 3]`, `view [T]`, `Box<T>`, tuple types
 `(T, int)`, optional types `T?`, and `match` arms, but `y = T;` and `T()` are
 errors ("type parameter 'T' cannot be used as a value"). Like any type's name,
 it names no field, parameter or local of the declaration: `class D<T> { T: int;

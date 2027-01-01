@@ -97,11 +97,11 @@ enum E { A(n: int), B, }
 fn first(p: P, x: int) -> int => p.a;
 fn firstN(n: int, x: int) -> int => n;
 fn firstT(t: (int, int), x: int) -> int => t.0;
-fn firstA(a: int[3], x: int) -> int => a[0];
+fn firstA(a: [int; 3], x: int) -> int => a[0];
 fn tag(e: E, x: int) -> Str => e.toString();
 fn label(v: Named, x: int) -> Str => v.name + Str(v.n);
 fn look(p: view P, x: int) -> int => p.a;
-fn total(xs: view int[], x: int) -> int => xs[0];
+fn total(xs: view [int], x: int) -> int => xs[0];
 fn apply(f: () -> int) -> int => f();
 
 class Base {
@@ -137,12 +137,12 @@ impl Slot {
 }
 
 class Arrays {
-  xs: int[3];
-  ss: Str[3];
+  xs: [int; 3];
+  ss: [Str; 3];
 }
 
-fn sum(xs: view int[], x: int) -> int => xs[0] + xs[1] + xs[2];
-fn ends(ss: view Str[], x: int) -> Str => ss[0] + ss[2];
+fn sum(xs: view [int], x: int) -> int => xs[0] + xs[1] + xs[2];
+fn ends(ss: view [Str], x: int) -> Str => ss[0] + ss[2];
 
 fn resetArrays(a: shared mutable Arrays) -> int {
   a.xs = [9, 9, 9];
@@ -150,18 +150,18 @@ fn resetArrays(a: shared mutable Arrays) -> int {
   return 0;
 }
 
-fn sumOn(xs: view int[], a: shared mutable Arrays)
+fn sumOn(xs: view [int], a: shared mutable Arrays)
          -> int => sum(xs, resetArrays(a));
-fn endsOn(ss: view Str[], a: shared mutable Arrays)
+fn endsOn(ss: view [Str], a: shared mutable Arrays)
           -> Str => ends(ss, resetArrays(a));
-fn firstOn(ss: view Str[], a: shared mutable Arrays) -> Str {
-  let f = fn(ts: view Str[], x: int) -> Str => ts[0] + "";
+fn firstOn(ss: view [Str], a: shared mutable Arrays) -> Str {
+  let f = fn(ts: view [Str], x: int) -> Str => ts[0] + "";
   return f(ss, resetArrays(a));
 }
 
 class Picker {
   n: int;
-  view fn pick(ss: view Str[], x: int) -> Str => ss[2] + "";
+  view fn pick(ss: view [Str], x: int) -> Str => ss[2] + "";
 }
 
 class Kept {
@@ -169,13 +169,13 @@ class Kept {
 }
 
 impl Kept {
-  fn __init__(ss: view Str[], x: int) { self.s = ss[1] + ""; }
+  fn __init__(ss: view [Str], x: int) { self.s = ss[1] + ""; }
 }
 
-fn pickOn(ss: view Str[], a: shared mutable Arrays) -> Str {
+fn pickOn(ss: view [Str], a: shared mutable Arrays) -> Str {
   return Picker(0).pick(ss, resetArrays(a));
 }
-fn keptOn(ss: view Str[], a: shared mutable Arrays)
+fn keptOn(ss: view [Str], a: shared mutable Arrays)
           -> Str => Kept(ss, resetArrays(a)).s;
 
 fn arrays() -> Arrays => Arrays([1, 2, 3], ["a" + Str(1), "b", "c" + Str(3)]);
@@ -230,7 +230,7 @@ fn bumpT(t: inout (int, int)) -> int {
   return 0;
 }
 
-fn bumpA(a: inout int[3]) -> int {
+fn bumpA(a: inout [int; 3]) -> int {
   a = [9, 9, 9];
   return 0;
 }

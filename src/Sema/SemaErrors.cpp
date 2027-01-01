@@ -71,8 +71,9 @@ std::string detail::writtenName(const std::string &name) {
 }
 
 std::string detail::article(const std::string &spelling) {
+  // An array's name, `[int; 3]`, is read as the array it is.
   const char c = spelling.empty() ? 'x' : spelling.front();
-  return std::string(std::string_view("aeiouAEIOU").find(c) !=
+  return std::string(std::string_view("aeiouAEIOU[").find(c) !=
                              std::string_view::npos
                          ? "an '"
                          : "a '") +
@@ -2927,7 +2928,7 @@ ast::WrittenDecl Sema::valueWrittenNow(const ast::Expr *e) const {
     return w;
   }
   if (const auto *a = ast::dyn_cast<ast::ArrayLiteralExpr>(lit)) {
-    // One element for all, as `xs: T[]` writes it: what each writes alike.
+    // One element for all, as `xs: [T]` writes it: what each writes alike.
     w.Array = true;
     ast::WrittenDecl element;
     for (size_t i = 0; i < a->getElements().size(); ++i) {

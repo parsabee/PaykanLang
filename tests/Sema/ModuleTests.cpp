@@ -439,9 +439,9 @@ TEST(Module, QualifiedTypeArrayOk) {
   writeFile(tmp, "geometry/point.pkn", kPointModule);
   auto main = writeFile(tmp, "main.pkn", R"(
 import geometry::point;
-fn first(ps: point::Point[1]) -> int { return ps[0].getX(); }
-fn count(ps: view point::Point[]) -> int { return ps.len(); }
-fn main() -> int { ps: point::Point[1] = [point::Point(7, 8)]; return count(ps) + first(move ps); }
+fn first(ps: [point::Point; 1]) -> int { return ps[0].getX(); }
+fn count(ps: view [point::Point]) -> int { return ps.len(); }
+fn main() -> int { ps: [point::Point; 1] = [point::Point(7, 8)]; return count(ps) + first(move ps); }
 )");
   auto r = semaCheckFile(main, tmp);
   EXPECT_TRUE(r.Ok) << r.Diagnostics;

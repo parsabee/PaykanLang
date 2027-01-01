@@ -112,7 +112,7 @@ TEST(Concurrency, ATaskReturnsAReference) {
 TEST(Concurrency, ParallelForReductions) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    fn dot(xs: view int[], ys: view int[]) -> int {
+    fn dot(xs: view [int], ys: view [int]) -> int {
       s = 0;
       parallel for i in 0..xs.len() { s += xs[i] * ys[i]; }
       return s;
@@ -472,7 +472,7 @@ TEST(Concurrency, AsyncMethodsAndValuesInMemory) {
     async fn mk(a: int) -> (int, Str) { return (a, "one"); }
     async fn point(a: int) -> P { return P(a, a * 2); }
     async fn opt(a: int) -> int? { if a > 0 { return a; } return None; }
-    async fn take(p: P, t: (int, Str), xs: int[3]) -> int {
+    async fn take(p: P, t: (int, Str), xs: [int; 3]) -> int {
       return p.x + t.0 + xs[2] + t.1.len();
     }
     async fn pass(h: H) -> H { return h; }
@@ -767,7 +767,7 @@ fn main() -> int {
 TEST(Concurrency, ParallelForWritesAnInoutArrayAtTheLoopsIndex) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    fn saxpy(a: float, xs: view float[], ys: inout float[]) {
+    fn saxpy(a: float, xs: view [float], ys: inout [float]) {
       parallel for i in 0..xs.len() { ys[i] = a * xs[i] + ys[i]; }
     }
     fn main() -> int {
@@ -929,9 +929,9 @@ TEST(Concurrency, ACellMovesAndItsNumberIsTakenByType) {
 // a new cell from a call.  The enum's `view fn` reads the cell's variant on
 // every receiver: a variable, a field (through a method's `view` result and
 // of an object a call returns, whose number cell exchanges there too), a
-// struct's field and its clone's, an element of a cell of an array, a
+// struct's field and its clone's, an element of an array of cells, a
 // tuple's element and an optional's cell.  A container holds such cells, and
-// a frozen object's cell and a cell of an array are stored to from the
+// a frozen object's cell and an array of cells are stored to from the
 // threads of a `parallel for`.  (The `Str` fields and the containers check
 // the heap.)
 TEST(Concurrency, AnEnumCellHoldsAVariant) {
@@ -963,7 +963,7 @@ TEST(Concurrency, AnEnumCellHoldsAVariant) {
       let sl = Slot(Tag::Done);
       let c2 = sl.clone();
       set(sl.s, Tag::Idle);
-      let arr: atomic Tag[3] = [Tag::Busy; 3];
+      let arr: [atomic Tag; 3] = [Tag::Busy; 3];
       arr[1] = Tag::Done;
       let was = arr[1].exchange(Tag::Idle);
       let ct: (atomic Tag, int) = (Tag::Busy, 1);
@@ -979,7 +979,7 @@ TEST(Concurrency, AnEnumCellHoldsAVariant) {
       hm = cl::HashMap<Str, atomic Tag>();
       hm.put("a", Tag::Idle);
       let frozen: atomic Job = Job("s", Tag::Idle, 0);
-      phases: atomic Tag[4] = [Tag::Idle; 4];
+      phases: [atomic Tag; 4] = [Tag::Idle; 4];
       parallel for i in 0..4000 {
         if i == 42 { frozen.state = Tag::Done; }
         if i % 1000 == 0 { phases[i / 1000] = Tag::Busy; }
@@ -1126,7 +1126,7 @@ TEST(Concurrency, AViewBorrowsACellAndAFrozenObjectsFieldChanges) {
 // the lock, so every increment lands.  The cell is immortal: no heap check.
 TEST(Concurrency, MutexCellIsReachedInLockBlocks) {
   auto r = compileAndRun(R"(import ::io;
-    class Counts { hits: int[4]; total: int; }
+    class Counts { hits: [int; 4]; total: int; }
     async fn record(counts: mutex Counts, id: int, n: int) -> int {
       for i in 0..n {
         lock counts as c: inout {
@@ -1196,7 +1196,7 @@ TEST(Concurrency, AStructIsLockedInABox) {
 TEST(Concurrency, AtomicSharedObjectIsReadByTasks) {
   auto r = compileAndRun(R"(import ::io;
     class Limits { lo: int; hi: int; }
-    class Config { name: Str; limits: Limits; weights: float[4]; }
+    class Config { name: Str; limits: Limits; weights: [float; 4]; }
     async fn score(cfg: atomic Config, x: int) -> int {
       if x < cfg.limits.lo or x > cfg.limits.hi { return 0; }
       return x * cfg.name.len() + int(cfg.weights[x % 4]);
@@ -1419,7 +1419,7 @@ TEST(Concurrency, ParallelForWritesABufferOfTheEnclosingFunction) {
   EXPECT_EQ(r.StdOut, "7200000 72\n");
 }
 
-// -- Counted cells, atomic arrays and compareExchange's write-back (#368)
+// -- Counted cells, arrays of cells and compareExchange's write-back (#368)
 
 // A cell has one owner, which frees it: the one the `move`s carry over to
 // the field of a class, and the frozen object's and the `mutex` cell's own
@@ -1517,14 +1517,14 @@ TEST(Concurrency, CompareExchangeWritesTheValueFound) {
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
-TEST(Concurrency, AnAtomicArrayWorksFromEveryThread) {
+TEST(Concurrency, AnArrayOfCellsWorksFromEveryThread) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    class Hits { a: atomic int[3]; }
+    class Hits { a: [atomic int; 3]; }
     impl Hits { fn __init__() { self.a = [0; 3]; } }
-    fn total(a: view atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
+    fn total(a: view [atomic int; 3]) -> int { return a[0] + a[1] + a[2]; }
     fn main() -> int {
-      a: atomic int[3] = [1, 2, 3];
+      a: [atomic int; 3] = [1, 2, 3];
       parallel for i in 0..3000 { a[i % 3] += 1; }
       a[0] -= 1;
       let was = a[1].exchange(7);
@@ -1532,9 +1532,9 @@ TEST(Concurrency, AnAtomicArrayWorksFromEveryThread) {
       let ok = a[1].compareExchange(e, 8);
       let h = Hits();
       h.a[2] += 5;
-      f: atomic float[2] = [0.5; 2];
+      f: [atomic float; 2] = [0.5; 2];
       f[1] += 1.0;
-      b: atomic bool[2] = [False; 2];
+      b: [atomic bool; 2] = [False; 2];
       b[1] = True;
       x: float = f[1];
       y: bool = b[1];
@@ -1545,6 +1545,172 @@ TEST(Concurrency, AnAtomicArrayWorksFromEveryThread) {
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "1002 True 2011 5 1.5 True 3\n");
+  EXPECT_EQ(liveBlocksAfterRun(), 0);
+}
+
+// Each element of an `[atomic T; n]` is a cell of its own, as a struct's
+// field is: written, exchanged and lent where it stands (to a `view atomic
+// int`, a generic `view atomic T`, and as a slice `view [atomic int]`), in
+// a variable, a class's field, a struct's, a nested array and an array
+// moved out of cells (`[move c, move d]`).  A clone's cells are new ones,
+// `[0; 4]` makes four, an `inout` array is assigned whole, and the threads
+// of a `parallel for` write the cells of a variable and of a frozen
+// object's field.
+TEST(Concurrency, AnArrayOfCellsHoldsACellForEachElement) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    fn bump(c: view atomic int) { c += 1; }
+    fn total(a: view [atomic int; 3]) -> int { return a[0] + a[1] + a[2]; }
+    fn sum(a: view [atomic int]) -> int {
+      s = 0;
+      for i in 0..a.len() { s += a[i]; }
+      return s;
+    }
+    fn first<T>(c: view [atomic T; 2]) -> T { return c[0]; }
+    fn bumpT<T>(c: view atomic T, v: T) { c += v; }
+    fn reset(a: inout [atomic int; 2]) { a[0] += 1; a = [50, 60]; }
+    class Hits { h: [atomic int; 2]; }
+    struct G { cells: [atomic int; 2]; k: int; }
+    class Shared { hits: [atomic int; 4]; }
+    fn main() -> int {
+      let a: [atomic int; 3] = [1, 2, 3];
+      bump(a[1]);
+      a[2] += 10;
+      a[0] = 5;
+      let old = a[1].exchange(7);
+      e = 7;
+      let ok = a[1].compareExchange(e, 8);
+      io::println(Str(total(a)) + " " + Str(sum(a)) + " " + Str(old) + " " + Str(ok) + " " + Str(a[1]));
+      let z: [atomic int; 4] = [0; 4];
+      z[0] += 1;
+      let h = Hits([3, 4]);
+      h.h[1] += 1;
+      bump(h.h[0]);
+      g = G([1, 1], 2);
+      g.cells[0] += g.k;
+      let f: [atomic float; 2] = [0.5; 2];
+      f[1] += 1.0;
+      let b: [atomic bool; 2] = [False; 2];
+      let was = b[0].exchange(True);
+      io::println(Str(z[0]) + Str(z[1]) + " " + Str(h.h[0] + h.h[1]) + " " + Str(g.cells[0]) + " "
+          + Str(f[0] + f[1]) + " " + Str(was) + " " + Str(b[0]));
+      let c2 = a.clone();
+      a[0] = 100;
+      let n: [[atomic int; 2]; 2] = [[1, 2], [3, 4]];
+      n[1][0] += 5;
+      bump(n[0][1]);
+      r: [atomic int; 2] = [1, 2];
+      reset(r);
+      io::println(Str(c2[0]) + " " + Str(a[0]) + " " + Str(n[1][0] + n[0][1]) + " " + Str(r[0] + r[1]));
+      c: atomic int = 4;
+      d: atomic int = 5;
+      arr = [move c, move d];
+      arr[0] += 1;
+      bumpT(arr[1], 10);
+      let moved = move arr;
+      let p: [atomic int; 8] = [0; 8];
+      parallel for i in 0..8 { p[i] += i; }
+      let s: atomic Shared = Shared([0; 4]);
+      parallel for t in 0..4 {
+        for j in 0..25 { s.hits[(t + j) % 4] += 1; }
+      }
+      io::println(Str(first(moved)) + " " + Str(moved[1]) + " " + Str(sum(p)) + " "
+          + Str(s.hits[0] + s.hits[1] + s.hits[2] + s.hits[3]) + " " + Str(moved.len()));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "26 26 3 True 8\n10 9 3 2 False True\n5 100 11 110\n"
+                      "5 15 28 100 2\n");
+  EXPECT_EQ(liveBlocksAfterRun(), 0);
+}
+
+// Numbers make the cells of an array of cells: an `[int; 3]` given to an
+// `[atomic int; 3]` parameter, by value or `view`, directly, through a
+// function value and through a class's field of one, leaves the numbers as
+// they were; `[v; 3]` makes three cells of one evaluation, a literal of a
+// moved cell and a number holds the cell and a new one, and an optional
+// array of cells, written or a template's `T?`, holds its own.
+TEST(Concurrency, NumbersMakeTheCellsOfAnArrayOfCells) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    class O { cb: ([atomic int; 3]) -> int; }
+    class Opt<T> { v: T?; }
+    fn total(a: [atomic int; 3]) -> int {
+      a[1] = 100;
+      return a[0] + a[1] + a[2];
+    }
+    fn look(a: view [atomic int; 3]) -> int { return a[0] + a[2]; }
+    fn apply(f: ([atomic int; 3]) -> int) -> int {
+      xs: [int; 3] = [1, 2, 3];
+      let n = f(xs);
+      return n + xs[1];
+    }
+    fn mk(v: int) -> [atomic int; 2] { return [v; 2]; }
+    fn main() -> int {
+      xs: [int; 3] = [4, 5, 6];
+      io::println(Str(total(xs)) + " " + Str(look(xs)) + " " + Str(xs[1]));
+      let f = fn(a: [atomic int; 3]) -> int => a[0] + a[2];
+      o = O(total);
+      ys: [int; 3] = [1, 2, 3];
+      io::println(Str(f([1, 2, 3])) + " " + Str(f(xs)) + " " + Str(apply(total)) + " "
+          + Str(o.cb(ys)) + " " + Str(ys[1]) + " " + Str(o.cb([0, 0, 0])));
+      v = 7;
+      let rep: [atomic int; 3] = [v; 3];
+      rep[0] += 1;
+      c: atomic int = 9;
+      let mixed = [move c, 5];
+      mixed[1] += 1;
+      let two = mk(4);
+      two[0] = 1;
+      io::println(Str(rep[0]) + " " + Str(rep[1]) + " " + Str(mixed[0]) + " " + Str(mixed[1]) + " "
+          + Str(two[0] + two[1]));
+      let maybe: [atomic u8; 2]? = [1, 2];
+      match maybe { m: view [atomic u8; 2] { m[1] += 3; } None { } }
+      let held = Opt<[atomic u8; 2]>([5, 6]);
+      match held.v { m: view [atomic u8; 2] { io::println(Str(m[0] + m[1])); } None { } }
+      match maybe { m: view [atomic u8; 2] { io::println(Str(m[1])); } None { } }
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "110 10 5\n4 10 106 104 2 100\n8 7 9 6 5\n11\n5\n");
+  EXPECT_EQ(liveBlocksAfterRun(), 0);
+}
+
+// An array of handles holds a handle in each element: a `[mutex Node; 2]`
+// locked by element, from the threads of a `parallel for` too, an element
+// given a new mutex, a `[atomic Node; 2]` whose frozen objects' cells the
+// threads write, and an array shared whole in an `atomic mem::Box`.
+TEST(Concurrency, AnArrayOfHandlesIsUsedFromEveryThread) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    import ::memory as mem;
+    class Node { v: int; n: atomic int; }
+    fn peek(b: view mem::Box<[int; 4]>) -> int { return b.value()[2]; }
+    fn main() -> int {
+      ms: [mutex Node; 2] = [Node(1, 0), Node(2, 0)];
+      lock ms[0] as m: inout { m.v += 10; }
+      ms[1] = Node(5, 0);
+      parallel for i in 0..4 {
+        lock ms[i % 2] as m: inout { m.v += 1; }
+      }
+      a = 0;
+      lock ms[0] as m: view { a = m.v; }
+      lock ms[1] as m: view { a = a * 100 + m.v; }
+      fs: [atomic Node; 2] = [Node(1, 0), Node(2, 0)];
+      fs[0].n += 1;
+      fs[1] = Node(9, 0);
+      parallel for i in 0..10 {
+        if i % 5 == 0 { fs[1].n += 2; }
+      }
+      let b: atomic mem::Box<[int; 4]> = mem::Box<[int; 4]>([1, 2, 3, 4]);
+      io::println(Str(a) + " " + Str(fs[0].v + fs[0].n) + " " + Str(fs[1].v) + " " + Str(fs[1].n) + " " + Str(peek(b)));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "1307 2 9 4 3\n");
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
@@ -1604,15 +1770,15 @@ TEST(Concurrency, ALockBlockHoldsItsCell) {
 TEST(Concurrency, AnOperationHoldsItsCellWhileLaterOperandsRun) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    class C { n: atomic int; a: atomic int[2]; }
+    class C { n: atomic int; a: [atomic int; 2]; }
     impl C { fn __init__(v: int) { self.n = v; self.a = [v, v]; } }
     fn rep(o: inout C) -> int { o = C(2); return 0; }
-    fn mk() -> atomic int[3] { return [7, 8, 9]; }
+    fn mk() -> [atomic int; 3] { return [7, 8, 9]; }
     fn main() -> int {
       o: C = C(1);
       let x = o.n.exchange(rep(o));
       p: C = C(3);
-      let y = p.a[rep(p)];
+      let y: int = p.a[rep(p)];
       q: C = C(5);
       q.a[0] = rep(q);
       io::println(Str(x) + " " + Str(y) + " " + Str(mk()[1]));
@@ -1652,7 +1818,7 @@ TEST(Concurrency, ACellMovesAndSoDoesATupleHoldingOne) {
 }
 
 // A fixed array holds values with cells: a struct with a cell field and a
-// tuple with a cell or an array's cell, each element's cells its own, the
+// tuple with a cell or an array of cells, each element's cells its own, the
 // array moved, lent, cloned (new cells), returned and nested, an element
 // replaced, assigned and repeated (a new cell for each).  With and without
 // the passes the driver runs.
@@ -1660,10 +1826,10 @@ TEST(Concurrency, AnArrayHoldsValuesWithCells) {
   const std::string source = R"(import ::io;
     import ::memory as mem;
     struct Counter { hits: atomic int; name: Str; }
-    struct W { c: atomic int[2]; k: int; }
-    fn total(cs: view Counter[2]) -> int { return cs[0].hits + cs[1].hits; }
-    fn bumpAll(cs: inout Counter[2]) { for i in 0..2 { cs[i].hits += 100; } }
-    fn make(n: int) -> Counter[2] {
+    struct W { c: [atomic int; 2]; k: int; }
+    fn total(cs: view [Counter; 2]) -> int { return cs[0].hits + cs[1].hits; }
+    fn bumpAll(cs: inout [Counter; 2]) { for i in 0..2 { cs[i].hits += 100; } }
+    fn make(n: int) -> [Counter; 2] {
       return [Counter(n, "m0"), Counter(n + 1, "m1")];
     }
     fn main() -> int {
@@ -1680,13 +1846,13 @@ TEST(Concurrency, AnArrayHoldsValuesWithCells) {
       io::println(Str(old.hits) + old.name + " " + Str(es[1].hits) + es[1].name);
       es[0] = Counter(9, "nine");
       io::println(Str(es[0].hits) + es[0].name);
-      grid: (atomic int, Str)[2][2] = [[(1, "a"), (2, "b")], [(3, "c"), (4, "d")]];
+      grid: [[(atomic int, Str); 2]; 2] = [[(1, "a"), (2, "b")], [(3, "c"), (4, "d")]];
       grid[1][0].0 += 30;
       io::println(Str(grid[1][0].0) + grid[1][1].1);
       reps = [Counter(3, "r"); 3];
       reps[2].hits += 1;
       io::println(Str(reps[0].hits) + " " + Str(reps[2].hits));
-      ws: (atomic int[2], int)[2] = [([1, 2], 3), ([4, 5], 6)];
+      ws: [([atomic int; 2], int); 2] = [([1, 2], 3), ([4, 5], 6)];
       ws[1].0[1] += 10;
       io::println(Str(ws[1].0[1]) + " " + Str(ws[0].1));
       vs = [W([1, 2], 3), W([4, 5], 6)];
@@ -1716,22 +1882,22 @@ TEST(Concurrency, ACellInAnElementOrATupleLiteralIsTheCellItself) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     fn put<T>(c: view atomic T, v: T) -> T { return c.exchange(v); }
-    fn putAll<T>(c: view atomic T[2], v: T) -> T { return c[1].exchange(v); }
+    fn putAll<T>(c: view [atomic T; 2], v: T) -> T { return c[1].exchange(v); }
     fn take(t: (atomic int, int)) -> int { return t.0 + t.1; }
     struct S { k: atomic int; }
     fn main() -> int {
-      ts: (atomic int, int)[2] = [(1, 2), (3, 4)];
+      ts: [(atomic int, int); 2] = [(1, 2), (3, 4)];
       let a = put(ts[1].0, 30);
       ss = [S(5), S(6)];
       let b = put(ss[0].k, 50);
-      ws: (atomic int[2], int)[2] = [([1, 2], 3), ([4, 5], 6)];
+      ws: [([atomic int; 2], int); 2] = [([1, 2], 3), ([4, 5], 6)];
       let c = putAll(ws[0].0, 20);
       io::println(Str(a) + " " + Str(ts[1].0) + " " + Str(b) + " " +
                   Str(ss[0].k) + " " + Str(c) + " " + Str(ws[0].0[1]));
       n: atomic int = 5;
       t = (move n, 1);
       let was = t.0.exchange(3);
-      m: atomic int[2] = [1, 2];
+      m: [atomic int; 2] = [1, 2];
       u = (move m, "a");
       u.0[1] += 5;
       v: (int, int) = (t.0, 2);
@@ -1756,7 +1922,7 @@ TEST(Concurrency, AParallelForReachesTheCellsOfValues) {
     import ::error as err;
     import ::memory as mem;
     struct Counter { hits: atomic int; id: int; }
-    struct Grid { cells: atomic int[4]; scale: int; }
+    struct Grid { cells: [atomic int; 4]; scale: int; }
     fn bump(c: view atomic int) { c += 1; }
     fn fill(xs: inout mem::Buffer<atomic int>) -> ! err::Status {
       try xs.grow(3);
@@ -1767,7 +1933,7 @@ TEST(Concurrency, AParallelForReachesTheCellsOfValues) {
       c: atomic int = 0;
       t = (move c, 2);
       g = Grid([0, 0, 0, 0], 3);
-      ts: (atomic int, int)[2] = [(0, 5), (0, 7)];
+      ts: [(atomic int, int); 2] = [(0, 5), (0, 7)];
       xs = mem::Buffer<atomic int>();
       match fill(xs) { void { } e: _ { return 1; } }
       parallel for i in 0..10000 {
@@ -1815,11 +1981,11 @@ TEST(Concurrency, AParallelForReachesTheCellsOfValues) {
 TEST(Concurrency, APlainArrayFlowsIntoAnAtomicSlotAsANewCell) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    class C { a: atomic int[2]; }
-    class P { a: atomic int[2]; }
-    impl P { fn __init__(x: int[2]) { self.a = x; } }
-    fn take(a: view atomic int[3]) -> int { return a[0]; }
-    fn mk() -> atomic int[3] { io::println("made"); return [7, 8, 9]; }
+    class C { a: [atomic int; 2]; }
+    class P { a: [atomic int; 2]; }
+    impl P { fn __init__(x: [int; 2]) { self.a = x; } }
+    fn take(a: view [atomic int; 3]) -> int { return a[0]; }
+    fn mk() -> [atomic int; 3] { io::println("made"); return [7, 8, 9]; }
     fn main() -> int {
       c = C([1, 2]);
       o = P([3, 4]);
@@ -1833,31 +1999,31 @@ TEST(Concurrency, APlainArrayFlowsIntoAnAtomicSlotAsANewCell) {
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
-// A plain array passed to an `atomic T[n]` parameter through a function
+// A plain array passed to an `[atomic T; n]` parameter through a function
 // value becomes a new cell, as it does in a direct call (#492): through a
 // lambda, a parameter of function type and a field of function type, a
 // literal and a variable, whose elements the callee's write to its cell
 // leaves as they were.  With and without the passes the driver runs.
 TEST(Concurrency, APlainArrayPassedThroughAFunctionValueBecomesANewCell) {
   const std::string source = R"(import ::io;
-    class O { cb: (atomic int[3]) -> int; }
-    fn total(a: atomic int[3]) -> int {
+    class O { cb: ([atomic int; 3]) -> int; }
+    fn total(a: [atomic int; 3]) -> int {
       a[1] = 100;
       return a[0] + a[1] + a[2];
     }
-    fn apply(f: (atomic int[3]) -> int) -> int {
-      xs: int[3] = [1, 2, 3];
+    fn apply(f: ([atomic int; 3]) -> int) -> int {
+      xs: [int; 3] = [1, 2, 3];
       let n = f(xs);
       return n + xs[1];
     }
     fn main() -> int {
-      let f = fn(a: atomic int[3]) -> int => a[0] + a[2];
+      let f = fn(a: [atomic int; 3]) -> int => a[0] + a[2];
       io::println(Str(f([1, 2, 3])));
-      xs: int[3] = [4, 5, 6];
+      xs: [int; 3] = [4, 5, 6];
       io::println(Str(f(xs)) + " " + Str(xs[0]));
       io::println(Str(apply(total)));
       o = O(total);
-      ys: int[3] = [1, 2, 3];
+      ys: [int; 3] = [1, 2, 3];
       io::println(Str(o.cb(ys)) + " " + Str(ys[1]));
       io::println(Str(o.cb([0, 0, 0])));
       return 0;
@@ -1879,15 +2045,15 @@ TEST(Concurrency, ACompoundAssignmentOfAnElementIsOneOperation) {
   auto r = compileAndRun(R"(import ::io;
     fn f() -> int { io::println("f"); return 1; }
     fn main() -> int {
-      hits: atomic int[3] = [0; 3];
+      hits: [atomic int; 3] = [0; 3];
       parallel for i in 0..300000 { hits[i % 3] += 1; }
-      a: atomic int[2] = [1, 2];
+      a: [atomic int; 2] = [1, 2];
       a[f()] += 10;
       u: atomic u8 = 255;
       u += 1;
       e: u8 = u;
       let ok = u.compareExchange(e, 7);
-      s: atomic i8[1] = [127];
+      s: [atomic i8; 1] = [127];
       s[0] += 1;
       x: i8 = s[0];
       io::println(Str(hits[0] + hits[1] + hits[2]) + " " + Str(a[1]) + " "
@@ -1968,19 +2134,19 @@ TEST(Concurrency, ACellOfAnElementIsLentWhereItIs) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class G { n: atomic int; }
-    class H { cells: atomic int[2]; }
+    class H { cells: [atomic int; 2]; }
     fn bumpS(c: view atomic int) -> int { c += 10; return c; }
-    fn take(c: view atomic int[2]) -> int { c[0] += 10; return c[0]; }
+    fn take(c: view [atomic int; 2]) -> int { c[0] += 10; return c[0]; }
     fn main() -> int {
       t = (G(1), 3);
-      gs: shared G[2] = [G(1), G(2)];
+      gs: [shared G; 2] = [G(1), G(2)];
       g = G(5);
       let x1 = bumpS(g.n);
       let x2 = bumpS(t.0.n);
       let x3 = bumpS(gs[1].n);
       io::println(Str(g.n) + " " + Str(t.0.n) + " " + Str(gs[1].n));
       u = (H([1, 2]), 3);
-      hs: shared H[2] = [H([1, 2]), H([3, 4])];
+      hs: [shared H; 2] = [H([1, 2]), H([3, 4])];
       h = H([5, 6]);
       let y = take(h.cells) + take(u.0.cells) + take(hs[1].cells);
       io::println(Str(h.cells[0]) + " " + Str(u.0.cells[0]) + " " +
@@ -2002,26 +2168,26 @@ TEST(Concurrency, ALiteralForACellIsWhatItHolds) {
   auto r = compileAndRun(R"(import ::io;
     class Bx<T> { v: T; }
     class Opt<T> { v: T?; }
-    class Hc { c: atomic u8[4]; }
-    fn take(c: atomic u8[4]) -> int { return int(c[3]) + 1; }
+    class Hc { c: [atomic u8; 4]; }
+    fn take(c: [atomic u8; 4]) -> int { return int(c[3]) + 1; }
     fn takeS(c: atomic u8) -> int { return int(c); }
-    fn fresh() -> atomic u8[4] { return [9; 4]; }
+    fn fresh() -> [atomic u8; 4] { return [9; 4]; }
     fn main() -> int {
       let h = Hc([1; 4]);
       let n = take([0; 4]) + takeS(5);
-      let b = Bx<atomic u8[4]>(fresh());
-      let d = Bx<atomic u8[4]>([2; 4]);
-      let e: atomic i16[2] = [1, 2];
-      let f = Bx<atomic f32[2]>([1, 2]);
-      let k = Bx<atomic bool[2]>([True, False]);
+      let b = Bx<[atomic u8; 4]>(fresh());
+      let d = Bx<[atomic u8; 4]>([2; 4]);
+      let e: [atomic i16; 2] = [1, 2];
+      let f = Bx<[atomic f32; 2]>([1, 2]);
+      let k = Bx<[atomic bool; 2]>([True, False]);
       let s = Bx<atomic u8>(200);
       io::println(Str(n) + " " + Str(h.c[0]) + " " + Str(b.v[1]) + " " +
                   Str(d.v[2]) + " " + Str(e[1]) + " " + Str(f.v[1]) + " " +
                   Str(k.v[0]) + " " + Str(s.v));
       o = Opt<atomic u8>(201);
-      q = Opt<atomic u8[2]>([1, 2]);
+      q = Opt<[atomic u8; 2]>([1, 2]);
       match o.v { x: view atomic u8 { io::println(Str(x)); } None { } }
-      match q.v { y: view atomic u8[2] { io::println(Str(y[1])); } None { } }
+      match q.v { y: view [atomic u8; 2] { io::println(Str(y[1])); } None { } }
       c: atomic u8 = 5;
       io::println(Str(int<u8>(c) + 1) + " " + Str<u8>(c));
       return 0;
@@ -2069,7 +2235,7 @@ TEST(Concurrency, ACompoundAssignmentWhoseIndexTakesAnArgumentCompiles) {
   auto r = compileAndRun(R"(import ::io;
     fn f(n: int) -> int { io::println("f"); return n; }
     fn main() -> int {
-      a: atomic int[2] = [1, 2];
+      a: [atomic int; 2] = [1, 2];
       a[f(1)] += 1;
       io::println(Str(a[1]));
       return 0;

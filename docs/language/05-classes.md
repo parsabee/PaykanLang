@@ -324,7 +324,7 @@ impl Cat {
 }
 
 fn main() -> int {
-  let pets: Animal[3] = [Dog("Rex"), Cat("Tom"), Animal("Generic")];
+  let pets: [Animal; 3] = [Dog("Rex"), Cat("Tom"), Animal("Generic")];
   i = 0;
   while i < pets.len() {
     io::println(pets[i].speak());
@@ -359,8 +359,8 @@ Things to know about inheritance:
 - An overriding method cannot call the base class's version of itself (`__super__(...)` can
   only be called in `__init__`), so put shared logic in a separate method (like `speak`
   above) or a free function.
-- Arrays are not covariant: a `Dog[2]` is not an `Animal[2]`. Declare the array with the
-  type you need, as `pets: Animal[3]` above.
+- Arrays are not covariant: a `[Dog; 2]` is not an `[Animal; 2]`. Declare the array with the
+  type you need, as `pets: [Animal; 3]` above.
 
 ## Pure virtual methods
 
@@ -414,7 +414,7 @@ impl Rect {
   }
 }
 
-fn total(shapes: view Shape[]) -> float {
+fn total(shapes: view [Shape]) -> float {
   sum = 0.0;
   i = 0;
   while i < shapes.len() {
@@ -425,7 +425,7 @@ fn total(shapes: view Shape[]) -> float {
 }
 
 fn main() -> int {
-  let shapes: Shape[2] = [Square(2.0), Rect(2.0, 3.0)];
+  let shapes: [Shape; 2] = [Square(2.0), Rect(2.0, 3.0)];
   io::println(shapes[0].describe());
   io::println(shapes[1].describe());
   io::println("total " + Str(total(shapes)));
@@ -880,8 +880,8 @@ not found: /tmp/x: error 2
   assigned inside `__init__`, or passed to the default one. An assignment in every arm of an
   exhaustive `match` counts ([Exhaustiveness and Control
   Flow](08-match.md#exhaustiveness-and-control-flow)).
-- Field types may be builtins, `Str`, fixed-size arrays (`T[n]`), other class types, enums,
-  tuples, structs, optionals and function types; not a slice (`T[]`). A field holding an
+- Field types may be builtins, `Str`, fixed-size arrays (`[T; n]`), other class types, enums,
+  tuples, structs, optionals and function types; not a slice (`[T]`). A field holding an
   object follows the object it is part of: it is written through the owner of that object
   (or through `self` in a method that may change it) and read through a `shared` reference,
   so it takes no word of its own for the writes. A field whose object has several owners says so,
@@ -899,7 +899,7 @@ not found: /tmp/x: error 2
 class User {
   id: int;
   name: Str;
-  scores: int[3];
+  scores: [int; 3];
 }
 
 impl User {
@@ -1433,7 +1433,7 @@ impl SportsCar {
   constructor, not a function value, and its class is abstract: it cannot be
   instantiated`).
 - Otherwise an abstract class is an ordinary class: the type of variables, parameters,
-  results, fields, arrays (`Shape[3]`, `view Shape[]`), optionals (`Shape?`) and type
+  results, fields, arrays (`[Shape; 3]`, `view [Shape]`), optionals (`Shape?`) and type
   arguments (`Box<Shape>`), and a subtype of `Obj`. It may have fields, an `__init__`, which
   its subclasses run with `__super__(...)` (or the default one), `impl` methods and `static
   fn`s.
@@ -1590,7 +1590,7 @@ and `a != b` its negation, dispatched through the vtable. So overriding `equals`
 
 - `Derived <: Base` whenever `class Derived extn Base`.
 - A `Derived` instance may be stored in a variable of type `Base` or `Obj`.
-- `Derived[n]` is **not** a `Base[n]`, and a `view Base[]` parameter does not take one
+- `[Derived; n]` is **not** a `[Base; n]`, and a `view [Base]` parameter does not take one
   (an array's element type is exact).
 
 ```pkn

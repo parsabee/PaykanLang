@@ -525,16 +525,6 @@ bool Sema::checkAssignable(ast::Type *dst, ast::Type *srcTy, ast::Expr *src) {
     // Checked without its expression: no cell to make.
     if (!src)
       return true;
-    if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(src);
-        se && se->isAtomicElement()) {
-      error(
-          src->getLocation(),
-          "'" + placeText(src) + "' is an element of an '" +
-              typeName(
-                  const_cast<ast::Expr *>(se->getArray())->getResolvedType()) +
-              "': it is no cell of its own");
-      return false;
-    }
     src->setNewAtomicCell(at);
     return true;
   }
@@ -551,9 +541,16 @@ bool Sema::checkAssignable(ast::Type *dst, ast::Type *srcTy, ast::Expr *src) {
   if (!dst)
     return false;
   // A literal whose elements take the destination's element types (`[1, 2]`
-  // into `int?[]`, `(None, "a")` into `(int?, Str)`, nested literals): retype
+  // into `[int?]`, `(None, "a")` into `(int?, Str)`, nested literals): retype
   // the literal and mark each element that is wrapped.
   srcTy = adoptLiteralElements(dst, srcTy, src);
+  // An array of values into an array of cells (`xs` into `[atomic int;
+  // 3]`): a new cell holding each element, as one value into a cell.
+  if (cellsFor(dst, srcTy)) {
+    if (src)
+      src->setNewAtomicCell(dst);
+    return true;
+  }
   if (!isAssignable(dst, srcTy)) {
     if (!lostSuperclassMismatch(dst, srcTy))
       return false;
@@ -661,6 +658,21 @@ bool Sema::lostSuperclassMismatch(ast::Type *dst, ast::Type *srcTy) const {
   return false;
 }
 
+bool Sema::cellsFor(ast::Type *dst, ast::Type *srcTy) {
+  auto *d = dst ? ast::dyn_cast<ast::FixedArrayType>(dst) : nullptr;
+  auto *s = srcTy ? ast::dyn_cast<ast::FixedArrayType>(srcTy) : nullptr;
+  for (; d && s; d = ast::dyn_cast<ast::FixedArrayType>(d->getElementType()),
+                 s = ast::dyn_cast<ast::FixedArrayType>(s->getElementType())) {
+    if (d->getLength() != s->getLength() || !s->getElemQual().isUnique())
+      return false;
+    auto *cell = ast::dyn_cast<ast::AtomicType>(d->getElementType());
+    if (cell)
+      return isAtomicContents(s->getElementType()) &&
+             isAssignable(cell->getInnerType(), s->getElementType());
+  }
+  return false;
+}
+
 ast::Type *Sema::adoptLiteralElements(ast::Type *dst, ast::Type *srcTy,
                                       ast::Expr *src) {
   // Only an element that needs it is touched; the literal's other elements
@@ -765,8 +777,8 @@ ast::Type *Sema::adoptLiteralElements(ast::Type *dst, ast::Type *srcTy,
     return retyped;
   }
   // An array literal typed on its own takes the slot's element type when
-  // each element converts into it: `[Sub()]` into a `Base[1]` (a
-  // conditional's arm, #538), `[1, 2]` into an `int?[2]`.
+  // each element converts into it: `[Sub()]` into a `[Base; 1]` (a
+  // conditional's arm, #538), `[1, 2]` into an `[int?; 2]`.
   if (auto *lit = ast::dyn_cast<ast::ArrayLiteralExpr>(src)) {
     auto *dstFT = ast::dyn_cast<ast::FixedArrayType>(ast::stripOptional(dst));
     auto *litFT = ast::dyn_cast<ast::FixedArrayType>(srcTy);
@@ -1005,9 +1017,10 @@ int64_t Sema::fixedElementBytes(const ast::Type *ty) {
       return -1;
     }
   }
-  // A reference is held as its box; a function value as its code and its
-  // closure's box (an optional one the same: None has no code).
-  if (ast::isRefType(ty))
+  // A reference is held as its box, a cell as its handle; a function value
+  // as its code and its closure's box (an optional one the same: None has
+  // no code).
+  if (ast::isCountedRef(ty))
     return 8;
   if (ast::isFunctionValue(ty))
     return 16;
@@ -1038,14 +1051,12 @@ int64_t Sema::fixedElementBytes(const ast::Type *ty) {
     int64_t elem = fixedElementBytes(ft->getElementType());
     return elem < 0 ? -1 : elem * ft->getLength();
   }
-  // A tuple: its elements at their alignments, like a C struct's fields.  A
-  // cell element (a struct's cell field) is its handle, as a reference is,
-  // though no array's element is a cell.
+  // A tuple: its elements at their alignments, like a C struct's fields.
   if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     auto alignUp = [](int64_t n, int64_t a) { return (n + a - 1) / a * a; };
     int64_t size = 0;
     for (const ast::Type *e : tt->getElementTypes()) {
-      int64_t bytes = ast::isa<ast::AtomicType>(e) ? 8 : fixedElementBytes(e);
+      int64_t bytes = fixedElementBytes(e);
       if (bytes < 0)
         return -1;
       size = alignUp(size, elementAlign(e)) + bytes;
@@ -1209,7 +1220,8 @@ ast::Type *Sema::resolveType(ast::Type *ty, ast::SourceLocation loc,
     return resolveQualifiedAnnotation(qt, loc, context, flags);
   if (auto *bt = ast::dyn_cast<ast::BuiltinType>(ty))
     return Ctx.getBuiltinType(bt->getTypeKind());
-  // `atomic T`: T is a number, a `bool`, a `char` or a fixed array of them.
+  // `atomic T`: T is a number, a `bool`, a `char` or an enum without
+  // fields; an array of such cells is `[atomic T; n]`.
   if (auto *at = ast::dyn_cast<ast::AtomicType>(ty))
     return resolveAtomicAnnotation(at, loc, context, flags);
   if (auto *tt = ast::dyn_cast<ast::TaskType>(ty))
@@ -1227,7 +1239,7 @@ ast::Type *Sema::resolveType(ast::Type *ty, ast::SourceLocation loc,
   if (auto *ct = ast::dyn_cast<ast::ClassType>(ty))
     return resolveClassNameAnnotation(ct, loc, context, flags);
 
-  // `T[]` is a slice, the type of a `view` or `inout` parameter only.
+  // `[T]` is a slice, the type of a `view` or `inout` parameter only.
   if (auto *at = ast::dyn_cast<ast::ArrayType>(ty))
     return resolveSliceAnnotation(at, loc, context, flags);
 
@@ -1282,10 +1294,16 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
   ast::Type *inner = resolveType(qt->getInnerType(), loc, context);
   if (!inner)
     return nullptr;
-  // `atomic int`, `atomic bool`, `atomic f32[4]`: over a value, `atomic` is
-  // a cell, which no qualifier slot holds.  Over a reference it is the
-  // object form: every thread holds it, its count is atomic, and nothing is
-  // written through it but its own `atomic` fields.
+  // An array is a value, and its qualifier is in its brackets: the
+  // elements' (`[shared Node; 4]`, `[atomic int; 4]`).
+  if (std::string why = arrayQualifierRefusal(written, inner); !why.empty()) {
+    error(loc, why);
+    return nullptr;
+  }
+  // `atomic int`, `atomic bool`: over a number, `atomic` is a cell, which
+  // no qualifier slot holds.  Over a reference it is the object form: every
+  // thread holds it, its count is atomic, and nothing is written through it
+  // but its own `atomic` fields.
   if (written.Form == ast::QualForm::Atomic && !ast::isRefType(inner) &&
       isAtomicContents(inner) && typeSlot().isUnique())
     return Ctx.getAtomicType(inner);
@@ -1297,16 +1315,6 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
         ot && !ast::isRefType(ot->getInnerType()) &&
         isAtomicContents(ot->getInnerType()))
       return Ctx.getOptionalType(Ctx.getAtomicType(ot->getInnerType()));
-  // `shared Node[4]` is four shared references: `shared` and `shared mutable`
-  // bind to the primary type (docs/design/concurrency.md, "Syntax"), so
-  // on an array of references they qualify its elements.
-  if (written.Form == ast::QualForm::Shared) {
-    bool failed = false;
-    if (ast::Type *each = qualifyElements(written, inner, loc, failed))
-      return each;
-    if (failed)
-      return nullptr;
-  }
   // What the inner annotation held: a template's type argument (`T` with
   // T = `shared mutable Node`, `T?` with T = `shared Node`).  A qualifier
   // written on T joins it (#368).
@@ -1411,18 +1419,96 @@ std::string Sema::futureValueRefusal(ast::Qualifier q, ast::Type *inner) {
 }
 
 bool Sema::isAtomicContents(ast::Type *ty) {
-  ast::Type *element = ty;
-  if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty))
-    element = ft->getElementType();
   // An enum whose variants hold nothing is its tag, a number the cell holds
   // as it holds an `int`.
-  if (const auto *et = ast::dyn_cast<ast::EnumType>(element))
+  if (const auto *et = ast::dyn_cast<ast::EnumType>(ty))
     return !et->hasPayloads();
-  const auto *bt = ast::dyn_cast<ast::BuiltinType>(element);
+  const auto *bt = ast::dyn_cast<ast::BuiltinType>(ty);
   return bt && bt->getTypeKind() != ast::BuiltinType::Void;
 }
 
-// `atomic T`: T is a number, a `bool`, a `char` or a fixed array of them.
+std::string Sema::arrayQualifierRefusal(ast::Qualifier q, ast::Type *inner) {
+  if (q.isUnique() || !inner ||
+      !(ast::isa<ast::FixedArrayType>(inner) ||
+        ast::isa<ast::SliceType>(inner)))
+    return {};
+  // The elements, under every length: what the brackets would hold.
+  ast::Type *elem = inner;
+  std::vector<std::string> lengths;
+  for (;;) {
+    if (auto *f = ast::dyn_cast<ast::FixedArrayType>(elem)) {
+      if (!f->getElemQual().isUnique())
+        return {}; // its elements have a form of their own: the slot's error
+      lengths.push_back(f->isInferred() ? "_" : std::to_string(f->getLength()));
+      elem = f->getElementType();
+    } else if (auto *s = ast::dyn_cast<ast::SliceType>(elem)) {
+      if (!s->getElemQual().isUnique())
+        return {};
+      lengths.emplace_back();
+      elem = s->getElementType();
+    } else {
+      break;
+    }
+  }
+  auto bracketed = [&](std::string each) {
+    for (auto it = lengths.rbegin(); it != lengths.rend(); ++it) {
+      std::string wrapped = "[";
+      wrapped += each;
+      if (!it->empty()) {
+        wrapped += "; ";
+        wrapped += *it;
+      }
+      wrapped += "]";
+      each = std::move(wrapped);
+    }
+    return each;
+  };
+  const std::string each =
+      bracketed(std::string(q.spelling()) + " " + typeName(elem));
+  const std::string name = typeName(inner);
+  const std::string box = "mem::Box<" + name + ">";
+  const std::string spelled(q.spelling());
+  // Whether the element takes the form: as a whole declaration would (a
+  // number's cell is `atomic`'s other meaning).  A cell is shared by what
+  // holds it, so an array of cells is offered only the box.
+  const bool elementTakes =
+      !ast::isa<ast::AtomicType>(elem) &&
+      ((q.Form == ast::QualForm::Atomic && isAtomicContents(elem)) ||
+       qualifierRefusal(q, elem).empty());
+  // A slice borrows an array, which no box holds: only its elements take
+  // the form.
+  const bool slice = ast::isa<ast::SliceType>(inner);
+  const std::string what = slice ? "a slice" : "an array";
+  std::string why = "'" + spelled + "' cannot qualify " +
+                    (slice ? "a slice, which borrows an array"
+                           : "an array, which is a value") +
+                    " ('" + name + "')";
+  std::string offer; // the elements' form
+  if (elementTakes)
+    offer = "'" + each + "' for " + what + " of " +
+            (q.Form == ast::QualForm::Atomic && !ast::isRefType(elem)
+                 ? std::string("cells")
+                 : "'" + spelled + "' elements");
+  else if (q.Form == ast::QualForm::Mutex && isAtomicContents(elem))
+    // Numbers are shared as cells, as one is (qualifierRefusal).
+    offer = "'" + bracketed("atomic " + typeName(elem)) + "' for " + what +
+            " of cells";
+  if (slice)
+    return offer.empty() ? why : why + ": write " + offer;
+  why += ": write ";
+  if (!offer.empty())
+    why += offer + ", or ";
+  why +=
+      "'" +
+      std::string(q.Form == ast::QualForm::Mutex ? "mutex " : spelled + " ") +
+      box + "' to " +
+      (q.Form == ast::QualForm::Atomic  ? "share it frozen"
+       : q.Form == ast::QualForm::Mutex ? "lock it"
+                                        : "share it");
+  return why;
+}
+
+// `atomic T`: T is a number, a `bool`, a `char` or an enum without fields.
 // (A written `atomic T` is a QualifiedType, which resolves to this where T
 // is a value; an AtomicType annotation comes from a module's interface, a
 // template's copy or the AST format.)
@@ -1441,9 +1527,8 @@ ast::Type *Sema::resolveAtomicAnnotation(ast::AtomicType *at,
 }
 
 std::string Sema::notAtomicContentsError(const std::string &type, bool object) {
-  std::string msg = "'atomic' holds a number, a 'bool', a 'char', an enum "
-                    "whose variants have no fields or a fixed array of them, "
-                    "not '";
+  std::string msg = "'atomic' holds a number, a 'bool', a 'char' or an enum "
+                    "whose variants have no fields, not '";
   msg += type;
   msg += "'";
   if (object) {
@@ -1640,23 +1725,16 @@ const ast::FuncDecl *Sema::enclosingFunction() const {
   return fn;
 }
 
-// `T[]` is a slice, the type of a `view` or `inout` parameter only.
+// `[T]` is a slice, the type of a `view` or `inout` parameter only.
 ast::Type *Sema::resolveSliceAnnotation(ast::ArrayType *at,
                                         ast::SourceLocation loc,
                                         const TypeContext &context,
                                         const TypeFlags &flags) {
   if (!flags.Slice) {
-    // (A function type, a result or a set value takes its suffix in
-    // parentheses, as typeName writes them.)
-    ast::Type *et = at->getElementType();
-    const std::string elem = typeName(et);
-    const bool paren = ast::isa<ast::FunctionType>(et) ||
-                       ast::isa<ast::FallibleType>(et) ||
-                       ast::isa<ast::ErrorSetType>(et);
     error(loc, context.str() + " has type '" + typeName(at) +
                    "': a slice can only be a 'view' or 'inout' parameter, "
-                   "and an array has a length ('" +
-                   (paren ? "(" + elem + ")" : elem) + "[3]')");
+                   "and an array has a length ('[" +
+                   typeName(at->getElementType()) + "; 3]')");
     return nullptr;
   }
   const TypeContext element(context, {" element"});
@@ -1666,13 +1744,14 @@ ast::Type *Sema::resolveSliceAnnotation(ast::ArrayType *at,
   if (!elemTy)
     return nullptr;
   if (elemTy == Ctx.getVoidTy()) { // it has no value (resolveValueType)
-    error(loc, context.str() + " has type 'void[]': an array element "
+    error(loc, context.str() + " has type '[void]': an array element "
                                "cannot have type 'void'");
     return nullptr;
   }
   if (fixedElementBytes(elemTy) < 0) {
-    error(loc, context.str() + " has type '" + typeName(elemTy) +
-                   "[]': a slice of '" + typeName(elemTy) +
+    error(loc, context.str() + " has type '" +
+                   typeName(Ctx.getSliceType(elemTy, elemQual)) +
+                   "': a slice of '" + typeName(elemTy) +
                    "' is not supported yet");
     return nullptr;
   }
@@ -2018,6 +2097,11 @@ bool Sema::checkRepeatValue(ast::ArrayLiteralExpr *node, ast::Type *elemTy,
   if (!node->isRepeat() || node->getLength() <= 1)
     return true;
   ast::Expr *v = node->getElements().front();
+  // A number into cells (`[v; 4]` into `[atomic int; 4]`): read once, and a
+  // new cell holding it for each element.
+  if (ast::isa<ast::AtomicType>(elemTy) && v->getResolvedType() &&
+      !ast::isa<ast::AtomicType>(v->getResolvedType()))
+    return true;
   if (holdsNothingToCopy(v) || isCopyable(elemTy) ||
       (isCopyPlace(v) && isCopyablePart(elemTy, qualifierOf(v))))
     return true; // evaluated once, and copied (or not an element's form)
@@ -2792,8 +2876,6 @@ ast::Type *Sema::ExprChecker::visitIdentifier(ast::Identifier *node) {
       node->setAtomicHandle(true);
       return at;
     }
-    if (!S.checkAtomicReadable(at, node->getName(), node->getLocation()))
-      return nullptr;
     return at->getInnerType();
   }
   return ty;
@@ -3350,7 +3432,7 @@ void Sema::ExprChecker::typeChainBelow(ast::Expr *e) {
   S.WantAtomicHandle = wanted;
 }
 
-// A call whose T only an `atomic T[2]` gives is so typed before the other
+// A call whose T only an `[atomic T; 2]` gives is so typed before the other
 // operand of `==` or the other arm of a conditional, as `first<u8>(b)` is
 // (#436): the arms are checked from the moves after the condition,
 // whichever is typed first, and the moves in the operands of `==` in the
@@ -3527,11 +3609,9 @@ ast::Type *Sema::ExprChecker::visitBinaryExpr(ast::BinaryExpr *node) {
 
   // No binary operator takes a cell as a cell: an operand of one is the
   // number it holds.  A place loads where it is typed; a cell that is no
-  // place -- a `view atomic int` result -- loads here.  (An array cell has no
-  // value to read whole, and keeps its error below.)
+  // place -- a `view atomic int` result -- loads here.
   const auto loadCellOperand = [&](ast::Expr *e, ast::Type *&ty) {
-    if (auto *at = ast::dyn_cast<ast::AtomicType>(ty);
-        at && !ast::isa<ast::AtomicArrayType>(at)) {
+    if (auto *at = ast::dyn_cast<ast::AtomicType>(ty)) {
       e->setLoadsCell();
       ty = at->getInnerType();
     }
@@ -4179,18 +4259,14 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
     if (!S.resolveGenericCall(node, argTypes, expected))
       return nullptr;
     // A place gave its cell for the inference: an `atomic` parameter of
-    // the instance keeps it, any other reads the number it holds (a cell
-    // of an array is read by element only).
+    // the instance keeps it, any other reads the number it holds.
     if (const FunctionSig *made = S.lookupFunction(node->getCalleeName()))
       for (size_t i = 0; i < argTypes.size() && i < made->ParamTypes.size();
            ++i) {
         ast::Expr *arg = node->getArguments()[i];
-        if (ast::AtomicArrayType *cell = Sema::arrayCellArg(arg, argTypes[i])) {
-          if (!S.checkArrayCellArg(arg, cell, made->ParamTypes[i]))
-            return nullptr;
-        } else if (auto *at = ast::dyn_cast<ast::AtomicType>(argTypes[i]);
-                   at && !Sema::cellSlot(made->ParamTypes[i]) &&
-                   Sema::isPlaceChain(arg)) {
+        if (auto *at = ast::dyn_cast<ast::AtomicType>(argTypes[i]);
+            at && !Sema::cellSlot(made->ParamTypes[i]) &&
+            Sema::isPlaceChain(arg)) {
           // A place's cell, given for the inference, to a parameter that
           // wants a value: the number it holds goes in, as in a call that
           // is not generic.  (It is typed once, and read where it stands.)
@@ -4430,7 +4506,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
 
   // `x.clone()` in a template's code of a reference whose form a type
   // argument gave, `shared`, `atomic` or `mutex` (#368: a `T` with
-  // T = `shared Node`, an element of a `T[]`): T is Copyable, and a
+  // T = `shared Node`, an element of a `[T]`): T is Copyable, and a
   // Copyable type's clone is its copy, the same object.  A form the
   // template or the program writes (`s: shared Node`) is cloned by its
   // class, into a new unique object.
@@ -4846,12 +4922,6 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
     // place gave its cell, which an `atomic` parameter keeps.)
     S.WantAtomicHandle = !genericCall && Sema::cellSlot(paramTys[i]) &&
                          Sema::isPlaceChain(argExpr);
-    if (ast::AtomicArrayType *cell =
-            genericCall ? Sema::arrayCellArg(argExpr, inferredFrom[i])
-                        : nullptr) {
-      if (!S.checkArrayCellArg(argExpr, cell, paramTys[i]))
-        return nullptr;
-    }
     auto *argTy =
         genericCall ? inferredFrom[i] : visitExpecting(argExpr, paramTys[i]);
     S.WantAtomicHandle = false;
@@ -4943,8 +5013,6 @@ ast::Type *Sema::ExprChecker::cellField(Node *node, ast::AtomicType *at) {
     node->setResolvedType(at);
     return at;
   }
-  if (!S.checkAtomicReadable(at, placeText(node), node->getLocation()))
-    return nullptr;
   node->setResolvedType(at->getInnerType());
   return at->getInnerType();
 }
@@ -5022,7 +5090,10 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
   // The slot this literal flows into, if known (see visitExpecting).
   ast::Type *expected = std::exchange(S.LiteralExpectation, nullptr);
   const bool soft = std::exchange(S.SoftExpectation, false);
-  if (auto *fixed = ast::dyn_cast<ast::FixedArrayType>(expected))
+  // Into an array, or the optional of one, whose present value it is.
+  if (auto *fixed = expected ? ast::dyn_cast<ast::FixedArrayType>(
+                                   ast::stripOptional(expected))
+                             : nullptr)
     return checkFixedArrayLiteral(node, fixed, soft);
   if (node->isEmpty()) {
     S.error(node->getLocation(), "an empty array literal has no type: an "
@@ -5044,8 +5115,8 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
   auto visitElement = [&](size_t i, ast::Type *want) {
     ast::Expr *elem = node->getElements()[i];
     // A place's cell is the element, as it is an untyped variable's
-    // initializer (givesCell), and no element is a cell: `[c, d]` is no
-    // quiet snapshot of the numbers they hold.
+    // initializer (givesCell): `[move c, move d]` is an array of the two
+    // cells, and `[c, d]` no quiet snapshot of the numbers they hold.
     S.WantAtomicHandle = Sema::givesCell(nullptr, elem);
     auto *ty = want ? visitInto(elem, want) : visit(elem);
     S.WantAtomicHandle = false;
@@ -5057,35 +5128,12 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
                   " has type 'void' (the expression produces no value)");
       return false;
     }
-    if (auto *cell = ast::dyn_cast<ast::AtomicType>(ty)) {
-      // The place, named without its `move`.
-      const ast::Expr *place = elem;
-      if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(elem);
-          u && u->getOpcode() == ast::UnaryOpcode::Move)
-        place = u->getOperand();
-      const std::string text =
-          Sema::isPlaceChain(elem) ? S.placeText(place) : std::string();
-      S.error(elem->getLocation(),
-              (text.empty() ? "array element " + std::to_string(i)
-                            : "'" + text + "'") +
-                  " is an '" + typeName(cell) +
-                  "', a cell, and an array's element is no cell of its own: "
-                  "a struct's field holds one" +
-                  (ast::isa<ast::AtomicArrayType>(cell)
-                       ? std::string()
-                       : ", 'atomic " + typeName(cell->getInnerType()) +
-                             "[n]' is one cell of n numbers, and '" +
-                             typeName(cell->getInnerType()) + "(" +
-                             (text.empty() ? "..." : text) +
-                             ")' reads the number it holds"));
-      return false;
-    }
     elemTys[i] = ty;
     return true;
   };
   // A literal of numbers takes the type of the rest, as an operator's
   // literal operand takes the other operand's (`[y, 5]` with `y: u8` is a
-  // `u8[2]`, as `y + 5` is a `u8`): typed after them, which it can be, as it
+  // `[u8; 2]`, as `y + 5` is a `u8`): typed after them, which it can be, as it
   // reads and moves nothing; so do the literal parts of a tuple literal
   // (`[p, (x, 5)]` with `p: (i32, u8)`).  The type is the first's of the
   // rest that holds no literal (none is no type), else of the first of
@@ -5112,7 +5160,7 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
     }
   }
   // A None element is the absent value of the others' common type, as an
-  // optional (#394): `[None, Node(1)]` is a `Node?[2]`.
+  // optional (#394): `[None, Node(1)]` is a `[Node?; 2]`.
   ast::Type *elemTy = nullptr;
   bool anyNone = false;
   for (size_t i = 0; i < elemTys.size(); ++i) {
@@ -5126,6 +5174,16 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
       continue;
     }
     if (!typesEqual(elemTy, ty)) {
+      // A cell and numbers join to the cell (`[move c, 5]`): each number
+      // makes a new cell, below.
+      auto *cellA = ast::dyn_cast<ast::AtomicType>(elemTy);
+      auto *cellB = ast::dyn_cast<ast::AtomicType>(ty);
+      if (cellA && !cellB && S.isAssignable(cellA->getInnerType(), ty))
+        continue;
+      if (cellB && !cellA && S.isAssignable(cellB->getInnerType(), elemTy)) {
+        elemTy = ty;
+        continue;
+      }
       // int <-> float promotion across elements.
       if (elemTy == S.Ctx.getIntTy() && ty == S.Ctx.getFloatTy()) {
         elemTy = S.Ctx.getFloatTy();
@@ -5133,8 +5191,8 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
         // keep elemTy = float
       } else {
         // Classes join to their nearest common ancestor, at the top or as
-        // parts (#538): `[(Base(), 1), (Sub(), 2)]` is a `(Base, int)[2]`,
-        // and `[move m, Base()]` with `m: Sub?` a `Base?[2]`.  Values whose
+        // parts (#538): `[(Base(), 1), (Sub(), 2)]` is a `[(Base, int); 2]`,
+        // and `[move m, Base()]` with `m: Sub?` a `[Base?; 2]`.  Values whose
         // parts differ only in their forms join to the stronger (#368):
         // `[(1, s), (2, Node(2))]` holds `shared` parts.  Each element then
         // converts into the join (checkAssignable).
@@ -5144,7 +5202,7 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
         }
         // Results and set values join as a conditional's arms do (#500):
         // `[h(), g()]` of an `int ! Base` and an `int ! Sub` is an
-        // `(int ! Base)[2]`, and `[move e, A()]` with `e` an `A | B` an
+        // `[int ! Base; 2]`, and `[move e, A()]` with `e` an `A | B` an
         // `(A | B)[2]`; each element converts into it.  Sets are never
         // unioned, but this element or a later one may be the one every
         // element so far converts into: `[fa(), fb(), fab()]` with
@@ -5188,7 +5246,7 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
   if (!elemTy) {
     S.error(node->getLocation(),
             "an array literal of None alone has no element type: write the "
-            "array's type, as in 'xs: T?[" +
+            "array's type, as in 'xs: [T?; " +
                 std::to_string(n) + "] = ...'");
     return nullptr;
   }
@@ -5219,14 +5277,23 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
             "an array of '" + typeName(elemTy) + "' is not supported yet");
     return nullptr;
   }
+  // Numbers among cells: each a new cell holding it (checkAssignable).
+  if (ast::isa<ast::AtomicType>(elemTy))
+    for (size_t i = 0; i < count; ++i)
+      if (elemTys[i] && !ast::isa<ast::AtomicType>(elemTys[i]) &&
+          !S.checkAssignable(elemTy, elemTys[i], node->getElements()[i]))
+        return nullptr;
   // The elements' form (#368): `[s, t]` of `shared` references is an
   // array of them, which a unique temporary joins as a variable would; so
-  // is one of results whose value is such a reference (#494).
+  // is one of results whose value is such a reference (#494), and one of
+  // `atomic` or `mutex` objects.
   ast::Qualifier elemQual;
   if (ast::isRefType(elemTy) || ast::resultReference(elemTy))
     for (ast::Expr *e : node->getElements()) {
       const ast::Qualifier q = S.qualifierOf(e);
-      if (q.Form != ast::QualForm::Shared || q == elemQual)
+      if ((q.Form != ast::QualForm::Shared && q.Form != ast::QualForm::Atomic &&
+           q.Form != ast::QualForm::Mutex) ||
+          q == elemQual)
         continue;
       if (!elemQual.isUnique()) {
         S.error(e->getLocation(), "array literal has elements of two forms: '" +
@@ -5245,7 +5312,7 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
                 std::to_string(kMaxFixedArrayElements) + " elements");
     return nullptr;
   }
-  // Each element takes the common type (`[1, 2.5]` is a `float[2]`), and
+  // Each element takes the common type (`[1, 2.5]` is a `[float; 2]`), and
   // the array holds it: a `view` that shares what it holds is not one.  A
   // place whose parts the join made optional does not convert (`[t, (nb,
   // "b")]` with `t: (int, Str)`); one of unique parts into `shared` ones is
@@ -5323,7 +5390,7 @@ ast::Type *Sema::ExprChecker::checkFixedArrayLiteral(
     }
     // A soft expectation gives way to the join of it and an element that
     // does not convert into it, which the elements before then convert
-    // into (`[Base()]` beside a `Sub[1]` is a `Base[1]`).
+    // into (`[Base()]` beside a `[Sub; 1]` is a `[Base; 1]`).
     if (soft && !S.isAssignable(elemTy, ty))
       if (ast::Type *joined = S.joinPartForms(elemTy, ty, /*values=*/true)) {
         elemTy = joined;
@@ -5390,36 +5457,15 @@ bool Sema::checkFixedIndex(ast::FixedArrayType *fixed, const ast::Expr *index) {
 }
 
 ast::Type *Sema::ExprChecker::visitSubscriptExpr(ast::SubscriptExpr *node) {
-  // An `atomic` array is used through its handle, and its element's handle
-  // is wanted by the method called on it.
-  const bool wantElementHandle = std::exchange(S.WantAtomicHandle, false);
-  S.WantAtomicHandle = Sema::isPlaceChain(node->getArray());
+  // (WantAtomicHandle is the element's: the array, typed first, is no cell.)
+  const bool cellHandle = std::exchange(S.WantAtomicHandle, false);
   auto *arrayTy = visit(node->getArray());
-  S.WantAtomicHandle = false;
   if (!arrayTy)
     return nullptr;
   if (!S.ParallelStack.empty())
     S.noteParallelElementRead(node);
   if (!S.checkNotMutex(node->getArray(), node->getLocation()))
     return nullptr;
-  if (auto *aa = ast::dyn_cast<ast::AtomicArrayType>(arrayTy)) {
-    auto *idx = visit(node->getIndex());
-    if (!idx)
-      return nullptr;
-    if (idx != S.Ctx.getIntTy()) {
-      S.error(node->getIndex()->getLocation(),
-              "array index must be 'int', got '" + typeName(idx) + "'");
-      return nullptr;
-    }
-    if (!S.checkFixedIndex(aa->getArrayType(), node->getIndex()))
-      return nullptr;
-    node->setAtomicElement(true);
-    ast::Type *elem = aa->getElementType();
-    ast::Type *ty = wantElementHandle ? S.Ctx.getAtomicType(elem) : elem;
-    node->setResolvedType(ty);
-    return ty;
-  }
-
   // An optional array / string cannot be indexed (it may be None).
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(arrayTy)) {
     S.errorOptionalUnwrap(node->getLocation(), ot);
@@ -5456,6 +5502,12 @@ ast::Type *Sema::ExprChecker::visitSubscriptExpr(ast::SubscriptExpr *node) {
     return nullptr;
 
   ast::Type *elemTy = fixed ? fixed->getElementType() : slice->getElementType();
+  // A cell element (`[atomic int; 4]`): the cell where one is wanted,
+  // otherwise its value, read atomically, as a cell field's (cellField).
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(elemTy)) {
+    S.WantAtomicHandle = cellHandle;
+    return cellField(node, at);
+  }
   node->setResolvedType(elemTy);
   return elemTy;
 }
@@ -6398,10 +6450,8 @@ ast::Type *Sema::inferConversion(ast::CallExpr *node,
     return nullptr; // already reported
   // A conversion of a cell converts what it holds, as a binary operator's
   // operand is: a place loaded where it was typed, and a cell that is no
-  // place -- a `view atomic int` result -- loads here.  (An array cell has no
-  // value to read whole; its error is below.)
-  if (auto *at = ast::dyn_cast<ast::AtomicType>(argTy);
-      at && !ast::isa<ast::AtomicArrayType>(at)) {
+  // place -- a `view atomic int` result -- loads here.
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(argTy)) {
     argTy = at->getInnerType();
     node->getArguments()[0]->setLoadsCell();
     node->getArguments()[0]->setResolvedType(argTy);
@@ -6748,7 +6798,7 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
 }
 
 // A program's entry point is `fn main() -> int` or `fn main(args: view
-// Str[]) -> int` (the lowering's `@main`, which the PIR verifier checks
+// [Str]) -> int` (the lowering's `@main`, which the PIR verifier checks
 // again).  Checked
 // here so the error has a source location on every frontend (#132).
 bool Sema::checkEntryPoint(ast::TranslationUnit *tu,
@@ -6756,7 +6806,7 @@ bool Sema::checkEntryPoint(ast::TranslationUnit *tu,
   if (EntryPointCheck == EntryPoint::None)
     return true;
   const std::string expected =
-      "'fn main() -> int' or 'fn main(args: view Str[]) -> int'";
+      "'fn main() -> int' or 'fn main(args: view [Str]) -> int'";
   for (auto *fn : tu->getGenericFuncDecls())
     if (fn->getName() == names::kMain) {
       // `fn main(args)` is generic only for leaving the type out.
@@ -6815,7 +6865,7 @@ bool Sema::checkEntryPoint(ast::TranslationUnit *tu,
   // declaration happens to come first.
   error(ast::SourceLocation(1, 1, 1, 1),
         "program has no entry point 'fn main() -> int' (or "
-        "'fn main(args: view Str[]) -> int')");
+        "'fn main(args: view [Str]) -> int')");
   return false;
 }
 
@@ -7035,17 +7085,6 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
   auto *valTy = resolveExprType(node->getValue(), expected);
   WantAtomicHandle = false;
   const auto &varName = node->getVarName();
-  if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(node->getValue());
-      se && se->isAtomicElement() && !CurrentScope->findOwner(varName)) {
-    error(node->getValue()->getLocation(),
-          "'" + placeText(se) + "' is an element of an '" +
-              typeName(
-                  const_cast<ast::Expr *>(se->getArray())->getResolvedType()) +
-              "': it is no cell of its own; declare '" + varName +
-              "' with its type to read it");
-    declarePoisoned(CurrentScope, varName);
-    return false;
-  }
   if (!valTy) {
     // The value's error was reported.  A first assignment still declares the
     // variable -- poisoned -- so its uses are not reported as undeclared; an
@@ -9072,13 +9111,9 @@ bool Sema::visitMemberAssignStmt(ast::MemberAssignStmt *node) {
 
 bool Sema::visitSubscriptAssignStmt(ast::SubscriptAssignStmt *node) {
   const unsigned errorsBefore = Diags.getErrorCount() + SuppressedFollowOns;
-  WantAtomicHandle = isPlaceChain(node->getArray());
   auto *arrTy = resolveExprType(node->getArray());
-  WantAtomicHandle = false;
   if (!arrTy)
     return false;
-  if (auto *aa = ast::dyn_cast<ast::AtomicArrayType>(arrTy))
-    return checkAtomicElementAssign(node, aa->getArrayType());
   // An optional cannot be indexed (it may be None).
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(arrTy)) {
     errorOptionalUnwrap(node->getLocation(), ot);
@@ -9098,6 +9133,12 @@ bool Sema::visitSubscriptAssignStmt(ast::SubscriptAssignStmt *node) {
   } else if (idxTy && fixed && !checkFixedIndex(fixed, node->getIndex())) {
     return false;
   }
+  // A cell element (`[atomic int; 4]`) is written by one atomic operation,
+  // through any reference that reaches it and from any iteration, as a cell
+  // field is.
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(
+          fixed ? fixed->getElementType() : slice->getElementType()))
+    return idxTy == Ctx.getIntTy() && checkAtomicElementAssign(node, at);
   // A `parallel for` body writes an array of the enclosing function at the
   // loop's variable only: no two iterations then write one element.
   if (const ast::Identifier *root = placeRoot(node->getArray());
@@ -9269,7 +9310,7 @@ bool Sema::checkEnumMatch(ast::MatchStmt *node, ast::EnumType *subjectTy) {
           msg += bare + "'";
           error(arm->getLocation(), msg);
         } else if (variant.empty()) {
-          // A type that is no name (`int`, `(int, Str)`, `E?`, `int[3]`)
+          // A type that is no name (`int`, `(int, Str)`, `E?`, `[int; 3]`)
           // cannot be one.
           std::string msg = "'" + typeName(arm->getArmType()) +
                             "' is not a variant of enum '" +
@@ -9374,12 +9415,8 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
             "'" + arm->getBinding() +
                 ": _' binds what the arms above leave of a result or an error "
                 "set; on " +
-                (std::string_view("aeiouAEIOU")
-                             .find(typeName(subjectTy).front()) !=
-                         std::string_view::npos
-                     ? "an '"
-                     : "a '") +
-                typeName(subjectTy) + "' write '_', or name a type");
+                detail::article(typeName(subjectTy)) +
+                " write '_', or name a type");
       return false;
     }
 
@@ -9653,7 +9690,7 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
         // `int?`: the `int` arm unwraps the present value, a plain `int`;
         // likewise the function type of a `((int) -> int)?`, the enum of a
         // `Suit?`, the tuple or the struct of a `(int, Str)?` / `P?`, the
-        // array of an `int[3]?`, the result of an `(int ! E)?`, and the cell
+        // array of an `[int; 3]?`, the result of an `(int ! E)?`, and the cell
         // of a generic's `T?`.
         if (resolvedArmTy != inner) {
           error(arm->getLocation(),

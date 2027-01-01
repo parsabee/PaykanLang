@@ -40,7 +40,7 @@ fn idx() -> int {
   return 0;
 }
 
-fn arrs() -> C[2] {
+fn arrs() -> [C; 2] {
   io::println("arrs called");
   return [C(3), C(4)];
 }

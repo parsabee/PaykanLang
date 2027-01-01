@@ -394,11 +394,11 @@ TEST(Ownership, ArrayFieldStoreAndRead) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class H {
-      arr: Str[3];
+      arr: [Str; 3];
     }
 
     impl H {
-      fn __init__(a: Str[3]) { self.arr = move a; }
+      fn __init__(a: [Str; 3]) { self.arr = move a; }
     }
     fn main() -> int {
       h: H = H([Str(1), Str(2), Str(3)]);
@@ -419,11 +419,11 @@ TEST(Ownership, ArrayFieldReassign) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class H {
-      arr: Str[2];
+      arr: [Str; 2];
     }
 
     impl H {
-      fn __init__(a: Str[2]) { self.arr = move a; }
+      fn __init__(a: [Str; 2]) { self.arr = move a; }
     }
     fn main() -> int {
       h: H = H([Str(1), Str(2)]);
@@ -445,7 +445,7 @@ TEST(Ownership, ArrayFieldReassign) {
 TEST(Ownership, LenOnCallResult) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    fn makeArr() -> Str[3] { return [Str(1), Str(2), Str(3)]; }
+    fn makeArr() -> [Str; 3] { return [Str(1), Str(2), Str(3)]; }
     fn main() -> int {
       io::println(Str<int>(makeArr().len()));
       return 0;
@@ -471,7 +471,7 @@ TEST(Ownership, ImplicitDeclFromObjectArrayElement) {
       fn __init__(n: int) { self.x = n; }
     }
     fn main() -> int {
-      arr: A[2] = [A(1), A(2)];
+      arr: [A; 2] = [A(1), A(2)];
       y: view = arr[1];
       io::println(Str<int>(y.x));
       return 0;
@@ -570,8 +570,8 @@ TEST(Ownership, ReadsThroughObjectsACallReplacesStayAlive) {
   auto r = compileAndRun(R"(import ::io;
     class B {
       s: Str;
-      a: int[3];
-      names: Str[2];
+      a: [int; 3];
+      names: [Str; 2];
       fn m(h: shared mutable H) -> Str {
         swap(h);
         return self.s.clone();
@@ -739,7 +739,7 @@ TEST(Ownership, StorageInAnObjectACallReplacesStaysAlive) {
       }
     }
     class A {
-      arr: Str[2];
+      arr: [Str; 2];
       s: S;
       k: Str;
       fn slot(h: shared mutable H) -> inout Str {
@@ -753,7 +753,7 @@ TEST(Ownership, StorageInAnObjectACallReplacesStaysAlive) {
       h.a = A(["p" + Str(0), "q"], S("zero" + Str(0)), "zk" + Str(0));
       y = A(["r" + Str(1), "t"], S("three" + Str(3)), "tk" + Str(3));
     }
-    fn first(xs: view Str[], h: shared mutable H) -> Str {
+    fn first(xs: view [Str], h: shared mutable H) -> Str {
       swap(h);
       return xs[0] + "";
     }
@@ -821,7 +821,7 @@ TEST(Ownership, MatchedAndComparedStorageACallReplacesStaysAlive) {
     class C {
       t: T;
       pair: (Str, int);
-      arr: Str[2];
+      arr: [Str; 2];
     }
     class D { c: C; }
     fn swap(d: shared mutable D) -> (Str, int) {
@@ -829,7 +829,7 @@ TEST(Ownership, MatchedAndComparedStorageACallReplacesStaysAlive) {
       y = C(T(Box("three" + Str(3))), ("tp" + Str(3), 3), ["ta" + Str(3), "tb"]);
       return ("one" + Str(1), 1);
     }
-    fn fresh(d: shared mutable D) -> Str[2] {
+    fn fresh(d: shared mutable D) -> [Str; 2] {
       xs = ["new" + Str(1), "x"];
       swap(d);
       return xs;
@@ -870,7 +870,7 @@ TEST(Ownership, CallersStorageACallReplacesStaysAlive) {
     native fn charAt(s: view Str, i: int) -> char = "PaykanString_char_at";
     class A {
       k: Str;
-      arr: Str[2];
+      arr: [Str; 2];
       fn slot(h: shared mutable H) -> inout Str {
         h.a = A("zk" + Str(0), ["p" + Str(0), "q"]);
         y = A("tk" + Str(3), ["r" + Str(1), "t"]);
@@ -904,7 +904,7 @@ TEST(Ownership, CallersStorageACallReplacesStaysAlive) {
       return 1;
     }
     fn param(x: inout Str, h: shared mutable H) -> Str { return x + bump(h); }
-    fn slice(xs: view Str[], h: shared mutable H) -> Str { return xs[0] + bump(h); }
+    fn slice(xs: view [Str], h: shared mutable H) -> Str { return xs[0] + bump(h); }
     fn mk() -> H { return H(A("k" + Str(1), ["one" + Str(1), "two"]), "ab" + Str(1)); }
     fn main() -> int {
       h: shared mutable = mk();
@@ -1050,18 +1050,18 @@ TEST(Ownership, AnInoutResultInAnObjectAValueHoldsStaysAlive) {
     class H {
       s: S;
       t: (B, int);
-      a: B[6];
+      a: [B; 6];
     }
     fn pick(s: inout S) -> inout Str { return s.b.k; }
     fn first(t: inout (B, int)) -> inout Str { return t.0.k; }
-    fn last(a: inout B[6]) -> inout Str { return a[5].k; }
+    fn last(a: inout [B; 6]) -> inout Str { return a[5].k; }
     fn put(x: inout Str, h: shared mutable H) -> Str {
       h.s = S(B("zero" + Str(0)), 0);
       y = B("three" + Str(3));
       x = "five" + Str(5);
       return move y.k;
     }
-    fn six(t: Str) -> B[6] { return [B("1"), B("2"), B("3"), B("4"), B("5"), B(move t)]; }
+    fn six(t: Str) -> [B; 6] { return [B("1"), B("2"), B("3"), B("4"), B("5"), B(move t)]; }
     fn mk() -> H {
       return H(S(B("one" + Str(1)), 1), (B("one" + Str(1)), 1), six("one" + Str(1)));
     }
@@ -1669,7 +1669,7 @@ TEST(Ownership, AProgramsVirtualCallsHoldOnlyWhatTheirOverridesMayLetGo) {
       s: int;
       view fn area() -> int { return self.s * self.s; }
     }
-    fn total(shapes: view Shape[]) -> int {
+    fn total(shapes: view [Shape]) -> int {
       t = 0;
       for i in 0..shapes.len() { t += shapes[i].area(); }
       return t;
@@ -1690,7 +1690,7 @@ TEST(Ownership, AProgramsVirtualCallsHoldOnlyWhatTheirOverridesMayLetGo) {
       p = Probe(h.item);
       io::println(h.viaQuiet() + " " + p.state());
       io::println(h.viaLoud() + " " + p.state() + " " + h.item.name);
-      shapes: Shape[2] = [Square(2), Square(3)];
+      shapes: [Shape; 2] = [Square(2), Square(3)];
       io::println(Str(total(shapes)));
       m = c::HashMap<Str, Kennel>();
       rex: shared = Dog("rex" + Str(1));
@@ -1947,7 +1947,7 @@ TEST(Ownership, AStringIsReadBeforeItsIndex) {
   auto r = compileAndRun(R"(import ::io;
     class B {
       s: Str;
-      a: Str[2];
+      a: [Str; 2];
     }
     class H { b: B; }
     fn g(h: shared mutable H) -> int {

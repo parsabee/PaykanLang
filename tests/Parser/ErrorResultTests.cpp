@@ -144,8 +144,8 @@ fn f(x: int ! E) -> int ! E {
 // Suffixes bind tighter than `!`, which binds loosest: an optional or an
 // array of results takes parentheses.
 TEST(ErrorResult, SuffixesAndParentheses) {
-  auto r = parse("fn f(a: int? ! A, b: (int ! A)?, c: (int ! A)[3], "
-                 "d: int[] ! A, e: (int ! A) ! B, f: (int ! A)) { }\n");
+  auto r = parse("fn f(a: int? ! A, b: (int ! A)?, c: [int ! A; 3], "
+                 "d: [int] ! A, e: (int ! A) ! B, f: (int ! A)) { }\n");
   ASSERT_TRUE(r.Ok);
   auto ps = paramTypes(r);
   ASSERT_EQ(ps.size(), 6u);
@@ -158,11 +158,11 @@ TEST(ErrorResult, SuffixesAndParentheses) {
   ASSERT_NE(b, nullptr);
   EXPECT_TRUE(isa<FallibleType>(b->getInnerType()));
   EXPECT_EQ(typeName(b), "(int ! A)?");
-  // `(int ! A)[3]`: an array of results.
+  // `[int ! A; 3]`: an array of results.
   auto *c = dyn_cast<FixedArrayType>(ps[2]);
   ASSERT_NE(c, nullptr);
   EXPECT_TRUE(isa<FallibleType>(c->getElementType()));
-  EXPECT_EQ(typeName(c), "(int ! A)[3]");
+  EXPECT_EQ(typeName(c), "[int ! A; 3]");
   auto *d = dyn_cast<FallibleType>(ps[3]);
   ASSERT_NE(d, nullptr);
   EXPECT_TRUE(isa<ArrayType>(d->getSuccessType()));
@@ -348,12 +348,6 @@ TEST(ErrorResult, SetSyntaxErrorAdvice) {
            Case{"int ! E?", "1:18: an error set takes no suffix: write '(int "
                             "! E)?' for an optional result, or 'int? ! E' for "
                             "a result whose value is optional"},
-           Case{"int ! E[3]", "1:18: an error set takes no suffix: write "
-                              "'(int ! E)[3]' for an array of results"},
-           Case{"int ! E[]", "1:18: an error set takes no suffix: write '(int "
-                             "! E)[]' for an array of results"},
-           Case{"int ! E[2][3]", "1:18: an error set takes no suffix: write "
-                                 "'(int ! E)[2][3]' for an array of results"},
        }) {
     const std::string error = firstError(fnWithParam(c.Type));
     // The parameter's type starts at column 9, the result's at 11.

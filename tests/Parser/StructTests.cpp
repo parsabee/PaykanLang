@@ -138,11 +138,11 @@ fn main() -> int { return 0; }
 TEST(Struct, StructInEveryTypePosition) {
   auto [ok, _] = parse(R"(
 struct P { x: int; }
-class Holder { p: P; ps: P[2]; }
+class Holder { p: P; ps: [P; 2]; }
 fn f(a: P, b: view P, c: inout P) -> P { return a; }
 fn g() -> (P, int) { return (P(1), 2); }
 fn main() -> int {
-  xs: P[3] = [P(1), P(2), P(3)];
+  xs: [P; 3] = [P(1), P(2), P(3)];
   t: (P, P) = (P(1), P(2));
   b = Box<P>(P(1));
   return 0;

@@ -91,11 +91,6 @@ Val ModuleLowering::emitCloneCell(ast::AtomicType *at, const Val &old,
     B.leave();
     return B.load(out, name);
   }
-  // An array's elements are read and stored one by one, each atomically:
-  // the clone is no snapshot of the array, and never claimed to be.
-  if (ast::isa<ast::AtomicArrayType>(at))
-    return callRuntime(names::kPaykanAtomicArrayClone,
-                       {emitSharedGet(old, name + ".obj")}, name);
   ast::Type *inner = at->getInnerType();
   return emitAtomicNew(inner, emitAtomicLoad(inner, old, "orig"), name);
 }

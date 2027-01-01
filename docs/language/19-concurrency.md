@@ -271,7 +271,7 @@ struct Point {
 fn main() -> int {
   let p: shared Point = Point(1, 2);
   let q: atomic (int, int) = (1, 2);
-  let r: shared int[2] = [1, 2];
+  let r: shared [int; 2] = [1, 2];
   let k: shared int = 1;
   return 0;
 }
@@ -282,7 +282,7 @@ Error:
 ```
 'shared' qualifies a reference; 'Point' is a value
 'atomic' qualifies a reference; '(int, int)' is a value
-'shared' qualifies a reference; 'int[2]' is a value
+'shared' cannot qualify an array, which is a value ('[int; 2]'): write 'shared mem::Box<[int; 2]>' to share it
 'shared' qualifies a reference; 'int' is a value
 ```
 
@@ -343,11 +343,11 @@ Error:
 ### Qualifiers in a type
 
 A part of a type takes a qualifier too (#368): a type argument (`List<shared Node>`), a
-tuple's element (`(Str, shared Node)`), an array's elements (`shared Node[4]`) and a
+tuple's element (`(Str, shared Node)`), an array's elements (`[shared Node; 4]`) and a
 function type's parameter or result (`(shared Node) -> shared mutable Node`). The qualifier is
 part of the type, so `List<shared Node>` is an instance of its own beside `List<Node>`, a
 tuple of `shared` references is Copyable, and `(Node) -> int` is not `(shared Node) -> int`.
-`shared` and `shared mutable` bind to the primary type: `shared Node[4]` is four shared
+`shared` and `shared mutable` bind to the primary type: `[shared Node; 4]` is four shared
 references.
 
 ```pkn
@@ -361,7 +361,7 @@ fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 fn main() -> int {
   let s: shared mutable Node = Node(1);
   let pair = ("a", s);                    // a (Str, shared mutable Node)
-  let ends: shared mutable Node[2] = [s, Node(2)];
+  let ends: [shared mutable Node; 2] = [s, Node(2)];
   l = cl::List<shared mutable Node>();
   l.push(s);
   l.get(0).id = 5;                        // the list's element is `s`
@@ -400,14 +400,14 @@ Output:
   joins that form (`pick(s, Node(2))`), and `mem::replace(m, Node(4))` with `m: shared mutable
   Node` gives back a `shared mutable Node`. A `view` parameter binds the plain type, but in a
   template's code a type argument's form, which the template passes on as its `T`. Through a
-  slice, a tuple or a function type, a part's form is the part's: `view T[]` against a
-  `shared Node[2]` binds `T` to `shared Node`. A tuple or an array literal's elements take
+  slice, a tuple or a function type, a part's form is the part's: `view [T]` against a
+  `[shared Node; 2]` binds `T` to `shared Node`. A tuple or an array literal's elements take
   its slot's forms, or with none their own `shared` one: `("a", s)` is a `(Str, shared mutable
   Node)`, and an array literal's elements agree on it. An inferred result is held as its
   value is (`fn(n: shared Node) => n` gives a `shared Node`), and a constructor's type
   arguments also come from the slot's type (`h: Box<shared Node> = Box(Node(1))`). A cell
-  gives `T` as its written instance takes it: `atomic T` and `atomic T[2]` bind what the cell
-  holds, `atomic T[2]` an array value's elements too, and a declared cell's slot gives an
+  gives `T` as its written instance takes it: `atomic T` and `[atomic T; 2]` bind what the cell
+  holds, `[atomic T; 2]` an array value's elements too, and a declared cell's slot gives an
   `atomic` result's (`s: atomic float = mkS()`). A cell a place names, given to a bare `T`,
   is its contents unless the slot or another argument makes `T` the cell's type
   ([Inference](13-generics.md#inference)).
@@ -427,7 +427,7 @@ Output:
   'view shared Key': a borrow of a type argument's form takes that form, which the callee may
   keep a copy of`.
 - **In a template's code, a reference whose Copyable form a type argument gave** (a `T` with
-  T = `shared Node`, an element of a `T[]`) is cloned and moved as its copy, the same object,
+  T = `shared Node`, an element of a `[T]`) is cloned and moved as its copy, the same object,
   as a Copyable value is: `List<shared mutable Node>.get(i)` gives the element itself, and a
   `LinkedList<shared Node>` moves its values out of its nodes, which keep them until they go.
   A form written in the code, the template's own or the program's (`s: shared Node`, `item:
@@ -443,7 +443,7 @@ Output:
   Node` or `shared mutable Node`, but not with T = `mutex Node`, whose contents only a `lock`
   reaches. A method that meets a trait's requirement takes and gives its forms the same way.
 - **An element declared `shared`** is its object's own form through any root, as a `shared`
-  field is: an element of a `shared Node[2]` is read-only, one of a `shared mutable Node[2]` is
+  field is: an element of a `[shared Node; 2]` is read-only, one of a `[shared mutable Node; 2]` is
   written through, and what a call gives held `shared` is read-only too. Changing what an
   object's field holds, by an assignment or an `inout`, writes the object, whatever the
   field's own form.
@@ -455,7 +455,7 @@ class Node { id: int; }
 
 fn main() -> int {
   let s: shared Node = Node(1);
-  let xs: shared Node[2] = [s, s];
+  let xs: [shared Node; 2] = [s, s];
   xs[0].id = 2;
   let t: (int, Node) = (1, s);
   return 0;
@@ -1061,7 +1061,7 @@ touch one element:
 ```pkn
 import ::io;
 
-fn dot(xs: view float[], ys: view float[]) -> float {
+fn dot(xs: view [float], ys: view [float]) -> float {
   s = 0.0;
   parallel for i in 0..xs.len() {
     s += xs[i] * ys[i];                // a reduction
@@ -1069,7 +1069,7 @@ fn dot(xs: view float[], ys: view float[]) -> float {
   return s;
 }
 
-fn saxpy(a: float, xs: view float[], ys: inout float[]) {
+fn saxpy(a: float, xs: view [float], ys: inout [float]) {
   parallel for i in 0..xs.len() {
     ys[i] = a * xs[i] + ys[i];         // written at the loop's index only
   }
@@ -1146,7 +1146,7 @@ fn main() -> int {
 Error:
 
 ```
-'nodes' (a 'Node[2]') cannot be used in a 'parallel for' body: an iteration uses only values, arrays of values and 'atomic' variables of the enclosing function
+'nodes' (a '[Node; 2]') cannot be used in a 'parallel for' body: an iteration uses only values, arrays of values and 'atomic' variables of the enclosing function
 'ys' is written in a 'parallel for' body at an index other than the loop's variable 'i': two iterations could write one element
 'break' cannot be used in a 'parallel for' body
 ```
@@ -1337,7 +1337,7 @@ mutex at its end:
 import ::io;
 
 class Counts {
-  hits: int[4];
+  hits: [int; 4];
   total: int;
 }
 
@@ -1450,9 +1450,9 @@ Error:
 'Str' cannot convert a value of type '(mutex Counts, int)', which does not implement trait 'Showable': its element 0 is a 'mutex Counts', which does not implement it
 ```
 
-A `mutex` holds an object: a class's, a `Str`, or the optional of one. A number, a `bool`, a
-`char` or a fixed array of them is shared as an `atomic` cell
-([below](#atomic-cells)) instead, and any other value is locked in a box, an
+A `mutex` holds an object: a class's, a `Str`, or the optional of one. A number, a `bool` or
+a `char` is shared as an `atomic` cell ([below](#atomic-cells)) instead, an array of them as
+an [array of cells](#arrays-of-cells), and any other value is locked in a box, an
 object that holds it: `mutex mem::Box<Point>` (`'mutex' holds an object, not 'Point': lock
 a 'mem::Box<Point>'`), its value reached through the box's `get()` in an `inout` block.
 
@@ -1543,8 +1543,8 @@ block what reads and writes the contents.
 
 `atomic T` is a cell holding one number, `bool`, `char` or enum variant that any thread
 may change with one atomic operation at a time. `T` is any number type (`int`, `float`,
-`u8`, `f32`, ...), `bool`, `char`, an [enum whose variants have no fields](#enum-cells) or
-a [fixed array of them](#atomic-arrays). Over a reference the same word
+`u8`, `f32`, ...), `bool`, `char` or an [enum whose variants have no fields](#enum-cells),
+and `[atomic T; n]` is an [array of such cells](#arrays-of-cells). Over a reference the same word
 is the frozen object instead ([below](#atomic-objects)); over any other value it is
 an error. A read of the place is an
 atomic load and `=` an atomic store; `+=` and `-=` are one atomic add or subtract, over a
@@ -1732,31 +1732,41 @@ Error:
 
 ```
 'phase' is an 'atomic Phase', which changes by '=', 'exchange' and 'compareExchange' only, and 'advance' is not a 'view fn'
-'atomic' holds a number, a 'bool', a 'char', an enum whose variants have no fields or a fixed array of them, not 'Shape': its variant 'Circle' has fields
+'atomic' holds a number, a 'bool', a 'char' or an enum whose variants have no fields, not 'Shape': its variant 'Circle' has fields
 ```
 
-### Atomic arrays
+### Arrays of cells
 
-`atomic T[n]` is one cell of `n` atomic elements, used by element: `a[i]` is an atomic load,
-`a[i] = v` an atomic store, `a[i] += v` and `-=` one atomic add or subtract of a number's
-element, and
-`a[i].exchange(v)` and `a[i].compareExchange(expected, desired)` work as on a single cell.
-`a.len()` is its length. The whole array is the cell, so it moves like one and is borrowed
-like one (`c: view atomic int[3]`); an element is no cell of its own, and the array's value
-is read by element, so asking for it whole (`let v: bool[64] = seen`) is an error -- which
-is why an array has no snapshot to offer in place of a copy.
+`[atomic T; n]` is an array of `n` cells, each element a cell of its own, used as a struct's
+cell field is: `a[i]` reads the number it holds, `a[i] = v` is an atomic store, `a[i] += v`
+and `-=` one atomic add or subtract, and `a[i].exchange(v)` and
+`a[i].compareExchange(expected, desired)` work as on a single cell. An element is borrowed
+where it stands (`bump(hits[0])` for a `view atomic int` parameter). The array is a value of
+cells: it moves, is borrowed (`view [atomic int; 3]`, or as a slice, `view [atomic int]`)
+and is cloned whole, the clone's cells new ones holding what the originals hold now. A cell
+is move-only, so the array is too (`cannot copy 'a': '[atomic int; 3]' holds move-only
+elements ('atomic int'); write 'move a' to transfer it, or 'a.clone()' to copy it`). Numbers
+make the cells: `[0; 3]` is three cells holding `0`, and an `[int; 3]` given where an
+`[atomic int; 3]` is wanted makes a cell of each element.
 
 ```pkn
 import ::io;
 
-fn total(a: view atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
+fn total(a: view [atomic int]) -> int { return a[0] + a[1] + a[2]; }
+
+fn bump(c: view atomic int) { c += 1; }
 
 fn main() -> int {
-  let hits: atomic int[3] = [0; 3];
-  parallel for i in 0..300 { hits[i % 3] += 1; }
+  let hits: [atomic int; 3] = [0; 3];
+  parallel for t in 0..4 {
+    for j in 0..75 { hits[(t * 75 + j) % 3] += 1; }
+  }
   hits[1] -= 50;
+  bump(hits[0]);
   let was = hits[2].exchange(7);
-  io::println(Str(was) + " " + Str(total(hits)) + " " + Str(hits.len()));
+  let copy = hits.clone();
+  copy[0] += 10;
+  io::println(Str(was) + " " + Str(total(hits)) + " " + Str(copy[0]) + " " + Str(hits.len()));
   return 0;
 }
 ```
@@ -1764,16 +1774,15 @@ fn main() -> int {
 Output:
 
 ```
-100 157 3
+100 158 111 3
 ```
 
-An array is read and written by element, and an element is never lent:
+An element's cell stays where it stands, as a field's does: it is not lent by address, and a
+copy of it is refused:
 
 ```
-'seen' is an 'atomic bool[64]': it is read by element
-'seen' is an 'atomic bool[64]': it is written by element
-'seen[3]' is an element of an 'atomic bool[64]': it is no cell of its own and cannot be passed to 'inout' parameter 'b'
-'seen[3]' is an element of an 'atomic bool[64]': it is no cell of its own
+'seen[3]' is 'atomic': it has no address and cannot be passed to 'inout' parameter 'b'
+cannot copy 'seen[3]' (an 'atomic bool'); an element stays its container's: write 'seen[3].clone()' to copy it or 'let v: bool = seen[3]' to take its value
 ```
 
 An index outside the array stops the program.
@@ -1848,15 +1857,14 @@ A container holds cells too: the slots of a `mem::Buffer<atomic int>`, a
 value moves into a slot, `at` borrows the cell where it stands (`view atomic int`), and
 `get`, which clones, hands out a new cell of its own.
 
-A [fixed array](09-arrays.md) holds such values: `Counter[2]` for a struct with a cell field,
-`(atomic int, Str)[2]` or `(atomic int[2], int)[2]` is moved, borrowed and cloned whole, and
-each element's cells are its own, reached where they stand (`cs[1].hits += 10`,
-`bump(ts[0].0)`); an element is taken out by `mem::replace`. A cell is no element of its own,
-so `[c, d]` with `c` and `d` cells is refused (`'c' is an 'atomic int', a cell, and an array's
-element is no cell of its own: a struct's field holds one, 'atomic int[n]' is one cell of n
-numbers, and 'int(c)' reads the number it holds`). A tuple literal's element takes a place's
-cell as a variable does: `(move c, "t")` holds `c`'s cell, `(c, "t")` is refused as a copy of
-it, and into a tuple of numbers (`t: (int, Str) = (c, "t")`) the element reads the number.
+A [fixed array](09-arrays.md) holds such values: `[Counter; 2]` for a struct with a cell field,
+`[(atomic int, Str); 2]` or `[([atomic int; 2], int); 2]` is moved, borrowed and cloned whole,
+and each element's cells are its own, reached where they stand (`cs[1].hits += 10`,
+`bump(ts[0].0)`); an element is taken out by `mem::replace`. An array or a tuple literal's
+element takes a place's cell as a variable does: `[move c, 5]` and `(move c, "t")` hold `c`'s
+cell (and the `5` a new one), `[c, d]` and `(c, "t")` are refused as copies of them, and
+into an array or a tuple of numbers (`t: (int, Str) = (c, "t")`) the element reads the
+number.
 
 ```pkn
 import ::io;
@@ -1892,8 +1900,8 @@ Output:
 ```
 
 An enum holding a cell clones it as a struct does, to a new cell holding what the old one
-holds now. An optional of an atomic array is held back by the rule on
-[fixed-size arrays](09-arrays.md) in optionals.
+holds now, and an optional of an array of cells (`[atomic int; 2]?`) holds the array as any
+optional holds its value.
 
 ## `atomic` objects
 
@@ -1919,7 +1927,7 @@ class Limits {
 class Config {
   name: Str;
   limits: Limits;
-  weights: float[4];
+  weights: [float; 4];
 }
 
 // A frozen configuration, read by every task without a count.
@@ -2299,7 +2307,7 @@ that the finished feature needs; what `parallel for` costs, and why, is in
   struct, a tuple or an array takes none, and so does a number; `mem::Box<T>` does. A part of a type takes one, as part of the type: a type argument
   (`List<shared Node>`, every form but `mutex`), a tuple's element (every form: `(mutex
   Node, int)`), an array's element (the bare type, `shared` or `shared mutable`: `shared
-  Node[4]` is four shared references) and a function type's parameter or result (every
+  [Node; 4]` is four shared references) and a function type's parameter or result (every
   form: `(mutex Node) -> int`). A
   `shared` argument binds a by-value or `inout` `T` to its form, which is Copyable.
 - A unique reference converts into every form, and becomes a `mutex` cell only by `move` or
@@ -2366,7 +2374,7 @@ A qualifier is written before the type of a variable (`let n: shared Node = ...`
 int`, `cache: shared Cache`, `next: shared mutable Node`) and a result (`-> shared Node`), and
 before a part of a type: a type argument, a tuple's element, an array's elements and a
 function type's parameter or result (`List<shared Node>`, `(int, shared Node)`, `shared
-Node[4]`, `(shared Node) -> int`, [Qualifiers in a type](#qualifiers-in-a-type)). Each
+[Node; 4]`, `(shared Node) -> int`, [Qualifiers in a type](#qualifiers-in-a-type)). Each
 word buys one thing: `shared`, several owners; `mutable` after it, the writes back through
 any of them; `atomic`, a reference that crosses threads, counted atomically, whose ordinary
 fields are read there and whose `atomic` fields are its cells; `mutex`, an
@@ -2379,7 +2387,7 @@ form (`'mutable shared' is spelled 'shared mutable': the form first, then the wr
 `atomic` takes no `mutable` either, since its cells are what it writes (`a type takes one
 qualifier: 'atomic mutable' is two`). Those are syntax errors. `shared`,
 `shared mutable` and `atomic` qualify a reference: on a value
-(`shared int`, `shared mutable Point`, `shared int[2]`, `atomic Pair`) each is an error.
+(`shared int`, `shared mutable Point`, `shared [int; 2]`, `atomic Pair`) each is an error.
 Over a value `atomic` is the cell, which takes a number, `bool` or `char`.
 `mutex` holds an object in this version (`mutex int` is
 an error: wrap the value in a class).
@@ -2512,7 +2520,7 @@ one.
   and `atomic` variables and parameters; and the cells of structs and tuples of such values,
   arrays of them too, by their atomic operations (`cs[i].hits += 1`). A
   reference, a `Str`, a function value or an array of references is an error (`'nodes' (a
-  'Node[2]') cannot be used in a 'parallel for' body: an iteration uses only values, arrays
+  '[Node; 2]') cannot be used in a 'parallel for' body: an iteration uses only values, arrays
   of values and 'atomic' variables of the enclosing function`).
 - A variable of the enclosing function changes only by a reduction, `s += e`, `s -= e` or
   `s *= e`, or, if `atomic`, by its operations (`cannot assign to 'mx' in a 'parallel for'
@@ -2644,7 +2652,7 @@ one.
 | Error | Trigger |
 |-------|---------|
 | Conversion refused | `let u: Node = s` with `s: shared Node`; `let l: mutex Node = a` with `a` a `Node` read from a place (`a reference becomes a 'mutex' only by 'move'`); a `shared mutable` into a `shared` slot or back; a `shared` into an `atomic` slot; an `atomic` into anything but `atomic`; a `mutex` into anything but `mutex` |
-| Qualifier on a value | `shared int`, `shared mutable Point`, `shared int[2]`, `atomic Pair` |
+| Qualifier on a value | `shared int`, `shared mutable Point`, `shared [int; 2]`, `atomic Pair` |
 | Qualifier on a part of a type | `(int, atomic Node)`, `List<mutex Node>`, `(atomic Node) -> int`; `(view shared Node) -> int` (a borrow); `shared T` with T = `shared mutable Node`; a `shared Node` into a `Node` element (`let t: (int, Node) = (1, s)`); an array literal of `shared` and `shared mutable` elements |
 | Qualifier on a borrow | `n: view atomic Node`, `n: inout shared Node` |
 | Spelling (syntax errors) | `mutable N`; `mutable shared N`; `mutex mutable N`, `mutable mutex N`; `atomic mutable N`, `mutable atomic N`, `atomic mutable int`; `shared mutable shared N` and any second qualifier; `atomic P` with `P` a struct (Sema's) |

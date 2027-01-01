@@ -3,7 +3,7 @@
 // Sema tests: qualifiers on the parts of a type (#368;
 // docs/language/19-concurrency.md, "Qualifiers in a type"): a type
 // argument (`List<shared Node>`), a tuple's or an array's element
-// (`(int, shared Node)`, `shared Node[4]`) and a function type's parameter
+// (`(int, shared Node)`, `[shared Node; 4]`) and a function type's parameter
 // or result (`(shared Node) -> int`).  A qualified part is part of the
 // type: `List<shared Node>` is an instance of its own, Copyable where
 // `List<Node>` is not, and a qualifier written on `T` joins T's own.
@@ -39,7 +39,7 @@ fn main() -> int {
   s: shared mutable Node = Node(1);
   t: (int, shared mutable Node) = (1, s);
   u = t;
-  xs: shared mutable Node[3] = [s, s, Node(2)];
+  xs: [shared mutable Node; 3] = [s, s, Node(2)];
   ys = xs;
   l = cl::List<shared mutable Node>();
   l.push(s);
@@ -118,7 +118,7 @@ fn main() -> int {
   a: cl::List<Node> = cl::List<Node>();
   b: cl::List<atomic Node> = cl::List<atomic Node>();
   c: (Node) -> shared Node = fn(n: Node) -> shared Node { return move n; };
-  d: shared Node?[2] = [None, Node(1)];
+  d: [shared Node?; 2] = [None, Node(1)];
   e: (int, atomic Node) = (1, Node(1));
   f: (mutex Node, int) = (Node(1), 2);
   g: (atomic Node) -> int = fn(n: atomic Node) => 1;
@@ -131,14 +131,14 @@ fn main() -> int {
   EXPECT_TRUE(fine.Ok) << fine.Diagnostics;
 }
 
-// An array's element is unique, `shared` or `shared mutable`: a type argument
-// that makes it a frozen object is refused where the template writes the
+// An array's element takes the forms a part does: a type argument that
+// makes it a frozen object is its form where the template writes the
 // array, a fixed-size one's, a slice's and a field's.
-TEST(QualifiedPart, AnArraysElementIsUniqueOrShared) {
+TEST(QualifiedPart, AnArraysElementTakesEveryForm) {
   auto r = semaCheck(R"(class Node { v: int; }
-fn f<T>(xs: T[2]) -> int { return 0; }
-fn g<T>(xs: view T[]) -> int { return 0; }
-struct W<T> { xs: T[2]; }
+fn f<T>(xs: [T; 2]) -> int { return 0; }
+fn g<T>(xs: view [T]) -> int { return 0; }
+struct W<T> { xs: [T; 2]; }
 fn main() -> int {
   a = f<atomic Node>([Node(1), Node(2)]);
   b = g<atomic Node>([Node(1), Node(2)]);
@@ -148,15 +148,7 @@ fn main() -> int {
   return 0;
 }
 )");
-  const std::string why =
-      "error: 'atomic' cannot qualify an array's element yet: an array's "
-      "element is 'shared' or 'shared mutable' (a frozen object or a cell "
-      "goes in a tuple's element or a struct's field)";
-  EXPECT_FALSE(r.Ok);
-  for (const char *at : {":2:9: ", ":3:9: ", ":4:15: "})
-    EXPECT_NE(r.Diagnostics.find(at + why), std::string::npos) << at << "\n"
-                                                               << r.Diagnostics;
-  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
 // A tuple's element and a function type's parameter or result take a cell
@@ -180,8 +172,8 @@ fn read(n: mutex Node) -> int { return 0; }
            {"x = if c then (m, 1) else (Node(2), 2);", "(mutex Node, int)"},
            {"x = if c then (Node(2), 2) else (m, 1);", "(mutex Node, int)"},
            {"x = if c then (Node(2), 2) else (s, 1);", "(shared Node, int)"},
-           {"x = [(m, 1), (Node(2), 2)];", "(mutex Node, int)[2]"},
-           {"x = [(Node(2), 2), (at, 1)];", "(atomic Node, int)[2]"},
+           {"x = [(m, 1), (Node(2), 2)];", "[(mutex Node, int); 2]"},
+           {"x = [(Node(2), 2), (at, 1)];", "[(atomic Node, int); 2]"},
            {"x = read;", "(mutex Node) -> int"}}) {
     auto r = semaCheck(decls + locals + body +
                        std::string(" bad: int = x; return 0; }"));
@@ -357,15 +349,15 @@ fn main() -> int {
   EXPECT_TRUE(fine.Ok) << fine.Diagnostics;
 }
 
-// `shared` and `shared mutable` bind to the primary type: on an array of
-// references they qualify its elements, and an array of values takes none.
-TEST(QualifiedPart, SharedOnAnArrayIsItsElements) {
+// An array's elements are written with their qualifier inside its
+// brackets, as any part is: an element that is a value takes none.
+TEST(QualifiedPart, AnArraysElementsCarryTheirQualifier) {
   auto r = semaCheck(R"(class Node { v: int; }
-fn total(xs: view shared Node[]) -> int { return xs[0].v + xs[1].v; }
+fn total(xs: view [shared Node]) -> int { return xs[0].v + xs[1].v; }
 fn main() -> int {
   s: shared Node = Node(1);
-  xs: shared Node[2] = [s, s];
-  ys: shared Node[2][2] = [xs, [s, s]];
+  xs: [shared Node; 2] = [s, s];
+  ys: [[shared Node; 2]; 2] = [xs, [s, s]];
   copy = ys;
   return total(xs) + copy[1][0].v;
 }
@@ -373,9 +365,9 @@ fn main() -> int {
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   auto bad = semaCheck(R"(class Node { v: int; }
 fn main() -> int {
-  ns: shared int[2] = [1, 2];
+  ns: [shared int; 2] = [1, 2];
   s: shared Node = Node(1);
-  xs: shared Node[2] = [s, s];
+  xs: [shared Node; 2] = [s, s];
   xs[0].v = 2;
   t = (1, s);
   t.1.v = 3;
@@ -383,7 +375,7 @@ fn main() -> int {
 }
 )");
   expectErrors(bad,
-               {":3:3: error: 'shared' qualifies a reference; 'int[2]' is a "
+               {":3:3: error: 'shared' qualifies a reference; 'int' is a "
                 "value",
                 ":6:3: error: element 'xs[0]' is immutable (a 'shared Node'; "
                 "write 'shared mutable Node' to change it)",
@@ -561,7 +553,7 @@ TEST(QualifiedPart, ASharedPartDoesNotCross) {
   auto r = semaCheck(R"(import ::memory as mem;
 class Node { v: int; }
 class Pair { t: (int, shared Node); }
-class Row { xs: shared Node[2]; }
+class Row { xs: [shared Node; 2]; }
 class Store { b: mem::Buffer<shared Node>; }
 async fn pair(p: Pair) -> int { return 0; }
 async fn row(r: Row) -> int { return 0; }
@@ -650,7 +642,7 @@ fn main() -> int {
   u = (1, Node(5));
   let d = dup(u);
   s: shared Node = Node(1);
-  xs: shared Node[2] = [s, s];
+  xs: [shared Node; 2] = [s, s];
   grow(xs[0]);
   return 0;
 }
@@ -676,14 +668,14 @@ fn main() -> int {
 // type, and an inferred result keeps its value's form.
 TEST(QualifiedPart, InferenceSeesThePartsForms) {
   auto r = semaCheck(R"(class Node { id: int; }
-fn head<T is Cloneable>(xs: view T[]) -> T { return xs[0].clone(); }
+fn head<T is Cloneable>(xs: view [T]) -> T { return xs[0].clone(); }
 fn first<T is Copyable>(t: (T, int)) -> T { return t.0; }
 fn call<T>(f: (T) -> int, x: T) -> int { return f(move x); }
 fn read(n: shared Node) -> int { return n.id; }
 fn same(n: shared Node) => n;
 fn main() -> int {
   s: shared Node = Node(1);
-  xs: shared Node[2] = [s, s];
+  xs: [shared Node; 2] = [s, s];
   let h = head(xs);
   let x = first((s, 1));
   let f = fn(n: shared Node) => n;
@@ -706,7 +698,7 @@ class H { n: Node; m: shared mutable Node; }
 fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
 fn giveRO(r: shared Node) -> shared Node { return r; }
 fn getH(h: shared mutable H) -> shared mutable H { return h; }
-fn slot(xs: inout shared Node[2]) -> inout Node { return xs[0]; }
+fn slot(xs: inout [shared Node; 2]) -> inout Node { return xs[0]; }
 fn put<T>(s: inout T, v: T) { s = v; }
 fn main() -> int {
   ro: shared Node = Node(1);
@@ -727,7 +719,7 @@ fn main() -> int {
           ":12:32: error: cannot pass 'getH(...).n' (a 'Node')",
           ":14:50: error: cannot pass 'u' (a 'Node') to parameter 'x' of "
           "'dup<shared Node>'",
-          ":6:58: error: element 'xs[0]' is a 'shared Node', which nothing "
+          ":6:60: error: element 'xs[0]' is a 'shared Node', which nothing "
           "changes, so it cannot be returned 'inout'",
           ":16:7: error: 'fixed' is immutable (a 'shared H'; write 'shared "
           "mutable H' to change it); its field 'm' cannot be passed to 'inout' "
@@ -860,7 +852,7 @@ fn main() -> int {
 TEST(QualifiedPart, FormsTheRulesLeaveFree) {
   auto r = semaCheck(R"(class Node { v: int; }
 fn bump<T>(x: T) -> T { return x; }
-fn sum<T>(xs: view T[], n: T) -> int { return 0; }
+fn sum<T>(xs: view [T], n: T) -> int { return 0; }
 fn pair(s: shared Node) -> (int, shared Node) {
   let u = (1, Node(2));
   return u;
@@ -871,7 +863,7 @@ fn main() -> int {
   s: shared mutable Node = Node(1);
   let b = bump(s);
   let n = sum([Node(1), Node(2)], b);
-  let xs: (int, shared Node)[2] = [(1, Node(1)), (2, Node(2))];
+  let xs: [(int, shared Node); 2] = [(1, Node(1)), (2, Node(2))];
   let r: shared Node = Node(3);
   let ys = [(1, r), (2, Node(4))];
   let o: (int, shared Node)? = if b.v > 0 then (1, Node(5)) else None;
@@ -927,33 +919,33 @@ fn main() -> int {
 
 // An array or a slice of results held in a form is spelled with the form
 // inside the parentheses, on the value it qualifies (#519):
-// `shared (Node ! Status)[]` was the form of the slice, which no source
+// `[shared Node ! Status]` was the form of the slice, which no source
 // may write.  Every spelling a message shows is the type it names.
 TEST(QualifiedPart, AnArrayOfResultsIsSpelledAsWritten) {
   auto r = semaCheck(R"(import ::error as err;
 class Node { id: int; }
-fn count(xs: view (shared Node ! err::Status)[]) -> int { return 0; }
-fn grid(xs: view (shared mutable Node ! err::Status)[2][3]) -> int { return 0; }
+fn count(xs: view [shared Node ! err::Status]) -> int { return 0; }
+fn grid(xs: view [[shared mutable Node ! err::Status; 3]; 2]) -> int { return 0; }
 fn main() -> int {
   a = [1, 2];
   return count(a) + count([3]) + grid(a);
 }
 )");
   expectErrors(
-      r, {":7:16: error: argument 1 of 'count' has type 'int[2]', expected "
-          "'(shared Node ! Status)[]' (a slice takes a fixed-size array of "
+      r, {":7:16: error: argument 1 of 'count' has type '[int; 2]', expected "
+          "'[shared Node ! Status]' (a slice takes a fixed-size array of "
           "exactly its element type)",
           ":7:28: error: array literal element of type 'int' does not match "
-          "the element type 'Node ! Status' of '(shared Node ! Status)[1]'",
-          ":7:39: error: argument 1 of 'grid' has type 'int[2]', expected "
-          "'(shared mutable Node ! Status)[2][3]'"});
+          "the element type 'Node ! Status' of '[shared Node ! Status; 1]'",
+          ":7:39: error: argument 1 of 'grid' has type '[int; 2]', expected "
+          "'[[shared mutable Node ! Status; 3]; 2]'"});
   // As shown, it compiles.
   auto ok = semaCheck(R"(
 class Node { id: int; }
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "d"; }
-fn count(xs: view (shared Node ! D)[]) -> int { return xs.len(); }
-fn grid(xs: view (shared mutable Node ! D)[2][3]) -> int { return 0; }
+fn count(xs: view [shared Node ! D]) -> int { return xs.len(); }
+fn grid(xs: view [[shared mutable Node ! D; 3]; 2]) -> int { return 0; }
 fn main() -> int {
   s: shared Node = Node(1);
   r: shared Node ! D = s;

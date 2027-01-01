@@ -395,7 +395,7 @@ TEST(Arith, HexAndBinaryLiteralValues) {
       let b = 0x1e5;
       let c = 0b1010;
       let d: unsigned = 0xFFFF_FFFF_FFFF_FFFF;
-      let e: int[0x4] = [0; 0b11];
+      let e: [int; 0x4] = [0; 0b11];
       return 0;
     }
   )");
@@ -403,9 +403,9 @@ TEST(Arith, HexAndBinaryLiteralValues) {
        {"IntegerLiteral <3:15-3:19> 255\n", "IntegerLiteral <4:15-4:20> 485\n",
         "IntegerLiteral <5:15-5:21> 10\n",
         "IntegerLiteral <6:25-6:46> 18446744073709551615\n",
-        "FixedArrayType <7:14-7:22> 4\n", "<7:25-7:34> 3 copies\n"})
+        "FixedArrayType <7:14-7:24> 4\n", "<7:27-7:36> 3 copies\n"})
     EXPECT_NE(ast.find(line), std::string::npos) << line << ast;
-  for (const char *decl : {"let e: int[0x8000_0000_0000_0000] = [0];",
+  for (const char *decl : {"let e: [int; 0x8000_0000_0000_0000] = [0];",
                            "let e = [0; 0x8000_0000_0000_0000];"}) {
     auto r = parseWithDiags(std::string("fn main() -> int {\n  ") + decl +
                             "\n  return 0;\n}\n");

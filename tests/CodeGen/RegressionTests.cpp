@@ -23,11 +23,11 @@ TEST(Regression, MethodArrayParam) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Bag {
-      view fn take(ys: view int[]) -> int { return ys.len(); }
+      view fn take(ys: view [int]) -> int { return ys.len(); }
     }
     fn main() -> int {
       b = Bag();
-      ys: int[3] = [1, 2, 3];
+      ys: [int; 3] = [1, 2, 3];
       io::println(Str<int>(b.take(ys)));
       io::println(Str<int>(b.take([4, 5])));
       io::println(Str<int>(ys.len()));
@@ -51,17 +51,17 @@ TEST(Regression, MethodObjectArrayParam) {
       fn __init__(x: int) { self.x = x; }
     }
     class Bag {
-      view fn total(ps: view P[]) -> int {
+      view fn total(ps: view [P]) -> int {
         s = 0;
         i = 0;
         while i < ps.len() { s = s + ps[i].x; i = i + 1; }
         return s;
       }
-      view fn count(ss: view Str[]) -> int { return ss.len(); }
+      view fn count(ss: view [Str]) -> int { return ss.len(); }
     }
     fn main() -> int {
       b = Bag();
-      ps: P[2] = [P(1), P(2)];
+      ps: [P; 2] = [P(1), P(2)];
       io::println(Str<int>(b.total(ps)));
       io::println(Str<int>(b.total([P(3), P(4)])));
       io::println(Str<int>(b.count(["a", "b", "c"])));
@@ -202,7 +202,7 @@ TEST(Regression, CharArrayElements) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Word {
-      cs: char[2];
+      cs: [char; 2];
       view fn first() -> char { return self.cs[0]; }
     }
 
@@ -210,9 +210,9 @@ TEST(Regression, CharArrayElements) {
       fn __init__() { self.cs = ['h', 'i']; }
     }
     fn isA(c: char) -> bool { return c == 'a'; }
-    fn second(cs: view char[]) -> char { return cs[1]; }
+    fn second(cs: view [char]) -> char { return cs[1]; }
     fn main() -> int {
-      cs: char[2] = ['a', 'b'];
+      cs: [char; 2] = ['a', 'b'];
       io::println(Str<char>(cs[1]));
       if cs[0] == 'a' { io::println("eq"); }
       io::println(Str<bool>(isA(cs[0])));
@@ -220,7 +220,7 @@ TEST(Regression, CharArrayElements) {
       d = cs[0];
       io::println(Str<char>(c) + Str<char>(d));
       x = 'k';
-      ds: char[3] = [x, 'm', x];
+      ds: [char; 3] = [x, 'm', x];
       ds[2] = 'z';
       ds[0] = 'q';
       io::println(Str<char>(ds[0]) + Str<char>(second(ds)) + Str<char>(ds[2]));
@@ -229,7 +229,7 @@ TEST(Regression, CharArrayElements) {
       io::println(Str<char>(w.first()) + Str<char>(w.cs[1]));
       s: Str = "yo";
       io::println(Str<char>(s[1]));
-      bs: bool[3] = [True, False, False];
+      bs: [bool; 3] = [True, False, False];
       bs[2] = True;
       io::println(Str<bool>(bs[2]) + Str<bool>(bs[1]));
       return 0;
@@ -253,15 +253,15 @@ TEST(Regression, CallRootedObjectSubscript) {
       fn __init__(x: int) { self.x = x; }
     }
     class Holder {
-      items: Point[1];
+      items: [Point; 1];
     }
 
     impl Holder {
       fn __init__() { self.items = [Point(7)]; }
     }
-    fn mk() -> Point[2] { return [Point(1), Point(2)]; }
-    fn mks() -> Str[2] { return ["a", "b"]; }
-    fn mkn() -> int[2][2] { return [[1, 2], [3, 4]]; }
+    fn mk() -> [Point; 2] { return [Point(1), Point(2)]; }
+    fn mks() -> [Str; 2] { return ["a", "b"]; }
+    fn mkn() -> [[int; 2]; 2] { return [[1, 2], [3, 4]]; }
     fn mkh() -> Holder { return Holder(); }
     fn take(p: Point) -> int { return p.x; }
     fn ret() -> Point { return mk()[1]; }
@@ -280,7 +280,7 @@ TEST(Regression, CallRootedObjectSubscript) {
       io::println(Str<int>(mkn()[1].len()));
       io::println(Str<int>(mkh().items[0].x));
       io::println(Str<int>(ret().x));
-      ps: Point[1] = [mk()[1]];
+      ps: [Point; 1] = [mk()[1]];
       io::println(Str<int>(ps[0].x));
       match mk()[0] {
         pp: view Point { io::println(Str<int>(pp.x)); }
@@ -304,9 +304,9 @@ TEST(Regression, CallRootedSubscriptAssign) {
     impl Point {
       fn __init__(x: int) { self.x = x; }
     }
-    fn mk() -> Point[2] { return [Point(1), Point(2)]; }
-    fn mki() -> int[2] { return [1, 2]; }
-    fn mkn() -> int[2][2] { return [[1, 2], [3, 4]]; }
+    fn mk() -> [Point; 2] { return [Point(1), Point(2)]; }
+    fn mki() -> [int; 2] { return [1, 2]; }
+    fn mkn() -> [[int; 2]; 2] { return [[1, 2], [3, 4]]; }
     fn main() -> int {
       mk()[0] = Point(9);
       mki()[1] = 5;
@@ -495,20 +495,20 @@ fn main() -> int {
 }
 
 // A literal passed to `__super__` takes the superclass `__init__`'s
-// parameter type: `[1, 2]` into a `float[2]`, `None` into an optional,
+// parameter type: `[1, 2]` into a `[float; 2]`, `None` into an optional,
 // `(None, 3)` into a `(Node?, int)`.
 TEST(Regression, SuperLiteralArgumentsTakeTheParameterTypes) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Node { v: int; }
     class Base {
-      xs: float[2];
+      xs: [float; 2];
       link: Node?;
       pair: (Node?, int);
       q: int?;
     }
     impl Base {
-      fn __init__(xs: float[2], link: Node?, pair: (Node?, int), q: int?) {
+      fn __init__(xs: [float; 2], link: Node?, pair: (Node?, int), q: int?) {
         self.xs = xs;
         self.link = move link;
         self.pair = move pair;
@@ -546,17 +546,17 @@ TEST(Regression, SuperArgumentsAreBoxed) {
     class Base {
       p: Point;
       name: Str;
-      xs: int[2];
+      xs: [int; 2];
     }
 
     impl Base {
-      fn __init__(p: Point, name: Str, xs: int[2]) {
+      fn __init__(p: Point, name: Str, xs: [int; 2]) {
         self.p = move p;
         self.name = move name;
         self.xs = xs;
       }
     }
-    fn two(a: int, b: int) -> int[2] { return [a, b]; }
+    fn two(a: int, b: int) -> [int; 2] { return [a, b]; }
     class Lit extn Base;
 
     impl Lit {
@@ -570,7 +570,7 @@ TEST(Regression, SuperArgumentsAreBoxed) {
     class Fwd extn Base;
 
     impl Fwd {
-      fn __init__(p: Point, n: Str, xs: int[2]) { __super__(move p, move n, xs); }
+      fn __init__(p: Point, n: Str, xs: [int; 2]) { __super__(move p, move n, xs); }
     }
     fn main() -> int {
       a = Lit();
@@ -579,7 +579,7 @@ TEST(Regression, SuperArgumentsAreBoxed) {
       io::println(b.name + Str<int>(b.p.x));
       q = Point(3);
       s: Str = "fwd";
-      ys: int[2] = [7, 8];
+      ys: [int; 2] = [7, 8];
       c = Fwd(q.clone(), s.clone(), ys);
       io::println(c.name + Str<int>(c.p.x) + Str<int>(q.x) + s + Str<int>(ys.len()));
       return 0;
@@ -599,7 +599,7 @@ TEST(Regression, SubscriptObjectArrayFieldIsLeakFree) {
 class Foo { v: int; }
 impl Foo { fn __init__(x: int){ self.v = x; } }
 class Box {
-  items: Foo[2];
+  items: [Foo; 2];
   view fn second() -> int { return self.items[1].v; }   // subscript a member-access array
 }
 
@@ -623,9 +623,9 @@ TEST(Regression, NestedArrayOfArraysFieldIsLeakFree) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
 class Grid {
-  rows: int[3][3];
+  rows: [[int; 3]; 3];
   view fn at(r: int, c: int) -> int {
-    row: int[3] = self.rows[r];   // subscript the outer 2-D field
+    row: [int; 3] = self.rows[r];   // subscript the outer 2-D field
     return row[c];
   }
 }
@@ -635,7 +635,7 @@ impl Grid {
     self.rows = [[0; 3]; 3];
     i: int = 0;
     while i < 3 {
-      row: int[3] = [0; 3];
+      row: [int; 3] = [0; 3];
       j: int = 0;
       while j < 3 { row[j] = i * 3 + j; j = j + 1; }
       self.rows[i] = row;

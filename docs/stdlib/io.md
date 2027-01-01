@@ -230,13 +230,13 @@ output when it is redirected to a file or a pipe.
 
 ## Command-line arguments
 
-To receive its command-line arguments, `main` takes a `view Str[]`, a slice of the
+To receive its command-line arguments, `main` takes a `view [Str]`, a slice of the
 arguments (see [Arrays](../language/09-arrays.md#arrays-are-values)):
 
 ```pkn
 import ::io;
 
-fn main(args: view Str[]) -> int {
+fn main(args: view [Str]) -> int {
   if args.len() < 2 {
     io::printerrln("usage: greet <name>...");
     return 2;
@@ -369,7 +369,7 @@ import ::io;
 import tasks::task;
 
 class TaskList {
-  tasks: task::Task[8];   // room for eight tasks
+  tasks: [task::Task; 8];   // room for eight tasks
   count: int;             // tasks[0] to tasks[count - 1] are in use
 
   // Adds a task; False if the list is full.
@@ -513,7 +513,7 @@ fn usage() -> int {
 }
 
 // Joins args[from..] with spaces, leaving out a trailing priority word.
-fn titleFrom(args: view Str[], from: int) -> (Str, task::Priority) {
+fn titleFrom(args: view [Str], from: int) -> (Str, task::Priority) {
   last = args.len();
   priority = task::Priority::Normal;
   if last - from > 1 and (args[last - 1] == "high" or args[last - 1] == "low") {
@@ -529,7 +529,7 @@ fn titleFrom(args: view Str[], from: int) -> (Str, task::Priority) {
   return (move title, priority);
 }
 
-fn main(args: view Str[]) -> int {
+fn main(args: view [Str]) -> int {
   if args.len() < 2 { return usage(); }
   let path = "tasks.txt";
   let tasks: list::TaskList = store::load(path);

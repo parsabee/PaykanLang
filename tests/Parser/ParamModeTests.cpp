@@ -100,7 +100,7 @@ TEST(ParamMode, ModeBeforeTheNameShowsTheFix) {
   const char *const cases[][2] = {
       {"fn f(inout x: int) { }", "write 'x: inout int'"},
       {"fn f(n: int, view p: Point) { }", "write 'p: view Point'"},
-      {"fn f(view xs: int[]) { }", "write 'xs: view int[]'"},
+      {"fn f(view xs: [int]) { }", "write 'xs: view [int]'"},
       {"class C;\nimpl C { fn __init__(inout s: int) { } }",
        "write 's: inout int'"},
       {"fn f(inout) { }", "write 'x: inout int'"},

@@ -152,7 +152,7 @@ TEST(EnumCodeGen, ArrayOfEnums) {
       "    West  { return \"W\"; }\n"
       "  }\n"
       "}\n" +
-      wrapMain("xs: Dir[3] = [Dir::North, Dir::East, Dir::North];\n"
+      wrapMain("xs: [Dir; 3] = [Dir::North, Dir::East, Dir::North];\n"
                "  xs[2] = Dir::South;\n" // subscript set
                "  xs[0] = Dir::West;\n"
                "  i: int = 0;\n"
@@ -346,7 +346,7 @@ fn main() -> int {
   h = Holder(move b);
   h.m = move a;
   io::println(c.toString() + " " + h.m.toString());
-  xs: Maybe<int>[3] = [Maybe::Just(1), Maybe::Nothing, Maybe::Just(3)];
+  xs: [Maybe<int>; 3] = [Maybe::Just(1), Maybe::Nothing, Maybe::Just(3)];
   total = 0;
   for i in 0..3 {
     total += unwrapOr(xs[i], 10);
@@ -602,7 +602,7 @@ class Box { t: Tag; }
 fn give() -> Tag { return Tag::B; }
 fn take(x: view Tag) -> int { return x.n(); }
 fn change(x: inout Tag) -> int { x.flip(); return x.n(); }
-fn second(xs: view Tag[]) -> int { return xs[1].n(); }
+fn second(xs: view [Tag]) -> int { return xs[1].n(); }
 
 fn main() -> int {
   t = Tag::A;
@@ -610,7 +610,7 @@ fn main() -> int {
   io::println(Str(t.n()) + " " + Str(l.n()) + " " + Str(take(t)) + " "
       + Str(change(t)) + " " + Str(t.n()));
 
-  marr: Tag[2] = [Tag::A, Tag::A];
+  marr: [Tag; 2] = [Tag::A, Tag::A];
   marr[1].flip();
   io::println(Str(marr[0].n() + marr[1].n()) + " " + Str(second(marr)));
   let grid = [[Tag::A, Tag::B], [Tag::B, Tag::A]];
@@ -620,7 +620,7 @@ fn main() -> int {
   h.t.flip();
   let b = Box(Tag::A);
   b.t.flip();
-  hs: Holder[2] = [Holder(Tag::A), Holder(Tag::B)];
+  hs: [Holder; 2] = [Holder(Tag::A), Holder(Tag::B)];
   hs[0].t.flip();
   io::println(Str(h.t.n()) + " " + Str(b.t.n()) + " "
       + Str(hs[0].t.n() + hs[1].t.n()));

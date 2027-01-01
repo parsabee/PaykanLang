@@ -301,9 +301,9 @@ TEST(ControlFlow, TernaryNestedOk) {
 TEST(ControlFlow, TernaryArrayMismatchedBranchesRejected) {
   auto r = semaCheck(wrapMain(R"(
     c: bool = True;
-    a: int[1] = [1];
-    b: Str[1] = ["x"];
-    xs: int[1] = if c then a else b;
+    a: [int; 1] = [1];
+    b: [Str; 1] = ["x"];
+    xs: [int; 1] = if c then a else b;
   )"));
   EXPECT_FALSE(r.Ok);
   EXPECT_NE(r.Diagnostics.find("incompatible types"), std::string::npos);
@@ -312,9 +312,9 @@ TEST(ControlFlow, TernaryArrayMismatchedBranchesRejected) {
 TEST(ControlFlow, TernaryArrayDimensionMismatchRejected) {
   auto r = semaCheck(wrapMain(R"(
     c: bool = True;
-    a: int[1] = [1];
-    m: int[1][1] = [[1]];
-    xs: int[1] = if c then a else m;
+    a: [int; 1] = [1];
+    m: [[int; 1]; 1] = [[1]];
+    xs: [int; 1] = if c then a else m;
   )"));
   EXPECT_FALSE(r.Ok);
 }

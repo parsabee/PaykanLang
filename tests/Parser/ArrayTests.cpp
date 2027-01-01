@@ -13,7 +13,7 @@ using namespace paykan::ast;
 TEST(Array, IntArrayType) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: int[3] = [1, 2, 3];
+      a: [int; 3] = [1, 2, 3];
       return 0;
     }
   )");
@@ -23,7 +23,7 @@ TEST(Array, IntArrayType) {
 TEST(Array, FloatArrayType) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: float[2] = [0.5, 1.5];
+      a: [float; 2] = [0.5, 1.5];
       return 0;
     }
   )");
@@ -33,7 +33,7 @@ TEST(Array, FloatArrayType) {
 TEST(Array, StrArrayType) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: Str[2] = ["a", "b"];
+      a: [Str; 2] = ["a", "b"];
       return 0;
     }
   )");
@@ -44,33 +44,32 @@ TEST(Array, ClassArrayType) {
   auto [ok, _] = parse(R"(
     class Point { x: int; y: int; }
     fn main() -> int {
-      pts: Point[2] = [Point(1, 2), Point(3, 4)];
+      pts: [Point; 2] = [Point(1, 2), Point(3, 4)];
       return 0;
     }
   )");
   EXPECT_TRUE(ok);
 }
 
-// `T[n]`: a fixed-size array type, n an integer literal.  A run of lengths
-// is one array of arrays whose first length is its first index's, so
-// `int[2][3]` is two `int[3]`s; a slice parameter's `int[3][]` takes any
-// number of `int[3]`s.
+// `[T; n]`: a fixed-size array type, n an integer literal.  An array of
+// arrays reads outside in: `[[int; 3]; 2]` is two `[int; 3]`s, and a slice
+// parameter's `[[int; 3]]` takes any number of `[int; 3]`s.
 TEST(Array, FixedSizeArrayTypes) {
   auto [ok, driver] = parse(R"(
-    fn f(a: float[4], b: Str?[2]) -> bool[1] { return [True]; }
+    fn f(a: [float; 4], b: [Str?; 2]) -> [bool; 1] { return [True]; }
     fn main() -> int {
-      xs: int[3] = [1, 2, 3];
-      grid: int[2][3] = [[1, 2, 3], [4, 5, 6]];
+      xs: [int; 3] = [1, 2, 3];
+      grid: [[int; 3]; 2] = [[1, 2, 3], [4, 5, 6]];
       return 0;
     }
-    fn rows(g: view int[3][]) -> int { return g.len(); }
+    fn rows(g: view [[int; 3]]) -> int { return g.len(); }
   )");
   ASSERT_TRUE(ok);
   std::string d = dumpAST(*driver);
   // (The dump shows a function's result type, not its parameters'.)
   for (const char *e :
-       {"FixedArrayType <2:38-2:45> 1", "FixedArrayType <4:11-4:17> 3",
-        "FixedArrayType <5:13-5:22> 2\n|   |   | `-FixedArrayType <5:13-5:22> "
+       {"FixedArrayType <2:42-2:51> 1", "FixedArrayType <4:11-4:19> 3",
+        "FixedArrayType <5:13-5:26> 2\n|   |   | `-FixedArrayType <5:14-5:22> "
         "3\n|   |   |   `-BuiltinType 'int'"})
     EXPECT_NE(d.find(e), std::string::npos) << e << "\n" << d;
   const FuncDecl *rows = driver->getRoot()->getFuncDecls().back();
@@ -86,42 +85,106 @@ TEST(Array, FixedSizeArrayTypes) {
 TEST(Array, InferredLengths) {
   auto [ok, driver] = parse(R"(
     fn main() -> int {
-      x: int[_][_] = [[1, 2, 3], [4, 5, 6]];
-      y: int[2][_] = [[1], [2]];
+      x: [[int; _]; _] = [[1, 2, 3], [4, 5, 6]];
+      y: [[int; _]; 2] = [[1], [2]];
       return 0;
     }
   )");
   ASSERT_TRUE(ok);
   std::string d = dumpAST(*driver);
   for (const char *e :
-       {"FixedArrayType <3:10-3:19> _\n    |   | `-FixedArrayType <3:10-3:19> "
+       {"FixedArrayType <3:10-3:23> _\n    |   | `-FixedArrayType <3:11-3:19> "
         "_\n    |   |   `-BuiltinType 'int'",
-        "FixedArrayType <4:10-4:19> 2\n    |   | `-FixedArrayType <4:10-4:19> "
+        "FixedArrayType <4:10-4:23> 2\n    |   | `-FixedArrayType <4:11-4:19> "
         "_\n"})
     EXPECT_NE(d.find(e), std::string::npos) << e << "\n" << d;
 }
 
 TEST(Array, FixedSizeArrayLength) {
   auto zero = parseWithDiags("fn main() -> int {\n"
-                             "  xs: int[0] = [];\n"
+                             "  xs: [int; 0] = [];\n"
                              "  return 0;\n"
                              "}\n");
   EXPECT_FALSE(zero.Ok);
-  EXPECT_NE(zero.Text.find("2:11: error: a fixed-size array has at least one "
+  EXPECT_NE(zero.Text.find("2:13: error: a fixed-size array has at least one "
                            "element: its length must be 1 or more"),
             std::string::npos)
       << zero.Text;
   // The length is an integer literal.
-  auto name = parseWithDiags("fn f(n: int, xs: int[n]) {}\n");
+  auto name = parseWithDiags("fn f(n: int, xs: [int; n]) {}\n");
   EXPECT_FALSE(name.Ok);
-  EXPECT_NE(name.Text.find("to close the array type"), std::string::npos)
+  EXPECT_NE(name.Text.find("expected the array's length, an integer or '_'"),
+            std::string::npos)
       << name.Text;
+}
+
+// A malformed array type is a syntax error at the token that breaks it,
+// and a suffix after the element's name is no array type at all.
+TEST(Array, MalformedArrayTypes) {
+  struct Case {
+    const char *Type;
+    const char *Error;
+  };
+  for (const Case &c :
+       {Case{"int[3]", "2:10: error: unexpected '['; expected '=' (a variable "
+                       "declaration needs an initial value)"},
+        Case{"int[]", "2:10: error: unexpected '['; expected '='"},
+        Case{"[int 3]", "2:12: error: unexpected integer literal; expected ';' "
+                        "and the array's length ('[T; n]'), or ']' to close "
+                        "a slice type ('[T]')"},
+        Case{"[int, 3]", "2:11: error: unexpected ','; expected ';' and the "
+                         "array's length"},
+        Case{"[int; 3", "2:15: error: unexpected '='; expected ']' to close "
+                        "the array type"},
+        Case{"[int;]", "2:12: error: unexpected ']'; expected the array's "
+                       "length, an integer or '_'"},
+        Case{"[; 3]", "2:8: error: unexpected ';'; expected a type"},
+        Case{"[]", "2:8: error: unexpected ']'; expected a type"},
+        Case{"[int; 3; 2]", "2:14: error: unexpected ';'; expected ']' to "
+                            "close the array type"},
+        Case{"[int; 3]]", "2:15: error: unexpected ']'; expected '='"}}) {
+    auto r = parseWithDiags(std::string("fn main() -> int {\n  xs: ") + c.Type +
+                            " = None;\n  return 0;\n}\n");
+    EXPECT_FALSE(r.Ok) << c.Type;
+    EXPECT_NE(r.Text.find(c.Error), std::string::npos) << c.Type << "\n"
+                                                       << r.Text;
+  }
+}
+
+// A qualifier inside the brackets is the element's, and one before them
+// the array's (which Sema refuses: an array is a value).
+TEST(Array, AQualifierInsideTheBracketsIsTheElements) {
+  auto [ok, driver] = parse(R"(class N { v: int; }
+fn f(a: [shared N; 3], b: [atomic int; 4], c: [mutex N; 2], d: atomic [int; 4],
+     e: view [shared mutable N]) { }
+)");
+  ASSERT_TRUE(ok);
+  const FuncDecl *f = driver->getRoot()->getFuncDecls().back();
+  ASSERT_EQ(f->getParams().size(), 5u);
+  auto elementQualifier = [&](size_t i) -> std::string {
+    Type *t = f->getParams()[i].ParamType;
+    Type *elem = nullptr;
+    if (auto *fixed = dyn_cast<FixedArrayType>(t))
+      elem = fixed->getElementType();
+    else if (auto *slice = dyn_cast<ArrayType>(t))
+      elem = slice->getElementType();
+    auto *q = elem ? dyn_cast<QualifiedType>(elem) : nullptr;
+    return q ? std::string(q->getQualifier().spelling()) : "";
+  };
+  EXPECT_EQ(elementQualifier(0), "shared");
+  EXPECT_EQ(elementQualifier(1), "atomic");
+  EXPECT_EQ(elementQualifier(2), "mutex");
+  EXPECT_EQ(elementQualifier(4), "shared mutable");
+  auto *outer = dyn_cast<QualifiedType>(f->getParams()[3].ParamType);
+  ASSERT_NE(outer, nullptr);
+  EXPECT_EQ(std::string(outer->getQualifier().spelling()), "atomic");
+  EXPECT_TRUE(isa<FixedArrayType>(outer->getInnerType()));
 }
 
 TEST(Array, ArrayTypeAsParam) {
   auto [ok, _] = parse(R"(
-    fn first(nums: int[3]) -> int { return nums[0]; }
-    fn sum(nums: view int[]) -> int { return 0; }
+    fn first(nums: [int; 3]) -> int { return nums[0]; }
+    fn sum(nums: view [int]) -> int { return 0; }
     fn main() -> int { return 0; }
   )");
   EXPECT_TRUE(ok);
@@ -129,7 +192,7 @@ TEST(Array, ArrayTypeAsParam) {
 
 TEST(Array, ArrayTypeAsReturnType) {
   auto [ok, _] = parse(R"(
-    fn makeArr() -> int[3] { return [1, 2, 3]; }
+    fn makeArr() -> [int; 3] { return [1, 2, 3]; }
     fn main() -> int { return 0; }
   )");
   EXPECT_TRUE(ok);
@@ -155,7 +218,7 @@ TEST(Array, EmptyLiteralParses) {
 TEST(Array, IntLiteral) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: int[3] = [1, 2, 3];
+      a: [int; 3] = [1, 2, 3];
       return 0;
     }
   )");
@@ -165,7 +228,7 @@ TEST(Array, IntLiteral) {
 TEST(Array, FloatLiteral) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: float[3] = [1.0, 2.5, 3.14];
+      a: [float; 3] = [1.0, 2.5, 3.14];
       return 0;
     }
   )");
@@ -175,7 +238,7 @@ TEST(Array, FloatLiteral) {
 TEST(Array, StringLiteral) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: Str[2] = ["hello", "world"];
+      a: [Str; 2] = ["hello", "world"];
       return 0;
     }
   )");
@@ -185,7 +248,7 @@ TEST(Array, StringLiteral) {
 TEST(Array, SingleElementLiteral) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: int[1] = [42];
+      a: [int; 1] = [42];
       return 0;
     }
   )");
@@ -206,7 +269,7 @@ TEST(Array, LiteralWithExpressions) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
       x: int = 1;
-      a: int[3] = [x, x + 1, x * 2];
+      a: [int; 3] = [x, x + 1, x * 2];
       return 0;
     }
   )");
@@ -218,7 +281,7 @@ TEST(Array, LiteralWithExpressions) {
 TEST(Array, RepeatLiteral) {
   auto [ok, driver] = parse(R"(
     fn main() -> int {
-      a: int[3] = [0; 3];
+      a: [int; 3] = [0; 3];
       g = [[0; 2]; 3];
       x = 1;
       b = [x + 1; 4];
@@ -228,8 +291,8 @@ TEST(Array, RepeatLiteral) {
   ASSERT_TRUE(ok);
   std::string d = dumpAST(*driver);
   for (const char *e :
-       {"ArrayLiteralExpr <3:19-3:25> 3 copies\n    |     `-IntegerLiteral "
-        "<3:20-3:21> 0\n",
+       {"ArrayLiteralExpr <3:21-3:27> 3 copies\n    |     `-IntegerLiteral "
+        "<3:22-3:23> 0\n",
         "ArrayLiteralExpr <4:11-4:22> 3 copies\n    |   `-ArrayLiteralExpr "
         "<4:12-4:18> 2 copies\n    |     `-IntegerLiteral <4:13-4:14> 0\n",
         "ArrayLiteralExpr <6:11-6:21> 4 copies\n    |   `-BinaryExpr "
@@ -288,7 +351,7 @@ TEST(Array, RepeatLiteralErrors) {
 TEST(Array, SubscriptRead) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: int[3] = [10, 20, 30];
+      a: [int; 3] = [10, 20, 30];
       x: int = a[0];
       return 0;
     }
@@ -299,7 +362,7 @@ TEST(Array, SubscriptRead) {
 TEST(Array, SubscriptWithExprIndex) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: int[3] = [1, 2, 3];
+      a: [int; 3] = [1, 2, 3];
       i: int = 1;
       x: int = a[i + 1];
       return 0;
@@ -311,7 +374,7 @@ TEST(Array, SubscriptWithExprIndex) {
 TEST(Array, SubscriptInExpression) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: int[2] = [3, 7];
+      a: [int; 2] = [3, 7];
       return a[0] + a[1];
     }
   )");
@@ -321,7 +384,7 @@ TEST(Array, SubscriptInExpression) {
 TEST(Array, SubscriptPassedToCall) {
   auto [ok, _] = parse(R"(import ::io;
     fn main() -> int {
-      a: Str[1] = ["hi"];
+      a: [Str; 1] = ["hi"];
       io::println(a[0]);
       return 0;
     }
@@ -332,7 +395,7 @@ TEST(Array, SubscriptPassedToCall) {
 TEST(Array, SubscriptChained) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: int[1][2] = [[1, 2]];
+      a: [[int; 2]; 1] = [[1, 2]];
       x: int = a[0][1];
       return x;
     }
@@ -345,7 +408,7 @@ TEST(Array, SubscriptChained) {
 TEST(Array, LenCall) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: int[3] = [1, 2, 3];
+      a: [int; 3] = [1, 2, 3];
       n: int = a.len();
       return 0;
     }
@@ -358,7 +421,7 @@ TEST(Array, LenCall) {
 TEST(Array, MissingCloseBracketInLiteral) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: int[2] = [1, 2;
+      a: [int; 2] = [1, 2;
       return 0;
     }
   )");
@@ -368,7 +431,7 @@ TEST(Array, MissingCloseBracketInLiteral) {
 TEST(Array, MissingCloseBracketInSubscript) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: int[2] = [1, 2];
+      a: [int; 2] = [1, 2];
       x: int = a[0;
       return 0;
     }

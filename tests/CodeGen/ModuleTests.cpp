@@ -415,13 +415,13 @@ impl Box<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 fn _bump(n: int) -> int { return n + 1; }
-fn sum<T>(xs: view Box<T>[], f: int) -> int { return xs.len() + _bump(f); }
+fn sum<T>(xs: view [Box<T>], f: int) -> int { return xs.len() + _bump(f); }
 )");
   writeTempFile(tmpDir.string(), "mid.pkn", R"(
 import lib::gen;
 fn make(n: int) -> gen::Box<int> { return gen::Box(n); }
 fn count() -> int {
-  xs: gen::Box<int>[1] = [gen::Box(1)];
+  xs: [gen::Box<int>; 1] = [gen::Box(1)];
   return gen::sum(xs, 0);
 }
 )");
@@ -431,7 +431,7 @@ import mid;
 fn main() -> int {
   b = mid::make(30);
   b.set(b.get() + gen::Box<int>(4).get());
-  pair: gen::Box<int>[2] = [move b, mid::make(0)];
+  pair: [gen::Box<int>; 2] = [move b, mid::make(0)];
   return pair[0].get() + mid::count() + gen::sum(pair, 1);
 }
 )");
@@ -641,24 +641,24 @@ fn main() -> int { return mid::bumped() + lf::base(); }
 // full module path, and a module calls its own `tag` next to an imported one.
 // A fixed-size array parameter and result across modules: the importer
 // passes the address and gives the result a temporary, from source and
-// again from the cached interface (`int[2][3]` read back from its name).
+// again from the cached interface (`[[int; 3]; 2]` read back from its name).
 TEST(Module, FixedArraysAcrossModules) {
   auto tmpDir = paykan::test::tempDir() / "pkn_fixed_array_import_test";
   std::filesystem::remove_all(tmpDir);
   std::filesystem::create_directories(tmpDir / "geo");
   writeTempFile((tmpDir / "geo").string(), "grid.pkn", R"(
-fn transpose(g: view int[2][3]) -> int[3][2] {
+fn transpose(g: view [[int; 3]; 2]) -> [[int; 2]; 3] {
   return [[g[0][0], g[1][0]], [g[0][1], g[1][1]], [g[0][2], g[1][2]]];
 }
-fn scale(v: inout int[2], by: int) {
+fn scale(v: inout [int; 2], by: int) {
   v[0] = v[0] * by;
   v[1] = v[1] * by;
 }
-fn corners(names: Str[2][2]) -> Str[2] {
+fn corners(names: [[Str; 2]; 2]) -> [Str; 2] {
   return [names[0][0].clone(), names[1][1].clone()];
 }
-class Path { stops: Str[3]; }
-fn longest(ss: view Str[]) -> int {
+class Path { stops: [Str; 3]; }
+fn longest(ss: view [Str]) -> int {
   n = 0;
   i = 0;
   while i < ss.len() {
@@ -671,9 +671,9 @@ fn longest(ss: view Str[]) -> int {
   auto mainPath = writeTempFile(tmpDir.string(), "main.pkn", R"(
 import geo::grid;
 fn main() -> int {
-  g: int[2][3] = [[1, 2, 3], [4, 5, 6]];
+  g: [[int; 3]; 2] = [[1, 2, 3], [4, 5, 6]];
   t = grid::transpose(g);
-  v: int[2] = [1, 2];
+  v: [int; 2] = [1, 2];
   grid::scale(v, 10);
   c = grid::corners([["ab", "c"], ["d", "efg"]]);
   p = grid::Path(["x", "yy", "zzzz"]);

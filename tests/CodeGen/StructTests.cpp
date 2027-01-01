@@ -68,9 +68,9 @@ TEST(Struct, EveryFieldTypeAndCopiesShareReferences) {
     class Node { n: int; view fn toString() -> Str { return "N" + Str(self.n); } }
     struct Rec { name: Str; node: shared Node; maybe: shared Node?; t: (int, Str); oi: int?; }
     struct Outer { r: Rec; k: int; }
-    class Holder { r: Rec; rs: Rec[2]; }
+    class Holder { r: Rec; rs: [Rec; 2]; }
     fn mk(i: int) -> Rec { return Rec("r" + Str(i), Node(i), None, (i, "t"), None); }
-    fn first(xs: view Rec[]) -> view Rec { return xs[0]; }
+    fn first(xs: view [Rec]) -> view Rec { return xs[0]; }
     fn label(r: view Rec) -> view Str { return r.name; }
     fn bump(r: inout Rec) { r.name = r.name + "!"; r.t = (r.t.0 + 1, r.t.1.clone()); }
     fn main() -> int {
@@ -90,7 +90,7 @@ TEST(Struct, EveryFieldTypeAndCopiesShareReferences) {
       h.rs[1].name = "h6";
       io::println(h.r.name + " " + h.rs[0].name + " " + h.rs[1].name);
       io::println(mk(7).name + " " + Str(mk(8).node.n) + " " + mk(9).t.1);
-      xs: Rec[2] = [r.clone(), s.clone()];
+      xs: [Rec; 2] = [r.clone(), s.clone()];
       io::println(first(xs).name + " " + label(xs[1]));
       bump(r);
       bump(s);
@@ -179,7 +179,7 @@ TEST(Struct, MethodsChangeTheReceiverInPlace) {
       c.tickTwice();
       b = Box(c.clone());    // a copy in the field
       b.c.tick();
-      cs: Counter[2] = [c.clone(), c.clone()];
+      cs: [Counter; 2] = [c.clone(), c.clone()];
       cs[1].tick();
       cs[1].rename("second");
       addOne(c.slot());
@@ -287,7 +287,7 @@ TEST(Struct, FieldsOfTemporariesAndElementsAreReleased) {
       i = 0;
       while i < 3 {
         total = total + mk(i).node.n + mk(i).name.len();
-        xs: P[2] = [mk(i), mk(i + 1)];
+        xs: [P; 2] = [mk(i), mk(i + 1)];
         xs[0] = xs[1].clone();
         total = total + xs[0].node.n;
         i = i + 1;
@@ -341,7 +341,7 @@ TEST(Struct, GenericStructsInstantiateLikeClasses) {
       io::println(Str(sumInts(b.get())) + " " + Str(b.hash()) + " " + show(mkBox("s")));
       h = Holder(9);
       h.p.a = 10;
-      bs: Box<int>[2] = [Box(1), Box(2)];
+      bs: [Box<int>; 2] = [Box(1), Box(2)];
       bs[1].v = 7;
       t = (Pair(1.5, 'c'), Box(True));
       io::println(Str(h.p.a) + h.p.b + " " + Str(bs[0].v + bs[1].v) + " " + Str(t.0.b) + Str(t.1.v));
@@ -376,7 +376,7 @@ TEST(Struct, GenericStructsHoldingReferencesAreReleased) {
       two = Two<Node, Str>(s.clone(), Slot<Str>("x", "y"));
       two.a.label = "two";
       two.b.put("z");
-      xs: Slot<Node>[2] = [mk(3), mk(4)];
+      xs: [Slot<Node>; 2] = [mk(3), mk(4)];
       xs[0] = xs[1].clone();
       io::println(s);
       io::println(t);
@@ -729,7 +729,7 @@ class C { f: G; }
 enum Slot { Empty, Full(g: G, n: int) }
 fn mkh(i: int) -> H { return H(G(i), i); }
 fn mko(i: int) -> O { return O(G(i), i); }
-fn arr(i: int) -> G[2] { return [G(i), G(i + 1)]; }
+fn arr(i: int) -> [G; 2] { return [G(i), G(i + 1)]; }
 fn tup(i: int) -> (G, int) { return (G(i), i); }
 async fn task(i: int) -> H { return H(G(i), i); }
 fn main() -> int {

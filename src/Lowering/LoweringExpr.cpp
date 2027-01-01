@@ -105,11 +105,6 @@ ast::Expr *ModuleLowering::ExprEmitter::visitedFirst(ast::Expr *e) {
     ast::Type *ty = recv->getResolvedType();
     if (!ty)
       return nullptr;
-    // An element of an `atomic` array: the array's handle,
-    // emitAtomicMethodCall.  (An enum's method reads the element's tag.)
-    if (auto *se = ast::dyn_cast<ast::SubscriptExpr>(recv);
-        se && se->isAtomicElement() && !m->readsCellReceiver())
-      return se->getArray();
     // A field's function value: in a struct's bytes, or in an object.
     if (m->isFieldCall())
       return L.getExprStructType(recv) ? L.memValueVisitsFirst(recv) : recv;
@@ -361,30 +356,32 @@ Val ModuleLowering::ExprEmitter::visitArrayLiteralExpr(
 }
 
 Val ModuleLowering::ExprEmitter::visitSubscriptExpr(ast::SubscriptExpr *node) {
-  // An element of an `atomic` array: one atomic load.
-  if (node->isAtomicElement()) {
-    Val cell = visit(node->getArray());
-    const bool owned =
-        cell && L.holdCell(cell, node->getArray(), {node->getIndex()});
-    Val index = cell ? visit(node->getIndex()) : Val();
-    Val v = index
-                ? L.emitAtomicLoad(node->getResolvedType(), cell, "elem", index)
-                : Val();
-    if (owned)
-      L.emitRelease(cell);
-    return v;
-  }
   // An element of a fixed-size array or a slice, read in place (one held
   // in memory is its address).
-  if (ast::Type *arrTy = node->getArray()->getResolvedType();
-      ast::dyn_cast<ast::FixedArrayType>(arrTy) ||
-      ast::dyn_cast<ast::SliceType>(arrTy)) {
+  ast::Type *arrTy = node->getArray()->getResolvedType();
+  auto *fixed = ast::dyn_cast<ast::FixedArrayType>(arrTy);
+  auto *slice = ast::dyn_cast<ast::SliceType>(arrTy);
+  if (fixed || slice) {
     if (ast::isMemType(node->getResolvedType()))
       return L.emitMemAddress(node);
     size_t mark = L.MemTemps.size();
     Val addr = L.emitFixedElementAddress(node->getArray(), node->getIndex());
     if (!addr)
       return addr;
+    // A cell element: the slot holds the cell, so the read is the cell
+    // itself where one is wanted, and otherwise an atomic load of what it
+    // holds, as a struct's cell field's (lowerStructFieldRead).
+    if (auto *at = ast::dyn_cast<ast::AtomicType>(
+            fixed ? fixed->getElementType() : slice->getElementType())) {
+      Val cell = L.B.ptrLoad(addr, Type::Box, "elem.cell");
+      Val out = node->isAtomicHandle()
+                    ? cell
+                    : L.emitAtomicLoad(at->getInnerType(), cell, "elem");
+      if (node->isAtomicHandle() && L.exprProducesFreshBox(node))
+        L.emitRetain(cell, /*lend=*/false, at);
+      L.releaseMemTemps(mark);
+      return out;
+    }
     // A temporary's element, or a held one, is a +1 box
     // (exprProducesFreshBox).
     return L.ownElementRead(
@@ -1569,27 +1566,11 @@ Val ModuleLowering::ExprEmitter::emitAtomicMethodCall(ast::MethodCallExpr *node,
       L.emitRelease(cell);
     return fresh;
   }
-  // An array's length is its type's; its receiver still runs.
-  if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(inner)) {
-    Val cell = visit(node->getReceiver());
-    if (!cell)
-      return Val();
-    if (L.exprProducesFreshBox(node->getReceiver()))
-      L.emitRelease(cell);
-    return Val::i64(ft->getLength());
-  }
-  // The cell, or the array and the index of its element.
-  auto *element = ast::dyn_cast<ast::SubscriptExpr>(node->getReceiver());
-  if (element && !element->isAtomicElement())
-    element = nullptr;
-  ast::Expr *handle = element ? element->getArray() : node->getReceiver();
+  ast::Expr *handle = node->getReceiver();
   Val cell = visit(handle);
   if (!cell)
     return Val();
-  std::vector<ast::Expr *> later(node->getArguments());
-  if (element)
-    later.push_back(element->getIndex());
-  const bool owned = L.holdCell(cell, handle, later);
+  const bool owned = L.holdCell(cell, handle, node->getArguments());
   struct ReleaseAfter {
     ModuleLowering &L;
     Val Cell;
@@ -1599,28 +1580,17 @@ Val ModuleLowering::ExprEmitter::emitAtomicMethodCall(ast::MethodCallExpr *node,
         L.emitRelease(Cell);
     }
   } releaseAfter{L, cell, owned};
-  Val index;
-  if (element) {
-    index = visit(element->getIndex());
-    if (!index)
-      return Val();
-  }
   Val obj = L.emitSharedGet(cell, "cell.obj");
   const bool isFloat =
       ast::BuiltinType::isFloatKind(ModuleLowering::builtinKind(inner));
   std::vector<Val> args{obj};
-  if (index)
-    args.push_back(index);
   if (node->getMethodName() == kMethodExchange) {
     Val v = visit(node->getArguments()[0]);
     if (!v)
       return Val();
     args.push_back(L.atomicToRaw(inner, v));
     Val old = L.callRuntime(
-        index ? (isFloat ? kPaykanAtomicArrayFExchange
-                         : kPaykanAtomicArrayExchange)
-              : (isFloat ? kPaykanAtomicFExchange : kPaykanAtomicExchange),
-        args, "old");
+        isFloat ? kPaykanAtomicFExchange : kPaykanAtomicExchange, args, "old");
     return L.atomicFromRaw(inner, old, "old");
   }
   // `expected`, in a slot of the raw type: the runtime writes the value it
@@ -1639,12 +1609,9 @@ Val ModuleLowering::ExprEmitter::emitAtomicMethodCall(ast::MethodCallExpr *node,
   if (!desired)
     return Val();
   args.push_back(L.atomicToRaw(inner, desired));
-  Val swapped =
-      L.callRuntime(index ? (isFloat ? kPaykanAtomicArrayFCompareExchange
-                                     : kPaykanAtomicArrayCompareExchange)
-                          : (isFloat ? kPaykanAtomicFCompareExchange
-                                     : kPaykanAtomicCompareExchange),
-                    args, "swapped");
+  Val swapped = L.callRuntime(isFloat ? kPaykanAtomicFCompareExchange
+                                      : kPaykanAtomicCompareExchange,
+                              args, "swapped");
   L.B.ptrStore(place, L.coerceTo(L.atomicFromRaw(inner, L.B.load(slot, "found"),
                                                  "found"),
                                  exact));

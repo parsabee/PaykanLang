@@ -22,7 +22,7 @@ namespace paykan::llvm_codegen {
 
 /// Turn the program's `main` into the C entry point an executable needs.
 /// The Paykan `main` (`() -> i64`, or `(ptr, i64) -> i64` for its `args:
-/// view Str[]` slice) is renamed and made internal, and a `int main(int argc,
+/// view [Str]` slice) is renamed and made internal, and a `int main(int argc,
 /// char **argv)` is added that does what the C path's main() does
 /// (ToEmitC/): honour PAYKAN_TRACK_HEAP (tracking allocator + heap dump at
 /// exit), pass argv as the slice (Paykan_args_new), and return the

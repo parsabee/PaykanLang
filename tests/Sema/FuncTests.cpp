@@ -228,7 +228,7 @@ TEST(Func, PrintRejectsMultipleArgs) {
 // -- The program's entry point (#132)
 //
 // A program that is built or run needs `fn main() -> int` (or `fn main(args:
-// view Str[]) -> int`).  Sema reports a missing or ill-typed one with a
+// view [Str]) -> int`).  Sema reports a missing or ill-typed one with a
 // source location, before the PIR verifier would.
 
 namespace {
@@ -266,7 +266,7 @@ void expectEntryPointError(const std::string &source,
 TEST(Func, EntryPointSignaturesOk) {
   for (const char *src :
        {"fn main() -> int { return 0; }",
-        "fn main(args: view Str[]) -> int { return args.len(); }",
+        "fn main(args: view [Str]) -> int { return args.len(); }",
         "fn helper() -> int { return 1; }\n"
         "fn main() -> int { return helper(); }"}) {
     auto r = semaCheckProgram(src);
@@ -278,7 +278,7 @@ TEST(Func, EntryPointSignaturesOk) {
 TEST(Func, MissingMainIsOneLocatedError) {
   const std::string missing =
       "prog.pkn:1:1: error: program has no entry point 'fn main() -> int' "
-      "(or 'fn main(args: view Str[]) -> int')";
+      "(or 'fn main(args: view [Str]) -> int')";
   expectEntryPointError("", missing);
   expectEntryPointError("// nothing here\n", missing);
   expectEntryPointError("fn helper() -> int { return 1; }\n", missing);
@@ -289,7 +289,7 @@ TEST(Func, MissingMainIsOneLocatedError) {
 
 TEST(Func, IllTypedMainIsOneErrorAtItsDeclaration) {
   const std::string must = "error: the program's entry point must be 'fn "
-                           "main() -> int' or 'fn main(args: view Str[]) -> "
+                           "main() -> int' or 'fn main(args: view [Str]) -> "
                            "int', not ";
   expectEntryPointError("fn f() -> int { return 1; }\n"
                         "fn main() -> Str { return \"x\"; }\n",
@@ -298,12 +298,12 @@ TEST(Func, IllTypedMainIsOneErrorAtItsDeclaration) {
   expectEntryPointError("fn main(n: int) -> int { return n; }\n",
                         must + "'fn main(int) -> int'");
   expectEntryPointError(
-      "fn main(args: view Str[], n: int) -> int { return n; }\n",
-      must + "'fn main(view Str[], int) -> int'");
-  expectEntryPointError("fn main(args: view int[]) -> int { return 0; }\n",
-                        must + "'fn main(view int[]) -> int'");
-  expectEntryPointError("fn main(args: inout Str[]) -> int { return 0; }\n",
-                        must + "'fn main(inout Str[]) -> int'");
+      "fn main(args: view [Str], n: int) -> int { return n; }\n",
+      must + "'fn main(view [Str], int) -> int'");
+  expectEntryPointError("fn main(args: view [int]) -> int { return 0; }\n",
+                        must + "'fn main(view [int]) -> int'");
+  expectEntryPointError("fn main(args: inout [Str]) -> int { return 0; }\n",
+                        must + "'fn main(inout [Str]) -> int'");
   expectEntryPointError("fn main() -> int? { return 0; }\n",
                         must + "'fn main() -> int?'");
   expectEntryPointError("fn main<T>() -> int { return 0; }\n",
@@ -599,19 +599,20 @@ fn main() -> int {
   auto more = semaCheck(R"(
 fn g() {}
 trait Tr { fn m(v: void) -> int; }
-class E { a: void[2]; }
-fn s(a: view void[]) {}
-fn main() -> int { y: void[2] = [g(), g()]; return 0; }
+class E { a: [void; 2]; }
+fn s(a: view [void]) {}
+fn main() -> int { y: [void; 2] = [g(), g()]; return 0; }
 )");
   EXPECT_FALSE(more.Ok);
   for (const char *e :
        {"3:17: error: parameter 'v' of method 'm' of trait 'Tr' cannot have "
         "type 'void'",
-        "4:11: error: field 'a' in class 'E' has type 'void[2]': an array "
+        "4:11: error: field 'a' in class 'E' has type '[void; 2]': an array "
         "element cannot have type 'void'",
-        "5:6: error: parameter 'a' has type 'void[]': an array element cannot "
+        "5:6: error: parameter 'a' has type '[void]': an array element cannot "
         "have type 'void'",
-        "6:20: error: variable 'y' has type 'void[2]': an array element cannot "
+        "6:20: error: variable 'y' has type '[void; 2]': an array element "
+        "cannot "
         "have type 'void'"})
     EXPECT_NE(more.Diagnostics.find(e), std::string::npos) << e << "\n"
                                                            << more.Diagnostics;

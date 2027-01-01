@@ -35,7 +35,7 @@ impl Cell {
 }
 
 class Splitter {
-  view fn split(c: view Cell) -> Cell[2] {
+  view fn split(c: view Cell) -> [Cell; 2] {
     return [Cell(c.v / 2), Cell(c.v - c.v / 2)];
   }
 }
@@ -46,7 +46,7 @@ impl Splitter {
 
 enum Kind { Even, Odd }
 
-fn total(cs: view Cell[]) -> int {
+fn total(cs: view [Cell]) -> int {
   s = 0;
   i = 0;
   while i < cs.len() {

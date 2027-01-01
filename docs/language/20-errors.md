@@ -445,7 +445,7 @@ async fn either(a: Str) -> int ! NoFile {
 The rules of the spelling ([the grammar](../grammar.md#5-types) has them in full):
 
 - **A suffix binds tighter than `!`.** `int? ! E` is a result whose value is optional, and
-  `(int ! E)?` an optional result; `(int ! E)[3]` is an array of three results. A suffix
+  `(int ! E)?` an optional result; `[int ! E; 3]` is an array of three results. A suffix
   right after the set, `int ! E?`, is a syntax error that names both readings.
 - **A function type's result takes the set**: `(Str) -> int ! ParseError` is a function that
   may fail, and `((Str) -> int) ! E` a result whose value is a function.
@@ -589,7 +589,7 @@ What a result can do is what such an enum can do:
 | Copyable | when the success, in its form, and every error are (a result of `int` and a Copyable struct error is, and so is a `shared Node ! E` or a `mutex Node ! E` with one: a copy is another owner of the `Node`; of a `Str`, a unique `Node` or a class error, it is move-only, and moves as a tagged union does) |
 | Cloneable | when the success, in its form, and every error are: `r.clone()` clones the value or the error `r` holds, held as `r` is (the clone of a `shared Node ! err::Status` is a `shared Node ! err::Status` naming the same `Node`, or holding a clone of the `Status`), and is its one method (`'Node ! E' is not Cloneable: its value ('Node') is not Cloneable`, `'A \| B' is not Cloneable: its error ('A') is not Cloneable` for a set value) |
 | Sendable | when the success and every error are |
-| In a `parallel for` body | read, as an array's element too, when the success and every error are values (numbers, `bool`, `char`, enums, and structs, tuples and optionals of them): `xs: (int ! E)[4]` with a struct `E` is bound `inout` at the loop's variable, `match xs[i] { n: inout int { ... } ... }` |
+| In a `parallel for` body | read, as an array's element too, when the success and every error are values (numbers, `bool`, `char`, enums, and structs, tuples and optionals of them): `xs: [int ! E; 4]` with a struct `E` is bound `inout` at the loop's variable, `match xs[i] { n: inout int { ... } ... }` |
 | Hashable | no |
 | Showable | no: `io::println(r)` is `'int ! E' does not implement trait 'Showable', which 'io::println' requires of 'T'`. `try io::println(parse(s))` prints the value |
 | `==`, `!=` | with a result of the same type: equal when both hold the success and the values are equal, or the same error and the errors are equal ([Comparing results](#comparing-results)) |
@@ -711,18 +711,18 @@ Three places compare types exactly, sets included:
 - **A conditional's branches and an array literal's elements** follow the usual rule (one's
   type converts to the other's); the compiler never unions two sets for them. With
   `h() -> int ! Base` and `g() -> int ! Sub`, `if c then h() else g()` and `[h(), g()]` both
-  hold `int ! Base`, the array an `(int ! Base)[2]`. An error joins a set value that holds it
-  the same way: with `e` an `A | B` (from an `e: _` arm), `[move e, A()]` is an `(A | B)[2]`.
+  hold `int ! Base`, the array an `[int ! Base; 2]`. An error joins a set value that holds it
+  the same way: with `e` an `A | B` (from an `e: _` arm), `[move e, A()]` is an `[A | B; 2]`.
   An array literal takes the type of any of its elements that every element converts into:
   `[fa(), fb(), fab()]` of an `int ! A`, an `int ! B` and an `int ! A | B` is an
-  `(int ! A | B)[3]`, but `[fa(), fb()]` is an error
+  `[int ! A | B; 3]`, but `[fa(), fb()]` is an error
   (`array literal has inconsistent element types: 'int ! A' and 'int ! B'`). Write the type
-  they convert into, `xs: (int ! A | B)[2] = [fa(), fb()]`, or `(int ! Base)[2]` when `A` and
+  they convert into, `xs: [int ! A | B; 2] = [fa(), fb()]`, or `[int ! Base; 2]` when `A` and
   `B` are subclasses of `Base`. A plain value never joins a result in an array literal, since
   without a destination its elements agree on their own (see
   [Optionals](12-optionals.md#literals-take-their-destinations-types)): `[h(), 0]` is an error
   where `if c then h() else 0` is an `int ! Base`, so write the array's type,
-  `xs: (int ! Base)[2] = [h(), 0]`.
+  `xs: [int ! Base; 2] = [h(), 0]`.
 
 ## Rule 1: every error that leaves a function is declared
 
@@ -1066,7 +1066,7 @@ included. Two rules say what such an arm may change:
 - **An error takes no qualifier**, so an `inout` arm changes an error whatever the success's
   qualifier: on that same immutable `k`, `! e: inout Missing { e.tries = e.tries + 1; }`
   compiles, as an `inout` arm changes an enum variant's fields, and so does an error arm on
-  an element of a `(shared K ! E)[n]`. A plain binding of an error is unique, whatever the
+  an element of a `[shared K ! E; n]`. A plain binding of an error is unique, whatever the
   success's form, and an owned binding of the success has the success's form: `x: shared K`
   in a `match move k` arm of a `shared K ! E` cannot change `x.v` (`'x' is immutable (a
   'shared K'; write 'shared mutable K' to change it)`). An arm that owns an error (of a

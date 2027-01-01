@@ -1,8 +1,8 @@
-// 50 — fixed-size arrays (docs/language/09-arrays.md).  `T[n]` holds n
+// 50 — fixed-size arrays (docs/language/09-arrays.md).  `[T; n]` holds n
 // elements inline: it is a value, so copying it copies its elements (one of
-// move-only elements, a `Str[3]`, is copied by `.clone()`).  An array of
-// arrays puts its first length on its first index: `int[2][3]` is two
-// `int[3]`s.
+// move-only elements, a `[Str; 3]`, is copied by `.clone()`).  An array of
+// arrays puts its first length on its first index: `[[int; 3]; 2]` is two
+// `[int; 3]`s.
 // Exercises: arrays of int, float, char, an enum and Str, a copy changed
 // apart from its source, an assigned literal reading the old value, a 2D
 // grid walked with len(), an `inout` local.  Run with --track-heap: zero
@@ -20,7 +20,7 @@ import ::io;
 enum Dir { North, West }
 
 fn main() -> int {
-  xs: int[3] = [1, 2, 3];
+  xs: [int; 3] = [1, 2, 3];
   copy = xs;
   copy[0] = 10;
   io::println("before " + Str(xs[0]) + " " + Str(xs[1]) + " " + Str(xs[2])
@@ -29,7 +29,7 @@ fn main() -> int {
   xs = [xs[2], xs[0], xs[1]];
   io::println("rotated " + Str(xs[0]) + " " + Str(xs[1]) + " " + Str(xs[2]));
 
-  grid: int[2][3] = [[1, 2, 3], [4, 5, 6]];
+  grid: [[int; 3]; 2] = [[1, 2, 3], [4, 5, 6]];
   i = 0;
   while i < grid.len() {
     line = "";
@@ -46,9 +46,9 @@ fn main() -> int {
 
   corner: inout = grid;
   corner[1][2] = 600;
-  let ws: float[2] = [1, 4];
-  let word: char[2] = ['h', 'i'];
-  let dirs: Dir[2] = [Dir::North, Dir::West];
+  let ws: [float; 2] = [1, 4];
+  let word: [char; 2] = ['h', 'i'];
+  let dirs: [Dir; 2] = [Dir::North, Dir::West];
   way = "north";
   match dirs[1] {
     West { way = "west"; }
@@ -57,7 +57,7 @@ fn main() -> int {
   io::println("corner " + Str(grid[1][2]) + ", mean " + Str((ws[0] + ws[1])
       / 2.0) + ", " + Str(word[0]) + Str(word[1]) + ", " + way);
 
-  let names: Str[3] = ["ann", "bob", "cy"];
+  let names: [Str; 3] = ["ann", "bob", "cy"];
   roll = names.clone(); // a copy of the three strings
   roll[2] = "dee";
   io::println(names[2] + " " + roll[2] + " " + Str(roll.len()));

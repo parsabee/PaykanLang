@@ -505,27 +505,28 @@ private:
   /// and only a cell moved in replaces the slot.  False after an error.
   bool emitAtomicSlotAssign(ast::MemberAssignStmt *node, ast::AtomicType *at,
                             const Val &addr);
+  /// The operation @p kind with @p value on the cell slot at @p addr (a
+  /// struct's field, a tuple's element or an array's) holding @p at, its
+  /// temporaries named after @p name.  False after an error.
+  bool emitCellSlotAssign(ast::AssignStmt::AtomicKind kind, ast::Expr *value,
+                          ast::AtomicType *at, const Val &addr,
+                          const std::string &name);
   /// Whether @p e is an `atomic` place read as its handle (Sema's
   /// AtomicHandle on an identifier or a member access).
   static bool isAtomicHandleExpr(const ast::Expr *e);
   /// A new cell of the `atomic` type holding @p inner, with the value @p v.
   Val emitAtomicNew(ast::Type *inner, const Val &v, const std::string &name);
-  /// A new cell of @p ft atomic elements, each zero: its elements are stored
-  /// in turn by the caller.
-  Val emitAtomicArrayNew(ast::FixedArrayType *ft, const std::string &name);
   /// The value of the cell @p cell (a box) holding @p inner, read atomically
   /// and in the type's canonical form.
-  Val emitAtomicLoad(ast::Type *inner, const Val &cell, const std::string &name,
-                     const Val &index = Val());
+  Val emitAtomicLoad(ast::Type *inner, const Val &cell,
+                     const std::string &name);
   /// Stores @p v in the cell atomically.
-  void emitAtomicStore(ast::Type *inner, const Val &cell, const Val &v,
-                       const Val &index = Val());
+  void emitAtomicStore(ast::Type *inner, const Val &cell, const Val &v);
   /// Adds @p v (or its negation) to the cell atomically; the value found,
   /// as emitAtomicLoad gives it.
   Val emitAtomicAdd(ast::Type *inner, const Val &cell, const Val &v,
-                    bool negate, const std::string &name,
-                    const Val &index = Val());
-  /// A new cell holding @p e of type @p inner: a number's, or an array's.
+                    bool negate, const std::string &name);
+  /// A new cell holding @p e, a number of type @p inner.
   Val emitNewAtomicCell(ast::Type *inner, ast::Expr *e,
                         const std::string &name);
   /// The handle @p cell, read from @p handle, is used once @p later have
@@ -535,7 +536,7 @@ private:
                 const std::vector<ast::Expr *> &later);
   /// Whether evaluating @p e calls anything.
   static bool runsCode(ast::Expr *e);
-  /// `a[i] = v`, `a[i] += v`, `a[i] -= v` of an `atomic` array.
+  /// `a[i] = v`, `a[i] += v`, `a[i] -= v` of a cell element.
   Val emitAtomicElementAssign(ast::SubscriptAssignStmt *node);
   /// @p v, of the value type held in a cell, as the cell's 64 bits: an
   /// integer, a bool or a char as an i64, a float as an f64.
@@ -1049,6 +1050,15 @@ private:
   /// The expression whose value emitMemOptionalWrap is writing, which is
   /// not wrapped again.
   const ast::Expr *UnwrappedExpr = nullptr;
+  /// Whether @p e, an array of numbers, is made an array of cells here
+  /// (Sema's NewAtomicCell of an array type, Sema::cellsFor).
+  bool makesCells(const ast::Expr *e) const;
+  /// Write the array of cells @p e is made (makesCells) at @p dst: a new
+  /// cell holding each of its numbers.
+  void emitNewCells(ast::Expr *e, const Val &dst);
+  /// The expression whose numbers emitNewCells is reading, which is not
+  /// made cells again.
+  const ast::Expr *CellsMadeExpr = nullptr;
   /// Whether @p e is wrapped in its optional here, before any conversion
   /// into a result: the present value of a `(T ! E)?` is the converted
   /// value, while a `T? ! E` is converted from the value, its success
@@ -1882,11 +1892,13 @@ private:
   ast::Type *argType(ast::Expr *e) const {
     return isResultWrap(e) ? e->getResultCoercion() : e->getResolvedType();
   }
-  /// Whether an argument @p e is passed as a value held in memory: not one
-  /// that becomes a new `atomic` cell where it is passed (a box), as a
-  /// plain array given to an `atomic T[n]` parameter does.
+  /// Whether an argument @p e is passed as a value held in memory: not a
+  /// number that becomes a new `atomic` cell where it is passed (a box),
+  /// and an array of numbers made an array of cells (makesCells) is.
   bool isMemArg(ast::Expr *e) const {
-    return !e->getNewAtomicCell() && ast::isMemType(argType(e));
+    if (ast::Type *cells = e->getNewAtomicCell())
+      return ast::isMemType(cells);
+    return ast::isMemType(argType(e));
   }
   /// Write @p e converted into the result or set value @p dstTy at @p dst,
   /// fresh storage: a value as the success, an error as its member, a

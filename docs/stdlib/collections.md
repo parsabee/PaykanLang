@@ -210,11 +210,11 @@ be another one, and is `True`.
 ### `listOf`
 
 ```pkn
-fn listOf<T is Cloneable>(xs: view T[]) -> List<T>
+fn listOf<T is Cloneable>(xs: view [T]) -> List<T>
 ```
 
 A new list of clones of the elements of an array or a slice, in order:
-`collections::listOf(arr)` for `arr: int[4]` is a `List<int>`. The elements are
+`collections::listOf(arr)` for `arr: [int; 4]` is a `List<int>`. The elements are
 Cloneable (`'Node' does not implement trait 'Cloneable', which 'collections::listOf'
 requires of 'T'`).
 

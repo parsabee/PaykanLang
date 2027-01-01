@@ -63,7 +63,7 @@ import calc::utils;
 ## The variable store: `calc/hashmap.pkn`
 
 Variables live in a hash table with separate chaining. The table is a fixed array of eight
-buckets, `Entry[8]`, each the head of a linked chain: a head holds no key, and its `next`
+buckets, `[Entry; 8]`, each the head of a linked chain: a head holds no key, and its `next`
 field is the bucket's first entry, or `None` while the bucket is empty; each entry's `next`
 links the one after it. Every entry has one owner, the entry before it (or the head), so
 the table owns its chains, and a chain is changed in place through its head, by methods of
@@ -92,12 +92,12 @@ impl Entry {
 // ...
 
 // Eight empty buckets: a head each, with no key.
-fn heads() -> Entry[8] {
+fn heads() -> [Entry; 8] {
   return [Entry("", 0.0); 8];
 }
 
 class HashMap {
-  buckets: Entry[8];
+  buckets: [Entry; 8];
   size: int;
 // ...
 
@@ -376,7 +376,7 @@ next free slot; after that it overwrites the oldest item and moves `start` on:
 ```pkn
 // from: samples/imports/12_calc/main.pkn
 class Ring<T> {
-  items: T[16];
+  items: [T; 16];
   count: int; // how many slots are in use: all of them once the buffer is full
   start: int; // index of the oldest item once the buffer is full
 
@@ -494,14 +494,14 @@ input, which the `_` arm catches; `handle` returns `False` for `:quit`:
 
 ### The command line
 
-`main` takes `args: view Str[]`, a slice of the arguments, and walks it with an index, so
+`main` takes `args: view [Str]`, a slice of the arguments, and walks it with an index, so
 that `-e` can consume the argument after it. Exit status `2` signals a usage error, a common
 convention:
 
 ```pkn
 // from: samples/imports/12_calc/main.pkn
 
-fn main(args: view Str[]) -> int {
+fn main(args: view [Str]) -> int {
   quiet = False;
   runDemo = True;
   nexprs = 0;

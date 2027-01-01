@@ -92,7 +92,7 @@ Status addEntryPoint(llvm::Module &module) {
   llvm::SmallVector<llvm::Value *, 2> callArgs;
   llvm::Value *argCount = nullptr;
   if (takesArgs) {
-    // args: view Str[] -- a slice of the arguments' strings
+    // args: view [Str] -- a slice of the arguments' strings
     // (Paykan_args_new).
     llvm::Value *countSlot = b.CreateAlloca(i64, nullptr, "args.len.addr");
     llvm::Value *args =

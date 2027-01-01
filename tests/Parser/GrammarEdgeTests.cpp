@@ -20,10 +20,10 @@ TEST(GrammarEdge, LeadingCommaInArgumentListRejected) {
 }
 
 TEST(GrammarEdge, LeadingCommaInArrayLiteralRejected) {
-  EXPECT_FALSE(parse("fn main() -> int { x: int[2] = [, 1]; return 0; }").Ok);
+  EXPECT_FALSE(parse("fn main() -> int { x: [int; 2] = [, 1]; return 0; }").Ok);
   EXPECT_FALSE(
-      parse("fn main() -> int { x: int[2] = [, 1; 2]; return 0; }").Ok);
-  EXPECT_TRUE(parse("fn main() -> int { x: int[2] = [1, 2]; y = [1; 2]; "
+      parse("fn main() -> int { x: [int; 2] = [, 1; 2]; return 0; }").Ok);
+  EXPECT_TRUE(parse("fn main() -> int { x: [int; 2] = [1, 2]; y = [1; 2]; "
                     "z = []; return 0; }")
                   .Ok);
 }
@@ -391,19 +391,21 @@ TEST(GrammarEdge, NestingLimitIsTheSameOnEveryFrontend) {
   expectLimit("lambda result types", [](int n) {
     return inMain("f = fn() -> " + repeat("() -> ", n - 1) + "int => g;");
   });
-  // Each type suffix is a level around the type it wraps.
-  expectLimit("array type suffixes", [](int n) {
-    return inMain("x: int" + repeat("[]", n) + " = y;");
+  // Each array type's brackets and each `?` are a level around the type
+  // they wrap.
+  expectLimit("slice types", [](int n) {
+    return inMain("x: " + repeat("[", n) + "int" + repeat("]", n) + " = y;");
   });
-  expectLimit("fixed-size array suffixes", [](int n) {
-    return inMain("x: int" + repeat("[1]", n) + " = y;");
+  expectLimit("fixed-size array types", [](int n) {
+    return inMain("x: " + repeat("[", n) + "int" + repeat("; 1]", n) + " = y;");
   });
   expectLimit("optional suffixes", [](int n) {
-    return inMain("x: int" + repeat("?[]", n / 2) + (n % 2 ? "?" : "") +
-                  " = y;");
+    return inMain("x: " + repeat("[", n / 2) + "int" + repeat("?]", n / 2) +
+                  (n % 2 ? "?" : "") + " = y;");
   });
-  expectLimit("suffixes of a type application", [](int n) {
-    return inMain("x: B<int>" + repeat("[]", n - 1) + " = y;");
+  expectLimit("arrays of a type application", [](int n) {
+    return inMain("x: " + repeat("[", n - 1) + "B<int>" + repeat("]", n - 1) +
+                  " = y;");
   });
   // An `elif` is the `if` of an else branch, a level of its own; its block
   // is one more.
@@ -548,12 +550,14 @@ TEST(GrammarEdge, PathologicalNestingIsRejectedNotCrashed) {
     EXPECT_FALSE(parsesOnEveryFrontend(
         inMain("x = a" + repeat(link, 100000) + ";"), link, 2048));
   }
-  for (const char *suffix : {"() -> ", "[]", "[1]", "?[]"}) {
-    const std::string s(suffix);
+  const std::pair<const char *, const char *> shapes[] = {
+      {"() -> ", ""}, {"[", "]"}, {"[", "; 1]"}, {"[", "?]"}};
+  for (const auto &[open, close] : shapes) {
     const std::string type =
-        s == "() -> " ? repeat(s, 100000) + "int" : "int" + repeat(s, 100000);
+        repeat(open, 100000) + "int" + repeat(close, 100000);
     EXPECT_FALSE(parsesOnEveryFrontend(
-        "fn g(x: " + type + ") -> int { return 0; }\n" + inMain(""), suffix));
+        "fn g(x: " + type + ") -> int { return 0; }\n" + inMain(""),
+        std::string(open) + close));
   }
 }
 
@@ -589,7 +593,7 @@ TEST(GrammarEdge, CommonErrorsAreLocatedAlike) {
               0u)
         << d;
   for (const auto &d : diagnosticsOfEveryFrontend(
-           "class C { items: Str[ cell; }\nfn main() -> int { return 0; }"))
+           "class C { items: [Str cell; }\nfn main() -> int { return 0; }"))
     EXPECT_EQ(d.rfind("t.pkn:1:23: error: ", 0), 0u) << d;
   // A lexical error after a syntax error is reported after it, although the
   // recursive-descent parser lexes it first, while looking ahead for a
@@ -872,7 +876,7 @@ TEST(GrammarEdge, ShiftFormsOfOtherLanguagesAreRejected) {
 TEST(GrammarEdge, ErrorSetFormsOfOtherLanguagesAreRejected) {
   for (const char *type :
        {"int ! A || B", "int ! A |= B", "int ! A |", "int ! A ! B", "int ! E?",
-        "int ! E[3]", "int ! E[]", "int !", "void ! E", "int ! shared E",
+        "int ! [E; 3]", "int ! [E]", "int !", "void ! E", "int ! shared E",
         "int ! (A, B)", "int ! void", "A | B", "! A | ", "int ! (A)"}) {
     EXPECT_FALSE(parse(std::string("fn f() -> ") + type + " { }").Ok) << type;
     EXPECT_FALSE(parse(std::string("fn f(x: ") + type + ") { }").Ok) << type;

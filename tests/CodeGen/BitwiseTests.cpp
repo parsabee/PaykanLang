@@ -109,7 +109,7 @@ TEST(Bitwise, ShiftsAtAndPastTheWidth) {
         {"{N}", "n" + std::to_string(w.Bits)},
         {"{T}", w.Type},
         {"{V}", std::to_string(w.Value)}};
-    body += fill("  let {X}: {T} = {V};\n  let {N}: unsigned[12] = [", names);
+    body += fill("  let {X}: {T} = {V};\n  let {N}: [unsigned; 12] = [", names);
     for (size_t i = 0; i < counts.size(); ++i)
       body.append(i ? ", " : "").append(std::to_string(counts[i]));
     body += "];\n";
@@ -227,7 +227,7 @@ fn main() -> int {
   c.g <<= 12;
   c.g ^= 0x0F00;
   c.g >>= 8;
-  xs: unsigned[2] = [1, 2];
+  xs: [unsigned; 2] = [1, 2];
   xs[1] <<= 62;
   xs[0] |= xs[1];
   xs[1] >>= 61;
@@ -277,12 +277,12 @@ fn rotr(x: unsigned, k: unsigned) -> unsigned
     => (x >> (k % 64)) | (x << ((64 - k % 64) & 63));
 fn main() -> int {
   let x: unsigned = 0x8000_0000_0000_0001;
-  let ks: unsigned[5] = [0, 1, 63, 64, 65];
+  let ks: [unsigned; 5] = [0, 1, 63, 64, 65];
   for i in 0..5 {
     io::println(Str(rotl(x, ks[i])) + " " + Str(rotr(x, ks[i])));
   }
-  let ns: unsigned[3] = [3, 64, 65];
-  let ms: unsigned[3] = [3, 64, 127];
+  let ns: [unsigned; 3] = [3, 64, 65];
+  let ms: [unsigned; 3] = [3, 64, 127];
   for i in 0..3 {
     io::println(Str(x << (ns[i] & 63)) + " " + Str(x >> (ms[i] % 64)));
   }

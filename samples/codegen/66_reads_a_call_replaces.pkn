@@ -50,7 +50,7 @@ fn replTuple(t: inout (Str, int)) -> Str {
   return "#";
 }
 
-fn replArray(a: inout Node[2]) -> Str {
+fn replArray(a: inout [Node; 2]) -> Str {
   a = [Node("a" + Str(0)), Node("b" + Str(0))];
   return "%";
 }

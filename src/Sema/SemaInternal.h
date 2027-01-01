@@ -53,7 +53,8 @@ bool stmtMentions(const ast::Stmt *s, const std::string &name);
 /// operand (docs/language/20-errors.md).
 bool isCallish(const ast::Expr *e);
 
-/// `a 'X'` or `an 'X'`, by the spelling's first letter.
+/// `a 'X'` or `an 'X'`, by the spelling's first letter (an array's `[`
+/// reads as "an array").
 std::string article(const std::string &spelling);
 
 /// @p name without its type argument lists: an instantiation by its

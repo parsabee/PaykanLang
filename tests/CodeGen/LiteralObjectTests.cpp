@@ -106,7 +106,7 @@ TEST(LiteralObject, TupleArrayAndOptionalElements) {
       io::println(first(("arg", 2)));
       m: (Str, Str) = ("m1", "m2");
       io::println(m.0 + m.1);
-      a: Str[3] = ["x", "y", ""];
+      a: [Str; 3] = ["x", "y", ""];
       a[0] = "z";
       a[2] = "w";
       io::println(a[0] + a[1] + a[2]);

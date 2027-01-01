@@ -17,7 +17,7 @@ fn main() -> int {
   f: view lib::Cell = p.first();        // ... from the class that was declared first, as a 'view'
   let k: lib::Kind = f.kindOf();        // method returning a module enum
   let s = lib::Splitter();
-  let halves: lib::Cell[2] = s.split(c);    // method returning an array of a class
+  let halves: [lib::Cell; 2] = s.split(c);    // method returning an array of a class
 
   odd = 0;
   if k == lib::Kind::Odd { odd = 1; }

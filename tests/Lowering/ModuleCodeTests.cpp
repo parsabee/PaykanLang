@@ -499,7 +499,7 @@ fn @scale(%p.1: box, %by.2: i64, %xs.3: ptr, %n.4: i64, %acc.5: ptr) -> box {
         pkm::FuncRec scale;
         scale.Name = "scale";
         scale.ReturnTypeName = "Point";
-        scale.ParamTypeNames = {"Point", "u8", "int[]", "int"};
+        scale.ParamTypeNames = {"Point", "u8", "[int]", "int"};
         scale.Modes.Modes = {pkm::kModeValue, pkm::kModeValue, pkm::kModeView,
                              pkm::kModeInout};
         scale.Modes.Names = {"p", "by", "xs", "acc"};
@@ -637,52 +637,59 @@ fn @scale(%p.1: box, %by.2: i64, %xs.3: ptr, %n.4: i64, %acc.5: ptr) -> box {
                                      "by its types in IFACE");
   EXPECT_EQ(param("char?"), scale + "(box, opt_char, ptr, i64, ptr) -> box "
                                     "by its types in IFACE");
-  for (const char *memory : {"(int, Str)", "int[3]", "(int) -> int",
-                             "((int) -> int)?", "(int, int)?", "Str[2]?"})
+  for (const char *memory : {"(int, Str)", "[int; 3]", "(int) -> int",
+                             "((int) -> int)?", "(int, int)?", "[Str; 2]?"})
     EXPECT_EQ(param(memory), scale + "(box, ptr, ptr, i64, ptr) -> box by "
                                      "its types in IFACE")
         << memory;
-  EXPECT_EQ(param("(int, Str)[]"), scale + "(box, ptr, i64, ptr, i64, ptr) "
+  EXPECT_EQ(param("[(int, Str)]"), scale + "(box, ptr, i64, ptr, i64, ptr) "
                                            "-> box by its types in IFACE");
-  // A cell is held by its handle, a box, whatever it holds: the length of
-  // `atomic int[3]` is the cell's, so it is no array held in memory.  So is
-  // its optional, and one behind the qualifier a template's member writes.
+  // A cell is held by its handle, a box, whatever it holds, and so is its
+  // optional, and one behind the qualifier a template's member writes.  An
+  // array of cells is an array, held in memory, its elements the handles.
   for (const char *cell : {"atomic int", "atomic f32", "atomic bool",
-                           "atomic int[3]", "atomic char?", "atomic int[3]?",
-                           "shared atomic int", "shared atomic int[2]"})
+                           "atomic char?", "shared atomic int"})
     EXPECT_EQ(param(cell), scale + "(box, box, ptr, i64, ptr) -> box by its "
                                    "types in IFACE")
         << cell;
+  for (const char *cells :
+       {"[atomic int; 3]", "[atomic int; 3]?", "shared [atomic int; 2]",
+        "@shared [atomic int; 2]", "[[atomic bool; 3]; 2]"})
+    EXPECT_EQ(param(cells), scale + "(box, ptr, ptr, i64, ptr) -> box by its "
+                                    "types in IFACE")
+        << cells;
+  EXPECT_EQ(param("[atomic int]"), scale + "(box, ptr, i64, ptr, i64, ptr) "
+                                           "-> box by its types in IFACE");
   EXPECT_EQ(check([](pkm::Interface &i, pir::Module &) {
-              i.Classes[0].Fields[0].TypeName = "atomic int[4]";
+              i.Classes[0].Fields[0].TypeName = "[atomic int; 4]";
             }),
-            "class 'Point': field 'x' is i64 in CODE, box by its type in "
+            "class 'Point': field 'x' is i64 in CODE, mem by its type in "
             "IFACE");
   EXPECT_EQ(check([](pkm::Interface &i, pir::Module &) {
-              i.Classes[0].Fields[1].TypeName = "atomic int[4]";
-              i.Functions[1].ReturnTypeName = "atomic bool[2]";
+              i.Classes[0].Fields[1].TypeName = "atomic int";
+              i.Functions[1].ReturnTypeName = "atomic bool";
             }),
             "");
   // Behind every qualifier a template writes before its type argument too
   // (`atomic T`; `Slot<shared T>`, whose argument's own has an `@`).
   for (const char *cell :
-       {"atomic atomic int[2]", "@shared atomic int[2]", "@mutex atomic int[2]",
-        "@atomic atomic u8[2]?", "mutex atomic bool[3]"})
+       {"atomic atomic int", "@shared atomic int", "@mutex atomic int",
+        "@atomic atomic u8?", "mutex atomic bool"})
     EXPECT_EQ(param(cell), scale + "(box, box, ptr, i64, ptr) -> box by its "
                                    "types in IFACE")
         << cell;
   // A frozen object is no cell: `atomic` is a qualifier.
-  EXPECT_EQ(param("atomic Point[2]"),
+  EXPECT_EQ(param("[atomic Point; 2]"),
             scale + "(box, ptr, ptr, i64, ptr) -> box by its types in IFACE");
   // An array of optional handles is an array, held in memory, and a slice
-  // of them a slice (a template's `T?[2]` and `T?[]`): the suffix after a
+  // of them a slice (a template's `[T?; 2]` and `[T?]`): the suffix after a
   // cell's `?` is no part of the cell.
-  for (const char *array :
-       {"atomic int?[2]", "atomic bool[3]?[2]", "shared atomic int?[2]"})
+  for (const char *array : {"[atomic int?; 2]", "[[atomic bool; 3]?; 2]",
+                            "shared [atomic int?; 2]"})
     EXPECT_EQ(param(array), scale + "(box, ptr, ptr, i64, ptr) -> box by its "
                                     "types in IFACE")
         << array;
-  EXPECT_EQ(param("atomic int?[]"), scale + "(box, ptr, i64, ptr, i64, ptr) "
+  EXPECT_EQ(param("[atomic int?]"), scale + "(box, ptr, i64, ptr, i64, ptr) "
                                             "-> box by its types in IFACE");
   EXPECT_EQ(check([&](pkm::Interface &i, pir::Module &) {
               i.Functions[1].ReturnTypeName = "(int, Str)";

@@ -13,7 +13,7 @@
 import ::io;
 import ::math as m;
 
-fn dot(xs: view float[], ys: view float[]) -> float {
+fn dot(xs: view [float], ys: view [float]) -> float {
   s = 0.0;
   parallel for i in 0..xs.len() {
     s += xs[i] * ys[i];
@@ -21,7 +21,7 @@ fn dot(xs: view float[], ys: view float[]) -> float {
   return s;
 }
 
-fn saxpy(a: float, xs: view float[], ys: inout float[]) {
+fn saxpy(a: float, xs: view [float], ys: inout [float]) {
   parallel for i in 0..xs.len() {
     ys[i] = a * xs[i] + ys[i];
   }

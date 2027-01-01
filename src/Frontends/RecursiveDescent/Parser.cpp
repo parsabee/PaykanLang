@@ -3093,11 +3093,11 @@ MatchArm *Parser::parseMatchArm() {
 
 // -- Types
 //
-// typeAnnotation ::= primaryType ( "[" "]" | "?" )*
+// plainAnnotation ::= qualifier? primaryType "?"*
 // primaryType ::= IDENT | modulePath "::" IDENT
 //               | IDENT "<" typeArgList ">" | modulePath "::" IDENT "<"
 //               typeArgList ">" | "(" typeAnnotation ( "," typeAnnotation )+
-//               ")"
+//               ")" | "[" typeAnnotation ( ";" ( INT | "_" ) )? "]"
 
 bool Parser::parseTypeArgList(std::vector<Type *> &out,
                               std::vector<SourceLocation> *starts) {
@@ -3157,7 +3157,7 @@ Type *Parser::parsePrimaryType() {
                             "-> int')");
         return nullptr;
       }
-      // `((int) -> int)[3]`: a function type takes a suffix in parentheses,
+      // `((int) -> int)?`: a function type takes a suffix in parentheses,
       // and so does a result: `(int ! E)?`, `(int ! A) ! B`.
       if (elems.size() == 1 && !isa<FunctionType>(elems[0]) &&
           !isa<FallibleType>(elems[0]) &&
@@ -3189,6 +3189,52 @@ Type *Parser::parsePrimaryType() {
       return nullptr;
     return Ctx.make<FunctionType>(span(start), std::move(elems),
                                   std::move(modes), ret);
+  }
+
+  // `[T; n]` is an array of `n` elements, `[T; _]` one whose length its
+  // variable's initializer gives, and `[T]` a slice.  The element is any
+  // type, its qualifier included (`[shared Node; 3]`, `[int ! E; 2]`).
+  if (accept(Tok::LBracket)) {
+    if (!enterNesting())
+      return nullptr;
+    Type *elem = parseTypeAnnotation();
+    if (!elem) {
+      leaveNesting();
+      return nullptr;
+    }
+    if (accept(Tok::RBracket)) {
+      leaveNesting();
+      return Ctx.make<ArrayType>(span(start), elem);
+    }
+    if (!at(Tok::Semi)) {
+      leaveNesting();
+      errorAtCurrent("expected ';' and the array's length ('[T; n]'), or ']' "
+                     "to close a slice type ('[T]')");
+      return nullptr;
+    }
+    consume(); // ';'
+    if (!at(Tok::Int) && !at(Tok::Underscore)) {
+      leaveNesting();
+      errorAtCurrent("expected the array's length, an integer or '_'");
+      return nullptr;
+    }
+    Token n = consume();
+    leaveNesting();
+    if (n.Kind == Tok::Int && n.IntValue == 0) {
+      error(n.Loc, "a fixed-size array has at least one element: its "
+                   "length must be 1 or more");
+      return nullptr;
+    }
+    if (n.Kind == Tok::Int && n.IntValue > static_cast<uint64_t>(INT64_MAX)) {
+      error(n.Loc, "integer is out of range: " + std::string(n.Text));
+      return nullptr;
+    }
+    if (!expect(Tok::RBracket, "to close the array type"))
+      return nullptr;
+    return Ctx.make<FixedArrayType>(span(start), elem,
+                                    n.Kind == Tok::Int
+                                        ? static_cast<int64_t>(n.IntValue)
+                                        : FixedArrayType::kInferredLength);
   }
 
   if (!at(Tok::Ident)) {
@@ -3236,11 +3282,11 @@ Type *Parser::parsePrimaryType() {
 //                  | IDENT "<" typeArgList ">" | modulePath "::" IDENT "<"
 //                  typeArgList ">"
 //
-// A result (docs/language/20-errors.md).  `!` binds loosest: the suffixes
-// and a qualifier are the success's (`int? ! E`, `mutable C ! E`), and a
-// result is made optional, an array or another result's success in
-// parentheses (`(int ! E)?`, `(int ! A) ! B`).  `|` separates the members
-// only here, after a type's `!`.
+// A result (docs/language/20-errors.md).  `!` binds loosest: a `?` and a
+// qualifier are the success's (`int? ! E`, `mutable C ! E`), and a result
+// is made optional or another result's success in parentheses (`(int !
+// E)?`, `(int ! A) ! B`); an array's brackets hold one (`[int ! E; 3]`).  `|`
+// separates the members only here, after a type's `!`.
 Type *Parser::parseTypeAnnotation() {
   SourceLocation start = cur().Loc;
   // `future T`: a task's handle, its `T` reached by `await`.  It covers the
@@ -3375,37 +3421,20 @@ Type *Parser::parseErrorSet(SourceLocation start, Type *success) {
   if (!parseErrorMembers(errors))
     return nullptr;
   auto *result = Ctx.make<FallibleType>(span(start), success, errors);
-  // `int ! E?`, `int ! E[3]`: a suffix after the set.
-  if (at(Tok::Question) || at(Tok::LBracket)) {
+  // `int ! E?`: a suffix after the set.
+  if (at(Tok::Question)) {
     const SourceLocation where = cur().Loc;
     const std::string spelled = typeName(result);
-    if (kind() == Tok::Question) {
-      std::string msg = "an error set takes no suffix: write '(" + spelled +
-                        ")?' for an optional result";
-      if (written && !isa<OptionalType>(success)) {
-        std::string members;
-        for (size_t i = 0; i < errors.size(); ++i)
-          members += (i ? " | " : "") + typeName(errors[i]);
-        msg += ", or '" + typeName(Ctx.make<OptionalType>(where, success)) +
-               " ! " + members + "' for a result whose value is optional";
-      }
-      error(where, msg);
-      return nullptr;
+    std::string msg = "an error set takes no suffix: write '(" + spelled +
+                      ")?' for an optional result";
+    if (written && !isa<OptionalType>(success)) {
+      std::string members;
+      for (size_t i = 0; i < errors.size(); ++i)
+        members += (i ? " | " : "") + typeName(errors[i]);
+      msg += ", or '" + typeName(Ctx.make<OptionalType>(where, success)) +
+             " ! " + members + "' for a result whose value is optional";
     }
-    // The suffix as written: `[3]`, `[]`, `[2][3]` (its closed brackets).
-    size_t end = 0; // one past the last `]`
-    for (size_t k = 0; kind(k) == Tok::LBracket;) {
-      ++k;
-      while (kind(k) != Tok::RBracket && kind(k) != Tok::Eof &&
-             kind(k) != Tok::Semi && kind(k) != Tok::LBrace)
-        ++k;
-      if (kind(k) != Tok::RBracket)
-        break;
-      end = ++k;
-    }
-    const std::string suffix = end ? sourceText(0, end - 1) : std::string("[]");
-    error(where, "an error set takes no suffix: write '(" + spelled + ")" +
-                     suffix + "' for an array of results");
+    error(where, msg);
     return nullptr;
   }
   // `int ! A ! B`: one set, or a result whose value is a result.
@@ -3524,80 +3553,32 @@ Type *Parser::parsePlainAnnotation() {
   Type *ty = parsePrimaryType();
   if (!ty)
     return nullptr;
-  if (!at(Tok::LBracket) && !at(Tok::Question))
+  if (!at(Tok::Question))
     return ty;
-  // Each suffix is a level of nesting around the type it wraps, the levels
-  // inside that type included (typeLevels): `B<int>[][]` nests three deep,
-  // as its AST does.  They are all left at the end of the annotation.
+  // Each `?` is a level of nesting around the type it wraps, the levels
+  // inside that type included (typeLevels).
   SavedDepth savedDepth(*this);
   Depth += typeLevels(ty);
-  for (;;) {
-    if (at(Tok::LBracket)) {
-      if (!enterNesting())
-        return nullptr;
-      // A `[` after a type can only open the `[]` or `[n]` suffix: report
-      // the missing `]` where it is missing.
-      consume();
-      auto isLength = [](Tok k) {
-        return k == Tok::Int || k == Tok::Underscore;
-      };
-      if (isLength(cur().Kind)) {
-        // A run of lengths, `[2][3]`, is one array of arrays whose first
-        // length is its first index's: two `int[3]`s.  `_` is a length a
-        // variable declaration infers from its initializer.
-        std::vector<int64_t> lengths;
-        for (;;) {
-          Token n = consume();
-          if (n.Kind == Tok::Int && n.IntValue == 0) {
-            error(n.Loc, "a fixed-size array has at least one element: its "
-                         "length must be 1 or more");
-            return nullptr;
-          }
-          if (n.Kind == Tok::Int &&
-              n.IntValue > static_cast<uint64_t>(INT64_MAX)) {
-            error(n.Loc, "integer is out of range: " + std::string(n.Text));
-            return nullptr;
-          }
-          if (!expect(Tok::RBracket, "to close the array type"))
-            return nullptr;
-          lengths.push_back(n.Kind == Tok::Int
-                                ? static_cast<int64_t>(n.IntValue)
-                                : FixedArrayType::kInferredLength);
-          if (!(at(Tok::LBracket) && isLength(peek(1).Kind)))
-            break;
-          if (!enterNesting()) // each length is an array of its own
-            return nullptr;
-          consume();
-        }
-        for (auto it = lengths.rbegin(); it != lengths.rend(); ++it)
-          ty = Ctx.make<FixedArrayType>(span(start), ty, *it);
-        continue;
-      }
-      if (!expect(Tok::RBracket, "to close the array type"))
-        return nullptr;
-      ty = Ctx.make<ArrayType>(span(start), ty);
-    } else if (at(Tok::Question)) {
-      if (!enterNesting())
-        return nullptr;
-      Token q = consume();
-      // `void` has no value to make optional; the other builtin value types
-      // (`int?`, ...) box through the runtime's boxed classes (an enum
-      // spelled `Color?` is only known to Sema, which rejects it there).
-      auto *bt = dyn_cast<BuiltinType>(ty);
-      if (bt && bt->getTypeKind() == BuiltinType::Void) {
-        error(q.Loc, "optional type 'void?' is not supported");
-        return nullptr;
-      }
-      if (isa<OptionalType>(ty)) {
-        error(q.Loc,
-              "nested optional type '" + typeName(ty) + "?' is not supported");
-        return nullptr;
-      }
-      ty = Ctx.make<OptionalType>(span(start), ty);
-    } else {
-      return ty;
+  while (at(Tok::Question)) {
+    if (!enterNesting())
+      return nullptr;
+    Token q = consume();
+    // `void` has no value to make optional; the other builtin value types
+    // (`int?`, ...) box through the runtime's boxed classes (an enum
+    // spelled `Color?` is only known to Sema, which rejects it there).
+    auto *bt = dyn_cast<BuiltinType>(ty);
+    if (bt && bt->getTypeKind() == BuiltinType::Void) {
+      error(q.Loc, "optional type 'void?' is not supported");
+      return nullptr;
     }
+    if (isa<OptionalType>(ty)) {
+      error(q.Loc,
+            "nested optional type '" + typeName(ty) + "?' is not supported");
+      return nullptr;
+    }
+    ty = Ctx.make<OptionalType>(span(start), ty);
   }
+  return ty;
 }
 
 // -- Expressions

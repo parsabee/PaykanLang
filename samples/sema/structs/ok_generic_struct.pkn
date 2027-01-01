@@ -42,7 +42,7 @@ fn main() -> int {
   q = Pair<int, Str>(2, "two");
   p.swapWith(q);
   let b = Box(Pair(3, 4));
-  let bs: Box<int>[2] = [Box(1), Box(2)];
+  let bs: [Box<int>; 2] = [Box(1), Box(2)];
   let n: int = firstOf(p) + 1;
   return sum(b.get()) + p.first() + bs[1].v + hashOf(q) + n;
 }

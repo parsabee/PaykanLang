@@ -383,7 +383,7 @@ fn main() -> int {
   e: atomic = a;
   f: Node = a;
   let g: atomic int = 1;
-  h: shared Node[] = a;
+  h: [shared Node] = a;
   i: Node? = None;
   let k: List<shared Node> = a;
   l: (shared Node, int) = b;
@@ -424,9 +424,9 @@ fn main() -> int {
         "QualifiedType <24:6-24:12> 'atomic'\n",
         "VarDecl <25:3-25:14> 'f' type\n", "ClassType <25:6-25:10> 'Node'\n",
         "QualifiedType <31:6-31:11> 'mutex'\n",
-        // the qualifier covers an array, an optional, and goes inside a
-        // generic's argument or a tuple's element
-        "QualifiedType <27:6-27:19> 'shared'\n", "ArrayType <27:13-27:19>\n",
+        // the qualifier goes inside an array's brackets, a generic's
+        // argument or a tuple's element
+        "ArrayType <27:6-27:19>\n", "QualifiedType <27:7-27:18> 'shared'\n",
         "OptionalType <28:6-28:11>\n", "GenericType <29:10-29:27> 'List'\n",
         "QualifiedType <29:15-29:26> 'shared'\n",
         "TupleType <30:6-30:24> 2 elements\n",
@@ -769,7 +769,7 @@ fn h() -> future (int, int)? { return t; }
 fn main() -> int {
   let a: future int = f();
   let b: future = f();
-  let c: future int[2] = f();
+  let c: future [int; 2] = f();
   return 0;
 })");
   ASSERT_TRUE(ok);
@@ -778,7 +778,7 @@ fn main() -> int {
        {"TaskType <3:24-3:38>\n", "FallibleType <3:31-3:38> 1 errors\n",
         "TaskType <4:11-4:29>\n", "OptionalType <4:18-4:29>\n",
         "TaskType <6:10-6:20>\n", "TaskType <7:10-7:16>\n",
-        "TaskType <8:10-8:23>\n", "FixedArrayType <8:17-8:23> 2\n"})
+        "TaskType <8:10-8:25>\n", "FixedArrayType <8:17-8:25> 2\n"})
     EXPECT_NE(dump.find(line), std::string::npos) << line << dump;
   const auto &stmts =
       driver->getRoot()->getFuncDecls()[3]->getBody()->getStatements();

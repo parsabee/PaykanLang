@@ -593,23 +593,30 @@ TEST(ASTInterchange, NestingLimitIsTheFrontends) {
                         nest("(fn-type (params) ", kInt, ")", n - 1) +
                         " (block (return (ident \"g\")))))");
        }},
-      {"array type suffixes",
-       [](int n) { return mainOf("x: int" + repeat("[]", n) + " = y;"); },
+      {"slice types",
+       [](int n) {
+         return mainOf("x: " + repeat("[", n) + "int" + repeat("]", n) +
+                       " = y;");
+       },
        [](int n) {
          return mainAst("(decl (var \"x\" " +
                         nest("(array-type ", kInt, ")", n) +
                         " (ident \"y\")))");
        }},
-      {"fixed-size array suffixes",
-       [](int n) { return mainOf("x: int" + repeat("[1]", n) + " = y;"); },
+      {"fixed-size array types",
+       [](int n) {
+         return mainOf("x: " + repeat("[", n) + "int" + repeat("; 1]", n) +
+                       " = y;");
+       },
        [](int n) {
          return mainAst("(decl (var \"x\" " +
                         nest("(fixed-array-type ", kInt, " 1)", n) +
                         " (ident \"y\")))");
        }},
-      {"suffixes of a type application",
+      {"arrays of a type application",
        [](int n) {
-         return mainOf("x: B<int>" + repeat("[]", n - 1) + " = y;");
+         return mainOf("x: " + repeat("[", n - 1) + "B<int>" +
+                       repeat("]", n - 1) + " = y;");
        },
        [](int n) {
          return mainAst("(decl (var \"x\" " +
@@ -1136,7 +1143,7 @@ TEST(ASTInterchange, ParamLocations) {
 }
 
 // A `let` local is a `var` with a trailing `(let)`.
-// `T[n]` is `(fixed-array-type TYPE INT)`, with a length of at least 1 or
+// `[T; n]` is `(fixed-array-type TYPE INT)`, with a length of at least 1 or
 // `_`, inferred.
 TEST(ASTInterchange, FixedArrayTypes) {
   const std::string text =
@@ -1543,9 +1550,9 @@ TEST(ASTInterchange, NamesAreTheGrammars) {
        "\"01\""},
       {fn + "(expr (member (ident \"t\") \"0\"))))))",
        "expected an identifier: the field's name, not \"0\""},
-      {fn + "(decl (var \"x\" (named-type \"int[3]\") (int 1)))))))",
+      {fn + "(decl (var \"x\" (named-type \"[int; 3]\") (int 1)))))))",
        "expected an identifier, a qualified name (a::b) or an untyped "
-       "parameter's typeof(x): the type's name, not \"int[3]\""},
+       "parameter's typeof(x): the type's name, not \"[int; 3]\""},
       {"(paykan-ast 1 (unit (fn \"foo::bar\" (type-params) (params) _ "
        "(block))))",
        "expected an identifier: the function's name, not \"foo::bar\""},
@@ -2017,7 +2024,7 @@ TEST(Interchange, FunctionTypesRoundTrip) {
                            "  log = fn(s: view Str) { io::println(s); };\n"
                            "  k = fn(x: int) => x * 2;\n"
                            "  m = fn(x: int) -> int => x;\n"
-                           "  fs: ((int) -> int)[1] = [h];\n"
+                           "  fs: [(int) -> int; 1] = [h];\n"
                            "  n = fs[0](1) + h(2) + apply(f, g)(3);\n"
                            "  return h;\n"
                            "}\n";
@@ -2250,7 +2257,7 @@ TEST(Interchange, SizedTypesRoundTrip) {
            "fn f(a: u64, b: i64, c: f64, d: f16) -> unsigned {\n"
            "  x: i8 = -1;\n"
            "  y: u16? = 5;\n"
-           "  z: f32[2] = [0.5, 1.5];\n"
+           "  z: [f32; 2] = [0.5, 1.5];\n"
            "  return a + unsigned(b);\n"
            "}\n";
   }

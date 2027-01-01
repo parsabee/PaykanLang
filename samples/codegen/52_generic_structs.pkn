@@ -97,7 +97,7 @@ fn main() -> int {
 
   let h = Holder(9);
   h.p.a = 10;
-  bs: Box<int>[2] = [Box(1), Box(2)];
+  bs: [Box<int>; 2] = [Box(1), Box(2)];
   bs[1].v = 7;
   let t = (Pair(1.5, 'c'), Box(True));
   io::println(Str(h.p.a) + h.p.b + " " + Str(bs[0].v + bs[1].v) + " "

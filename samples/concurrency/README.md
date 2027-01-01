@@ -50,7 +50,7 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
 * **Qualifiers** (Sema): the bare type (unique, written through its one
   owner), `shared`, `shared mutable`, `atomic` and `mutex` on
   variables, parameters, fields and results, and on the parts of a type
-  (#368: `List<shared Node>`, `(int, shared Node)`, `shared Node[3]`,
+  (#368: `List<shared Node>`, `(int, shared Node)`, `[shared Node; 3]`,
   `(shared Node) -> int`).  Every word added buys
   one thing, and the bare type costs nothing: its object has one owner, so a
   write through it is seen by no other name of the object, and its fields are
@@ -104,7 +104,7 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
   reference; 'Pair' is a value: box it ('mem::Box<Pair>') to share what it
   holds`).
   A struct, a tuple or an array is a value wherever it is and
-  takes no qualifier of its own (`shared Node[3]` is three shared
+  takes no qualifier of its own (`[shared Node; 3]` is three shared
   references, its elements' form); to freeze one, box it: `let xs:
   atomic mem::Box<mem::Buffer<float>> = mem::Box(move b)` freezes
   the box, the buffer it holds (`mem::Buffer<T>` crosses when `T` does,
@@ -117,8 +117,9 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
   errors there).  A buffer's `at`, `get` and `len` on a number type
   are read in place by the lowering, a bounds check and a load, with no
   call into the memory module and no count on the buffer.
-* **`atomic T` over a value**: `T` any number type, `bool` or `char`, or a
-  fixed array of them, which makes the cell; variables and class fields.  A read is an atomic load, `=` a store, `+=` and `-=` one
+* **`atomic T` over a value**: `T` any number type, `bool` or `char`, which
+  makes the cell, and `[atomic T; n]` an array of such cells; variables,
+  class fields and array elements.  A read is an atomic load, `=` a store, `+=` and `-=` one
   atomic add (floats by a compare-and-swap loop, `f32` and `f16` rounded
   on every store, narrow integers wrapping on reads); `x.exchange(v)` and
   `x.compareExchange(expected, desired) -> bool`.  A `let` atomic is

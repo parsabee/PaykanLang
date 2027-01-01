@@ -232,7 +232,7 @@ impl Player {
 ### In an array
 
 ```pkn
-route: Direction[4] = [Direction::North, Direction::East, Direction::South, Direction::West];
+route: [Direction; 4] = [Direction::North, Direction::East, Direction::South, Direction::West];
 route[0] = opposite(route[0]);        // North -> South
 
 j: int = 0;
@@ -520,7 +520,7 @@ Output:
   variant's fields are distinct (`duplicate field 'x' in variant 'B' of enum 'E'`). A variant
   with fields has at least one: `B()` is written `B`.
 - A field's type is any type a struct field can have: a fixed-size array (`Tri(sides:
-  int[3])`) or a generic struct (`Buf(buffer: mem::Buffer<int>)`) is fine.
+  [int; 3])`) or a generic struct (`Buf(buffer: mem::Buffer<int>)`) is fine.
 - A `view` is never stored in a field: `E::B(v)` with a `view` parameter `v` is an error, as
   storing it in a struct is.
 - A tagged union does not cross into C ([Native functions](03-functions.md#native-functions)),

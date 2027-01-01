@@ -16,7 +16,7 @@ fn fill(b: inout mem::Buffer<float>, n: int) -> ! err::Status {
   for i in 0..n { try b.set(unsigned(i), float(i % 7)); }
 }
 
-fn main(args: view Str[]) -> int {
+fn main(args: view [Str]) -> int {
   let n = bench::arg(args, 1, 67108864);
   let reps = bench::arg(args, 2, 3);
   b = mem::Buffer<float>();

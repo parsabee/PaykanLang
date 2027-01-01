@@ -58,7 +58,7 @@ fn divmod(a: int, b: int) -> (int, int) {
   return (a / b, a % b);
 }
 
-fn minMax(xs: view int[]) -> (int, int) {
+fn minMax(xs: view [int]) -> (int, int) {
   lo = xs[0];
   hi = xs[0];
   i = 1;
@@ -114,7 +114,7 @@ content):
 import ::io;
 
 fn main() -> int {
-  let scores: (Str, int)[3] = [("ada", 92), ("alan", 85), ("grace", 97)];
+  let scores: [(Str, int); 3] = [("ada", 92), ("alan", 85), ("grace", 97)];
   i = 0;
   while i < scores.len() {
     io::println(scores[i].0 + ": " + Str(scores[i].1));
@@ -173,7 +173,7 @@ fn splitOnce(s: view Str, sep: char) -> (Str, Str) {
 }
 
 // (done, pending)
-fn stats(tasks: view Task[]) -> (int, int) {
+fn stats(tasks: view [Task]) -> (int, int) {
   done = 0;
   i = 0;
   while i < tasks.len() {
@@ -208,7 +208,7 @@ title 'fix the leak', priority 'high'
 ## Quick Summary
 
 - Type notation: `(T1, T2, ...)` with **at least two** element types, e.g.
-  `(int, Str)`, `(int, (Str, bool))`, `(int, Str)[2]`.
+  `(int, Str)`, `(int, (Str, bool))`, `[(int, Str); 2]`.
 - Literals: `(1, "a")`, `(x, y + 1)`.  A parenthesised single expression
   `(x)` is just `x`; there are no 1-tuples and no empty tuple.
 - Element access: `t.0`, `t.1`, … — the index is a compile-time constant and
@@ -230,7 +230,7 @@ title 'fix the leak', priority 'high'
 t: (int, Str) = (1, "a");
 u = (2.5, True, 'c');                     // inferred: (float, bool, char)
 n: (int, (Str, bool)) = (1, ("x", True)); // nesting
-pairs: (int, Str)[2] = [(1, "one"), (2, "two")];
+pairs: [(int, Str); 2] = [(1, "one"), (2, "two")];
 ```
 
 A literal's type is exactly the tuple of its element types — there is no
@@ -240,12 +240,12 @@ can be assigned to an `(int, Obj)`, and a nested tuple element by element
 (`((1, "a"), 2)` to a `((int, Obj), int)`); value elements must match exactly.
 Where the literal flows into a typed slot, its optional elements come from that
 slot: `p: (Node?, int) = (None, 1)` and
-`ps: (Str, int?)[2] = [("a", 1), ("b", None)]` work (see
+`ps: [(Str, int?); 2] = [("a", 1), ("b", None)]` work (see
 [Optionals](12-optionals.md#literals-take-their-destinations-types)).
 
-An element may be a fixed-size array (`(1, [2, 3])` is an `(int, int[2])`), held in place,
-but not a slice (`variable 't' element 0 has type 'int[]': a slice can only be a 'view' or
-'inout' parameter, and an array has a length ('int[3]')`).
+An element may be a fixed-size array (`(1, [2, 3])` is an `(int, [int; 2])`), held in place,
+but not a slice (`variable 't' element 0 has type '[int]': a slice can only be a 'view' or
+'inout' parameter, and an array has a length ('[int; 3]')`).
 
 ---
 
@@ -299,7 +299,7 @@ what it holds is: it moves (`let m = move t;`), and `let m = t;` is an error
 that says so; `t.clone()` copies it when its elements are
 [Cloneable](06-traits.md#cloneable), as a `Str` is.  Assigning a new tuple to
 the original leaves the copy as it was.  A tuple goes anywhere a type does — a
-field, a parameter, a result, an array element (`(int, Str)[3]`, `[(0, 'k');
+field, a parameter, a result, an array element (`[(int, Str); 3]`, `[(0, 'k');
 3]`), a type argument (`Box<(Str, int)>`), a branch of a ternary:
 
 ```pkn
@@ -331,7 +331,7 @@ fn main() -> int {
   t = (1, "one");
   let m = t.clone();                         // a copy of t
   t = (2, "two");                            // m is still (1, one)
-  let keys: (int, char)[3] = [(0, 'k'); 3];  // three copies of (0, 'k')
+  let keys: [(int, char); 3] = [(0, 'k'); 3];  // three copies of (0, 'k')
   let b = Box<(Str, int)>(swap(m));          // a tuple type argument
   io::println(Str(hi - lo) + " " + m.1 + " " + t.1 + " " + Str(keys[2].1));
   io::println(b.get());
@@ -355,7 +355,7 @@ assigned, like a `view int`; one that holds a reference (an object, a `Str`,
 an optional of one) is a `view` of what it holds, so it is read or passed on
 to a `view` parameter but never stored or returned (`'p' is a 'view' parameter;
 it cannot be stored, only read or passed to a 'view' parameter`), as a `view
-Str[]` is.  The same goes for a `-> view T` result with `T` a tuple and for a
+[Str]` is.  The same goes for a `-> view T` result with `T` a tuple and for a
 tuple field returned from a `view fn`.
 
 A tuple is not an `Obj`: `o: Obj = (1, 2)` is an error (`initializer of type

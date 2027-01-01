@@ -327,7 +327,7 @@ TEST(Tuple, ClassPartsJoinToTheirCommonAncestor) {
       u: (Base, int) = if c then (Sub(), 1) else (Sub2(), 2);
       return t.1 + u.1;
     }
-    fn rows(c: bool) -> Base[2] {
+    fn rows(c: bool) -> [Base; 2] {
       a = if c then [Sub(), Sub()] else [Base(), Sub2()];
       b = if c then [[Sub()]] else [[Base()]];
       d = if c then [Sub()] else if c then [Sub2()] else [Base()];
@@ -348,15 +348,16 @@ TEST(Tuple, ClassPartsJoinToTheirCommonAncestor) {
   // The joined types, as a mismatch names them.
   for (auto [body, type] :
        std::initializer_list<std::pair<const char *, const char *>>{
-           {"x = [(Base(), 1), (Sub(), 2)]; bad: int = x;", "(Base, int)[2]"},
+           {"x = [(Base(), 1), (Sub(), 2)]; bad: int = x;", "[(Base, int); 2]"},
            {"x = [[Sub(), Sub()], [Sub2(), Sub2()]]; bad: int = x;",
-            "Base[2][2]"},
+            "[[Base; 2]; 2]"},
            {"x = if True then (Sub(), 1) else (Sub2(), 2); bad: int = x;",
             "(Base, int)"},
-           {"x = if True then [Sub()] else [Sub2()]; bad: int = x;", "Base[1]"},
+           {"x = if True then [Sub()] else [Sub2()]; bad: int = x;",
+            "[Base; 1]"},
            {"x = if True then [Base(), Sub()] else [Sub(), Sub()]; bad: int "
             "= x;",
-            "Base[2]"}}) {
+            "[Base; 2]"}}) {
     auto r = semaCheck(classes + wrapMain(body));
     EXPECT_NE(r.Diagnostics.find("initializer of type '" + std::string(type) +
                                  "' does not match declared type 'int'"),
@@ -375,11 +376,12 @@ TEST(Tuple, ClassPartsJoinToTheirCommonAncestor) {
             "'(Sub, Str)'"},
            {"x = if True then [Sub()] else [1];",
             "array literal element of type 'int' does not match the element "
-            "type 'Sub' of 'Sub[1]'"},
+            "type 'Sub' of '[Sub; 1]'"},
            {"x = if True then [Sub(), Sub()] else [Base()];",
-            "array literal has 1 element(s), but 'Sub[2]' has 2"},
+            "array literal has 1 element(s), but '[Sub; 2]' has 2"},
            {"y = [Sub()]; x = if True then move y else [Base()];",
-            "ternary branches have incompatible types 'Sub[1]' and 'Base[1]'"},
+            "ternary branches have incompatible types '[Sub; 1]' and '[Base; "
+            "1]'"},
            {"y = [Sub()]; x = if True then y else [Sub()];",
             "cannot copy 'y'"}}) {
     auto r = semaCheck(classes + wrapMain(body));
@@ -402,23 +404,23 @@ TEST(Tuple, AConditionalTakesTheJoinAsItsArmsWould) {
        std::initializer_list<std::pair<const char *, const char *>>{
            {"x = if True then (if False then [Sub()] else [Sub()]) else "
             "[Base()];",
-            "Base[1]"},
+            "[Base; 1]"},
            {"x = if True then (if False then (1, \"a\") else (2, \"b\")) else "
             "(None, \"c\");",
             "(int?, Str)"},
            {"x = if True then [if False then [Sub()] else [Sub()]] else "
             "[[Base()]];",
-            "Base[1][1]"},
+            "[[Base; 1]; 1]"},
            {"x = [if False then [Sub()] else [Sub()], [Base()]];",
-            "Base[2][1]"},
+            "[[Base; 1]; 2]"},
            {"x = if True then (if False then [Sub()] else None) else [Base()];",
-            "Base[1]?"},
+            "[Base; 1]?"},
            {"x = if True then (if False then [1, 2] else [3, 4]) else [None, "
             "5];",
-            "int?[2]"},
+            "[int?; 2]"},
            {"x = if True then (if False then [Sub()] else [Sub()]) else if "
             "False then [Base()] else [Base()];",
-            "Base[1]"}}) {
+            "[Base; 1]"}}) {
     auto r =
         semaCheck(classes + wrapMain(std::string(body) + " bad: int = x;"));
     EXPECT_NE(r.Diagnostics.find("initializer of type '" + std::string(type) +
@@ -435,14 +437,16 @@ TEST(Tuple, AConditionalTakesTheJoinAsItsArmsWould) {
        std::initializer_list<std::pair<const char *, const char *>>{
            {"s = [Sub()]; x = if True then (if False then [Sub()] else s) else "
             "[Base()];",
-            "ternary branches have incompatible types 'Sub[1]' and 'Base[1]'"},
+            "ternary branches have incompatible types '[Sub; 1]' and '[Base; "
+            "1]'"},
            {"t = (1, \"a\"); x = if True then (if False then (2, \"b\") else "
             "t) else (None, \"c\");",
             "ternary branches have incompatible types '(int, Str)' and "
             "'(None, Str)'"},
            {"s = [Sub()]; x = [if False then [Sub()] else s, [Base()]];",
-            "array literal element of type 'Sub[1]' does not match the element "
-            "type 'Base[1]' of 'Base[2][1]'"}}) {
+            "array literal element of type '[Sub; 1]' does not match the "
+            "element "
+            "type '[Base; 1]' of '[[Base; 1]; 2]'"}}) {
     auto r = semaCheck(classes + wrapMain(body));
     EXPECT_NE(r.Diagnostics.find(msg), std::string::npos) << body << "\n"
                                                           << r.Diagnostics;
@@ -569,7 +573,7 @@ TEST(Tuple, AsFieldParamReturnAndArrayElement) {
     fn main() -> int {
       h: Holder = Holder((1, "a"));
       q, r = h.get();
-      pairs: (int, Str)[2] = [(1, "a"), (2, "b")];
+      pairs: [(int, Str); 2] = [(1, "a"), (2, "b")];
       pairs[1] = h.pair.clone();
       s, n = swap(pairs[0].clone());
       inner: Str = pairs[1].1.clone();
@@ -642,15 +646,15 @@ TEST(Tuple, TupleIsAnOrdinaryClassName) {
 // -- Views of tuples
 
 // A view of a tuple of plain values is copied out like an int; one holding
-// references follows the view rules, as a `Str[n]` does.
+// references follows the view rules, as a `[Str; n]` does.
 TEST(Tuple, ViewOfPlainValuesCanBeCopiedOut) {
   auto r = semaCheck(R"(
-    fn first<T>(xs: view T[]) -> view T { return xs[0]; }
+    fn first<T>(xs: view [T]) -> view T { return xs[0]; }
     fn main() -> int {
-      nums: (int, float)[2] = [(1, 1.5), (2, 2.5)];
+      nums: [(int, float); 2] = [(1, 1.5), (2, 2.5)];
       g = first(nums);
       h: (int, float) = first(nums);
-      nested: ((int, bool), char)[1] = [((1, True), 'c')];
+      nested: [((int, bool), char); 1] = [((1, True), 'c')];
       k = first(nested);
       return g.0 + h.0 + k.0.0;
     }
@@ -662,11 +666,11 @@ TEST(Tuple, ViewHoldingReferencesCannotBeStored) {
   const std::string decls = R"(
     class Node;
     impl Node { fn __init__() {} }
-    fn first<T>(xs: view T[]) -> view T { return xs[0]; }
+    fn first<T>(xs: view [T]) -> view T { return xs[0]; }
     class H { t: (Str, Node); }
     impl H { fn __init__() { self.t = ("a", Node()); } }
   )";
-  const std::string refs = "refs: (Str, Node)[2] = [(\"a\", Node()), "
+  const std::string refs = "refs: [(Str, Node); 2] = [(\"a\", Node()), "
                            "(\"b\", Node())];\n";
   for (const char *stmt :
        {"k = first(refs);", "k: (Str, Node) = first(refs);",
@@ -741,8 +745,8 @@ impl Bag {
   fn __init__() { self.pair = (1, "one"); }
 }
 fn divmod(a: int, b: int) -> (int, int) { return (a / b, a % b); }
-fn pairs() -> (int, Str)[1] { return [(1, "a")]; }
-fn count(ps: view (int, Str)[]) -> int { return ps.len(); }
+fn pairs() -> [(int, Str); 1] { return [(1, "a")]; }
+fn count(ps: view [(int, Str)]) -> int { return ps.len(); }
 fn take(p: (Pt, (int, Str))) -> int { return p.0.x; }
 )");
   auto main = writeFile(tmp, "main.pkn", R"(
@@ -751,7 +755,7 @@ fn main() -> int {
   q, r = geo::divmod(7, 2);
   b: geo::Bag = geo::Bag();
   n, s = b.get();
-  ps: (int, Str)[1] = geo::pairs();
+  ps: [(int, Str); 1] = geo::pairs();
   t: (geo::Pt, (int, Str)) = b.nested();
   x: int = geo::take(move t) + geo::take(b.nested()) + geo::count(ps);
   return q + r + n + x + ps[0].0;

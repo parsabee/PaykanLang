@@ -156,7 +156,7 @@ fn main() -> int {
   a = Polygon("local", 3, 1.0);
   b: Shape = Square("b", 1.0);
   b = Polygon("assign", 3, 1.0);
-  xs: Shape[2] = [Square("x", 1.0), Polygon("array", 3, 1.0)];
+  xs: [Shape; 2] = [Square("x", 1.0), Polygon("array", 3, 1.0)];
   f = take(Polygon("arg", 3, 1.0));
   g = fn() -> Shape { return Polygon("lambda", 3, 1.0); };
   h = first(Polygon("generic", 3, 1.0));
@@ -250,9 +250,9 @@ class Box<T> { item: T; }
 class Scene {
   main: Shape;
   extra: Shape?;
-  all: Shape[2];
+  all: [Shape; 2];
 }
-fn total(shapes: view Shape[]) -> float {
+fn total(shapes: view [Shape]) -> float {
   sum = 0.0;
   i = 0;
   while i < shapes.len() {
@@ -271,7 +271,7 @@ fn describe(o: view Obj) -> Str {
 fn main() -> int {
   a: Shape = Square("a", 1.0);
   b: Polygon = Square("b", 2.0);
-  xs: Shape[2] = [Square("x", 1.0), Square("y", 2.0)];
+  xs: [Shape; 2] = [Square("x", 1.0), Square("y", 2.0)];
   scene = Scene(Square("s", 1.0), None, move xs);
   box = Box<Shape>(pick(Square("p", 1.0), Square("q", 2.0)));
   o: Obj = move box.item;

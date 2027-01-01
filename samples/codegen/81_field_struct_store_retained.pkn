@@ -43,7 +43,7 @@ struct P {
 
 class C {
   p: P;
-  xs: int[3];
+  xs: [int; 3];
 }
 
 class H {
@@ -56,7 +56,7 @@ fn set(h: shared mutable H) {
   d.p = P(7, 8, 9);
 }
 
-fn setEach(hs: H[3]) -> int {
+fn setEach(hs: [H; 3]) -> int {
   n = 0;
   for i in 0..3 {
     d: inout = hs[i].c;
@@ -145,7 +145,7 @@ fn viaTuple(t: (S, int)) -> int {
   return t2.0.c.p.a;
 }
 
-fn viaArray(arr: C[2]) -> int {
+fn viaArray(arr: [C; 2]) -> int {
   let b = move arr;
   b[0].p = P(2, 2, 2);
   b[1].xs = [2, 2, 2];

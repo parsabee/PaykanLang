@@ -4,7 +4,7 @@
 // None-initialised optional field, rebinding an optional between None and a
 // value, an optional moved between locals, a `T?` printed (the None
 // singleton stands for a NULL one), a `match` on an optional call
-// result (the subject is released at match.end), and `T?[n]` slots being
+// result (the subject is released at match.end), and `[T?; n]` slots being
 // overwritten with None (releasing the old element) and destroyed with NULLs.
 //
 // Runtime allocation sites: the Node objects, the strings (the array
@@ -50,7 +50,7 @@ fn main() -> int {
   let head = Node(10);
   head.next = Node(11);        // field owns the temporary
   head.next = None;            // releases Node(11)
-  xs: Node?[3] = [None, Node(20), None];
+  xs: [Node?; 3] = [None, Node(20), None];
   xs[1] = None;                // releases Node(20)
   xs[2] = Node(21);            // destroyed with the array
   s: Str? = "str";

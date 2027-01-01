@@ -30,7 +30,7 @@ struct P {
 
 class C {
   p: P;
-  a: int[3];
+  a: [int; 3];
 }
 
 class D {
@@ -47,7 +47,7 @@ class X extn W {
 
 fn look(p: view P, x: int) -> int => p.a;
 fn first(p: P, x: int) -> int => p.a;
-fn total(xs: view int[], x: int) -> int => xs[0] + xs[1] + xs[2];
+fn total(xs: view [int], x: int) -> int => xs[0] + xs[1] + xs[2];
 
 fn reset(c: shared mutable C) -> int {
   c.p = P(9);
@@ -67,13 +67,13 @@ fn swap(d: shared mutable D) -> int {
 
 fn gv(p: view P, c: shared mutable C) -> int => look(p, reset(c));
 fn gp(p: view P, c: shared mutable C) -> int => first(p, reset(c));
-fn gs(xs: view int[], c: shared mutable C) -> int => total(xs, reset(c));
-fn gsv(xs: view int[], c: shared mutable C) -> int => xs[0] + reset(c) + xs[0];
-fn gf(xs: view int[], f: view () -> int) -> int => total(xs, f());
-fn gw(xs: view int[], w: view W, c: shared mutable C)
+fn gs(xs: view [int], c: shared mutable C) -> int => total(xs, reset(c));
+fn gsv(xs: view [int], c: shared mutable C) -> int => xs[0] + reset(c) + xs[0];
+fn gf(xs: view [int], f: view () -> int) -> int => total(xs, f());
+fn gw(xs: view [int], w: view W, c: shared mutable C)
       -> int => total(xs, w.touch(c));
-fn gd(xs: view int[], d: shared mutable D) -> int => total(xs, wipe(d));
-fn gc(xs: view int[], d: shared mutable D) -> int => total(xs, swap(d));
+fn gd(xs: view [int], d: shared mutable D) -> int => total(xs, wipe(d));
+fn gc(xs: view [int], d: shared mutable D) -> int => total(xs, swap(d));
 
 fn main() -> int {
   // A struct copied on the stack, then a slice copied to the heap and an

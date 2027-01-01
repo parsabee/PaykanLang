@@ -1212,13 +1212,13 @@ TEST(Pkm, ACopiedSliceIsWarnedAboutWhereItsModuleIsCompiled) {
   fs::remove_all(dir);
   writeFile(
       dir / "lib/slices.pkn",
-      "class C { a: int[3]; }\n"
+      "class C { a: [int; 3]; }\n"
       "fn reset(c: shared mutable C) -> int { c.a = [9, 9, 9]; return 0; }\n"
-      "fn total(xs: view int[], x: int) -> int => xs[0];\n"
-      "fn plain(xs: view int[], c: shared mutable C) -> int => total(xs, "
+      "fn total(xs: view [int], x: int) -> int => xs[0];\n"
+      "fn plain(xs: view [int], c: shared mutable C) -> int => total(xs, "
       "reset(c));\n"
-      "fn first<T>(xs: view T[], x: int) -> int => xs.len() + x;\n"
-      "fn generic<T>(xs: view T[], c: shared mutable C) -> int => first(xs, "
+      "fn first<T>(xs: view [T], x: int) -> int => xs.len() + x;\n"
+      "fn generic<T>(xs: view [T], c: shared mutable C) -> int => first(xs, "
       "reset(c));\n");
   writeFile(dir / "lib/other.pkn",
             "import lib::slices;\n"
@@ -1247,16 +1247,16 @@ TEST(Pkm, ACopiedSliceIsWarnedAboutWhereItsModuleIsCompiled) {
   const std::string plain =
       "lib/slices.pkn:4:63: warning: 'reset'" + copied +
       "'total'\n"
-      "  3 | fn total(xs: view int[], x: int) -> int => xs[0];\n"
-      "  4 | fn plain(xs: view int[], c: shared mutable C) -> int => total(xs, "
+      "  3 | fn total(xs: view [int], x: int) -> int => xs[0];\n"
+      "  4 | fn plain(xs: view [int], c: shared mutable C) -> int => total(xs, "
       "reset(c));\n"
       "    |                                                               ^~\n"
-      "  5 | fn first<T>(xs: view T[], x: int) -> int => xs.len() + x;\n";
+      "  5 | fn first<T>(xs: view [T], x: int) -> int => xs.len() + x;\n";
   const std::string generic =
       "lib/slices.pkn:6:66: warning: 'reset'" + copied + "'first<int>'\n";
   const std::string genericLines =
-      "  5 | fn first<T>(xs: view T[], x: int) -> int => xs.len() + x;\n"
-      "  6 | fn generic<T>(xs: view T[], c: shared mutable C) -> int => "
+      "  5 | fn first<T>(xs: view [T], x: int) -> int => xs.len() + x;\n"
+      "  6 | fn generic<T>(xs: view [T], c: shared mutable C) -> int => "
       "first(xs, "
       "reset(c));\n"
       "    |                                                                  "
@@ -1305,18 +1305,18 @@ TEST(Pkm, ACopiedSliceInAnInstantiationNamesAnotherModulesFunctionsInFull) {
   fs::remove_all(dir);
   writeFile(
       dir / "lib/sl/inner.pkn",
-      "class C { a: int[3]; }\n"
+      "class C { a: [int; 3]; }\n"
       "fn wipe(c: shared mutable C) -> int { c.a = [0, 0, 0]; return 0; }\n"
-      "fn total(xs: view int[], x: int) -> int => xs[0] + x;\n");
+      "fn total(xs: view [int], x: int) -> int => xs[0] + x;\n");
   writeFile(
       dir / "lib/sl.pkn",
       "import lib::sl::inner as q;\n"
-      "fn own(xs: view int[], x: int) -> int => xs[0] + x;\n"
-      "fn plain(xs: view int[], c: shared mutable q::C) -> int => "
+      "fn own(xs: view [int], x: int) -> int => xs[0] + x;\n"
+      "fn plain(xs: view [int], c: shared mutable q::C) -> int => "
       "q::total(xs, q::wipe(c));\n"
-      "fn gen<T>(xs: view int[], c: shared mutable q::C, t: T) -> int => "
+      "fn gen<T>(xs: view [int], c: shared mutable q::C, t: T) -> int => "
       "q::total(xs, q::wipe(c));\n"
-      "fn mine<T>(xs: view int[], c: shared mutable q::C, t: T) -> int => "
+      "fn mine<T>(xs: view [int], c: shared mutable q::C, t: T) -> int => "
       "own(xs, q::wipe(c));\n");
   writeFile(dir / "main.pkn",
             "import ::io;\nimport lib::sl;\nimport lib::sl::inner;\n"
@@ -1336,17 +1336,17 @@ TEST(Pkm, ACopiedSliceInAnInstantiationNamesAnotherModulesFunctionsInFull) {
                              "slice 'xs': they are copied to the heap before "
                              "the call to ";
   const std::string line3 =
-      "fn plain(xs: view int[], c: shared mutable q::C) -> int => "
+      "fn plain(xs: view [int], c: shared mutable q::C) -> int => "
       "q::total(xs, q::wipe(c));\n";
   const std::string line4 =
-      "fn gen<T>(xs: view int[], c: shared mutable q::C, t: T) -> int "
+      "fn gen<T>(xs: view [int], c: shared mutable q::C, t: T) -> int "
       "=> q::total(xs, q::wipe(c));\n";
   const std::string line5 =
-      "fn mine<T>(xs: view int[], c: shared mutable q::C, t: T) -> int "
+      "fn mine<T>(xs: view [int], c: shared mutable q::C, t: T) -> int "
       "=> own(xs, q::wipe(c));\n";
   const std::string plain =
       "lib/sl.pkn:3:69: warning: 'q::wipe'" + copied + "'q::total'\n" +
-      "  2 | fn own(xs: view int[], x: int) -> int => xs[0] + x;\n" + "  3 | " +
+      "  2 | fn own(xs: view [int], x: int) -> int => xs[0] + x;\n" + "  3 | " +
       line3 + "    | " + std::string(68, ' ') + "^~\n" + "  4 | " + line4;
   const std::string gen = "lib/sl.pkn:4:76: warning: 'lib::sl::inner::wipe'" +
                           copied + "'lib::sl::inner::total'\n";
@@ -2227,10 +2227,10 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
             "enum Shape { Dot, Disc(r: int) }\n"
             "fn p0(t: (int, int)) -> int { return t.0; }\n"
             "fn p1(f: (int) -> int) -> int { return f(1); }\n"
-            "fn p2(s: view int[]) -> int { return 0; }\n"
+            "fn p2(s: view [int]) -> int { return 0; }\n"
             "fn p3(n: int?) -> int { return 0; }\n"
             "fn p4(n: i16) -> int { return 0; }\n"
-            "fn p5(a: int[2]) -> int { return a[0]; }\n"
+            "fn p5(a: [int; 2]) -> int { return a[0]; }\n"
             "fn p6(s: Shape) -> int { return 0; }\n"
             "async fn p7() -> int { return 1; }\n"
             "class Oops;\n"
@@ -2239,7 +2239,7 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
             "fn p8() -> (int, int) ! Oops { return (1, 2); }\n"
             "fn q0(a: shared Node, b: shared mutable Node, c: atomic Node,\n"
             "      d: mutex Node, n: atomic int) -> int { return 0; }\n"
-            "fn q1(t: (shared Node, int), s: view shared Node[],\n"
+            "fn q1(t: (shared Node, int), s: view [shared Node],\n"
             "      f: (shared Node) -> shared mutable Node) -> int {\n"
             "  return 0;\n"
             "}\n"
@@ -2273,10 +2273,10 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
       {"p0", "(shared int, int)?", "'shared" + value},
       {"p1", "(shared int) -> int", "'shared" + value},
       {"p1", "(int) -> shared mutable int", "'shared mutable" + value},
-      {"p2", "shared int[]", "'shared" + value},
+      {"p2", "[shared int]", "'shared" + value},
       {"p3", "shared int?",
        "'shared' qualifies a reference; 'int?' is a value"},
-      {"p5", "shared int[2]", "'shared" + value},
+      {"p5", "[shared int; 2]", "'shared" + value},
   };
   const auto expectRefused = [&](const std::string &why) {
     r = run(cd + paykanCmd() + " pkm check pre/hq.pkm");
@@ -2307,9 +2307,8 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
   });
   expectRefused("has a bad IFACE section: parameter 1 of function 'p6' is "
                 "'atomic hq::Shape': 'atomic' holds a number, a 'bool', a "
-                "'char', an enum whose variants have no fields or a fixed "
-                "array of them, not 'hq::Shape': its variant 'Disc' has "
-                "fields");
+                "'char' or an enum whose variants have no fields, not "
+                "'hq::Shape': its variant 'Disc' has fields");
   // A type argument's form (`@`) is one a type argument may take.
   writeFile(dir / "pre" / "hq.pkm", pristine);
   rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
@@ -3306,7 +3305,7 @@ TEST(Pkm, AnOptOutOfSendableIsInTheModuleFile) {
        {":10:10: error: 'h' (a 'Handle') cannot be used in a 'parallel for' "
         "body: it is 'Handle', " +
             pinned,
-        ":10:17: error: 'hs' (a 'Handle[2]') cannot be used in a 'parallel "
+        ":10:17: error: 'hs' (a '[Handle; 2]') cannot be used in a 'parallel "
         "for' body: it is 'Handle', " +
             pinned,
         ":10:28: error: 'w' (a 'Wrap') cannot be used in a 'parallel for' "
@@ -3462,20 +3461,20 @@ TEST(Pkm, AnArrayOfValuesWithCellsCrossesAModule) {
             "  hits: atomic int;\n"
             "  name: Str;\n"
             "}\n"
-            "fn make(n: int) -> Counter[2] {\n"
+            "fn make(n: int) -> [Counter; 2] {\n"
             "  return [Counter(n, \"x\"), Counter(n + 1, \"y\")];\n"
             "}\n"
-            "fn pairs() -> (atomic int, Str)[2] {\n"
+            "fn pairs() -> [(atomic int, Str); 2] {\n"
             "  return [(7, \"p\"), (8, \"q\")];\n"
             "}\n"
-            "fn sum(cs: view Counter[]) -> int {\n"
+            "fn sum(cs: view [Counter]) -> int {\n"
             "  t = 0;\n"
             "  for i in 0..cs.len() { t += cs[i].hits; }\n"
             "  return t;\n"
             "}\n");
   writeFile(dir / "main.pkn", "import ::io;\n"
                               "import cnt;\n"
-                              "class K { cs: cnt::Counter[2]; }\n"
+                              "class K { cs: [cnt::Counter; 2]; }\n"
                               "fn main() -> int {\n"
                               "  cs = cnt::make(10);\n"
                               "  io::println(cnt::sum(cs));\n"
@@ -5762,7 +5761,7 @@ TEST(Pkm, FunctionTypesAcrossModules) {
       "fn square(x: int) -> int { return x * x; }\n"
       "fn twice(f: (int) -> int) -> (int) -> int {\n"
       "  return fn(x: int) -> int { return f(f(x)); }; }\n"
-      "fn each(xs: view int[], f: (view int, inout int) -> void) -> int "
+      "fn each(xs: view [int], f: (view int, inout int) -> void) -> int "
       "{\n"
       "  t = 0; i = 0;\n"
       "  while i < xs.len() { f(xs[i], t); i = i + 1; }\n"
@@ -5797,7 +5796,7 @@ TEST(Pkm, FunctionTypesAcrossModules) {
   auto dump = paykan("pkm dump --section=iface ops.pkm");
   for (const char *line :
        {"func twice((int) -> int) -> (int) -> int",
-        "func each(view int[], (view int, inout int) -> void) -> int",
+        "func each(view [int], (view int, inout int) -> void) -> int",
         "    field onClick: (Str) -> Str",
         "func Button(Str, (Str) -> Str) -> $ops::Button"})
     EXPECT_TRUE(contains(dump.out, line)) << line << "\n" << dump.out;
@@ -7382,19 +7381,21 @@ fn main() -> int {
   fs::remove_all(p.Dir);
 }
 
-// A cell crosses a module boundary (`atomic int`, `atomic int[3]`): one is
+// A cell crosses a module boundary (`atomic int`, `[atomic int; 3]`): one is
 // borrowed by another module's function and a new one comes back from one, a
 // class of the module holds a cell and a frozen object whose cell its method
 // writes, an importer's subclass adds cells of its own and overrides a method
-// that borrows one, a cell of an array is changed by element on both sides,
+// that borrows one, an array of cells (nested too) is changed by element on
+// both sides and lent as a slice of cells,
 // and a template of the module is instantiated with a cell by the module, by
 // a second module and by the program, which reaches the cell it holds as a
 // `view`.  The program prints what it prints as one file, without a leak,
 // and a wrong argument is refused by the cell's type, whether the modules
 // come from their sources, the cache or prebuilt files.  An importer read
 // no cell's type before (`has unknown type 'atomic int'`), and a module
-// file whose function takes a cell of an array would not have matched its
-// code (the array's length read as an array held in memory).
+// file whose function takes an array of cells would not have matched its
+// code.  (A cell a place names, given where no cell is wanted, is read as
+// the number it holds.)
 TEST(Pkm, AtomicTypesOnEveryPath) {
   REQUIRE_BACKEND();
   EveryPathProject p;
@@ -7406,9 +7407,9 @@ TEST(Pkm, AtomicTypesOnEveryPath) {
 fn bump(c: view atomic int) { c += 1; }
 fn fresh(v: int) -> atomic int { return v; }
 fn same(c: atomic int) -> atomic int { return move c; }
-fn zeros() -> atomic int[3] { return [0; 3]; }
-fn mark(a: view atomic int[3], i: int) { a[i] += 1; }
-fn total(a: view atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
+fn zeros() -> [atomic int; 3] { return [0; 3]; }
+fn mark(a: view [atomic int; 3], i: int) { a[i] += 1; }
+fn total(a: view [atomic int; 3]) -> int { return a[0] + a[1] + a[2]; }
 fn each(f: (view atomic int) -> int, c: view atomic int) -> int { return f(c); }
 class Session {
   closed: atomic Count;
@@ -7420,7 +7421,7 @@ class Session {
     return self.id;
   }
 }
-class Tally { hits: atomic int[3]; done: atomic bool; level: atomic u8; }
+class Tally { hits: [atomic int; 3]; done: atomic bool; level: atomic u8; }
 impl Tally {
   view fn sum() -> int { return self.hits[0] + self.hits[1] + self.hits[2]; }
 }
@@ -7428,13 +7429,15 @@ class Slot<T> { v: T; }
 impl Slot<T> { view fn cell() -> view T { return self.v; } }
 class Kept<T> { v: T; }
 fn slot(v: int) -> Slot<atomic int> { return Slot<atomic int>(v); }
-fn kept(v: int) -> Kept<atomic int[2]> { return Kept<atomic int[2]>([v; 2]); }
+fn kept(v: int) -> Kept<[atomic int; 2]> { return Kept<[atomic int; 2]>([v; 2]); }
+fn sumAll(a: view [atomic int]) -> int { s = 0; for i in 0..a.len() { s += a[i]; } return s; }
+fn grid() -> [[atomic int; 2]; 2] { return [[1, 2], [3, 4]]; }
 )");
   writeFile(p.Dir / "lib" / "pool.pkn",
             R"(import lib::cells as c;
-class Pool { slots: c::Slot<atomic int[3]>; n: atomic int; }
+class Pool { slots: c::Slot<[atomic int; 3]>; n: atomic int; }
 fn pool(n: atomic int) -> Pool {
-  return Pool(c::Slot<atomic int[3]>(c::zeros()), move n);
+  return Pool(c::Slot<[atomic int; 3]>(c::zeros()), move n);
 }
 fn flag() -> c::Slot<atomic bool> { return c::Slot<atomic bool>(True); }
 )");
@@ -7512,6 +7515,10 @@ fn main() -> int {
   p.n += 1;
   let fl = pool::flag();
   io::println(Str(sl.v) + " " + Str(own.v) + " " + Str(kept.v[0] + kept.v[1]) + " " + Str(mine.v) + " " + Str(c::total(p.slots.cell())) + " " + Str(fl.v));
+
+  let gr = c::grid();
+  gr[1][0] += c::sumAll(hits);
+  io::println(Str(c::sumAll(gr[1])) + " " + Str(c::sumAll(kept.v)));
   return 0;
 }
 )");
@@ -7521,12 +7528,13 @@ fn main() -> int {
       {"bad.pkn",
        "bad.pkn:4:11: error: argument 1 of 'c::bump' has type 'Str', expected "
        "'atomic int'\n"
-       "bad.pkn:5:20: error: argument 1 of 'c::total' has type 'atomic int', "
-       "expected 'atomic int[3]'\n"
+       "bad.pkn:5:20: error: argument 1 of 'c::total' has type 'int', "
+       "expected '[atomic int; 3]'\n"
        "bad.pkn:6:11: error: argument 1 of 'c::mark' has type 'atomic int', "
-       "expected 'atomic int[3]'\n"}};
+       "expected '[atomic int; 3]'\n"}};
   p.Ok = "ok.pkn";
-  p.OkOutput = "1 4 8 20\n3 114 1 6 8\n10 6 True 4 7\n6 1.75 11 9 1 True\n";
+  p.OkOutput =
+      "1 4 8 20\n3 114 1 6 8\n10 6 True 4 7\n6 1.75 11 9 1 True\n17 11\n";
   expectOnEveryPath(p);
   fs::remove_all(p.Dir);
 }
@@ -7561,7 +7569,7 @@ fn fresh() -> atomic Tag { return Tag::Busy; }
 fn same(c: atomic Tag) -> atomic Tag { return move c; }
 fn peek<T>(x: view atomic Tag, other: T) -> int { return x.num(); }
 fn opt() -> atomic Tag? { return Tag::Done; }
-fn cells() -> atomic Tag[2] { return [Tag::Busy; 2]; }
+fn cells() -> [atomic Tag; 2] { return [Tag::Busy; 2]; }
 )");
   writeFile(p.Dir / "bad.pkn",
             R"(import lib::jobs;
@@ -7673,11 +7681,11 @@ fn main() -> int {
 }
 
 // The cell types a template makes cross too, on every path: an array and a
-// slice of optional handles (`T?[2]` and `T?[]` with a cell for `T`, which
-// are `atomic int?[2]` and `atomic int?[]` in the interface: a suffix after
-// the `?` is the optional's), and a cell of an array behind the qualifier a
-// template writes before its argument (`atomic T`, and `Slot<shared
-// T>`, whose argument's own has an `@`).  A module's interface describes
+// slice of optional handles (`[T?; 2]` and `[T?]` with a cell for `T`, which
+// are `[atomic int?; 2]` and `[atomic int?]` in the interface: a suffix after
+// the `?` is the optional's), and a cell behind the qualifier a template
+// writes before its argument (`atomic T`, and `Slot<shared T>`, whose
+// argument's own has an `@`).  A module's interface describes
 // every instance the module makes, in a function's body too.  (The first
 // two were unknown types to an importer.  The others read as arrays held in
 // memory to the check of a module file's code, so the cache entry was
@@ -7689,9 +7697,9 @@ TEST(Pkm, ATemplatesCellTypesOnEveryPath) {
           ("pkm_atomic_made_" + std::to_string(getpid()));
   fs::remove_all(p.Dir);
   writeFile(p.Dir / "lib" / "made.pkn",
-            R"(class K<T> { v: T?[2]; n: int; }
+            R"(class K<T> { v: [T?; 2]; n: int; }
 impl K<T> {
-  view fn count(xs: view T?[]) -> int { return int(xs.len()) + self.n; }
+  view fn count(xs: view [T?]) -> int { return int(xs.len()) + self.n; }
 }
 fn pairs() -> int {
   let k = K<atomic int>([None, None], 2);
@@ -7699,13 +7707,13 @@ fn pairs() -> int {
 }
 class F<T> { v: atomic T; n: int; }
 fn frozen() -> int {
-  let f = F<atomic int[2]>([1; 2], 2);
-  f.v[0] += 1;
-  return f.v[0] + f.n;
+  let f = F<atomic int>(1, 2);
+  f.v += 1;
+  return f.v + f.n;
 }
 class Slot<T> { v: T; }
 class H<T> { s: Slot<shared T>?; n: int; }
-fn held() -> H<atomic int[2]> { return H<atomic int[2]>(None, 7); }
+fn held() -> H<atomic int> { return H<atomic int>(None, 7); }
 )");
   writeFile(p.Dir / "ok.pkn",
             R"(import ::io;

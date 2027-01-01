@@ -384,7 +384,7 @@ enum U {
   B,
 }
 
-fn copyStruct(s: S, t: (C, int), a: C[2]) -> int {
+fn copyStruct(s: S, t: (C, int), a: [C; 2]) -> int {
   s2 = s;
   t2 = move t;
   a2 = move a;
@@ -1031,7 +1031,7 @@ TEST(Lowering, AReadACallMayReplaceHasAReferenceOfItsOwn) {
 // read, or a `view` of it.
 TEST(Lowering, AReadThroughAnObjectACallMayReplaceIsHeld) {
   auto l = lower(R"(
-    class B { s: Str; a: int[3]; view fn m(h: view H) -> Str { return self.s.clone(); } }
+    class B { s: Str; a: [int; 3]; view fn m(h: view H) -> Str { return self.s.clone(); } }
     class H { b: B; fn drop() -> Str { return self.b.m(self); } }
     fn g(h: shared mutable H) -> Str {
       h.b = B("y", [4, 5, 6]);
@@ -1289,7 +1289,7 @@ TEST(Lowering, ACallHoldsOnlyTheReadsOfTheClassesItMayLetGo) {
     impl S { fn receiver() -> int { return self.b.setS(); } }
     fn byInout(x: inout B) -> int { return x.setS(); }
     fn byView(h: view H, k: H) -> int { return h.b.note(move k); }
-    fn bySlice(xs: inout B[]) -> int { return xs[0].setS(); }
+    fn bySlice(xs: inout [B]) -> int { return xs[0].setS(); }
     fn byLocal(h: H) -> int { return h.b.setS(); }
     fn main() -> int { return 0; }
   )");
@@ -1756,7 +1756,7 @@ TEST(Lowering, TheMainModuleOfAProgramKnowsItsClassesOverrides) {
       s: int;
       view fn area() -> int { return self.s * self.s; }
     }
-    fn total(shapes: view Shape[]) -> int {
+    fn total(shapes: view [Shape]) -> int {
       t = 0;
       for i in 0..shapes.len() { t = t + shapes[i].area(); }
       return t;
@@ -1989,7 +1989,7 @@ TEST(Lowering, StorageInAnObjectACallMayReplaceKeepsTheObject) {
     struct S { v: Str; }
     impl S { fn take(h: shared mutable H) { self.v = "t"; } }
     class A {
-      s: S; arr: Str[2]; k: Str; n: int[2];
+      s: S; arr: [Str; 2]; k: Str; n: [int; 2];
       fn slot(h: shared mutable H) -> inout Str { return self.k; }
     }
     class H { a: A; }
@@ -2001,7 +2001,7 @@ TEST(Lowering, StorageInAnObjectACallMayReplaceKeepsTheObject) {
       h.a.k = "w";
       return "w";
     }
-    fn look(xs: view Str[], h: shared mutable H) -> int {
+    fn look(xs: view [Str], h: shared mutable H) -> int {
       h.a.k = "l";
       return xs[0].len();
     }
@@ -2064,7 +2064,7 @@ TEST(Lowering, AReadOfTheCallersStorageACallMayReplaceIsHeld) {
       return "!";
     }
     fn param(x: inout Str, h: shared mutable H) -> Str { return x + g(h); }
-    fn slice(xs: view Str[], h: shared mutable H) -> Str { return xs[0] + g(h); }
+    fn slice(xs: view [Str], h: shared mutable H) -> Str { return xs[0] + g(h); }
     fn read(o: G) -> Str { return o.h.slot(o.h) + "!"; }
     fn main() -> int { return 0; }
   )");
@@ -2240,8 +2240,8 @@ TEST(Lowering, ACallStoringAnotherFieldWritesNoValueReadWhereItIs) {
     fn first(p: P, x: int) -> int => p.n;
     fn firstTwo(t: Two, x: int) -> int => 0;
     fn look(p: view P, x: int) -> int => p.n;
-    fn at(xs: view int[], x: int) -> int => xs[x % 3];
-    class Arrays { xs: int[3]; }
+    fn at(xs: view [int], x: int) -> int => xs[x % 3];
+    class Arrays { xs: [int; 3]; }
     fn resetXs(a: Arrays) -> int { a.xs = [9, 9, 9]; return 0; }
   )";
   struct Case {
@@ -2257,14 +2257,14 @@ TEST(Lowering, ACallStoringAnotherFieldWritesNoValueReadWhereItIs) {
       {"viewRecv", "c: C, ctr: Counter", "return c.p.plus(ctr.next());", 0},
       {"viewParam", "p: view P, ctr: Counter", "return look(p, ctr.next());",
        0},
-      {"sliceParam", "xs: view int[], ctr: Counter",
+      {"sliceParam", "xs: view [int], ctr: Counter",
        "return at(xs, ctr.next());", 0},
       {"otherLocal", "c: C", "return first(c.p, c.viaLocalN());", 0},
       {"method", "c: C", "return first(c.p, c.resetP());", 1},
       {"inoutLocal", "c: C", "return first(c.p, c.viaLocal());", 1},
       {"armBinding", "c: C", "return firstTwo(c.two, c.viaArm());", 1},
       {"partOfField", "p: view P, c: C", "return look(p, c.resetW());", 1},
-      {"sliceOfField", "xs: view int[], a: Arrays",
+      {"sliceOfField", "xs: view [int], a: Arrays",
        "return at(xs, resetXs(move a));", 1},
   };
   for (const Case &c : cases) {
@@ -2290,14 +2290,14 @@ TEST(Lowering, ACallStoringAnotherFieldWritesNoValueReadWhereItIs) {
 // slice and the later operand both reach.
 TEST(Lowering, ASlicePassedOnIsCopiedByItsLengthWhenALaterOperandMayWriteIt) {
   auto l = lower(R"(
-    class A { xs: int[3]; ss: Str[3]; }
-    fn total(xs: view int[], x: int) -> int => xs[0];
-    fn names(ss: view Str[], x: int) -> int => ss[0].len();
+    class A { xs: [int; 3]; ss: [Str; 3]; }
+    fn total(xs: view [int], x: int) -> int => xs[0];
+    fn names(ss: view [Str], x: int) -> int => ss[0].len();
     fn reset(a: shared mutable A) -> int { a.xs = [9, 9, 9]; a.ss = ["x", "y", "z"]; return 0; }
     fn reads(a: view A) -> int => a.xs[0];
-    fn hazard(xs: view int[], a: shared mutable A) -> int => total(xs, reset(a));
-    fn refs(ss: view Str[], a: shared mutable A) -> int => names(ss, reset(a));
-    fn safe(xs: view int[], a: view A) -> int => total(xs, reads(a));
+    fn hazard(xs: view [int], a: shared mutable A) -> int => total(xs, reset(a));
+    fn refs(ss: view [Str], a: shared mutable A) -> int => names(ss, reset(a));
+    fn safe(xs: view [int], a: view A) -> int => total(xs, reads(a));
     fn main() -> int {
       a: shared mutable A = A([1, 2, 3], ["a", "b", "c"]);
       return hazard(a.xs, a) + refs(a.ss, a) + safe(a.xs, a);
@@ -2367,15 +2367,15 @@ TEST(Lowering, AHiddenHeapCopyOfASliceIsWarnedAboutWhereTheSliceIsPassed) {
   auto probe = lower(R"(
     import ::io;
     struct P { a: int; }
-    class C { p: P; a: int[3]; }
+    class C { p: P; a: [int; 3]; }
     fn look(p: view P, x: int) -> int => p.a;
     fn first(p: P, x: int) -> int => p.a;
-    fn total(xs: view int[], x: int) -> int => xs[0];
+    fn total(xs: view [int], x: int) -> int => xs[0];
     fn reset(c: shared mutable C) -> int { c.p = P(9); c.a = [9, 9, 9]; return 0; }
     fn gv(p: view P, c: shared mutable C) -> int => look(p, reset(c));
     fn gp(p: view P, c: shared mutable C) -> int => first(p, reset(c));
-    fn gs(xs: view int[], c: shared mutable C) -> int => total(xs, reset(c));
-    fn gsv(xs: view int[], c: shared mutable C) -> int => xs[0] + reset(c) + xs[0];
+    fn gs(xs: view [int], c: shared mutable C) -> int => total(xs, reset(c));
+    fn gsv(xs: view [int], c: shared mutable C) -> int => xs[0] + reset(c) + xs[0];
     fn main() -> int {
       let c: shared mutable C = C(P(1), [1, 2, 3]);
       io::println(Str(gv(c.p, c)) + " " + Str(gp(c.p, c)));
@@ -2395,27 +2395,27 @@ TEST(Lowering, AHiddenHeapCopyOfASliceIsWarnedAboutWhereTheSliceIsPassed) {
 
   auto l = lower(R"(
     struct P { a: int; }
-    class C { p: P; a: int[3]; }
+    class C { p: P; a: [int; 3]; }
     class D { c: C; }
     class W { view fn touch(c: shared mutable C) -> int => 0; }
     class X extn W { view fn touch(c: shared mutable C) -> int { c.a = [7, 7, 7]; return 1; } }
     class Ticker { t: int; fn next() -> int { self.t += 1; return self.t; } }
     fn look(p: view P, x: int) -> int => p.a;
     fn first(p: P, x: int) -> int => p.a;
-    fn total(xs: view int[], x: int) -> int => xs[0];
+    fn total(xs: view [int], x: int) -> int => xs[0];
     fn reset(c: shared mutable C) -> int { c.p = P(9); c.a = [9, 9, 9]; return 0; }
     fn wipe(d: shared mutable D) -> int { d.c.a = [9, 9, 9]; return 0; }
     fn swap(d: shared mutable D) -> int { d.c = C(P(9), [9, 9, 9]); return 0; }
-    fn gs(xs: view int[], c: shared mutable C) -> int => total(xs, reset(c));
-    fn gf(xs: view int[], f: () -> int) -> int => total(xs, f());
-    fn gw(xs: view int[], w: shared W, c: shared mutable C) -> int => total(xs, w.touch(c));
-    fn gd(xs: view int[], d: shared mutable D) -> int => total(xs, wipe(d));
+    fn gs(xs: view [int], c: shared mutable C) -> int => total(xs, reset(c));
+    fn gf(xs: view [int], f: () -> int) -> int => total(xs, f());
+    fn gw(xs: view [int], w: shared W, c: shared mutable C) -> int => total(xs, w.touch(c));
+    fn gd(xs: view [int], d: shared mutable D) -> int => total(xs, wipe(d));
     fn gv(p: view P, c: shared mutable C) -> int => look(p, reset(c));
     fn gp(p: view P, c: shared mutable C) -> int => first(p, reset(c));
-    fn gsv(xs: view int[], c: shared mutable C) -> int => xs[0] + reset(c) + xs[0];
-    fn gn(xs: view int[], c: shared mutable C) -> int => total(xs, 0) + reset(c);
-    fn gt(xs: view int[], t: shared mutable Ticker) -> int => total(xs, t.next());
-    fn gc(xs: view int[], d: shared mutable D) -> int => total(xs, swap(d));
+    fn gsv(xs: view [int], c: shared mutable C) -> int => xs[0] + reset(c) + xs[0];
+    fn gn(xs: view [int], c: shared mutable C) -> int => total(xs, 0) + reset(c);
+    fn gt(xs: view [int], t: shared mutable Ticker) -> int => total(xs, t.next());
+    fn gc(xs: view [int], d: shared mutable D) -> int => total(xs, swap(d));
     fn main() -> int {
       let c: shared mutable C = C(P(1), [1, 2, 3]);
       let d: shared mutable D = D(C(P(1), [1, 2, 3]));
@@ -2456,13 +2456,13 @@ TEST(Lowering, AHiddenHeapCopyOfASliceIsWarnedAboutWhereTheSliceIsPassed) {
 // warned about.
 TEST(Lowering, AHiddenHeapCopyOfASliceIsWarnedAboutOncePerPlace) {
   auto l = lower(R"(
-    class C { a: int[3]; s: Str[2]; }
+    class C { a: [int; 3]; s: [Str; 2]; }
     fn reset(c: shared mutable C) -> int { c.a = [9, 9, 9]; c.s = ["x", "y"]; return 0; }
-    fn count<T>(xs: view T[], x: int) -> int => xs.len() + x;
-    fn gs<T>(xs: view T[], c: shared mutable C) -> int => count(xs, reset(c));
+    fn count<T>(xs: view [T], x: int) -> int => xs.len() + x;
+    fn gs<T>(xs: view [T], c: shared mutable C) -> int => count(xs, reset(c));
     fn main() -> int {
       let c: shared mutable C = C([1, 2, 3], ["a", "b"]);
-      let u: u8[1] = [7];
+      let u: [u8; 1] = [7];
       return gs(c.a, c) + gs(c.s, c) + gs(u, c) + gs(c.a, c);
     }
   )",
@@ -2482,10 +2482,10 @@ TEST(Lowering, AHiddenHeapCopyOfASliceIsWarnedAboutOncePerPlace) {
       << function(l.Text, "gs<u8>");
 
   auto none = lower(R"(
-    class C { a: int[3]; n: int; }
-    fn total(xs: view int[], x: int) -> int => xs[0];
+    class C { a: [int; 3]; n: int; }
+    fn total(xs: view [int], x: int) -> int => xs[0];
     fn tick(c: shared mutable C) -> int { c.n += 1; return c.n; }
-    fn g(xs: view int[], c: shared mutable C) -> int => total(xs, tick(c)) + total(xs, 0);
+    fn g(xs: view [int], c: shared mutable C) -> int => total(xs, tick(c)) + total(xs, 0);
     fn main() -> int {
       let c: shared mutable C = C([1, 2, 3], 0);
       return g(c.a, c);
@@ -3300,9 +3300,9 @@ TEST(Lowering, AssigningAnObjectElementEvaluatesTheIndexOnce) {
     impl C { fn __init__(v: int) { self.v = v; } }
     impl Cloneable for C;
     fn idx() -> int { io::println("idx called"); return 0; }
-    fn mk() -> C[1] { return [C(3)]; }
+    fn mk() -> [C; 1] { return [C(3)]; }
     fn main() -> int {
-      arr: C[2] = [C(1), C(2)];
+      arr: [C; 2] = [C(1), C(2)];
       x: C = C(9);
       x = arr[idx()].clone();
       y: C = arr[idx()].clone();
@@ -3338,7 +3338,7 @@ TEST(Lowering, SideEffectingReceiversAreEvaluatedOnce) {
     fn mkh() -> H { return H(C(5)); }
     fn take(c: view C) -> int { return c.v; }
     fn main() -> int {
-      arr: C[2] = [C(1), C(2)];
+      arr: [C; 2] = [C(1), C(2)];
       x: shared Obj = C(9);
       x = mkh().c;
       w: shared C = mkh().c;
@@ -3536,7 +3536,7 @@ TEST(Lowering, OptionalValuesAreNotBoxed) {
 TEST(Lowering, ArrayAndTupleElementsOfOptionalsAreInline) {
   auto l = lower(R"(
     fn main() -> int {
-      xs: int?[3] = [1, None, 3];
+      xs: [int?; 3] = [1, None, 3];
       xs[0] = None;
       a = xs[1];
       i = 2;
@@ -3572,8 +3572,8 @@ TEST(Lowering, OptionalValueSizesFollowTheirPayloads) {
   auto l = lower(R"(
     native fn keep<T>(v: view T) = "pk_keep";
     fn main() -> int {
-      a: int?[1] = [1];  b: float?[1] = [None];
-      c: bool?[1] = [True];  d: char?[2] = ['x', None];
+      a: [int?; 1] = [1];  b: [float?; 1] = [None];
+      c: [bool?; 1] = [True];  d: [char?; 2] = ['x', None];
       i: int? = 1;  f: bool? = None;
       keep<int?>(i);
       keep<bool?>(f);
@@ -3598,7 +3598,7 @@ TEST(Lowering, OptionalValueSizesFollowTheirPayloads) {
 TEST(Lowering, FixedArraysAreMemSlots) {
   auto l = lower(R"(
     fn main() -> int {
-      grid: char[2][3] = [['a', 'b', 'c'], ['d', 'e', 'f']];
+      grid: [[char; 3]; 2] = [['a', 'b', 'c'], ['d', 'e', 'f']];
       row = grid[1];
       i = 2;
       return int(row[i]) + int(grid[0][1]);
@@ -3621,10 +3621,10 @@ TEST(Lowering, FixedArraysAreMemSlots) {
 // `ptr` parameter points, and the function returns nothing.
 TEST(Lowering, FixedArrayParametersAndResults) {
   auto l = lower(R"(
-    fn first(xs: view int[3]) -> int { return xs[0]; }
-    fn twice(xs: int[3]) -> int[3] { return [xs[0] * 2, xs[1], xs[2]]; }
+    fn first(xs: view [int; 3]) -> int { return xs[0]; }
+    fn twice(xs: [int; 3]) -> [int; 3] { return [xs[0] * 2, xs[1], xs[2]]; }
     fn main() -> int {
-      xs: int[3] = [1, 2, 3];
+      xs: [int; 3] = [1, 2, 3];
       ys = twice(xs);
       return first(ys);
     }
@@ -3652,11 +3652,11 @@ TEST(Lowering, FixedArrayParametersAndResults) {
 // to another array is its clone, a new string.
 TEST(Lowering, FixedArraysOfReferencesOwnTheirElements) {
   auto l = lower(R"(
-    fn pair() -> Str[2] { return ["a", "b"]; }
+    fn pair() -> [Str; 2] { return ["a", "b"]; }
     fn main() -> int {
-      xs: Str[2] = pair();
+      xs: [Str; 2] = pair();
       ys = move xs;
-      big: Str[5] = ["1", "2", "3", "4", ys[1].clone()];
+      big: [Str; 5] = ["1", "2", "3", "4", ys[1].clone()];
       return 0;
     }
   )");
@@ -3679,14 +3679,14 @@ TEST(Lowering, FixedArraysOfReferencesOwnTheirElements) {
 TEST(Lowering, RepeatLiteralsOfScalars) {
   auto l = lower(R"(
     fn zeros() -> int {
-      xs: int[64] = [0; 64];
+      xs: [int; 64] = [0; 64];
       fs = [0.0; 8];
       bs = [False; 4];
       cs = ['\0'; 2];
       return xs[3];
     }
     fn fill(x: int) -> int {
-      xs: int[64] = [x; 64];
+      xs: [int; 64] = [x; 64];
       return xs[3];
     }
     fn few(x: int) -> int {
@@ -3728,16 +3728,16 @@ TEST(Lowering, RepeatLiteralsOfReferences) {
     struct Ref { n: shared Node; }
     fn clones() -> int {
       s = "a";
-      xs: Str[3] = [s.clone(); 3];
+      xs: [Str; 3] = [s.clone(); 3];
       return xs[2].len();
     }
     fn fresh(n: int) -> int {
-      xs: Str[3] = [Str(n); 3];
+      xs: [Str; 3] = [Str(n); 3];
       return xs[2].len();
     }
     fn rows() -> int {
       s = "a";
-      g: Str[3][2] = [[s.clone(); 2]; 3];
+      g: [[Str; 2]; 3] = [[s.clone(); 2]; 3];
       return g[2][1].len();
     }
     fn copies() -> int {
@@ -3769,7 +3769,7 @@ TEST(Lowering, RepeatLiteralsOfReferences) {
   auto err = lower(R"(
     fn main() -> int {
       s = "a";
-      xs: Str[3] = [s; 3];
+      xs: [Str; 3] = [s; 3];
       return xs[2].len();
     }
   )");
@@ -3785,7 +3785,7 @@ TEST(Lowering, RepeatLiteralsOfReferences) {
 // place, and the destructor releases the references in it.
 TEST(Lowering, FixedArrayFieldsAreMemFields) {
   auto l = lower(R"(
-    class Grid { cells: int[2][3]; tags: Str[2]; }
+    class Grid { cells: [[int; 3]; 2]; tags: [Str; 2]; }
     fn main() -> int {
       g = Grid([[1, 2, 3], [4, 5, 6]], ["a", "b"]);
       g.cells[1][2] = 7;
@@ -3807,10 +3807,10 @@ TEST(Lowering, FixedArrayFieldsAreMemFields) {
 // length, a slice passes both on.
 TEST(Lowering, SlicesAreAnAddressAndALength) {
   auto l = lower(R"(
-    fn sum(xs: view int[]) -> int { return xs[0] + xs.len(); }
-    fn pass(xs: view int[]) -> int { return sum(xs); }
+    fn sum(xs: view [int]) -> int { return xs[0] + xs.len(); }
+    fn pass(xs: view [int]) -> int { return sum(xs); }
     fn main() -> int {
-      a: int[3] = [1, 2, 3];
+      a: [int; 3] = [1, 2, 3];
       return pass(a);
     }
   )");
@@ -4025,7 +4025,7 @@ TEST(Lowering, ImportedInstantiationsAreEmittedOnce) {
          "view fn n() -> int { return _h(); } }\n"
          "impl Box<T> { fn __init__(v: T) { self.v = move v; } }\n"
          "fn _h() -> int { return 1; }\n"
-         "fn first<T is Copyable>(xs: view T[]) -> T { return xs[0]; }\n";
+         "fn first<T is Copyable>(xs: view [T]) -> T { return xs[0]; }\n";
   for (const char *m : {"a", "b"})
     std::ofstream(dir / (std::string(m) + ".pkn"))
         << "import lib::gen;\n"
@@ -4073,7 +4073,7 @@ TEST(Lowering, EveryModuleLowersItsOwnCopiesUntilShared) {
       << "class Box<T> { v: T; "
          "view fn n() -> int { return 1; } }\n"
          "impl Box<T> { fn __init__(v: T) { self.v = move v; } }\n"
-         "fn first<T is Copyable>(xs: view T[]) -> T { return xs[0]; }\n";
+         "fn first<T is Copyable>(xs: view [T]) -> T { return xs[0]; }\n";
   for (const char *m : {"a", "b"})
     std::ofstream(dir / (std::string(m) + ".pkn"))
         << "import lib::gen;\n"
@@ -6033,7 +6033,7 @@ TEST(Lowering, AnExchangeThroughAFunctionIsCheckedInTheOwnedPlace) {
       return x.v;
     }
     fn indexed(h: shared mutable H) -> int {
-      a: Node[2] = [Node(1), Node(2)];
+      a: [Node; 2] = [Node(1), Node(2)];
       i = 0;
       ex(h.n, a[nx(i)]);
       return i;
@@ -6367,24 +6367,24 @@ impl O {
   static fn bumpS<U is Showable>(c: atomic int, by: view U) -> Str { c += 2; return by.toString(); }
 }
 fn fbump<U is Showable>(c: atomic int, by: view U) -> Str { c += 1000; return by.toString(); }
-fn f<T is Copyable>(x: T[2]) -> T { return x[0]; }
+fn f<T is Copyable>(x: [T; 2]) -> T { return x[0]; }
 fn firstS<T>(c: view atomic T) -> T { return c; }
-fn first<T>(c: view atomic T[2]) -> T { return c[0]; }
-fn mk<T>() -> atomic T[2] { x: atomic T[2] = [0; 2]; return move x; }
+fn first<T>(c: view [atomic T; 2]) -> T { return c[0]; }
+fn mk<T>() -> [atomic T; 2] { x: [atomic T; 2] = [0; 2]; return move x; }
 fn mkS<T>() -> atomic T { x: atomic T = 0; return move x; }
-fn freshArr(v: int) -> atomic int[2] { return [v; 2]; }
+fn freshArr(v: int) -> [atomic int; 2] { return [v; 2]; }
 fn two<T>(x: T, y: T) -> int { y[0] += 5; return 1; }
 fn k<T>(c: atomic T, t: T) -> T { c += t; return c; }
 class Node { n: int; }
-fn g<T is Copyable>(x: view T[2]) -> T { return x[0]; }
+fn g<T is Copyable>(x: view [T; 2]) -> T { return x[0]; }
 fn main() -> int {
   m: atomic int = 1;
   n: atomic int = 7;
-  a: atomic int[2] = [0; 2];
-  b: atomic u8[2] = [3, 4];
-  arr: int[2] = [3, 4];
+  a: [atomic int; 2] = [0; 2];
+  b: [atomic u8; 2] = [3, 4];
+  arr: [int; 2] = [3, 4];
   o = O(1);
-  nodes: shared Node[2] = [Node(1), Node(2)];
+  nodes: [shared Node; 2] = [Node(1), Node(2)];
 )pkn";
   const std::vector<std::pair<std::string, std::string>> calls = {
       {"io::println(fbump(move m, \"x\"));",
@@ -6396,12 +6396,12 @@ fn main() -> int {
       {"let p = f(arr);", "let p = f<int>(arr);"},
       {"let x = firstS(n);", "let x = firstS<int>(n);"},
       {"let x = first(arr);", "let x = first<int>(arr);"},
-      {"c: atomic float[2] = mk();", "c: atomic float[2] = mk<float>();"},
+      {"c: [atomic float; 2] = mk();", "c: [atomic float; 2] = mk<float>();"},
       {"s: atomic float = mkS();", "s: atomic float = mkS<float>();"},
-      {"b1: Bx<atomic int[2]> = Bx(move a);",
-       "b1: Bx<atomic int[2]> = Bx<atomic int[2]>(move a);"},
+      {"b1: Bx<[atomic int; 2]> = Bx(move a);",
+       "b1: Bx<[atomic int; 2]> = Bx<[atomic int; 2]>(move a);"},
       {"let e = two(freshArr(1), move a);",
-       "let e = two<atomic int[2]>(freshArr(1), move a);"},
+       "let e = two<[atomic int; 2]>(freshArr(1), move a);"},
       {"io::println(Str(first(arr)) + Str(firstS(n)));",
        "io::println(Str(first<int>(arr)) + Str(firstS<int>(n)));"},
       {"let z = k(5, 2.5);", "let z = k<float>(5, 2.5);"},
@@ -6427,14 +6427,14 @@ fn main() -> int {
 
 // A literal in a tuple beside other elements, in an array literal beside
 // other elements, or for a parameter that names no type parameter (a
-// tuple's or an array's of literals alone too, `u8[]` as written), is
+// tuple's or an array's of literals alone too, `[u8]` as written), is
 // lowered as the type the call's written form gives it.
 TEST(Lowering, ALiteralInATupleArgumentIsLoweredAsItsWrittenForm) {
   const std::string decls = R"(fn keep<T>(a: T, b: T) -> T { return b; }
 fn both<T is Copyable>(p: (T, T)) -> T { return p.1; }
-fn last<T is Copyable>(xs: view T[], y: T) -> T { return y; }
+fn last<T is Copyable>(xs: view [T], y: T) -> T { return y; }
 fn k<T>(a: T, b: u8) -> u8 { return b; }
-fn put<U>(xs: view u8[], u: U) -> U { return u; }
+fn put<U>(xs: view [u8], u: U) -> U { return u; }
 fn first<U is Copyable>(p: (u8, U)) -> U { return p.1; }
 fn main() -> int {
   x: i32 = 3;
@@ -6476,7 +6476,7 @@ fn main() -> int {
 // counts.  One set from the tuple's other cell is a load and a store.
 TEST(Lowering, ATuplesCellChangesByOneAtomicAdd) {
   Lowered l = lower(R"(struct Counter { hits: atomic int; id: int; }
-fn bump(t: inout (atomic int, int), ts: inout (atomic int, int)[2],
+fn bump(t: inout (atomic int, int), ts: inout [(atomic int, int); 2],
         p: inout (Counter, int)) {
   t.0 += t.1;
   ts[1].0 -= 2;

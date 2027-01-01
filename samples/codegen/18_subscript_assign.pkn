@@ -3,7 +3,7 @@
 //         str[idx] returning a char,
 //         iterating over string characters via subscript,
 //         mixed subscript read + write in a loop.
-// Exercises: element stores into int[n] / float[n] / bool[n] / Str[n]
+// Exercises: element stores into [int; n] / [float; n] / [bool; n] / [Str; n]
 //            arrays (a Str element store releases the string it replaces),
 //            PaykanString_at, subscripts on a Str receiver.
 

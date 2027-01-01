@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 //
-// End-to-end tests for main(args: view Str[]) parameter passing.
+// End-to-end tests for main(args: view [Str]) parameter passing.
 
 #include "CodeGenTestUtils.h"
 #include <gtest/gtest.h>
 
 using namespace paykan::test;
 
-// -- main(args: view Str[]) — program argument passing
+// -- main(args: view [Str]) — program argument passing
 
 TEST(Args, NoArgVariantStillRuns) {
   auto r = compileAndRun(R"(
@@ -22,7 +22,7 @@ TEST(Args, NoArgVariantStillRuns) {
 
 TEST(Args, ArgCountViaLen) {
   auto r = compileAndRunWithArgs(R"(
-    fn main(args: view Str[]) -> int {
+    fn main(args: view [Str]) -> int {
       return args.len();
     }
   )",
@@ -33,7 +33,7 @@ TEST(Args, ArgCountViaLen) {
 
 TEST(Args, FirstArgIsScriptPath) {
   auto r = compileAndRunWithArgs(R"(import ::io;
-    fn main(args: view Str[]) -> int {
+    fn main(args: view [Str]) -> int {
       x: view Str = args[0];
       io::print(x);
       return 0;
@@ -47,7 +47,7 @@ TEST(Args, FirstArgIsScriptPath) {
 
 TEST(Args, SecondArgReadable) {
   auto r = compileAndRunWithArgs(R"(import ::io;
-    fn main(args: view Str[]) -> int {
+    fn main(args: view [Str]) -> int {
       io::print(args[1]);
       return 0;
     }
@@ -59,7 +59,7 @@ TEST(Args, SecondArgReadable) {
 
 TEST(Args, EmptyArgList) {
   auto r = compileAndRunWithArgs(R"(
-    fn main(args: view Str[]) -> int {
+    fn main(args: view [Str]) -> int {
       return args.len();
     }
   )",
@@ -70,7 +70,7 @@ TEST(Args, EmptyArgList) {
 
 TEST(Args, ArgLenUsedInLogic) {
   auto r = compileAndRunWithArgs(R"(
-    fn main(args: view Str[]) -> int {
+    fn main(args: view [Str]) -> int {
       if args.len() > 1 {
         return 1;
       } else {
@@ -83,12 +83,12 @@ TEST(Args, ArgLenUsedInLogic) {
   EXPECT_EQ(r.ExitCode, 1);
 }
 
-// `args` is a slice: it is passed on to `view Str[]` parameters, which index
+// `args` is a slice: it is passed on to `view [Str]` parameters, which index
 // it and measure it like any other slice.
 TEST(Args, PassedToSliceParameters) {
   LeakGuard g;
   auto r = compileAndRunWithArgs(R"(import ::io;
-    fn longest(ss: view Str[]) -> int {
+    fn longest(ss: view [Str]) -> int {
       n = 0;
       i = 0;
       while i < ss.len() {
@@ -97,7 +97,7 @@ TEST(Args, PassedToSliceParameters) {
       }
       return n;
     }
-    fn joined(ss: view Str[], from: int) -> Str {
+    fn joined(ss: view [Str], from: int) -> Str {
       s = "";
       i = from;
       while i < ss.len() {
@@ -106,7 +106,7 @@ TEST(Args, PassedToSliceParameters) {
       }
       return s;
     }
-    fn main(args: view Str[]) -> int {
+    fn main(args: view [Str]) -> int {
       io::println(joined(args, 1));
       return longest(args);
     }

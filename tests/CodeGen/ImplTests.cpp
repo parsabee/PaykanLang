@@ -102,7 +102,7 @@ TEST(Impl, AcrossModules) {
   std::filesystem::create_directories(dir);
   std::ofstream(dir / "shapes.pkn") << R"(
 class Bag {
-  items: Str[4];
+  items: [Str; 4];
   n: int;
   view fn size() -> int { return self.n; }
 }

@@ -7,7 +7,7 @@
 //            their own fields are assigned (while Shape's own __init__ runs,
 //            the object is a Shape, which has no `kind`); an abstract Polygon
 //            that implements one; the concrete Square, Triangle and Rect; a
-//            Shape[] of all three, a `view Shape[]` parameter, a Shape-typed
+//            [Shape] of all three, a `view [Shape]` parameter, a Shape-typed
 //            variable reassigned, a `view Shape?` naming an element
 //            unwrapped by `match`, and a `match` on the concrete classes.
 // expect-stdout: a square: area 4, perimeter 8
@@ -97,7 +97,7 @@ impl Rect {
   }
 }
 
-fn total(shapes: view Shape[]) -> float {
+fn total(shapes: view [Shape]) -> float {
   sum = 0.0;
   i = 0;
   while i < shapes.len() {
@@ -108,7 +108,7 @@ fn total(shapes: view Shape[]) -> float {
 }
 
 // The index of the shape of the largest area, or -1 for none.
-fn largest(shapes: view Shape[]) -> int {
+fn largest(shapes: view [Shape]) -> int {
   best = -1;
   most = 0.0;
   i = 0;
@@ -131,7 +131,7 @@ fn sidesOf(o: view Obj) -> int {
 }
 
 fn main() -> int {
-  let shapes: Shape[3] = [Square(2.0), Triangle(), Rect(1.5, 3.0)];
+  let shapes: [Shape; 3] = [Square(2.0), Triangle(), Rect(1.5, 3.0)];
   i = 0;
   while i < shapes.len() {
     io::println(shapes[i].report());

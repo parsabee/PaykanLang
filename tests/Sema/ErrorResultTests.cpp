@@ -498,7 +498,7 @@ fn main() -> int {
   m: K ! A = K();
   sh: shared K ! A = K();
   k = ks();
-  xs: (int ! A)[2] = [1, fa()];
+  xs: [int ! A; 2] = [1, fa()];
   h = H(fa());
   ys = cl::List<int ! A | B>();
   ys.push(fab());
@@ -780,8 +780,8 @@ fn main() -> int { return 0; }
 TEST(ErrorResult, WellFormedness) {
   expectErrors(check(R"pkn(fn v() -> view Str ! A { return "x"; }
 native fn n() -> int ! A = "pk_test_n";
-fn f() -> int[3] ! A { return [1, 2, 3]; }
-fn sl(x: (int ! A)[]) { }
+fn f() -> [int; 3] ! A { return [1, 2, 3]; }
+fn sl(x: [int ! A]) { }
 fn g() -> int ! A { a = try f(); return a[1]; }
 fn main() -> int { return 0; }
 )pkn"),
@@ -789,9 +789,9 @@ fn main() -> int { return 0; }
                 "A')",
                 "a 'native fn' cannot fail: C has no error results; return a "
                 "code, and raise in a Paykan function that calls it",
-                "parameter 'x' has type '(int ! A)[]': a slice can only be a "
-                "'view' or 'inout' parameter, and an array has a length ('(int "
-                "! A)[3]')"});
+                "parameter 'x' has type '[int ! A]': a slice can only be a "
+                "'view' or 'inout' parameter, and an array has a length ('[int "
+                "! A; 3]')"});
 }
 
 // An optional of a result holds it in place, whatever its size (#468).
@@ -902,21 +902,21 @@ fn fabc() -> int ! A | B | C { return 3; }
 fn g(c: bool) {
   let pick = if c then hb() else hs();
   let xs = [hb(), hs()];
-  a: (int ! Base)[2] = move xs;
+  a: [int ! Base; 2] = move xs;
   let ys = [hs(), hb(), hs()];
-  b: (int ! Base)[3] = move ys;
+  b: [int ! Base; 3] = move ys;
   let ss = [ns(), nb()];
   match ss[0] { n: view Node { } ! e: view Base { } }
   let vv = [vs(), vb()];
-  d: (! Base)[2] = move vv;
+  d: [! Base; 2] = move vv;
   let zs = [fa(), fab(), fba(), fb()];
-  e: (int ! A | B)[4] = move zs;
+  e: [int ! A | B; 4] = move zs;
   let ws = [fa(), fb(), fab()];
-  f: (int ! A | B)[3] = move ws;
+  f: [int ! A | B; 3] = move ws;
   let us = [fa(), fb(), fc(), fabc()];
-  h: (int ! A | B | C)[4] = move us;
+  h: [int ! A | B | C; 4] = move us;
   let nn = [[hb(), hs()], [hs(), hb()]];
-  k: (int ! Base)[2][2] = move nn;
+  k: [[int ! Base; 2]; 2] = move nn;
   match fab() {
     n: int { }
     x: _ {
@@ -1199,7 +1199,7 @@ fn held() -> int ! D {
   let e: shared D = D();
   return e;
 }
-fn element(xs: view D[]) -> int ! D { return xs[0]; }
+fn element(xs: view [D]) -> int ! D { return xs[0]; }
 fn copied(e: view S) -> int ! S { return e; }
 fn text(e: view T) -> int ! T { return e; }
 fn set(r: view (int ! A | B)) -> int ! A | B {
@@ -1247,7 +1247,7 @@ fn held() -> int ! D {
   let e: shared D = D();
   raise e.clone();
 }
-fn element(xs: view D[]) -> int ! D { raise xs[0].clone(); }
+fn element(xs: view [D]) -> int ! D { raise xs[0].clone(); }
 fn copied(e: view S) -> int ! S { raise e; }
 fn text(e: view T) -> int ! T { raise e.clone(); }
 fn main() -> int { return 0; }
@@ -1848,9 +1848,9 @@ impl Raisable for T;
 fn mk(n: int) -> int ! S { raise S(n); }
 fn st() -> ! S | T { raise T(1); }
 fn main() -> int {
-  xs: (int ! S)[2] = [1, mk(2)];
-  ys: (! S | T)[2] = [st(), st()];
-  zs: (bool? ! S | T)[1] = [True];
+  xs: [int ! S; 2] = [1, mk(2)];
+  ys: [! S | T; 2] = [st(), st()];
+  zs: [bool? ! S | T; 1] = [True];
   r: int ! S = 3;
   total = 0;
   parallel for i in 0..2 {
@@ -1882,9 +1882,9 @@ fn main() -> int {
 impl S { view fn message() -> Str { return "S"; } }
 impl Raisable for S;
 fn main() -> int {
-  a: (int ! A)[2] = [1, 2];
-  b: (Str ! S)[2] = ["x", "y"];
-  c: (int ! S | A)[2] = [1, 2];
+  a: [int ! A; 2] = [1, 2];
+  b: [Str ! S; 2] = ["x", "y"];
+  c: [int ! S | A; 2] = [1, 2];
   parallel for i in 0..2 {
     match a[i] { n: int { } ! e: view A { } }
     match b[i] { s: Str { } ! e: S { } }
@@ -1893,11 +1893,11 @@ fn main() -> int {
   return 0;
 }
 )pkn"),
-               {"'a' (a '(int ! A)[2]') cannot be used in a 'parallel for' "
+               {"'a' (a '[int ! A; 2]') cannot be used in a 'parallel for' "
                 "body: an iteration uses only values",
-                "'b' (a '(Str ! S)[2]') cannot be used in a 'parallel for' "
+                "'b' (a '[Str ! S; 2]') cannot be used in a 'parallel for' "
                 "body",
-                "'c' (a '(int ! A | S)[2]') cannot be used in a 'parallel "
+                "'c' (a '[int ! A | S; 2]') cannot be used in a 'parallel "
                 "for' body"});
 }
 
@@ -2540,7 +2540,7 @@ fn pick(c: bool) {
   let x = if c then None else fa();
   let xs = [None, fa()];
   r: (int ! A)? = if c then None else fa();
-  ys: (int ! A)?[2] = [None, fa()];
+  ys: [(int ! A)?; 2] = [None, fa()];
   let s = if c then None else fab();
   let n = if c then None else stat();
   let m = if c then None else mopt(1);
@@ -2559,7 +2559,7 @@ fn main() -> int { return 0; }
 )pkn"),
                {"initializer of type '(int ! A)?' does not match declared type "
                 "'int'",
-                "initializer of type '(int ! A | B)?[2]' does not match "
+                "initializer of type '[(int ! A | B)?; 2]' does not match "
                 "declared type 'int'"});
   expectErrors(check(R"pkn(fn f() { x: int ! A = None; }
 fn main() -> int { return 0; }
@@ -3932,7 +3932,7 @@ fn made<S is Source & Dup & Cloneable>(r: S ! A, s: S, s2: S, rg: G ! A,
   return n + narrow(c.read(k)) + narrow(s2.other().read(k));
 }
 fn own<S is Source>(s: S, g: G, p: (G, S), q: ((G, int), S),
-                    xs: (G, S)[1], g2: G, rg: G ! A, s2: S, s3: S, s4: S,
+                    xs: [(G, S); 1], g2: G, rg: G ! A, s2: S, s3: S, s4: S,
                     bg: Bx<G>, k: int) -> int {
   a: G = G();
   n = narrow(g.read(k)) + narrow(a.read(k)) + narrow(p.0.read(k));
@@ -4767,7 +4767,7 @@ fn r1(s: shared K) -> shared K ! A { return s; }
 fn rm(s: shared mutable K) -> shared mutable K ! B { return s; }
 fn id<T>(x: T) -> T { return x; }
 fn n(i: int) -> int ! A { return i; }
-fn many(s: shared K) -> (shared K ! A | B)[2] { return [r(s), r(s)]; }
+fn many(s: shared K) -> [shared K ! A | B; 2] { return [r(s), r(s)]; }
 )pkn";
   expectOk(check(std::string(decls) + R"pkn(fn main() -> int {
   let s: shared K = K(1);
@@ -4829,12 +4829,12 @@ impl N { view fn message() -> Str { return "N"; } }
 impl Raisable for N;
 )pkn";
   expectOk(check(std::string(decls) + R"pkn(fn main() -> int {
-  a: (shared K ! N)[2] = [K(1), K(2)];
+  a: [shared K ! N; 2] = [K(1), K(2)];
   match a[0] {
     x: view K { }
     ! e: inout N { e.n = 4; }
   }
-  m: (shared mutable K ! N)[1] = [K(1)];
+  m: [shared mutable K ! N; 1] = [K(1)];
   match m[0] {
     x: inout K { x.v = 2; }
     ! e: inout N { e.n = 4; }
@@ -4843,7 +4843,7 @@ impl Raisable for N;
 }
 )pkn"));
   expectErrors(check(std::string(decls) + R"pkn(fn main() -> int {
-  a: (shared K ! N)[2] = [K(1), K(2)];
+  a: [shared K ! N; 2] = [K(1), K(2)];
   match a[0] {
     x: inout K { }
     ! e: view N { }
@@ -5656,7 +5656,7 @@ fn f(s: shared Node, g: mutex Node, h: atomic Node,
   let p = Pair(r(s));
   let b = Slot::Full(r(s));
   let t: (Node ! err::Status, int) = (r(s), 0);
-  let xs: (Node ! err::Status)[1] = [r(s)];
+  let xs: [Node ! err::Status; 1] = [r(s)];
   let op: (Node ! err::Status)? = r(s);
   let l = fn(z: Node ! err::Status) { };
   l(r(s));

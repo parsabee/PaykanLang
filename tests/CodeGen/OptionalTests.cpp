@@ -181,7 +181,7 @@ TEST(Optional, CompareAgainstNone) {
       io::println(Str<bool>(n.next == None));        // field read
       n.next = Node(6);
       io::println(Str<bool>(n.next != None));
-      xs: Node?[1] = [None];
+      xs: [Node?; 1] = [None];
       io::println(Str<bool>(xs[0] == None));         // array element
       return 0;
     }
@@ -353,7 +353,7 @@ TEST(Optional, PrintingAReferenceOptional) {
       io::print(h.s); io::print(" ");
       h.s = "two";
       io::println(h.s);
-      xs: Str?[2] = [None, "three"];
+      xs: [Str?; 2] = [None, "three"];
       io::println(xs[0]); io::println(xs[1]);
       io::printerrln(make(True));
       return 0;
@@ -408,7 +408,7 @@ TEST(Optional, ArrayOfOptionals) {
       }
     }
     fn main() -> int {
-      xs: Node?[3] = [None, None, None];
+      xs: [Node?; 3] = [None, None, None];
       xs[1] = Node(1);
       xs[2] = Node(2);
       xs[2] = None;           // releases Node(2)
@@ -421,7 +421,7 @@ TEST(Optional, ArrayOfOptionals) {
       io::println(show(p) + show(q));
       e: Node? = mem::take(xs[0]);   // takes the element, leaves None
       io::println(show(e));
-      ss: Str?[2] = [None, None];
+      ss: [Str?; 2] = [None, None];
       ss[0] = "a";
       ss[1] = None;
       io::println(Str<int>(ss.len()));
@@ -527,7 +527,7 @@ TEST(Optional, ObjOptionalIsAnOrdinaryOptional) {
       io::println(what(p) + " " + Str<bool>(p != None));
       io::println(what(find(True)) + ", " + what(find(False)) + ", " + what(None));
       // In an array, a field and a tuple.
-      xs: Obj?[3] = [None, "s", Dog("d")];
+      xs: [Obj?; 3] = [None, "s", Dog("d")];
       t: (Obj?, int) = (None, 1);
       io::println(what(xs[0]) + ", " + what(xs[1]) + ", " + what(xs[2]) + ", " + what(t.0));
       o = None;
@@ -558,14 +558,14 @@ TEST(Optional, NoneOfTheOptionalWritten) {
     fn main() -> int {
       c = True;
       t = Ctr(0);
-      ys: Node?[3] = [if tick(t) then None else None; 3];
-      zs: Node?[3] = [if tick(t) then None else Node(1); 3];
+      ys: [Node?; 3] = [if tick(t) then None else None; 3];
+      zs: [Node?; 3] = [if tick(t) then None else Node(1); 3];
       io::println(Str(t.n) + " " + Str(ys[2] == None) + " " + Str(zs[2] == None));
       io::println(Str<Node?>(None) + " " + Str<int?>(None) + " " +
                   Str<(int, Str)?>(None) + " " + Str<Str?>(None) + " " +
                   Str<Obj?>(if c then None else None));
       k = Kid(1, if c then None else None);
-      xs: Node?[3] = [if c then None else None; 3];
+      xs: [Node?; 3] = [if c then None else None; 3];
       io::println(Str(k.parent == None) + " " + Str(xs[2] == None));
       return 0;
     }
@@ -704,7 +704,7 @@ TEST(OptionalTuple, TupleWithOptionalElements) {
       io::println(Str<bool>(t == u));
       y: Node?, j: int = u.clone();
       io::println(Str<bool>(y == None));
-      ts: (Node?, int)[2] = [move t, move u];
+      ts: [(Node?, int); 2] = [move t, move u];
       io::println(Str<int>(ts.len()));
       return 0;
     }
@@ -788,7 +788,7 @@ fn main() -> int {
   io::println(h.t);
   h.p = None;
   io::println(h.p == None);
-  xs: Point?[2] = [Point(1, "m"), None];
+  xs: [Point?; 2] = [Point(1, "m"), None];
   io::println(xs[0]);
   io::println(xs[1]);
   w = (Point(5, "w"), move b);
@@ -934,7 +934,7 @@ fn main() -> int {
   c: ((int, int)?, Str) = ((3, 4), "c");
   d: (int, P?) = (5, P(6, 7));
   e: (int, (int, (Str, int)?)?) = (8, (9, ("z", 10)));
-  f: ((Str, Str)?, (Str, Str)?)[2] = [(("a", "b"), None), (None, ("c", "d"))];
+  f: [((Str, Str)?, (Str, Str)?); 2] = [(("a", "b"), None), (None, ("c", "d"))];
   match a.1 { v: view (Str, Str) { io::println(v.0 + v.1); } None { io::println("none a"); } }
   match b.1 { v: view (Str, Str) { io::println(v.0 + v.1); } None { io::println("none b"); } }
   match c.0 { v: (int, int) { io::println(Str(v.0 + v.1)); } None { io::println("none c"); } }
@@ -969,7 +969,7 @@ TEST(Optional, AValueOfAnySizeIsHeldInPlace) {
 struct Nine { a: int; b: int; c: int; d: int; e: int; f: int; g: int; h: int; i: int; }
 struct Ten { s: Str; t: Str; u: Str; v: Str; w: Str; x: Str; y: Str; z: Str; n: Nine; m: Str; }
 fn pick(x: Nine?) -> int { match x { e: Nine { return e.a + e.i; } None { return -1; } } }
-fn first<T is Cloneable>(xs: view T[], n: int) -> T? {
+fn first<T is Cloneable>(xs: view [T], n: int) -> T? {
   if n == 0 { return None; }
   return xs[0].clone();
 }
@@ -1032,7 +1032,7 @@ fn main() -> int {
   match h.s { k: inout Sh { k = Sh::N(8); } None { } }
   match h.n { k: inout int { k -= 2; } None { } }
   io::println(h.c.toString() + " " + h.s.toString() + " " + h.n.toString());
-  arr: int?[3] = [1, None, 3];
+  arr: [int?; 3] = [1, None, 3];
   match arr[2] { k: inout int { k = 30; } None { } }
   io::println(arr[0].toString() + " " + arr[1].toString() + " " + arr[2].toString());
   return 0;

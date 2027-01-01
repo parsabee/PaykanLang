@@ -28,11 +28,11 @@ fn fresh(v: int) -> atomic int {
 }
 
 // One cell of three counters, and their sum.
-fn counters() -> atomic int[3] {
+fn counters() -> [atomic int; 3] {
   return [0; 3];
 }
 
-fn total(a: view atomic int[3]) -> int {
+fn total(a: view [atomic int; 3]) -> int {
   return a[0] + a[1] + a[2];
 }
 

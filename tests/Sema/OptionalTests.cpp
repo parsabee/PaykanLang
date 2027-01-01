@@ -104,7 +104,7 @@ TEST(Optional, OptionalIsNotAnObj) {
                   "fn main() -> int { h = H(); n: Node? = None; h.o = n; "
                   "return 0; }\n",
               msg);
-  expectError(withNode("n: Node? = None; xs: Obj[1] = [Node(1)]; xs[0] = n;"),
+  expectError(withNode("n: Node? = None; xs: [Obj; 1] = [Node(1)]; xs[0] = n;"),
               "an optional is not an object");
   expectError(withNode("s: Str? = None; t: (Obj, int) = (move s, 1);"),
               "does not match");
@@ -458,7 +458,7 @@ TEST(OptionalNone, WithoutADestinationIsAnError) {
   expectError(withNode("a: Node?, b: int = (None, 1);"), destructured);
   expectError(withNode("xs = [None, None];"),
               "an array literal of None alone has no element type: write the "
-              "array's type, as in 'xs: T?[2] = ...'");
+              "array's type, as in 'xs: [T?; 2] = ...'");
   expectError(withNode("xs = [None; 3];"),
               "an array literal of None alone has no element type");
   // Nor does a sibling give an inner literal its type.
@@ -519,12 +519,12 @@ TEST(OptionalNone, IsNoObj) {
               "impl H { fn __init__() { self.o = None; } }\n"
               "fn main() -> int { return 0; }\n",
               noObj);
-  expectError(withNode("xs: Obj[2] = [None, Node(1)];"), noObj);
+  expectError(withNode("xs: [Obj; 2] = [None, Node(1)];"), noObj);
   expectError(std::string(kNodeClass) +
-                  "fn count(xs: view Obj[]) -> int { return xs.len(); }\n"
+                  "fn count(xs: view [Obj]) -> int { return xs.len(); }\n"
                   "fn main() -> int { return count([None, Node(1)]); }\n",
               noObj);
-  expectError(withNode("xs: Node[3] = [None; 3];"),
+  expectError(withNode("xs: [Node; 3] = [None; 3];"),
               "None is not a value of type 'Node'");
   expectError(withNode("n: Node = None;"),
               "None is not a value of type 'Node': it is the absent value of "
@@ -552,9 +552,9 @@ TEST(OptionalNone, IsNoObj) {
 // value of the other elements' common type.
 TEST(OptionalNone, ArrayLiteralTakesTheOthersOptional) {
   expectOk(std::string(kNodeClass) + R"(
-    fn two(xs: Node?[2]) -> int { return xs.len(); }
-    fn three(xs: view Node?[]) -> int { return xs.len(); }
-    fn ints(xs: int?[3]) -> int { return xs.len(); }
+    fn two(xs: [Node?; 2]) -> int { return xs.len(); }
+    fn three(xs: view [Node?]) -> int { return xs.len(); }
+    fn ints(xs: [int?; 3]) -> int { return xs.len(); }
     fn main() -> int {
       two([None, Node(1)]);
       xs = [None, Node(1)];
@@ -571,30 +571,30 @@ TEST(OptionalNone, ArrayLiteralTakesTheOthersOptional) {
       ts = [(1, "a"), None];
       match ts[0] { t: view (int, Str) { } None { } }
       ar = [None, [1, 2]];
-      match ar[1] { a: view int[2] { } None { } }
+      match ar[1] { a: view [int; 2] { } None { } }
       return 0;
     }
   )");
   // The literal's type, as a mismatch names it.
   expectError(withNode("xs = [None, Node(1)]; bad: int = xs;"),
-              "initializer of type 'Node?[2]' does not match declared type "
+              "initializer of type '[Node?; 2]' does not match declared type "
               "'int'");
   expectError(withNode("xs = [1, None]; bad: Str = xs;"),
-              "initializer of type 'int?[2]' does not match declared type "
+              "initializer of type '[int?; 2]' does not match declared type "
               "'Str'");
   // A `T?` beside a `T` is the optional, as a conditional's arms are.
   expectError(withNode("n: Node? = None; xs = [None, move n, Leaf(1)]; bad: "
                        "int = xs;"),
-              "initializer of type 'Node?[3]' does not match declared type "
+              "initializer of type '[Node?; 3]' does not match declared type "
               "'int'");
   expectError(withNode("k: int? = 1; xs = [2, move k]; bad: Str = xs;"),
-              "initializer of type 'int?[2]' does not match declared type "
+              "initializer of type '[int?; 2]' does not match declared type "
               "'Str'");
   // A slice is no element, a None beside it or not.
   expectError(std::string(kNodeClass) +
-                  "fn f(s: view int[]) { xs = [None, s]; }\n"
+                  "fn f(s: view [int]) { xs = [None, s]; }\n"
                   "fn main() -> int { return 0; }",
-              "an array element: a slice ('int[]') can only be indexed");
+              "an array element: a slice ('[int]') can only be indexed");
 }
 
 // `Obj?` is an optional like any other: an `Obj` converts to a present one,
@@ -632,7 +632,7 @@ TEST(OptionalNone, ObjOptionalIsAnOrdinaryOptional) {
       eq = y == None or z != None or b.any == None or b.w == None;
       n = what(y) + what(z) + what(None) + what(pick(True));
       ok = present(move y);
-      xs: Obj?[2] = [None, "s"];
+      xs: [Obj?; 2] = [None, "s"];
       t: (Obj?, int) = (None, 1);
       return 0;
     }
@@ -668,7 +668,7 @@ TEST(OptionalNone, ConditionalOfNonesTakesTheSlotsType) {
       // A weak field's parameter of a generated `__init__`, and its store.
       k = Kid(1, if c then None else None, if c then None else None);
       k.parent = if c then None else None;
-      xs: Node?[3] = [if c then None else None; 3];
+      xs: [Node?; 3] = [if c then None else None; 3];
       v: int? = if c then None else None;
       w: Node? = if c then None else (if c then None else None);
       t: (int, Str)? = if c then None else None;
@@ -839,7 +839,7 @@ TEST(Optional, LinkedListTraversal) {
 
 TEST(Optional, ArrayOfOptionals) {
   expectOk(withNode(R"(
-    xs: Node?[2] = [None, Node(1)];
+    xs: [Node?; 2] = [None, Node(1)];
     xs[0] = Node(2);
     xs[1] = None;
     e: view Node? = xs[0];
@@ -851,7 +851,7 @@ TEST(Optional, ArrayOfOptionals) {
 }
 
 TEST(Optional, ArrayOfOptionalsElementNarrowingIsError) {
-  expectError(withNode("xs: Node?[1] = [Node(1)]; n: Node = xs[0];"),
+  expectError(withNode("xs: [Node?; 1] = [Node(1)]; n: Node = xs[0];"),
               kUnwrapNode);
 }
 
@@ -954,8 +954,8 @@ static const char *const kListModule =
     "  fn __init__(x: int) { self.v = x; }\n"
     "}\n"
     "fn find(head: Node?, key: int) -> Node? { return head; }\n"
-    "fn first(xs: Str?[2]) -> Str? { return xs[0].clone(); }\n"
-    "fn count(xs: view Str?[]) -> int { return xs.len(); }\n";
+    "fn first(xs: [Str?; 2]) -> Str? { return xs[0].clone(); }\n"
+    "fn count(xs: view [Str?]) -> int { return xs.len(); }\n";
 
 TEST(OptionalModule, ExportedOptionalSignaturesRoundTrip) {
   auto tmp = (paykan::test::tempDir() / "pkn_opt_mod").string();
@@ -970,7 +970,7 @@ fn main() -> int {
   t: list::Node? = n.tail();
   f: list::Node? = list::find(move n, 2);
   g: list::Node? = list::find(None, 2);
-  ss: Str?[2] = [None, "s"];
+  ss: [Str?; 2] = [None, "s"];
   c: int = list::count(ss);
   s: Str? = list::first(move ss);
   match t {
@@ -1069,7 +1069,7 @@ TEST(OptionalTuple, TupleWithOptionalElementsOk) {
       t: (Node?, int) = pick(move a, 1);
       u = pick(None, 2);
       same: bool = t == pick(Node(7), 1);
-      ts: (Node?, int)[2] = [pick(None, 3), pick(None, 4)];
+      ts: [(Node?, int); 2] = [pick(None, 3), pick(None, 4)];
       x, k = move t;
       y: Node?, j: int = move u;
       isNone: bool = y == None;
@@ -1112,7 +1112,7 @@ TEST(OptionalTuple, NoneInTupleLiteralTakesTheSlotsOptional) {
       bx = Box();
       bx.set((None, "y"));
       bx.p = (None, 4);
-      ps: (Node?, int)[1] = [(None, 5)];
+      ps: [(Node?, int); 1] = [(None, 5)];
       ps[0] = (None, 6);
       n: (Str, (Node?, int?)) = ("n", (None, None));
       c: (Obj?, int) = (None, 1);
@@ -1148,20 +1148,20 @@ TEST(OptionalTuple, NoneInTupleLiteralStillNeedsAnOptionalSlot) {
 // `("b", n)`, `None` among class instances).
 TEST(OptionalTuple, ArrayLiteralElementsTakeTheDeclaredElementType) {
   expectOk(std::string(kNodeClass) + R"(
-    fn count(xs: view (Str, int?)[]) -> int { return xs.len(); }
-    fn mk(nb: int?) -> (Str, int?)[2] { return [("r", nb), ("s", 1)]; }
+    fn count(xs: view [(Str, int?)]) -> int { return xs.len(); }
+    fn mk(nb: int?) -> [(Str, int?); 2] { return [("r", nb), ("s", 1)]; }
     fn main() -> int {
       nb: int? = None;
       n: Node? = None;
       m: Node? = None;
-      tbl: (Str, int?)[3] = [("a", 1), ("b", nb), ("c", 3)];
+      tbl: [(Str, int?); 3] = [("a", 1), ("b", nb), ("c", 3)];
       tbl = [("x", nb), ("y", None), ("z", 2)];
       count([("p", 1), ("q", nb)]);
       tbl[2] = ("w", None);
-      ints: int?[3] = [1, nb, None];
-      nodes: Node?[3] = [None, move n, Node(1)];
-      grid: int?[2][2] = [[1, nb], [None, 2]];
-      nested: (Str, (int?, Node?))[2] = [("a", (1, None)), ("b", (nb, move m))];
+      ints: [int?; 3] = [1, nb, None];
+      nodes: [Node?; 3] = [None, move n, Node(1)];
+      grid: [[int?; 2]; 2] = [[1, nb], [None, 2]];
+      nested: [(Str, (int?, Node?)); 2] = [("a", (1, None)), ("b", (nb, move m))];
       return 0;
     }
   )");
@@ -1186,11 +1186,11 @@ TEST(OptionalTuple, APartsNoneJoinsTheOtherPart) {
   for (auto [body, type] :
        std::initializer_list<std::pair<const char *, const char *>>{
            {"xs = [(None, 1), (Node(1), 2)]; bad: int = xs;",
-            "(Node?, int)[2]"},
+            "[(Node?, int); 2]"},
            {"x = if True then (None, \"c\") else (5, \"d\"); bad: int = x;",
             "(int?, Str)"},
            {"x = if True then [(None, 1)] else [(Node(2), 3)]; bad: int = x;",
-            "(Node?, int)[1]"}})
+            "[(Node?, int); 1]"}})
     expectError(withNode(body), "initializer of type '" + std::string(type) +
                                     "' does not match declared type 'int'");
   expectError(withNode("t = (1, \"a\"); nb: int? = None; x = if True then "
@@ -1200,12 +1200,12 @@ TEST(OptionalTuple, APartsNoneJoinsTheOtherPart) {
   expectError(withNode("t = (1, \"a\"); nb: int? = None; xs = [move t, (move "
                        "nb, \"b\")];"),
               "array literal element of type '(int, Str)' does not match the "
-              "element type '(int?, Str)' of '(int?, Str)[2]'");
+              "element type '(int?, Str)' of '[(int?, Str); 2]'");
   // So does one before an element that widens a conditional's other arm.
   expectError(withNode("t = (3, \"t\"); x = if True then [(1, \"a\"), (2, "
                        "\"b\")] else [move t, (None, \"c\")];"),
               "array literal element of type '(int, Str)' does not match the "
-              "element type '(int?, Str)' of '(int?, Str)[2]'");
+              "element type '(int?, Str)' of '[(int?, Str); 2]'");
   // A tuple literal's None alone still has no type.
   expectError(withNode("x = [(None, 1)];"),
               "cannot infer the array's element type from '(None, int)'");
@@ -1213,52 +1213,54 @@ TEST(OptionalTuple, APartsNoneJoinsTheOtherPart) {
 
 TEST(OptionalTuple, ArrayLiteralElementThatDoesNotFitIsReported) {
   expectError("fn main() -> int { nb: int? = None; "
-              "t: (Str, int?)[3] = [(\"a\", 1), (\"b\", nb), (1, 2)]; "
+              "t: [(Str, int?); 3] = [(\"a\", 1), (\"b\", nb), (1, 2)]; "
               "return 0; }",
               "array literal element of type '(int, int)' does not match the "
-              "element type '(Str, int?)' of '(Str, int?)[3]'");
+              "element type '(Str, int?)' of '[(Str, int?); 3]'");
   expectError("fn main() -> int { nb: int? = None; "
-              "t: (Str, int)[2] = [(\"a\", 1), (\"b\", nb)]; return 0; }",
+              "t: [(Str, int); 2] = [(\"a\", 1), (\"b\", nb)]; return 0; }",
               "array literal element of type '(Str, int?)' does not match "
-              "the element type '(Str, int)' of '(Str, int)[2]'");
+              "the element type '(Str, int)' of '[(Str, int); 2]'");
   // No destination: the elements join on their own, part by part.
   expectError("fn main() -> int { nb: int? = None; "
               "x = [(1, \"a\"), (nb, \"b\")]; bad: int = x; return 0; }",
-              "initializer of type '(int?, Str)[2]' does not match declared "
+              "initializer of type '[(int?, Str); 2]' does not match declared "
               "type 'int'");
   expectError("fn main() -> int { x = [(1, \"a\"), (\"b\", 2)]; return 0; }",
               "array literal has inconsistent element types");
   // No promotion inside a tuple literal, contextual or not.
-  expectError("fn main() -> int { t: (float, int)[1] = [(1, 2)]; return 0; }",
+  expectError("fn main() -> int { t: [(float, int); 1] = [(1, 2)]; return 0; }",
               "array literal element of type '(int, int)' does not match the "
-              "element type '(float, int)' of '(float, int)[1]'");
+              "element type '(float, int)' of '[(float, int); 1]'");
 }
 
 TEST(OptionalTuple, OptionalTupleTypeAccepted) {
   auto r = semaCheck(R"(
     fn find(k: int) -> (int, Str)? { return if k > 0 then (k, "s") else None; }
-    fn main() -> int { x: (int, Str)?[1] = [None]; y = find(1); return 0; }
+    fn main() -> int { x: [(int, Str)?; 1] = [None]; y = find(1); return 0; }
   )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
 TEST(OptionalTupleModule, TupleAndOptionalSignaturesRoundTrip) {
   // Serialised spellings mix tuple parentheses with `?` and array suffixes:
-  // "(Node?, int)[2]", "(Node?, Str?)[]", "(Node?, Str?)[1]", "(Node?, int)".
+  // "[(Node?, int); 2]", "[(Node?, Str?)]", "[(Node?, Str?); 1]", "(Node?,
+  // int)".
   auto tmp = (paykan::test::tempDir() / "pkn_opt_tuple_mod").string();
   std::filesystem::remove_all(tmp);
-  writeFile(tmp, "lib.pkn",
-            "class Node { v: int; }\n"
-            "impl Node { fn __init__(x: int) { self.v = x; } }\n"
-            "fn wrap(xs: (Node?, int)[2]) -> (Node?, int)[2] { return xs; }\n"
-            "fn count(xs: view (Node?, Str?)[]) -> int { return xs.len(); }\n"
-            "fn pairs() -> (Node?, Str?)[1] { return [(None, None)]; }\n"
-            "fn mk(n: Node?) -> (Node?, int) { return (move n, 5); }\n");
+  writeFile(
+      tmp, "lib.pkn",
+      "class Node { v: int; }\n"
+      "impl Node { fn __init__(x: int) { self.v = x; } }\n"
+      "fn wrap(xs: [(Node?, int); 2]) -> [(Node?, int); 2] { return xs; }\n"
+      "fn count(xs: view [(Node?, Str?)]) -> int { return xs.len(); }\n"
+      "fn pairs() -> [(Node?, Str?); 1] { return [(None, None)]; }\n"
+      "fn mk(n: Node?) -> (Node?, int) { return (move n, 5); }\n");
   auto ok = writeFile(tmp, "main.pkn", R"(
 import lib;
 fn main() -> int {
-  a: (lib::Node?, int)[2] = lib::wrap([(None, 1), (lib::Node(2), 3)]);
-  p: (lib::Node?, Str?)[1] = lib::pairs();
+  a: [(lib::Node?, int); 2] = lib::wrap([(None, 1), (lib::Node(2), 3)]);
+  p: [(lib::Node?, Str?); 1] = lib::pairs();
   c: int = lib::count(p);
   x, k = lib::mk(None);
   return k + c;
@@ -1296,7 +1298,7 @@ struct Ten { s: Str; t: Str; u: Str; v: Str; w: Str; x: Str; y: Str; z: Str; n: 
 class C { n: Nine?; fn f(x: Nine?) -> Nine? { return x; } }
 struct S { n: Nine?; t: Ten?; }
 class Holder<T> { v: T?; }
-fn first<T is Cloneable>(xs: view T[], n: int) -> T? {
+fn first<T is Cloneable>(xs: view [T], n: int) -> T? {
   if n == 0 { return None; }
   return xs[0].clone();
 }

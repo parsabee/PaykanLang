@@ -79,7 +79,7 @@ TEST(Class, DefaultInitChainsAndStoresEveryField) {
     impl Vehicle { fn __init__(s: int) { self.speed = s * 10; } }
     class Car extn Vehicle { name: Str; }
     class Node { label: Str; next: Node?; }
-    class Bag extn Car { xs: int[2]; pair: (int, Str); n: int?; }
+    class Bag extn Car { xs: [int; 2]; pair: (int, Str); n: int?; }
     class Box<T> { v: T; }
     fn main() -> int {
       c = Car(5, "car");
@@ -1657,8 +1657,8 @@ class Holder {
   buf: mem::Buffer<Res>;
   pair: Pair?;
   t: (Res?, int);
-  arr: Res?[2];
-  grid: (Res?, int)[2];
+  arr: [Res?; 2];
+  grid: [(Res?, int); 2];
   bag: Bag;
   list: cl::List<Res>;
 }
@@ -1774,7 +1774,7 @@ import ::memory as mem;
 class Holder {
   r: Res?;
   items: mem::Buffer<Res>;
-  grid: (Res?, int)[2];
+  grid: [(Res?, int); 2];
   t: (Res?, int);
 }
 impl Holder {
@@ -1800,7 +1800,7 @@ fn reset(b: inout mem::Buffer<Res>, h: shared mutable Holder) {
   match fresh.push(Res(h, 21, None)) { _ { } }
   b = move fresh;
 }
-fn set(xs: inout (Res?, int)[]) { xs[0] = (None, 9); }
+fn set(xs: inout [(Res?, int)]) { xs[0] = (None, 9); }
 fn split(slot: inout (Res?, int)) -> int {
   none: Res? = None;
   k = 0;
@@ -2010,7 +2010,7 @@ struct S { t: (Plain, int); }
 class Holder {
   t: (Plain, int);
   s: S;
-  ts: (Plain, int)[1];
+  ts: [(Plain, int); 1];
   o: (Plain?, int);
 }
 fn idOf(p: view Plain?) -> Str {

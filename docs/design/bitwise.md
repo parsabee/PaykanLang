@@ -253,7 +253,7 @@ token has the value 0.  Every input here is an error today too.
 
 1. **The lexer**: only 2^64 and above, and the malformed forms.
 2. **The parser**, where the grammar needs an `int64` and gets more:
-   - a fixed-size array's length `T[n]` and a repeat count `[v; n]` above
+   - a fixed-size array's length `[T; n]` and a repeat count `[v; n]` above
      9223372036854775807: `integer is out of range: <text>`, as today;
    - a negative match pattern `-INT` whose magnitude is above 2^63:
      `integer is out of range: -9223372036854775809`, at the `-`.  A

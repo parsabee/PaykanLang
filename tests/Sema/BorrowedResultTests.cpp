@@ -55,7 +55,7 @@ TEST(BorrowedResult, WhatCanBeReturned) {
   auto r = semaCheck(R"(class Counter { n: int; }
 impl Counter { fn __init__() { self.n = 0; } }
 class Box {
-  c: Counter; xs: int[1];
+  c: Counter; xs: [int; 1];
   view fn peek() -> view Counter { return self.c; }
   view fn whole() -> view Box { return self; }
   view fn first() -> view int { return self.xs[0]; }
@@ -336,7 +336,7 @@ impl Animal { fn __init__(n: int) { self.n = n; } }
 class Dog extn Animal;
 impl Dog { fn __init__(n: int) { __super__(n); } }
 class Box {
-  a: Animal; d: Dog; xs: int[1]; k: int;
+  a: Animal; d: Dog; xs: [int; 1]; k: int;
   fn me() -> inout Box { return self; }
   fn wrong() -> inout Animal { return self.d; }
   fn elem() -> inout int { return self.xs[0]; }
@@ -448,7 +448,7 @@ class C {
 struct S { c: C; n: int; }
 impl S { fn slot() -> inout Str { return self.c.k; } }
 class H {
-  c: C; k: Str; s: S; t: (C, int); arr: C[2];
+  c: C; k: Str; s: S; t: (C, int); arr: [C; 2];
   fn field() -> inout Str { return self.c.k; }
   fn deeper() -> inout int { return self.c.d.x; }
   fn element() -> inout Str { return self.arr[0].k; }
@@ -617,13 +617,13 @@ impl S {
   fn far() -> inout int { return self.c.d.x; }
   fn viaSlot() -> inout int { return self.c.dslot().x; }
 }
-class Node { k: Str; c: C; arr: C[2]; }
+class Node { k: Str; c: C; arr: [C; 2]; }
 fn field(n: inout Node) -> inout Str { return n.c.k; }
 fn element(n: inout Node) -> inout Str { return n.arr[1].k; }
 fn inStruct(s: inout S) -> inout int { return s.c.d.x; }
 fn viaSlot(n: inout Node) -> inout int { return n.c.dslot().x; }
 fn viaArg(n: inout Node) -> inout Str { return pick(n.c); }
-fn sliced(a: inout C[], i: int) -> inout Str { return a[i].k; }
+fn sliced(a: inout [C], i: int) -> inout Str { return a[i].k; }
 fn pick(c: inout C) -> inout Str { return c.k; }
 fn main() -> int { return 0; }
 )");
@@ -712,8 +712,8 @@ fn inStruct(s: inout S) -> inout Str { return s.c.k; }
 fn viaStruct(s: inout S) -> inout Str { return s.slot(); }
 fn viaStructC(s: inout S) -> inout Str { return s.viaC(); }
 fn inTuple(t: inout (C, int)) -> inout Str { return t.0.k; }
-fn inArray(a: inout C[2]) -> inout Str { return a[1].k; }
-fn inStructArray(a: inout S[2]) -> inout Str { return a[0].c.k; }
+fn inArray(a: inout [C; 2]) -> inout Str { return a[1].k; }
+fn inStructArray(a: inout [S; 2]) -> inout Str { return a[0].c.k; }
 fn either(a: inout Node, b: inout Node, f: bool) -> inout Str {
   return if f then a.k else b.k;
 }

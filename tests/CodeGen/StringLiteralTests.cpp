@@ -126,7 +126,7 @@ fn main() -> int {
   for round in 0..2 {
     let t1: (shared mutable Str, int) = ("tup", 1);
     let u1 = t1; t1.0.concat("!");
-    let a1: shared mutable Str[2] = ["e0", "e1"];
+    let a1: [shared mutable Str; 2] = ["e0", "e1"];
     let b1 = a1; a1[0].concat("!");
     let k = K("field"); let kn = k.name; k.name.concat("!");
     let s = S("sfield", 1); let s2 = s; s.name.concat("!");

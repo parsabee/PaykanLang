@@ -16,7 +16,7 @@ that own nothing, avoid it, and then the details.
 Types come in two kinds, and the kind decides how a value is stored and whether ARC applies:
 
 - **Value types**: `int`, `float`, `bool`, `char`, the sized numeric types (`u8`, `f32`, …),
-  enums, arrays (`int[3]`), tuples (`(int, Str)`), structs and function values, and the
+  enums, arrays (`[int; 3]`), tuples (`(int, Str)`), structs and function values, and the
   optionals of the primitives, enums, tuples and structs. They live in their variable or
   field, so there is nothing to manage, and they are copied on assignment when every part of
   them is [Copyable](#ownership-transfers). An array, a tuple or a struct of objects or
@@ -33,7 +33,7 @@ In detail:
 | Category | Types | Storage | On assignment / passing |
 |----------|-------|---------|--------------------------|
 | **Value** | `int`, `float`, `bool`, `char`, the sized numeric types (`u8`, `f32`, …, each in an 8-byte slot), `enum`, and their optionals `int?`, `float?`, `bool?`, `char?`, `u8?` | Stack / register (inline in a field) | Copied bit-for-bit; independent thereafter |
-| **Array** | `T[n]` of any element type | Inline in the variable, the field or the enclosing array | Elements copied when Copyable (`shared` elements, and the `shared` references their structs hold, retained); moved otherwise |
+| **Array** | `[T; n]` of any element type | Inline in the variable, the field or the enclosing array | Elements copied when Copyable (`shared` elements, and the `shared` references their structs hold, retained); moved otherwise |
 | **Tuple** | `(T1, T2, ...)` of any element types | Inline in the variable, the field or the enclosing array or tuple | Elements copied when Copyable (`shared` elements, and the `shared` references their structs hold, retained); moved otherwise |
 | **Struct** | `struct Name { ... }` of any field types | Inline, like a tuple of its fields | Fields copied when Copyable (`shared` references retained); moved otherwise |
 | **Function value** | `(T1, T2) -> R`: a lambda or a named function | Inline, 16 bytes: the code's address and a reference to its closure, a heap object holding the captured variables (copied when the lambda is made; none when nothing is captured) | Moved: the code and the closure go together; the captures are released with the closure |
@@ -506,7 +506,7 @@ another does.
   ([Copyable](06-traits.md#copyable)).
 - **Move-only** values are a unique reference (a `T`, a class's reference without
   `shared`), a `Str`, a container (`collections::List<T>`, `memory::Buffer<T>`, of numbers
-  too), an `atomic` cell (`atomic int`, `atomic T[n]`: it is the storage it names, so a copy
+  too), an `atomic` cell (`atomic int`, `[atomic T; n]`: it is the storage it names, so a copy
   would be a second cell), a [future](19-concurrency.md#futures-future-t), and every struct, tuple, array, optional or enum
   holding one.
 
@@ -644,7 +644,7 @@ the elements already made of a literal it is in). There is no unwinding: an erro
 through the function's ordinary exit.
 
 A literal's element takes its slot's form, or with none its own `shared` one: `(1, s)` with
-`s` a `shared Node` is an `(int, shared Node)` and `[s; 3]` a `shared Node[3]`, while into
+`s` a `shared Node` is an `(int, shared Node)` and `[s; 3]` a `[shared Node; 3]`, while into
 a `Node` element it is `cannot store a 'shared Node' in an element of the tuple, a unique
 reference: a 'shared' reference is stored only as 'shared'`. A frozen object
 goes in a struct's field, not an element, while a cell goes in either ([Qualifiers in a
@@ -988,19 +988,19 @@ through it: `concat` appends to it in place, where `s + "b"` reads `s` and makes
 string. A `shared Str` is read only (`'s' is immutable (a 'shared Str'; write 'shared
 mutable Str' to change it); 'concat' is not a 'view fn'`).
 
-An array `T[n]` is a value, not an object: it has no box and no count of its own, and lives
+An array `[T; n]` is a value, not an object: it has no box and no count of its own, and lives
 where its variable or field does, inline in the stack frame, in the object or in the value
 holding it (a struct, a tuple, an optional). How it treats its
 **elements** depends on the element type:
 
-- An array of a **value type** (`int[3]`, `float[3]`, `bool[3]`, an enum array) stores the
+- An array of a **value type** (`[int; 3]`, `[float; 3]`, `[bool; 3]`, an enum array) stores the
   scalar values directly; there is nothing to reference-count per element.
-- An array of a **reference type** (`Str[3]`, `Point[3]`, …) stores references and owns
+- An array of a **reference type** (`[Str; 3]`, `[Point; 3]`, …) stores references and owns
   each element it holds. Overwriting a slot releases the old element, and the array releases
   all its elements when its variable goes out of scope or the object holding it is destroyed.
 
 Assigning an array, or passing it to a plain parameter, copies it when its elements are
-Copyable: a copy of an array of `shared` references (`shared Node[4]`), or of structs
+Copyable: a copy of an array of `shared` references (`[shared Node; 4]`), or of structs
 holding them, retains each one's object, which the two arrays then share
 ([Qualifiers in a type](19-concurrency.md#qualifiers-in-a-type)). An array of move-only
 elements is moved instead, its references with it, and copied only by `clone()`

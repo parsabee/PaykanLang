@@ -14,13 +14,13 @@ takes.
 
 | Topic | Decision |
 |-------|----------|
-| Type syntax | `(T1, T2) -> R`; `() -> R` for no parameters; `-> void` for no result; a parameter may have a mode, `(view Str, inout int) -> bool`; `->` is right-associative, and a function type is parenthesised to take a suffix (`((int) -> int)[3]`, `((int) -> int)?`) |
+| Type syntax | `(T1, T2) -> R`; `() -> R` for no parameters; `-> void` for no result; a parameter may have a mode, `(view Str, inout int) -> bool`; `->` is right-associative, and a function type is parenthesised to take a suffix (`[(int) -> int; 3]`, `((int) -> int)?`) |
 | Values | a lambda `fn(x: int) -> int { return x + 1; }`, or a named function used without calling it (`square`, `m::square`): a free function of the module or an import, a `static fn` (`Point::origin`), not a method, a constructor, a builtin or an uninstantiated generic |
 | Representation | a value held in place, 16 bytes: the address of its code, and the box of its *closure*, a reference-counted object holding the captures (null when there are none); copying one copies the code and shares the closure; it has no `==` (it is not `Equatable`); it is a `ValueType`, not an `Obj`, and has no `toString` or `hash`; an optional one is the same 16 bytes, `None` having no code |
 | Captures | a lambda copies, when it is made, each variable of the enclosing function it uses (an `int` is copied, an object or a `Str` is retained, a struct or a tuple is copied like an assignment); only a plain variable (a local or a by-value parameter) or a class method's `self` can be captured, never a `view` or `inout` name, a `view fn`'s `self` or a struct's `self`; inside the lambda a captured name is read-only |
 | Calls | `f(args)` where `f` is a variable or parameter of function type, `obj.f(args)` where `f` is a field of function type (and `self.f(args)`), and any other expression of function type called in place (`fs[0](1)`, `pair.0(x)`, `twice(g)(2)`), with the arguments checked and passed exactly as for the function's own parameters, modes included |
 | Nominal? | structural: two function types are the same when their parameter types, modes and result type are |
-| Generics | a function type may name type parameters (`fn map<T, U>(xs: view T[], f: (view T) -> U)`), and a function value is a type argument (`List<(int) -> int>`) |
+| Generics | a function type may name type parameters (`fn map<T, U>(xs: view [T], f: (view T) -> U)`), and a function value is a type argument (`List<(int) -> int>`) |
 | Optionals | `((int) -> int)?` is the same 16 bytes, `None` having no code; unwrapped with `match` like an optional object |
 | Modules | a function type crosses a module boundary in a signature or a field like any type; a function value made in one module is called in another through its code's address |
 | Not yet | borrowed results (`-> view T`) in a function type; methods as values (`p.shift` bound to `p`); generic lambdas; a lambda capturing a `view`, an `inout` or a struct's `self`; printing a function value |
@@ -35,10 +35,10 @@ lambda       ::= "fn" "(" paramList? ")" ( "->" typeAnnotation )? block
 
 `(int) -> bool` is a function type and `(int, Str)` a tuple type: after the
 closing `)`, `->` decides.  `(T)` alone stays an error (there are no
-parenthesised types) unless `T` is a function type: `((int) -> int)[3]` is an
+parenthesised types) unless `T` is a function type: `[(int) -> int; 3]` is an
 array of three functions, `((int) -> int)?` an optional function, and
-`(int) -> int[]` a function returning a slice-less error (its result is
-`int[]`, which is not a type a result may have).  The result of a function
+`(int) -> [int]` a function returning a slice-less error (its result is
+`[int]`, which is not a type a result may have).  The result of a function
 type is any type, `void` included (`(int) -> void` is the type of
 `fn log(n: int) { ... }`); `-> view T` and `-> inout T` are rejected.
 

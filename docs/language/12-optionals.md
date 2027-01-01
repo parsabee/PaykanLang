@@ -195,10 +195,10 @@ True
 - `None` has no type of its own: it takes the optional type its context expects. So
   `x = None;` is an error (`cannot infer the type of 'x' from None: write the optional it
   is, as in 'x: T? = None'`): write the type, as in `x: Task? = None;`. The same goes for
-  an array literal of `None` alone: `ts: Task?[8] = [None; 8]` needs its annotation.
+  an array literal of `None` alone: `ts: [Task?; 8] = [None; 8]` needs its annotation.
 - `None` is not an object. An `Obj`, the root class, is always an object of some class,
   and an `Obj?` is an optional like any other: an object, or `None`.
-- `T?[n]` is an array whose elements may be `None` ([Arrays](#arrays)); an array cannot
+- `[T?; n]` is an array whose elements may be `None` ([Arrays](#arrays)); an array cannot
   itself be optional.
 - Enums, tuples and structs have optionals too (`Direction?`, `(int, Str)?`, `Point?`),
   unwrapped with an arm naming the type: `d: Direction { ... }`. Such an optional holds its
@@ -244,7 +244,7 @@ impl Task {
 }
 
 class TaskList {
-  tasks: Task[8];
+  tasks: [Task; 8];
   count: int;
 
   fn add(title: Str) -> bool {
@@ -305,13 +305,13 @@ no task called 'walk the dog'
 
 - `T?` is written as a suffix and is allowed in every type position: variables, fields,
   parameters, return types, tuple elements, type arguments and array element types
-  (`Node?[3]`). A match arm names the type without the `?`.
+  (`[Node?; 3]`). A match arm names the type without the `?`.
 - Reference types (classes, `Str`), the primitives `int`, `float`, `bool`, `char` and
   the sized numeric types (`u8?`, `f32?`, …), enums, tuples, structs and function values
   (`((int) -> int)?`, see [Function Values Are Values](14-function-types.md#function-values-are-values))
   can be optional (see [Optional Primitives](#optional-primitives) and [Optional Enums,
   Tuples and Structs](#optional-enums-tuples-and-structs)). `void?`, a written `T??` and optional
-  fixed-size arrays (`int[3]?`) are rejected.
+  fixed-size arrays (`[int; 3]?`) are rejected.
 - `None` is the absent value of the optional its context expects, and of nothing else: it
   has no type of its own and is not an `Obj` (see [`None` and its
   context](#none-and-its-context)). A `T` converts to `T?` implicitly; a `T?` **never**
@@ -492,10 +492,10 @@ fn show(o: int?) -> Str {
   (see [Parsing a string](04-strings-and-conversions.md#parsing-a-string)).
 - A primitive widens to its optional implicitly (`x: int? = 5`). An `int` also widens to
   `float?`, after the usual `int` -> `float` promotion (`f: float? = 3`).
-- An `int?` does **not** convert to a `float?` (or any other optional). `int[2]` is not an
-  `int?[2]` either. An array or tuple literal still works where its elements need widening
-  (`xs: int?[2] = [1, 2]`, `p: (int?, Str) = (1, "a")`), and so does a conditional of
-  literals (`if c then (if d then [1] else [2]) else [None]` is an `int?[1]`), but
+- An `int?` does **not** convert to a `float?` (or any other optional). `[int; 2]` is not an
+  `[int?; 2]` either. An array or tuple literal still works where its elements need widening
+  (`xs: [int?; 2] = [1, 2]`, `p: (int?, Str) = (1, "a")`), and so does a conditional of
+  literals (`if c then (if d then [1] else [2]) else [None]` is an `[int?; 1]`), but
   destructuring does not widen:
   `a: int?, s: Str = (1, "a")` is an error. See [Literals take their destination's
   types](#literals-take-their-destinations-types) for `None` and mixed elements.
@@ -539,7 +539,7 @@ They work as an optional primitive does: a present value widens implicitly
 (`p: Point? = Point(1, 2)`), `None` is absent, `== None` / `!= None` test it, two of the
 same type are equal when both are `None` or both are present and `==`, and a `match`
 unwraps one with an arm naming the inner type (`q: Point`, `t: (int, Str)`, `s: Suit`)
-plus `None`. They can be fields (`None` in a new object), array elements (`Point?[2]`),
+plus `None`. They can be fields (`None` in a new object), array elements (`[Point?; 2]`),
 tuple elements, parameters, results and ternary branches (`if c then p else None`). An
 optional tuple, struct or enum prints `None` or the value's text (an enum's is its variant's
 name).
@@ -553,7 +553,7 @@ struct Point { x: int; y: int; }
 fn find(n: int) -> Point? { return if n > 0 then Point(n, n * 2) else None; }
 
 fn main() -> int {
-  let ps: Point?[2] = [find(3), find(0)];
+  let ps: [Point?; 2] = [find(3), find(0)];
   io::println(ps[0].toString() + " " + ps[1].toString());
   io::println(ps[0] == find(3));
   let t: (int, Str)? = (2, "two");
@@ -592,24 +592,24 @@ Assigning `None` to an optional field releases whatever it held.
 
 ## Arrays
 
-An **array of optionals**, `Node?[n]`, may hold `None` in any slot: `xs[i] = None` works,
+An **array of optionals**, `[Node?; n]`, may hold `None` in any slot: `xs[i] = None` works,
 `xs[i]` is a `Node?`, and the array releases only its present elements. An array itself
-may be optional (`int[3]?`): held in place, as a tuple's optional is, and unwrapped by an
-arm naming the array's type (`v: int[3]`).
+may be optional (`[int; 3]?`): held in place, as a tuple's optional is, and unwrapped by an
+arm naming the array's type (`v: [int; 3]`).
 
 ```pkn
-xs: Node?[2] = [None, Node(1)];
+xs: [Node?; 2] = [None, Node(1)];
 xs[0] = Node(2);
 xs[1] = None;
 match xs[0] { n: Node { … } None { … } }
 ```
 
 An array literal containing `None` takes its destination's element type
-(`xs: Node?[2] = [None, move n]`, and `slots: Node?[8] = [None; 8]` is eight empty slots).
+(`xs: [Node?; 2] = [None, move n]`, and `slots: [Node?; 8] = [None; 8]` is eight empty slots).
 Without a declared destination its `None` elements are the absent value of the other
-elements' common type: `xs = [None, Node(1)]` is a `Node?[2]`, `xs = [None, move n]` with
-`n: Node?` too, `[1, None, 3]` is an `int?[3]`, and `[None, f()]` with `f() -> int ! E` an
-`(int ! E)?[2]`. A literal of `None` alone (`[None,
+elements' common type: `xs = [None, Node(1)]` is a `[Node?; 2]`, `xs = [None, move n]` with
+`n: Node?` too, `[1, None, 3]` is an `[int?; 3]`, and `[None, f()]` with `f() -> int ! E` an
+`[(int ! E)?; 2]`. A literal of `None` alone (`[None,
 None]`, `[None; 8]`) has no element type, also as an element of another literal
 (`[[None, None], [None, Node(1)]]`): annotate the variable.
 
@@ -625,19 +625,19 @@ element types where its own elements need them, including in nested literals:
 a: (int?, Str) = (None, "a");             // None takes the slot's int?
 b: (Node?, int) = (None, 1);              // ... or Node?
 nb: int? = None;
-tbl: (Str, int?)[3] = [("a", 1), ("b", nb), ("c", None)];   // int and int? elements
-nodes: Node?[2] = [Node(1), None];
-nested: (Str, (int?, Node?))[1] = [("a", (1, None))];
+tbl: [(Str, int?); 3] = [("a", 1), ("b", nb), ("c", None)];   // int and int? elements
+nodes: [Node?; 2] = [Node(1), None];
+nested: [(Str, (int?, Node?)); 1] = [("a", (1, None))];
 ```
 
 A literal still has to fit: `(None, "a")` is not an `(int, Str)`, and
-`[("a", 1), ("b", nb)]` is not a `(Str, int)[2]` ("array literal element of type '(Str, int?)'
-does not match the element type '(Str, int)' of '(Str, int)[2]'"). There is no promotion inside a tuple
+`[("a", 1), ("b", nb)]` is not a `[(Str, int); 2]` ("array literal element of type '(Str, int?)'
+does not match the element type '(Str, int)' of '[(Str, int); 2]'"). There is no promotion inside a tuple
 literal either (`(1, 2)` is not a `(float, int)`). Where there is no destination the
 elements of an array literal join on their own (a `None` among them aside, see
 [Arrays](#arrays)), part by part, as a conditional's arms do: a `None` part beside a `T` part,
-or a `T?` part beside a `T` one, is a `T?` part (`[(None, 1), (Node(1), 2)]` is a `(Node?,
-int)[2]`, and `if c then (None, "c") else (5, "d")` an `(int?, Str)`), though a place's `T`
+or a `T?` part beside a `T` one, is a `T?` part (`[(None, 1), (Node(1), 2)]` is a `[(Node?,
+int); 2]`, and `if c then (None, "c") else (5, "d")` an `(int?, Str)`), though a place's `T`
 part does not become a `T?` one. A tuple literal's `None` with nothing beside it has no type:
 `t = (None, 1)` is an error (`cannot infer the type of 't' from '(None, int)': ...`), so
 write `t: (Node?, int) = (None, 1)`.
@@ -687,7 +687,7 @@ A `T?` of a reference type costs nothing extra: it is the same reference to a
 reference-counted object as a `T`, with a null reference meaning `None`. An optional
 primitive is a value, the primitive and a presence flag: it allocates nothing and is never
 counted. An optional enum, tuple or struct is a value held in place in the same way, and an
-optional function value is the function value's 16 bytes. An `int?[3]` holds its elements inline.
+optional function value is the function value's 16 bytes. An `[int?; 3]` holds its elements inline.
 Retaining, releasing and destroying an absent optional are no-ops. See [Memory](16-memory.md).
 
 ---
@@ -711,7 +711,7 @@ Retaining, releasing and destroying an absent optional are no-ops. See [Memory](
 | `None is not a value of type 'T': it is the absent value of an optional ('T?')` | `None` where a `T` that is no optional is expected, `Obj` included (declaration, assignment, argument, return, field or array store) |
 | `cannot infer the type of 'x' from None: write the optional it is, as in 'x: T? = None'` | `x = None;`, or a conditional of two `None`s, declaring a variable with no type |
 | `cannot infer the type of 't' from '(None, int)': a None takes the type of the optional it flows into, so write the variable's type` | a literal holding `None` declaring a variable with no type |
-| `an array literal of None alone has no element type: write the array's type, as in 'xs: T?[2] = ...'` | `[None, None]`, `[None; n]` with no declared destination |
+| `an array literal of None alone has no element type: write the array's type, as in 'xs: [T?; 2] = ...'` | `[None, None]`, `[None; n]` with no declared destination |
 | `cannot infer the array's element type from '(None, int)': a None takes the type of the optional it flows into, so write the array's type` | `[(None, 1), (None, 2)]` with no declared destination |
 | `cannot destructure a value of type '(None, int)': a None has no type until a slot of an optional type takes it, and a destructuring stores each element as it is; assign the None on its own` | `a, b = (None, 1);`, with the targets' types written too |
 | `cannot call 'clone' on None: it is the absent value of an optional, and no value until a slot of an optional type takes it` | a method call on `None` (or `cannot move None: ...` for `move None`) |

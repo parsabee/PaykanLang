@@ -822,26 +822,6 @@ double PaykanAtomic_fexchange(PaykanObject *cell, double value);
 int64_t PaykanAtomic_fcompare_exchange(PaykanObject *cell, double *expected,
                                        double desired);
 
-/// `atomic T[n]`: one object of @p len atomic elements, all zero, used by
-/// element (docs/design/concurrency.md, "`atomic`").  An index out of range
-/// stops the program.
-PaykanShared *PaykanAtomicArray_new(int64_t len, int64_t kind);
-PaykanShared *PaykanAtomicArray_clone(PaykanObject *array);
-int64_t PaykanAtomicArray_load(PaykanObject *array, int64_t i);
-void PaykanAtomicArray_store(PaykanObject *array, int64_t i, int64_t value);
-int64_t PaykanAtomicArray_add(PaykanObject *array, int64_t i, int64_t delta);
-int64_t PaykanAtomicArray_exchange(PaykanObject *array, int64_t i,
-                                   int64_t value);
-int64_t PaykanAtomicArray_compare_exchange(PaykanObject *array, int64_t i,
-                                           int64_t *expected, int64_t desired);
-double PaykanAtomicArray_fload(PaykanObject *array, int64_t i);
-void PaykanAtomicArray_fstore(PaykanObject *array, int64_t i, double value);
-double PaykanAtomicArray_fadd(PaykanObject *array, int64_t i, double delta);
-double PaykanAtomicArray_fexchange(PaykanObject *array, int64_t i,
-                                   double value);
-int64_t PaykanAtomicArray_fcompare_exchange(PaykanObject *array, int64_t i,
-                                            double *expected, double desired);
-
 // -- Mutex (the concurrency prototype, docs/design/concurrency.md)
 //
 // `mutex T`: one heap cell holding an object's box behind a mutex, reached
@@ -1052,7 +1032,7 @@ void Paykan_flush(void);
 
 // -- Program arguments
 //
-// `fn main(args: view Str[])` is passed a slice of the program's arguments:
+// `fn main(args: view [Str])` is passed a slice of the program's arguments:
 // one string per argv entry, or none for a program the plugin host runs
 // with no arguments (it starts it with one empty argv[0], as not every
 // system starts a program with argc == 0, and says so in a private

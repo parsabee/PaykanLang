@@ -7,7 +7,7 @@
 //            (`_` skips an element), element-wise `==` / `!=`, `toString`
 //            rendering `(1, a)`, a tuple meeting a `T is Showable` bound, and
 //            covariant elements (`(int, Str)` where `(int, Obj)` is expected).
-// A tuple is a value held in place, like `T[n]`: its elements sit side by side
+// A tuple is a value held in place, like `[T; n]`: its elements sit side by side
 // in the variable, field or array slot that holds it.  A tuple with a
 // move-only element (a `Str`, a unique reference) is itself moved, not copied;
 // `t.clone()` copies its elements (a `shared` reference in it is retained once
@@ -85,7 +85,7 @@ fn main() -> int {
   io::println(nested.1.1.1);                  // y
 
   // Arrays of tuples.
-  pairs: (int, Str)[3] = [(1, "one"), (2, "two"), (0, "")];
+  pairs: [(int, Str); 3] = [(1, "one"), (2, "two"), (0, "")];
   pairs[2] = (3, "three");                // an element replaced by a new tuple
   io::println(pairs[2].1);                    // three
   io::println(Str(pairs.len() + pairs[1].0));  // 5
@@ -112,7 +112,7 @@ fn main() -> int {
   io::println(m.1 + a.1);                     // sreset
 
   // Filled arrays, generic type arguments and `Showable`.
-  let keys: (int, Str)[3] = [(0, "k"); 3];
+  let keys: [(int, Str); 3] = [(0, "k"); 3];
   io::println(keys[2]);                       // (0, k)
   let bx = Box<(Str, int)>(("seven", 7));
   io::println(bx.get());                      // (seven, 7)
