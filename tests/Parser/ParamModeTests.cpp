@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// Parser tests: `view` and `inout` parameters and locals.  The keywords may
+// Parser tests: `view` and `edit` parameters and locals.  The keywords may
 // mark the type of a parameter of a function, a method or a constructor
-// (`n: inout int`) or of a local borrow (`x: view = e;`), and nothing else.
+// (`n: edit int`) or of a local borrow (`x: view = e;`), and nothing else.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -29,10 +29,10 @@ std::string parseErrors(const std::string &source) {
 
 TEST(ParamMode, ModesOnFunctionsMethodsAndConstructors) {
   auto [ok, driver] = parse(R"(
-    fn scale(x: inout float, by: view float, n: int) { }
+    fn scale(x: edit float, by: view float, n: int) { }
     class Counter {
       n: int;
-      fn add(to: inout int, k: view int) -> int { return k; }
+      fn add(to: edit int, k: view int) -> int { return k; }
     }
 
     impl Counter {
@@ -43,11 +43,11 @@ TEST(ParamMode, ModesOnFunctionsMethodsAndConstructors) {
   ASSERT_TRUE(ok);
   std::string ast = dumpAST(*driver);
   // The AST printer shows the parameters that have a mode.
-  EXPECT_NE(ast.find("FuncDecl <2:5-2:57> 'scale' inout 'x' view 'by'\n"),
+  EXPECT_NE(ast.find("FuncDecl <2:5-2:56> 'scale' edit 'x' view 'by'\n"),
             std::string::npos)
       << ast;
   EXPECT_NE(ast.find("'__init__' view 'start'\n"), std::string::npos) << ast;
-  EXPECT_NE(ast.find("'add' inout 'to' view 'k' ->\n"), std::string::npos)
+  EXPECT_NE(ast.find("'add' edit 'to' view 'k' ->\n"), std::string::npos)
       << ast;
   const auto &params = driver->getRoot()->getFuncDecls()[0]->getParams();
   ASSERT_EQ(params.size(), 3u);
@@ -56,21 +56,21 @@ TEST(ParamMode, ModesOnFunctionsMethodsAndConstructors) {
   EXPECT_EQ(params[2].Mode, paykan::ast::ParamMode::Value);
 }
 
-// `view` and `inout` are reserved, and only mark the type of a parameter, a
+// `view` and `edit` are reserved, and only mark the type of a parameter, a
 // local or a result.  There is no call-site marking.
 TEST(ParamMode, KeywordsOnlyMarkAParameterType) {
   const char *const cases[] = {
-      "fn main() -> int { return inout; }",
+      "fn main() -> int { return edit; }",
       "fn main() -> int { view: int = 1; return 0; }",
-      "fn main() -> int { x: int = inout 1; return 0; }",
-      "fn bump(n: inout int) { }\nfn main() -> int { bump(inout k); }",
-      "fn f(x: int inout) { }\nfn main() -> int { return 0; }",
-      "fn f(x: inout view int) { }\nfn main() -> int { return 0; }",
-      "fn f() -> int inout { return 0; }\nfn main() -> int { return 0; }",
-      "fn inout() { }\nfn main() -> int { return 0; }",
+      "fn main() -> int { x: int = edit 1; return 0; }",
+      "fn bump(n: edit int) { }\nfn main() -> int { bump(edit k); }",
+      "fn f(x: int edit) { }\nfn main() -> int { return 0; }",
+      "fn f(x: edit view int) { }\nfn main() -> int { return 0; }",
+      "fn f() -> int edit { return 0; }\nfn main() -> int { return 0; }",
+      "fn edit() { }\nfn main() -> int { return 0; }",
       "fn f(view: int) { }\nfn main() -> int { return 0; }",
-      "class C { inout n: int; }\nfn main() -> int { return 0; }",
-      "class C { n: inout int; }\nfn main() -> int { return 0; }",
+      "class C { edit n: int; }\nfn main() -> int { return 0; }",
+      "class C { n: edit int; }\nfn main() -> int { return 0; }",
       "class C { n: int; }\nfn main() -> int { return C().view; }",
   };
   for (const char *src : cases) {
@@ -80,17 +80,17 @@ TEST(ParamMode, KeywordsOnlyMarkAParameterType) {
   if (testFrontend() != "recursive-descent")
     return; // the wording of a syntax error is the frontend's
   EXPECT_NE(parseErrors(cases[0]).find(
-                "error: unexpected 'inout'; expected an expression ('inout' "
+                "error: unexpected 'edit'; expected an expression ('edit' "
                 "only marks the type of a parameter or a local: 'fn f(x: "
-                "inout int)', 'y: inout = x;')"),
+                "edit int)', 'y: edit = x;')"),
             std::string::npos);
-  EXPECT_NE(parseErrors(cases[10]).find("error: unexpected 'inout'; expected "
-                                        "a type ('inout' only marks the type "
+  EXPECT_NE(parseErrors(cases[10]).find("error: unexpected 'edit'; expected "
+                                        "a type ('edit' only marks the type "
                                         "of a parameter or a local"),
             std::string::npos);
-  EXPECT_NE(parseErrors(cases[9]).find("unexpected 'inout'; expected a field "
+  EXPECT_NE(parseErrors(cases[9]).find("unexpected 'edit'; expected a field "
                                        "('name: Type;') or a method ('fn') "
-                                       "in the class body ('inout' only"),
+                                       "in the class body ('edit' only"),
             std::string::npos);
 }
 
@@ -98,12 +98,12 @@ TEST(ParamMode, KeywordsOnlyMarkAParameterType) {
 // the parameter rewritten.
 TEST(ParamMode, ModeBeforeTheNameShowsTheFix) {
   const char *const cases[][2] = {
-      {"fn f(inout x: int) { }", "write 'x: inout int'"},
+      {"fn f(edit x: int) { }", "write 'x: edit int'"},
       {"fn f(n: int, view p: Point) { }", "write 'p: view Point'"},
       {"fn f(view xs: [int]) { }", "write 'xs: view [int]'"},
-      {"class C;\nimpl C { fn __init__(inout s: int) { } }",
-       "write 's: inout int'"},
-      {"fn f(inout) { }", "write 'x: inout int'"},
+      {"class C;\nimpl C { fn __init__(edit s: int) { } }",
+       "write 's: edit int'"},
+      {"fn f(edit) { }", "write 'x: edit int'"},
   };
   for (const auto &c : cases) {
     std::string src = std::string("class Point { x: int; }\n") + c[0] +
@@ -123,22 +123,21 @@ TEST(ParamMode, ModeBeforeTheNameShowsTheFix) {
 
 // -- Local borrows
 
-// `x: view = e;` and `x: inout = p;`, with the type left off or written.
+// `x: view = e;` and `x: edit = p;`, with the type left off or written.
 TEST(LocalBorrow, Declarations) {
   auto [ok, driver] = parse(R"(fn main() -> int {
   k = 1;
   v: view = k + 1;
   w: view int = k;
-  i: inout = k;
-  j: inout int = k;
+  i: edit = k;
+  j: edit int = k;
   return 0;
 })");
   ASSERT_TRUE(ok);
   std::string ast = dumpAST(*driver);
   for (const char *decl :
        {"VarDecl <3:3-3:18> 'v' view\n", "VarDecl <4:3-4:18> 'w' view type\n",
-        "VarDecl <5:3-5:15> 'i' inout\n",
-        "VarDecl <6:3-6:19> 'j' inout type\n"})
+        "VarDecl <5:3-5:14> 'i' edit\n", "VarDecl <6:3-6:18> 'j' edit type\n"})
     EXPECT_NE(ast.find(decl), std::string::npos) << decl << "\n" << ast;
 }
 
@@ -147,14 +146,14 @@ TEST(LocalBorrow, Declarations) {
 TEST(LocalBorrow, Errors) {
   const char *const cases[][2] = {
       {"x: view;", "(a 'view' local needs an initial value)"},
-      {"x: inout int;", "(an 'inout' local needs an initial value)"},
+      {"x: edit int;", "(an 'edit' local needs an initial value)"},
       {"a: view int, b = (1, 2);", "a destructuring target cannot be 'view'"},
       {"let x: view = 1;", "a local borrow cannot be 'let': a 'view' local "
                            "always names what it was given"},
       {"view x = 1;", "'view' goes after the colon, before the type: write "
                       "'x: view = ...'"},
-      {"inout x: float = y;", "'inout' goes after the colon, before the "
-                              "type: write 'x: inout float = ...'"},
+      {"edit x: float = y;", "'edit' goes after the colon, before the "
+                             "type: write 'x: edit float = ...'"},
   };
   for (const auto &c : cases) {
     std::string src =
@@ -201,18 +200,20 @@ TEST(ViewFn, MarksAMethod) {
     return;
   EXPECT_NE(parseErrors("fn main() -> int { return view; }")
                 .find("('view' only marks the type of a parameter or a local: "
-                      "'fn f(x: view int)', 'y: view = x;'; or a method that "
-                      "does not change 'self': 'view fn len()')"),
+                      "'fn f(x: view int)', 'y: view = x;'; a 'shared' or "
+                      "'weak' reference that only reads: 'shared view Node'; "
+                      "or a method that does not change 'self': 'view fn "
+                      "len()')"),
             std::string::npos);
 }
 
 // A `match` arm's binding may borrow the subject, `n: view T` or
-// `n: inout T`; written before the name, the mode's error shows the fix.
+// `n: edit T`; written before the name, the mode's error shows the fix.
 TEST(MatchArm, Modes) {
   auto [ok, driver] = parse(R"(fn main() -> int {
   match a {
     d: view Dog { }
-    c: inout Cat { }
+    c: edit Cat { }
     b: Bird { }
     _ { }
   }
@@ -228,7 +229,7 @@ TEST(MatchArm, Modes) {
   EXPECT_EQ(arms[2]->getMode(), ast::ParamMode::Value);
   std::string dump = dumpAST(*driver);
   for (const char *arm :
-       {"MatchArm binding='d' view\n", "MatchArm binding='c' inout\n",
+       {"MatchArm binding='d' view\n", "MatchArm binding='c' edit\n",
         "MatchArm binding='b'\n"})
     EXPECT_NE(dump.find(arm), std::string::npos) << arm << "\n" << dump;
 
@@ -237,8 +238,8 @@ TEST(MatchArm, Modes) {
   const char *const cases[][2] = {
       {"view d: Dog { }", "'view' goes after the colon, before the type: "
                           "write 'd: view Dog'"},
-      {"inout d: Box<Dog> { }", "'inout' goes after the colon, before the "
-                                "type: write 'd: inout Box<Dog>'"},
+      {"edit d: Box<Dog> { }", "'edit' goes after the colon, before the "
+                               "type: write 'd: edit Box<Dog>'"},
   };
   for (const auto &c : cases) {
     std::string src =
@@ -256,7 +257,7 @@ TEST(MatchArm, Modes) {
 TEST(MatchArm, OneArmAfterAs) {
   auto [ok, driver] = parse(R"(fn main() -> int {
   match s as str: view Str { }
-  match t as n: inout int { }
+  match t as n: edit int { }
   match v as b: B { }
   match st as Waiting { }
   match r as ! e: Bad { }
@@ -315,10 +316,10 @@ TEST(MatchArm, OneArmErrors) {
 }
 
 // A result may be a borrow, written where its type goes: `-> view T` or
-// `-> inout T`.
+// `-> edit T`.
 TEST(BorrowedResult, Syntax) {
   auto [ok, driver] = parse(R"(fn f(a: view Str) -> view Str { return a; }
-fn g(n: inout int) -> inout int { return n; }
+fn g(n: edit int) -> edit int { return n; }
 fn h() -> int { return 0; }
 fn main() -> int { return 0; }
 )");
@@ -330,6 +331,6 @@ fn main() -> int { return 0; }
   EXPECT_EQ(fns[2]->getResultMode(), ast::ParamMode::Value);
   std::string dump = dumpAST(*driver);
   for (const char *fn :
-       {"'f' view 'a' -> view\n", "'g' inout 'n' -> inout\n", "'h' ->\n"})
+       {"'f' view 'a' -> view\n", "'g' edit 'n' -> edit\n", "'h' ->\n"})
     EXPECT_NE(dump.find(fn), std::string::npos) << fn << "\n" << dump;
 }

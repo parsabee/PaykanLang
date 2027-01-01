@@ -131,7 +131,7 @@ You use a built-in trait every time you print: `io::println` is declared
   [ValueType](#valuetype)).
 - The built-in trait `Copyable` has no methods and is never implemented: a type is
   Copyable by what it holds. A number, `bool`, `char`, a `shared` reference (`shared T` or
-  `shared mutable T`) and an `atomic` or `mutex` handle of an object are, and so are a
+  `shared view T`) and an `atomic` or `mutex` handle of an object are, and so are a
   struct, a tuple, a fixed-size array, an optional and an enum of such parts, and a
   function value (its copies share its closure); a unique reference, a `Str`, a container,
   an `atomic` cell and a task are not. `T is Copyable`
@@ -187,11 +187,11 @@ impl Same for A {
 
 A requirement is met by the method of the same name. Its signature must be the trait's,
 with `Self` and the trait's type parameters replaced. That covers the parameter and
-result types and their forms, the `view` / `inout` modes, and whether it is a `view fn`.
+result types and their forms, the `view` / `edit` modes, and whether it is a `view fn`.
 A call through a bound hands and holds each part as the requirement declares it, so a
-method meets `fn take(x: shared Node)` only with a `shared Node` parameter, as an
+method meets `fn take(x: shared view Node)` only with a `shared view Node` parameter, as an
 [override](19-concurrency.md#qualifiers-in-a-type) takes its base's forms (`'fn take(Node)
--> void' of class 'K' does not match 'fn take(shared Node) -> void' of trait 'T'`). An `impl ... for`
+-> void' of class 'K' does not match 'fn take(shared view Node) -> void' of trait 'T'`). An `impl ... for`
 block holds only the methods its trait requires, and no `static fn`. No requirement has
 type parameters of its own, so a [generic method](13-generics.md#generic-methods) meets
 none, and none goes in an `impl ... for` block.
@@ -210,7 +210,7 @@ an unknown type, a template given the wrong number of type arguments, or a form 
 wrong whatever the parameter is (`o: atomic (Q, int)`: `'atomic' qualifies a reference;
 '(Q, int)' is a value: box it ('mem::Box<(Q, int)>') to share what it holds`). `Self` is a
 class or a struct, so `o: atomic (Self, int)` is one, and so is a qualifier written on a
-borrow (`f: (view shared Q) -> int`), whatever the argument is. So is an error set that names a parameter, names a member
+borrow (`f: (view shared view Q) -> int`), whatever the argument is. So is an error set that names a parameter, names a member
 twice or holds two related ones (`-> Q ! Base | Sub`, or `Base | W<Q>` with `class W<T>
 extn Base`). Members that only a block's arguments make one (`-> int ! V<int> | V<Q>` for
 `impl Two<int> for C`) are that block's error, and so is a member whose own bound they break
@@ -819,7 +819,7 @@ The standard library's `memory::Box<T is ValueType>` holds one in a shared objec
 `Copyable` is a built-in trait with no methods, of the types a program may copy freely
 ([Ownership transfers](16-memory.md#ownership-transfers)). It is structural: a type is
 Copyable by what it holds, and no `impl` block gives it. A number, `bool`, `char`, a
-`shared` reference (`shared T` or `shared mutable T`) and an `atomic` or
+`shared` reference (`shared T` or `shared view T`) and an `atomic` or
 `mutex` handle of an object are Copyable, and so are a struct, a tuple, a fixed-size array
 and an
 optional whose every part is (a struct's `shared` field counts), and an enum whose every
@@ -844,7 +844,7 @@ class Node {
 }
 
 struct Ref {
-  n: shared mutable Node;
+  n: shared Node;
 }
 
 fn twice<T is Copyable>(v: T) -> (T, T) { return (v, v); }
@@ -852,8 +852,8 @@ fn twice<T is Copyable>(v: T) -> (T, T) { return (v, v); }
 fn main() -> int {
   let p = twice(Point(1, 2));
   let n = twice(3);
-  let s: shared mutable Node = Node(7);
-  let both = twice(s);                // twice<shared mutable Node>: a shared reference
+  let s: shared Node = Node(7);
+  let both = twice(s);                // twice<shared Node>: a shared reference
   let pair = twice(Ref(s));           // a struct of a shared reference is Copyable
   s.id = 8;                           // the one node, seen through every copy
   io::println(Str(p.0.x + p.1.y) + " " + Str(n.0 + n.1));
@@ -898,8 +898,8 @@ Error:
 ```
 
 A qualifier is part of a type argument ([Qualifiers in a
-type](19-concurrency.md#qualifiers-in-a-type)), so `twice(s)` with `s: shared mutable Node`
-binds `T` to `shared mutable Node`, which is Copyable: its copies are the same node, as the
+type](19-concurrency.md#qualifiers-in-a-type)), so `twice(s)` with `s: shared Node`
+binds `T` to `shared Node`, which is Copyable: its copies are the same node, as the
 copies of `Ref` are. A value that is not Copyable flows into an owning slot only by `move`,
 by `clone()` or to a borrow ([Ownership transfers](16-memory.md#ownership-transfers)).
 A template that copies its `T` without the bound is reported at the template, even if it
@@ -920,7 +920,7 @@ one owner, which a variable takes as it takes a temporary (`m = n.clone();`).
 
 - Every Copyable type is Cloneable: its clone is the copy. So a template bounded by
   `T is Cloneable` takes numbers and `shared` references as well as `Str`: a `T` whose
-  argument is `shared Node` clones to the same node. A variable declared `shared Node` is
+  argument is `shared view Node` clones to the same node. A variable declared `shared view Node` is
   cloned by its class, into a new unique object
   ([Qualifiers in a type](19-concurrency.md#qualifiers-in-a-type)).
 - `Str` is Cloneable: `s.clone()` is a new string with the same text.
@@ -968,7 +968,7 @@ class Tag is Cloneable {
 class Note is Cloneable {
   text: Str;
   tag: Tag;
-  owner: shared mutable Tag;
+  owner: shared Tag;
 }
 
 fn twoOf<T is Cloneable>(v: view T) -> (T, T) { return (v.clone(), v.clone()); }
@@ -977,7 +977,7 @@ fn main() -> int {
   let s = "text";
   let t = s.clone();                      // a new string: s is still s
   let pair = twoOf((1, "one"));           // a tuple of Cloneable parts
-  let owner: shared mutable Tag = Tag("me");
+  let owner: shared Tag = Tag("me");
   let a = Note("a", Tag("todo"), owner);
   let b = a.clone();                      // the derived clone
   a.tag.label = "done";                   // b's tag is its own
@@ -1003,7 +1003,7 @@ Circle extn Shape is Cloneable { ... }`) or written in an `impl Cloneable for` b
 and returns its own class (`view fn clone() -> Circle`); one without is an error, rather
 than a clone that would make an object of the superclass. The error that rejects a copy of
 a Cloneable value offers the clone (`cannot copy 's' (a unique 'Str'); write 'move s' to
-transfer it, 's.clone()' to copy it, or declare it 'shared Str'`).
+transfer it, 's.clone()' to copy it, or declare it 'shared view Str'`).
 
 ```pkn
 class Node {
@@ -1115,7 +1115,7 @@ Error:
 ```
 
 A type argument that is not Sendable is refused where the instance is asked for: `await
-total(move xs)` with `xs` a `cl::List<shared Node>` is `'shared Node' does not implement
+total(move xs)` with `xs` a `cl::List<shared view Node>` is `'shared view Node' does not implement
 trait 'Sendable', which 'total' requires of 'T': a 'shared' reference is aliased on its own
 thread`. A method that sends the type's `T` can instead go in a conditional `impl` block,
 `impl Box<T is Sendable> { ... }`, which only the instances that meet the bound have.
@@ -1175,7 +1175,7 @@ The trait has no method a bound can call (`__deinit__` is never called by name),
 block implements it: `impl Deinitializable for C` is `'Deinitializable' is built in: every
 class is Deinitializable, by the '__deinit__' it declares or by none, and a struct that
 declares one; it cannot be implemented`. As a bound, `T is Deinitializable` takes `Node`,
-`shared Node`, `Str` and a struct with a `__deinit__`, and not `int` or a plain struct.
+`shared view Node`, `Str` and a struct with a `__deinit__`, and not `int` or a plain struct.
 
 ## Semantic Checks
 

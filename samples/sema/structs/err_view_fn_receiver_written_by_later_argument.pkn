@@ -1,4 +1,4 @@
-// ERROR: 'counter' is the receiver of 'view fn get'; an argument of 'get' cannot pass it to 'inout' parameter 'c' of 'bumpCounter'
+// ERROR: 'counter' is the receiver of 'view fn get'; an argument of 'get' cannot pass it to 'edit' parameter 'c' of 'bumpCounter'
 // The receiver of a struct's `view fn` is borrowed until the method runs,
 // so a call in its arguments cannot write it
 // (docs/language/03-functions.md, "Exclusivity").
@@ -10,7 +10,7 @@ impl Counter {
   view fn get(x: int) -> int => self.k;
 }
 
-fn bumpCounter(c: inout Counter) -> int {
+fn bumpCounter(c: edit Counter) -> int {
   c = Counter(9);
   return 0;
 }

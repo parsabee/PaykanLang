@@ -456,12 +456,12 @@ TEST(Leak, CallRootedNestedMemberChain) {
 // Acquiring a BORROWED field box for a new owner must retain it, not steal
 // it: the field slot keeps its own reference, and stealing used to release
 // the same box one time too many (heap corruption).  The fields are
-// `shared Str`, so a read of one is a copy of the reference.
+// `shared view Str`, so a read of one is a copy of the reference.
 
 TEST(Leak, MemberReadIntoImplicitVarRetains) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    class H { a: shared Str;
+    class H { a: shared view Str;
     }
 
     impl H {
@@ -482,7 +482,7 @@ TEST(Leak, MemberReadIntoImplicitVarRetains) {
 TEST(Leak, MemberReadRebindAndFieldToField) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    class H { a: shared Str;
+    class H { a: shared view Str;
     }
 
     impl H {
@@ -491,7 +491,7 @@ TEST(Leak, MemberReadRebindAndFieldToField) {
     fn main() -> int {
       h: H = H("one");
       h2: H = H("two");
-      x: shared Str = "seed";
+      x: shared view Str = "seed";
       x = h.a;      // rebind an owned var to a borrowed field box
       h2.a = h.a;   // field-to-field assignment (borrowed RHS)
       io::println(x);

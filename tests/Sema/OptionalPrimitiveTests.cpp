@@ -105,7 +105,7 @@ TEST(OptionalPrimitive, NotAnObj) {
 
 // A `view T` reads as a `view T?`: passed to a `view T?` parameter or bound
 // to a `view T?` local, as a value that is not a `view` is (#474).  An
-// `inout` one is not, as it could write a None back.
+// `edit` one is not, as it could write a None back.
 TEST(OptionalPrimitive, AViewReadsAsAnOptional) {
   expectOk(R"(
     class N;
@@ -138,19 +138,19 @@ TEST(OptionalPrimitive, AViewReadsAsAnOptional) {
     }
   )");
   expectError(R"(
-    fn take(o: inout int?) { o = None; }
-    fn pass(v: inout int) { take(v); }
+    fn take(o: edit int?) { o = None; }
+    fn pass(v: edit int) { take(v); }
     fn main() -> int { return 0; }
   )",
-              "argument 1 of 'take' has type 'int', but 'inout' parameter 'o' "
+              "argument 1 of 'take' has type 'int', but 'edit' parameter 'o' "
               "has type 'int?'");
   expectError(R"(
     class N;
     impl N { fn __init__() { } }
-    fn pass(n: view N) { m: inout N? = n; }
+    fn pass(n: view N) { m: edit N? = n; }
     fn main() -> int { return 0; }
   )",
-              "'inout' local 'm' has type 'N?', but what it names has type "
+              "'edit' local 'm' has type 'N?', but what it names has type "
               "'N'");
 }
 

@@ -367,7 +367,7 @@ TEST(Traits, AggregatesOfShowPartsShow) {
       view fn toString() -> Str { return "h" + Str(self.f(1)); }
     }
     impl Handler { fn __init__() { self.f = fn(x: int) => x + 1; } }
-    struct P { x: int; h: shared Handler; }
+    struct P { x: int; h: shared view Handler; }
     struct Q { p: P; at: (float, char?); }
     enum E { A(q: Q), B(n: int?), N }
     enum Maybe<X> { Just(v: X), Nothing }

@@ -18,12 +18,11 @@ class Holder {
 
 fn reads(c: view cells::Cell<Str>) -> Str => c.v + Str(c.size());
 
-fn replaces(c: inout cells::Cell<Str>) -> Str => c.v + Str(c.put("new" + "!"));
+fn replaces(c: edit cells::Cell<Str>) -> Str => c.v + Str(c.put("new" + "!"));
 
 fn readsSlot(h: view Holder) -> Str => h.slot.v + Str(h.slot.size());
 
-fn setsSlot(h: inout Holder)
-            -> Str => h.slot.v + Str(h.slot.set("other" + "?"));
+fn setsSlot(h: edit Holder) -> Str => h.slot.v + Str(h.slot.set("other" + "?"));
 
 fn main() -> int {
   c = cells::cellOf("old" + "?");

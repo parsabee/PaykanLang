@@ -30,8 +30,8 @@ fn writeSource(path: view Str) -> ! err::Status {
   // the File destroyed when the function returns -> fclose -> data flushed
 }
 
-// Reading and writing change a file, so each is taken `inout`.
-fn copy(inFile: inout io::File, outFile: inout io::File) -> ! err::Status {
+// Reading and writing change a file, so each is taken `edit`.
+fn copy(inFile: edit io::File, outFile: edit io::File) -> ! err::Status {
   while True {
     match inFile.readln() {
       line: Str { try outFile.write(line); }

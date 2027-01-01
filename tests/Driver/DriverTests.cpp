@@ -638,8 +638,8 @@ TEST(Driver, EntryPointIsCheckedWithASourceLocation) {
       {"fn main() -> Str { return \"\"; }\n", must + "'fn main() -> Str'", 1},
       {"fn main(n: int) -> int { return n; }\n", must + "'fn main(int) -> int'",
        1},
-      {"fn main(args: inout [Str]) -> int { return 0; }\n",
-       must + "'fn main(inout [Str]) -> int'", 1},
+      {"fn main(args: edit [Str]) -> int { return 0; }\n",
+       must + "'fn main(edit [Str]) -> int'", 1},
   };
   for (const auto &fe : frontends) {
     const std::string paykan = std::string(kPaykan) + " --frontend=" + fe;
@@ -1556,10 +1556,10 @@ TEST(Driver, EmitPirPrintsTheProgram) {
 // leaves the moves at last use no copy to turn into a transfer.
 TEST(Driver, StatsCountTheMovesAtLastUse) {
   REQUIRE_BACKEND();
-  auto src =
-      writeTmp("class N { n: int; }\n"
-               "fn take(x: shared N) -> int { return x.n; }\n"
-               "fn main() -> int { a: shared N = N(7); return take(a); }\n");
+  auto src = writeTmp(
+      "class N { n: int; }\n"
+      "fn take(x: shared view N) -> int { return x.n; }\n"
+      "fn main() -> int { a: shared view N = N(7); return take(a); }\n");
   auto [rc, out] = run(paykanRun() + " --stats " + src + " 2>&1");
   EXPECT_EQ(rc, 7) << out;
   EXPECT_NE(out.find("paykan pass stats:\n"
@@ -1587,10 +1587,10 @@ TEST(Driver, StatsCountTheMovesAtLastUse) {
 // module's code.
 TEST(Driver, StatsCountTheReferenceCountElimination) {
   REQUIRE_BACKEND();
-  auto src = writeTmp("class N { n: int; next: shared N?; }\n"
+  auto src = writeTmp("class N { n: int; next: shared view N?; }\n"
                       "fn sum(x: N) -> int {\n"
                       "  match x.next {\n"
-                      "    m: shared N { return x.n + m.n; }\n"
+                      "    m: shared view N { return x.n + m.n; }\n"
                       "    None { return x.n; }\n"
                       "  }\n"
                       "}\n"
@@ -1631,9 +1631,9 @@ TEST(Driver, StatsCountTheReferenceCountElimination) {
 TEST(Driver, PirSkipLeavesPassesOut) {
   REQUIRE_BACKEND();
   auto src = writeTmp("class N { n: int; }\n"
-                      "fn take(x: shared N) -> int { return x.n; }\n"
+                      "fn take(x: shared view N) -> int { return x.n; }\n"
                       "fn main() -> int {\n"
-                      "  a: shared N = N(7);\n"
+                      "  a: shared view N = N(7);\n"
                       "  return take(a) + take(a);\n"
                       "}\n");
   const std::string paykan = kPaykan;
@@ -1969,7 +1969,7 @@ TEST(Driver, AFunctionEmittedInPlaceStillBindsItsSymbol) {
   std::ofstream(dir / "main.pkn")
       << "import ::io;\nimport ::error as err;\nimport ::memory as mem;\n"
          "import odd;\n"
-         "fn fill(b: inout mem::Buffer<Str>) -> ! err::Status {\n"
+         "fn fill(b: edit mem::Buffer<Str>) -> ! err::Status {\n"
          "  try b.push(\"a\");\n  try b.push(\"b\");\n  try b.swap(0, 1);\n}\n"
          "fn main() -> int {\n  b = mem::Buffer<Str>();\n"
          "  match fill(b) { _ { } }\n  io::println(b.at(0));\n"
@@ -2277,7 +2277,7 @@ TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
           "'Mine' is not 'Hashable'\n",
           "lib/g.pkn:8:17: error: field 'm' in class 'Hold<int>' type "
           "argument 1 of '::collections::List' has type '[int]': a slice can "
-          "only be a 'view' or 'inout' parameter, and an array has a length "
+          "only be a 'view' or 'edit' parameter, and an array has a length "
           "('[int; 3]')\n",
           "lib/g.pkn:10:35: error: 'lib::g::helper' is not generic and takes "
           "no type arguments\n",
@@ -2341,26 +2341,27 @@ TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
       "return 1; }\n"
       "enum Shape { Empty, Rect(w: Str) }\n";
   const std::string followed =
-      imports + "fn noargs<T>(x: T) -> int { let l: cl::List<int>? = "
-                "None; return 1; }\n"
-                "fn fields<T>(x: T) -> int { let e = "
-                "err::Code::NotFound; return 1; }\n"
-                "fn typed<T>(x: T) -> int { let r = res::Result<int, "
-                "int>::Ok(1); return 1; }\n"
-                "fn open<T>(x: T) -> int { let r = res::ok<int, int>(1); "
-                "return 1; }\n"
-                "fn boxed<T>(x: T) -> int { let p: shared mem::Box<o::Pt> = "
-                "mem::Box(o::Pt(\"a\")); return 1; }\n"
-                "fn locked<T>(x: T) -> int { let p: mutex mem::Box<o::Pt> = "
-                "mem::Box(o::Pt(\"a\")); return 1; }\n"
-                "fn variant<T>(x: T) -> int {\n"
-                "  match Shape::Rect(\"a\") { r: Rect { let s: shared "
-                "mem::Box<Shape::Rect> = mem::Box(move r); return 1; } _ { "
-                "return 0; } }\n"
-                "}\n"
-                "fn buffered<T>(x: T) -> int { let b = "
-                "mem::Buffer<mem::Box<o::Lock>>(); return 1; }\n"
-                "enum Shape { Empty, Rect(w: Str) }\n";
+      imports +
+      "fn noargs<T>(x: T) -> int { let l: cl::List<int>? = "
+      "None; return 1; }\n"
+      "fn fields<T>(x: T) -> int { let e = "
+      "err::Code::NotFound; return 1; }\n"
+      "fn typed<T>(x: T) -> int { let r = res::Result<int, "
+      "int>::Ok(1); return 1; }\n"
+      "fn open<T>(x: T) -> int { let r = res::ok<int, int>(1); "
+      "return 1; }\n"
+      "fn boxed<T>(x: T) -> int { let p: shared view mem::Box<o::Pt> = "
+      "mem::Box(o::Pt(\"a\")); return 1; }\n"
+      "fn locked<T>(x: T) -> int { let p: mutex mem::Box<o::Pt> = "
+      "mem::Box(o::Pt(\"a\")); return 1; }\n"
+      "fn variant<T>(x: T) -> int {\n"
+      "  match Shape::Rect(\"a\") { r: Rect { let s: shared view "
+      "mem::Box<Shape::Rect> = mem::Box(move r); return 1; } _ { "
+      "return 0; } }\n"
+      "}\n"
+      "fn buffered<T>(x: T) -> int { let b = "
+      "mem::Buffer<mem::Box<o::Lock>>(); return 1; }\n"
+      "enum Shape { Empty, Rect(w: Str) }\n";
   const std::string paykan = "PAYKAN_STDLIB=" + stdlib.string() + " " +
                              kPaykan + " --no-module-cache ";
   for (const std::string *module : {&advised, &followed}) {
@@ -3080,7 +3081,7 @@ fn sum(items: view mem::Buffer<Node>) -> int {
   }
   return total;
 }
-fn relocate(src: inout mem::Buffer<Node>, dst: inout mem::Buffer<Node>)
+fn relocate(src: edit mem::Buffer<Node>, dst: edit mem::Buffer<Node>)
     -> ! err::Status {
   try dst.grow(src.len());
   i: unsigned = src.len();
@@ -3089,8 +3090,8 @@ fn relocate(src: inout mem::Buffer<Node>, dst: inout mem::Buffer<Node>)
     try dst.set(i, src.pop());
   }
 }
-fn fill(a: inout mem::Buffer<Node>, b: inout mem::Buffer<Node>,
-        pairs: inout mem::Buffer<Pair>) -> ! err::Status {
+fn fill(a: edit mem::Buffer<Node>, b: edit mem::Buffer<Node>,
+        pairs: edit mem::Buffer<Pair>) -> ! err::Status {
   for i in 0..100 {
     try a.push(Node(i));
   }
@@ -5566,17 +5567,17 @@ TEST(Driver, ImportedModulePathsWorkFromTheCurrentDirectory) {
   std::filesystem::remove_all(dir);
 }
 
-// An `inout` result that is a tuple's element is Sema's error, on every
+// An `edit` result that is a tuple's element is Sema's error, on every
 // path that lowers the program: it passed Sema, and each of them stopped at
-// `internal compiler error: an 'inout' argument is not a variable or a
+// `internal compiler error: an 'edit' argument is not a variable or a
 // field` (`--check-only` accepted it).
 TEST(Driver, AnInoutResultOfATupleElementIsASemaError) {
   REQUIRE_BACKEND();
   auto dir = freshDir("inout_tuple_result");
   const auto src = (dir / "prog.pkn").string();
   std::ofstream(src)
-      << "class B { t: (int, int); fn e() -> inout int { return self.t.1; } }\n"
-         "fn f(t: inout (int, int)) -> inout int { return t.0; }\n"
+      << "class B { t: (int, int); fn e() -> edit int { return self.t.1; } }\n"
+         "fn f(t: edit (int, int)) -> edit int { return t.0; }\n"
          "fn main() -> int { return 0; }\n";
   const std::string exe = (dir / "prog").string();
   for (const std::string &mode :
@@ -5585,9 +5586,9 @@ TEST(Driver, AnInoutResultOfATupleElementIsASemaError) {
     auto r = run(paykanRun() + mode + shellWord(src) + " 2>&1 >/dev/null");
     EXPECT_EQ(r.exitCode, 1) << mode << r.out;
     EXPECT_EQ(countErrors(r.out), 2u) << mode << r.out;
-    for (const char *at : {"prog.pkn:1:55: error: ", "prog.pkn:2:49: error: "})
+    for (const char *at : {"prog.pkn:1:54: error: ", "prog.pkn:2:47: error: "})
       EXPECT_NE(r.out.find(std::string(at) +
-                           "an element of a tuple cannot be returned 'inout': "
+                           "an element of a tuple cannot be returned 'edit': "
                            "tuples are immutable"),
                 std::string::npos)
           << mode << r.out;
@@ -5599,7 +5600,7 @@ TEST(Driver, AnInoutResultOfATupleElementIsASemaError) {
 }
 
 // A `view` argument, or a slice, that a call in a later argument writes
-// through an `inout` parameter is Sema's error, on every path: each of them
+// through an `edit` parameter is Sema's error, on every path: each of them
 // ran the program, the callee given a copy of the value read.
 TEST(Driver, ABorrowALaterArgumentWritesIsASemaError) {
   REQUIRE_BACKEND();
@@ -5609,8 +5610,8 @@ TEST(Driver, ABorrowALaterArgumentWritesIsASemaError) {
       << "struct P { a: int; }\n"
          "fn look(p: view P, x: int) -> int => p.a;\n"
          "fn sum(xs: view [int], x: int) -> int => xs[0];\n"
-         "fn bump(p: inout P) -> int { p = P(9); return 0; }\n"
-         "fn bumpA(a: inout [int; 3]) -> int { a = [9, 9, 9]; return 0; }\n"
+         "fn bump(p: edit P) -> int { p = P(9); return 0; }\n"
+         "fn bumpA(a: edit [int; 3]) -> int { a = [9, 9, 9]; return 0; }\n"
          "fn main() -> int {\n"
          "  p = P(1);\n"
          "  arr = [1, 2, 3];\n"
@@ -5625,12 +5626,12 @@ TEST(Driver, ABorrowALaterArgumentWritesIsASemaError) {
     EXPECT_EQ(countErrors(r.out), 2u) << mode << r.out;
     EXPECT_NE(r.out.find("prog.pkn:9:23: error: 'p' is passed to 'view' "
                          "parameter 'p' of 'look'; a later argument of 'look' "
-                         "cannot pass it to 'inout' parameter 'p' of 'bump'"),
+                         "cannot pass it to 'edit' parameter 'p' of 'bump'"),
               std::string::npos)
         << mode << r.out;
     EXPECT_NE(r.out.find("prog.pkn:9:44: error: 'arr' is passed to 'view' "
                          "parameter 'xs' of 'sum'; a later argument of 'sum' "
-                         "cannot pass it to 'inout' parameter 'a' of 'bumpA'"),
+                         "cannot pass it to 'edit' parameter 'a' of 'bumpA'"),
               std::string::npos)
         << mode << r.out;
   }
@@ -5645,7 +5646,7 @@ TEST(Driver, ABorrowALaterArgumentWritesIsASemaError) {
 // `--emit-*` options that print code; `--check-only`, `--emit-ast` and
 // `--dump-ast` compile nothing and warn of nothing; at -O0 and at -O2 alike.
 // The program reads the elements as they were passed, run and built.  `c`
-// is `shared mutable`: `sum` is passed both a slice of its field and `c`.
+// is `shared`: `sum` is passed both a slice of its field and `c`.
 TEST(Driver, ACopiedSliceIsWarnedAboutWhereverTheProgramIsCompiled) {
   REQUIRE_BACKEND();
   auto dir = freshDir("slice_copy_warning");
@@ -5660,29 +5661,29 @@ TEST(Driver, ACopiedSliceIsWarnedAboutWhereverTheProgramIsCompiled) {
          "fn total(xs: view [int], x: int) -> int => xs[0] + xs[1] + xs[2] + "
          "x;\n"
          "\n"
-         "fn reset(c: shared mutable Counts) -> int {\n"
+         "fn reset(c: shared Counts) -> int {\n"
          "  c.xs = [0, 0, 0];\n"
          "  return 0;\n"
          "}\n"
          "\n"
-         "fn sum(xs: view [int], c: shared mutable Counts) -> int => total(xs, "
+         "fn sum(xs: view [int], c: shared Counts) -> int => total(xs, "
          "reset(c)); // xs as passed\n"
          "\n"
          "fn main() -> int {\n"
-         "  let c: shared mutable = Counts([1, 2, 3]);\n"
+         "  let c: shared = Counts([1, 2, 3]);\n"
          "  io::println(Str(sum(c.xs, c)) + \" \" + Str(sum(c.xs, c)));\n"
          "  return 0;\n"
          "}\n";
   const std::string warning =
       src +
-      ":14:66: warning: 'reset' in a later argument may write the elements "
+      ":14:58: warning: 'reset' in a later argument may write the elements "
       "of slice 'xs': they are copied to the heap before the call to "
       "'total'\n"
       " 13 | \n"
-      " 14 | fn sum(xs: view [int], c: shared mutable Counts) -> int => "
+      " 14 | fn sum(xs: view [int], c: shared Counts) -> int => "
       "total(xs, "
       "reset(c)); // xs as passed\n"
-      "    |                                                                  "
+      "    |                                                          "
       "^~\n"
       " 15 | \n";
   const std::string exe = (dir / "counts").string();

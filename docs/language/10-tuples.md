@@ -245,7 +245,7 @@ slot: `p: (Node?, int) = (None, 1)` and
 
 An element may be a fixed-size array (`(1, [2, 3])` is an `(int, [int; 2])`), held in place,
 but not a slice (`variable 't' element 0 has type '[int]': a slice can only be a 'view' or
-'inout' parameter, and an array has a length ('[int; 3]')`).
+'edit' parameter, and an array has a length ('[int; 3]')`).
 
 ---
 
@@ -346,9 +346,9 @@ Output:
 (one, 1)
 ```
 
-[Parameter modes](03-functions.md#parameter-modes-view-and-inout) work on tuples as on
+[Parameter modes](03-functions.md#parameter-modes-view-and-edit) work on tuples as on
 other types.
-A parameter without a mode is the callee's own copy.  An `inout` tuple is the
+A parameter without a mode is the callee's own copy.  An `edit` tuple is the
 caller's variable: assigning a new tuple to it replaces the caller's.  A `view`
 tuple whose elements are all values (`(int, float)`) is copied when it is
 assigned, like a `view int`; one that holds a reference (an object, a `Str`,

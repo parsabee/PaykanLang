@@ -1,11 +1,11 @@
 // 47 — parameter modes and `let`.  A `view` parameter is a read-only copy;
-// an `inout` parameter is its caller's variable or field, passed by address,
+// an `edit` parameter is its caller's variable or field, passed by address,
 // so the callee's writes reach the caller at once.  Both apply to int,
 // float, bool, char and enum parameters (docs/language/03-functions.md,
 // "Parameter modes").  A `let` local cannot be reassigned.
-// Exercises: inout locals and parameters (passed on), fields of a variable,
+// Exercises: edit locals and parameters (passed on), fields of a variable,
 // of `self` and of a chain, a swap, an enum, a float, a constructor and a
-// method with inout parameters, view arguments of every kind.  Run with
+// method with edit parameters, view arguments of every kind.  Run with
 // --track-heap: zero live blocks.
 
 import ::io;
@@ -35,7 +35,7 @@ impl Stats {
 class Meter {
   stats: Stats;
   step: int;
-  view fn add(total: inout int, times: view int) {
+  view fn add(total: edit int, times: view int) {
     i = 0;
     while i < times {
       total = total + self.step;
@@ -45,29 +45,29 @@ class Meter {
 }
 
 impl Meter {
-  fn __init__(start: inout int) {
+  fn __init__(start: edit int) {
     self.stats = Stats();
     self.step = start;
     start = 0;         // the caller's variable
   }
 }
 
-fn bump(n: inout int) {
+fn bump(n: edit int) {
   n = n + 1;
 }
 
-fn bumpTwice(n: inout int) {
-  bump(n);             // an inout parameter passes its address on
+fn bumpTwice(n: edit int) {
+  bump(n);             // an edit parameter passes its address on
   bump(n);
 }
 
-fn swap(a: inout int, b: inout int) {
+fn swap(a: edit int, b: edit int) {
   let t = a;
   a = b;
   b = t;
 }
 
-fn advance(light: inout Light) {
+fn advance(light: edit Light) {
   match light {
     Red { light = Light::Green; }
     Green { light = Light::Yellow; }
@@ -75,7 +75,7 @@ fn advance(light: inout Light) {
   }
 }
 
-fn scale(x: inout float, by: view float) {
+fn scale(x: edit float, by: view float) {
   x = x * by;
 }
 
@@ -92,7 +92,7 @@ fn main() -> int {
   light = Light::Red;
   advance(light);
   x = 1.5;
-  let factor = 3;      // a `let` local: a view argument, never an inout one
+  let factor = 3;      // a `let` local: a view argument, never an edit one
   scale(x, factor);
   io::println("light = " + (if light == Light::Green then "Green" else "?")
       + ", x = " + Str(x));

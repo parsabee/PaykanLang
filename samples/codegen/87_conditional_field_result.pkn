@@ -1,9 +1,9 @@
 // 87 — a field of a conditional's object as a borrowed result
-// Exercises: `return (if c then a else b).n;` as an `-> inout` and a
+// Exercises: `return (if c then a else b).n;` as an `-> edit` and a
 //            `-> view` result (docs/language/03-functions.md, "Borrowed
 //            results"): a field of what either branch holds, accepted when
-//            it is one on each branch.  An `inout` result is written
-//            through an `inout` local and an `inout` argument (an `int` and
+//            it is one on each branch.  An `edit` result is written
+//            through an `edit` local and an `edit` argument (an `int` and
 //            a string; nested conditionals; an object in a tuple; `self`
 //            or a parameter), and the object it is in stays alive while it
 //            is used though another reference replaces it; a `view` result
@@ -27,7 +27,7 @@ class T {
   n: int;
   k: K;
 
-  fn either(o: inout T, c: bool) -> inout int {
+  fn either(o: edit T, c: bool) -> edit int {
     return (if c then self else o).n;
   }
 
@@ -45,19 +45,19 @@ struct P {
   s: Str;
 }
 
-fn pick(a: inout K, b: inout K, c: bool) -> inout int {
+fn pick(a: edit K, b: edit K, c: bool) -> edit int {
   return (if c then a else b).n;
 }
 
-fn pickS(a: inout K, b: inout K, c: bool) -> inout Str {
+fn pickS(a: edit K, b: edit K, c: bool) -> edit Str {
   return (if c then a else b).s;
 }
 
-fn nest(a: inout K, b: inout K, d: inout K, c: bool, e: bool) -> inout int {
+fn nest(a: edit K, b: edit K, d: edit K, c: bool, e: bool) -> edit int {
   return (if c then (if e then a else b) else d).n;
 }
 
-fn tup(t: inout (K, int), u: inout (K, int), c: bool) -> inout int {
+fn tup(t: edit (K, int), u: edit (K, int), c: bool) -> edit int {
   return (if c then t else u).0.n;
 }
 
@@ -69,21 +69,21 @@ fn pvs(a: view P, b: view P, c: bool) -> view Str {
   return (if c then a else b).s;
 }
 
-fn bump(n: inout int) {
+fn bump(n: edit int) {
   n += 1;
 }
 
-fn add(s: inout Str) {
+fn add(s: edit Str) {
   s = s + "+";
 }
 
 fn main() -> int {
   a = K(1, "a" + "");
   b = K(2, "b" + "");
-  p: inout = pick(a, b, True);
+  p: edit = pick(a, b, True);
   p = p + 10;
   bump(pick(a, b, False));
-  q: inout = pickS(a, b, False);
+  q: edit = pickS(a, b, False);
   q = q + "!";
   add(pickS(a, b, True));
   io::println(Str(a.n) + " " + Str(b.n) + " " + a.s + " " + b.s);
@@ -102,10 +102,10 @@ fn main() -> int {
       + x.name(y, True));
   // Another reference replaces the object the result is in while it is
   // used: the write goes to that object, which stays alive until then.
-  let h: shared mutable = H(K(8, "h" + ""));
+  let h: shared = H(K(8, "h" + ""));
   let g = h;
   e = K(9, "e" + "");
-  r: inout = pickS(h.k, e, True);
+  r: edit = pickS(h.k, e, True);
   g.k = K(0, "new" + "");
   r = r + "?";
   io::print(r + " ");

@@ -1,21 +1,20 @@
 // OK: another module's signatures whose parts carry a qualifier (#368;
 // docs/language/19-concurrency.md, "Qualifiers in a type"): the tuple
 // `count` gives holds the caller's item, a function value and an array of
-// `shared mutable` items pass it on as it is, and the list the module made, a
-// `List<shared mutable Item>` of its own, lends it as a `shared mutable` reference
-// (`get`'s clone of a `T` with T = `shared mutable Item` is the copy).  Every
+// `shared` items pass it on as it is, and the list the module made, a
+// `List<shared Item>` of its own, lends it as a `shared` reference
+// (`get`'s clone of a `T` with T = `shared Item` is the copy).  Every
 // write reaches the one item, whose count is shown after each.
 // expect-stdout: 3 | 4 40 5 | 10 | 7 5 | 1 5
 import ::io;
 import shelf;
 
 fn main() -> int {
-  let i: shared mutable shelf::Item = shelf::Item(3);
+  let i: shared shelf::Item = shelf::Item(3);
   n, same = shelf::count(i);
   same.n = 4;
   io::print(Str(n) + " | " + Str(i.n));
-  let ten = shelf::apply(fn(x: shared mutable shelf::Item) ->
-      shared mutable shelf::Item {
+  let ten = shelf::apply(fn(x: shared shelf::Item) -> shared shelf::Item {
     x.n *= 10;
     return x;
   }, i);
@@ -28,7 +27,7 @@ fn main() -> int {
   s.items.get(0).n += 2;
   io::print(" | " + Str(i.n));
   match s.ends[0] {
-    e: inout shelf::Item { e.n -= 2; }
+    e: edit shelf::Item { e.n -= 2; }
     None { }
   }
   io::println(" " + Str(i.n) + " | " + Str(s.items.len()) + " "

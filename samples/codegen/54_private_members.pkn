@@ -18,11 +18,11 @@ class Counter {
   fn tick()              { self.__bump(self.step); }
   view fn value() -> int { return self.__count; }
   fn __bump(by: int)     { self.__count = self.__count + by; }
-  // A closure reaches the private field through a `weak mutable` local of
-  // `self`: a `shared fn`'s `self` is a `shared mutable` reference, which the
+  // A closure reaches the private field through a `weak` local of
+  // `self`: a `shared fn`'s `self` is a `shared` reference, which the
   // weak one names without keeping the counter alive.
   shared fn adder() -> (int) -> int {
-    me: weak mutable = self;
+    me: weak = self;
     return fn(d: int) -> int {
       match me {
         c: view Counter { return c.__count + d; }
@@ -91,7 +91,7 @@ impl Box<T> {
 }
 
 fn main() -> int {
-  let c: shared mutable = Counter::make(3);
+  let c: shared = Counter::make(3);
   c.tick();
   let d = Counter(0, 1);
   d.copyFrom(c);

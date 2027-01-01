@@ -29,7 +29,7 @@ impl C {
 }
 
 class Holder {
-  c: shared C;
+  c: shared view C;
 }
 impl Holder {
   fn __init__(v: int) { self.c = C(v); }
@@ -56,7 +56,7 @@ fn show(c: view C) {
 
 fn main() -> int {
   let arr = [C(1), C(2)];
-  x: shared C = C(9);
+  x: shared view C = C(9);
   x = arr[idx()].clone();
   io::println(Str(x.v));
   x = arrs()[1].clone();

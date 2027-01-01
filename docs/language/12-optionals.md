@@ -151,18 +151,18 @@ import ::io;
 
 class Node {
   value: int;
-  next: shared Node?;
+  next: shared view Node?;
 }
 
 impl Node {
-  fn __init__(v: int, next: shared Node?) { self.value = v; self.next = next; }
+  fn __init__(v: int, next: shared view Node?) { self.value = v; self.next = next; }
 }
 
-fn find(head: shared Node?, wanted: int) -> shared Node? {
+fn find(head: shared view Node?, wanted: int) -> shared view Node? {
   cur = head;
   while cur != None {
     match cur {
-      n: shared Node {
+      n: shared view Node {
         if n.value == wanted { return n; }
         cur = n.next;
       }
@@ -173,7 +173,7 @@ fn find(head: shared Node?, wanted: int) -> shared Node? {
 }
 
 fn main() -> int {
-  let list: shared Node = Node(1, Node(2, Node(3, None)));
+  let list: shared view Node = Node(1, Node(2, Node(3, None)));
   match find(list, 2) {
     n: Node { io::println("found " + Str(n.value)); }
     None    { io::println("not found"); }
@@ -217,7 +217,7 @@ Two changes to `tasks`. A deadline becomes an optional field instead of a subcla
 task can get one later. And `TaskList.find` looks a task up by its title, returning `None`
 when there is none, which lets the caller decide what to do. The list owns its tasks, so
 `find` returns where the task is, an `int?`, rather than the task: `setDue` matches the
-index and changes the task in place, through the `inout` list it is given:
+index and changes the task in place, through the `edit` list it is given:
 
 ```pkn
 import ::io;
@@ -273,7 +273,7 @@ impl TaskList {
   }
 }
 
-fn setDue(list: inout TaskList, title: view Str, due: Str) {
+fn setDue(list: edit TaskList, title: view Str, due: Str) {
   match list.find(title) {
     i: int { list.tasks[i].due = move due; io::println(list.tasks[i]); }
     None   { io::println("no task called '" + title + "'"); }
@@ -406,7 +406,7 @@ match maybe {
   as a class arm on a class-typed subject matches every object of its class: for an
   optional, the `T` arm is the "present" pattern. Where the `match` reads a variable or a
   field, the arm says how it binds, `n: view Node` to read the object and
-  `t: inout Task { … }` to change it
+  `t: edit Task { … }` to change it
   ([Borrowing the subject](08-match.md#borrowing-the-subject)).
 - An arm naming a **strict subclass** of `T` matches a present value of that class or of a
   subclass of it, as in type mode, and must come before the `T` arm (an arm after the `T`
@@ -663,8 +663,8 @@ t: Str = Str(maybe);       // "None", as Str(x) is x.toString()
 
 A `view T` reads as a `view T?`, as a value that is no `view` does (`take(5)`): it passes to a
 `view T?` parameter and binds a `view T?` local as a present optional, a reference as it is
-and a value read into one. An `inout T` does not become an `inout T?`, which could write a
-`None` back (`argument 1 of 'take' has type 'int', but 'inout' parameter 'o' has type
+and a value read into one. An `edit T` does not become an `edit T?`, which could write a
+`None` back (`argument 1 of 'take' has type 'int', but 'edit' parameter 'o' has type
 'int?'`).
 
 ---

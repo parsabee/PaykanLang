@@ -114,7 +114,7 @@ Val ModuleLowering::visitMatchStmt(ast::MatchStmt *node) {
 
   // 1. Evaluate the subject once.  A boxed subject (call result, field read)
   //    is owned for the duration of the match and released on every exit.
-  //    With an `n: inout T` arm, it is read from the subject's storage,
+  //    With an `n: edit T` arm, it is read from the subject's storage,
   //    where n goes back (emitMatchPlace): a box, or the value of an
   //    optional primitive or enum, which an arm binding a `T` that is that
   //    optional binds (ast::MatchArm::getBindType).
@@ -314,7 +314,7 @@ Val ModuleLowering::visitMatchStmt(ast::MatchStmt *node) {
         B.store(local, box);
       }
       CurrentScope->declare(name, local, ta.BindTy);
-      // `n: inout T` writes it back to the subject after its last use
+      // `n: edit T` writes it back to the subject after its last use
       // (bindInoutArm).
       if (ta.Arm->getMode() == ast::ParamMode::Inout && place)
         bindInoutArm(ta.Arm, local, *place,

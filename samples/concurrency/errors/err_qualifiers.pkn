@@ -1,5 +1,5 @@
 // The bare type is a unique reference, written through the one owner it
-// has; a `shared` one is read-only until `shared mutable` buys the writes,
+// has; a `shared view` one is read-only until `shared` buys the writes,
 // and the forms convert only as they are.  Each line marked `error` is
 // rejected by Sema.
 import ::io;
@@ -17,29 +17,29 @@ struct Pair {
   n: int;
 }
 
-fn change(n: inout Node) {
+fn change(n: edit Node) {
   n.id = 0;
 }
 
 fn main() -> int {
-  let c: shared = Node(1, "c");         // several owners, none of them writing
+  let c: shared view = Node(1, "c");    // several owners, none of them writing
   c.id = 5;                             // error: cannot assign to a field through it
   c.name.concat("!");                   // error: `concat` writes the string: not a `view fn`
-  change(c);                            // error: an `inout` parameter writes; `c` is `shared`
-  let g: shared = Bag([1, 2, 3, 4]);
-  g.items[0] = 9;                           // error: cannot assign to its elements
-  g.clear();                                // error: `clear` is not a `view fn`
+  change(c);                            // error: an `edit` parameter writes; `c` is `shared view`
+  let g: shared view = Bag([1, 2, 3, 4]);
+  g.items[0] = 9;                       // error: cannot assign to its elements
+  g.clear();                            // error: `clear` is not a `view fn`
   let o = Node(2, "o");                 // the bare type: written through its owner
   o.id = 5;                             // fine: nobody else holds it
   let m = o;                            // error: a unique reference is moved, never copied
-  let w: Node = move o;             // fine: moved in
+  let w: Node = move o;                 // fine: moved in
   w.id = 7;
-  let s: shared = Node(3, "s");
-  let sm: shared mutable Node = s;          // error: `shared` and `shared mutable` convert only as they are
-  let sm2: shared mutable = Node(4, "sm");
-  let s2: shared Node = sm2;            // error: nor the other way
-  let u: Node = s;                      // error: a `shared` reference never becomes unique
-  let f: shared int = 2;                // error: `shared` qualifies a reference
-  let p: atomic Pair = Pair(Node(6, "q"), 1);   // error: a struct is a value: box it
+  let s: shared view = Node(3, "s");
+  let sm: shared Node = s;              // error: `shared view` and `shared` convert only as they are
+  let sm2: shared = Node(4, "sm");
+  let s2: shared view Node = sm2;       // error: nor the other way
+  let u: Node = s;                      // error: a `shared view` reference never becomes unique
+  let f: shared view int = 2;           // error: `shared` qualifies a reference
+  let p: atomic Pair = Pair(Node(6, "q"), 1); // error: a struct is a value: box it
   return 0;
 }

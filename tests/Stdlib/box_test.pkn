@@ -1,15 +1,15 @@
 // ::memory Box<T is ValueType>: one value shared through an object, written
-// through get() by an `inout` local, an `inout` argument or a field of it.
+// through get() by an `edit` local, an `edit` argument or a field of it.
 import ::io;
 import ::memory;
 
 enum Light { Red, Yellow, Green }
 
 class Counter {
-  hits: shared mutable memory::Box<int>;
+  hits: shared memory::Box<int>;
 }
 
-fn bump(n: inout int) {
+fn bump(n: edit int) {
   n = n + 1;
 }
 
@@ -23,11 +23,11 @@ fn next(l: Light) -> Light {
 
 fn main() -> int {
   // Two names, one box: a change through either shows through both.
-  total: shared mutable = memory::Box(0);
-  alias: shared mutable = total;
+  total: shared = memory::Box(0);
+  alias: shared = total;
   bump(total.get());
   bump(alias.get());
-  n: inout int = alias.get();
+  n: edit int = alias.get();
   n = n * 10;
   io::println(Str(total.get()) + " " + Str(alias.get()));
 
@@ -38,34 +38,34 @@ fn main() -> int {
   io::println(Str(b.hits.value()) + " " + Str(total.get()));
 
   f = memory::Box(1.5);
-  x: inout float = f.get();
+  x: edit float = f.get();
   x = x * 3.0;
   c = memory::Box('a');
-  ch: inout char = c.get();
+  ch: edit char = c.get();
   ch = 'z';
   flag = memory::Box(False);
-  on: inout bool = flag.get();
+  on: edit bool = flag.get();
   on = not on;
   io::println(Str(f.get()) + " " + Str(c.get()) + " " + Str(flag.get()));
 
   light = memory::Box(Light::Red);
   i: int = 0;
   while i < 4 {
-    l: inout Light = light.get();
+    l: edit Light = light.get();
     l = next(l);
     i = i + 1;
   }
   io::println(Str(light.get() == Light::Green));
 
   // A tuple: read in place, replaced whole.
-  pair: shared mutable = memory::Box((1, "one"));
-  pairAlias: shared mutable = pair;
+  pair: shared = memory::Box((1, "one"));
+  pairAlias: shared = pair;
   io::println(Str(pair.get().0) + pair.get().1);
-  p: inout (int, Str) = pairAlias.get();
+  p: edit (int, Str) = pairAlias.get();
   p = (2, "two");
   io::println(Str(pair.get().0) + pair.get().1);
   kept = pair.get().clone(); // its value, the box's own: a copy of its own
-  q: inout (int, Str) = pair.get();
+  q: edit (int, Str) = pair.get();
   q = (3, "three");
   io::println(Str(kept.0) + kept.1 + " " + Str(pair.get().0) + pair.get().1);
   return 0;

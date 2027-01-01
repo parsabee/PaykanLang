@@ -16,7 +16,7 @@ import ::io;
 
 class Node {
   v: int;
-  next: shared Node?;          // implicitly None — no assignment in __init__
+  next: shared view Node?;          // implicitly None — no assignment in __init__
 }
 
 impl Node {
@@ -25,17 +25,17 @@ impl Node {
 
 // ---- List operations -------------------------------------------------------
 
-fn push_front(head: shared Node?, v: int) -> shared Node {
+fn push_front(head: shared view Node?, v: int) -> shared view Node {
   let n = Node(v);
   n.next = head;               // Node? field accepts a Node? value
   return n;
 }
 
-fn find(head: shared Node?, key: int) -> shared Node? {
-  cur: shared Node? = head;
+fn find(head: shared view Node?, key: int) -> shared view Node? {
+  cur: shared view Node? = head;
   while cur != None {
     match cur {
-      n: shared Node {
+      n: shared view Node {
         if n.v == key { return n; }   // Node widens to Node?
         cur = n.next;
       }
@@ -45,13 +45,13 @@ fn find(head: shared Node?, key: int) -> shared Node? {
   return None;
 }
 
-fn render(head: shared Node?) -> Str {
+fn render(head: shared view Node?) -> Str {
   out = "[";
-  cur: shared Node? = head;
+  cur: shared view Node? = head;
   first = True;
   while cur != None {
     match cur {
-      n: shared Node {
+      n: shared view Node {
         if not first { out = out + ", "; }
         out = out + Str(n.v);
         first = False;
@@ -76,7 +76,7 @@ fn describe(found: view Node?) -> Str {
 
 fn main() -> int {
   io::println("=== build a list ===");
-  head: shared Node? = None;
+  head: shared view Node? = None;
   head = push_front(head, 3);
   head = push_front(head, 2);
   head = push_front(head, 1);

@@ -107,7 +107,7 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
       why = "'" + name + "' is a 'view' parameter";
       break;
     case VarKind::Inout:
-      why = "'" + name + "' is an 'inout' parameter or local";
+      why = "'" + name + "' is an 'edit' parameter or local";
       break;
     case VarKind::ViewLocal:
       why = "'" + name + "' is a 'view' local";
@@ -138,7 +138,7 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
       if (b.Root != name || b.RootScope != owner)
         continue;
       if (b.Inout) {
-        error(loc, "'" + name + "' is borrowed by 'inout' local '" + b.By +
+        error(loc, "'" + name + "' is borrowed by 'edit' local '" + b.By +
                        "' until '" + b.By +
                        "' is last used; a function cannot capture it");
         return false;
@@ -180,13 +180,13 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
               // (A result in another form holds a unique error.)
               (q.Form == ast::QualForm::Unique ? "unique" : "move-only") +
               " '" + formName(q, ty) + "'): a function captures by copy" +
-              // `shared`, the form that buys the copy: `mutable` on top
-              // of it is what writing through the copy asks for, and the
-              // write itself says so where it is made.
+              // `shared`, the form that buys the copy (`shared view`, had
+              // nothing to write through it, says less; the plain word is
+              // the one to reach for).
               (ast::isRefType(ast::stripOptional(ty))
                    ? "; declare it '" +
                          qualifiedName(
-                             ast::Qualifier{ast::QualForm::Shared, false}, ty) +
+                             ast::Qualifier{ast::QualForm::Shared, true}, ty) +
                          "' (and then, to keep no owner, capture a 'weak' "
                          "local of it)"
                    : std::string()));
@@ -217,7 +217,7 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
           !outer->SharedMethod)
         error(loc, "cannot capture 'self': a method borrows its receiver, "
                    "and a function captures by copy; a 'shared fn' may "
-                   "capture it, or a 'weak' local of it ('me: weak mutable = "
+                   "capture it, or a 'weak' local of it ('me: weak = "
                    "self;')");
       if (ast::Type *value = outer ? outer->value() : nullptr) {
         error(loc, "'self' is the receiver's storage in a method of " +
@@ -242,7 +242,7 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
     // is an outer lambda's weak capture, by a lambda inside it.
     const bool weak = kind == VarKind::Weak || kind == VarKind::CapturedWeak;
     lc.Node->addCapture(Ctx.intern(name), ty, weak);
-    // The capture keeps the variable's form (the prototype): a `mutable`
+    // The capture keeps the variable's form (the prototype): a `shared`
     // object stays writable through it, though the capture itself is a
     // read-only copy.
     const ast::Qualifier *form = owner->formHere(name);

@@ -1,5 +1,5 @@
 // ::collections' containers are move-only structs over the one object that
-// holds their state: an `inout` parameter or a borrow names the same
+// holds their state: an `edit` parameter or a borrow names the same
 // container, a field holds the one moved into it, a HashMap stays one map
 // across a rehash, and a container in a mem::Box is an Obj.
 import ::io;
@@ -10,7 +10,7 @@ class Holder {
   xs: c::List<int>;
 }
 
-fn fill(xs: inout c::List<int>, n: int) {
+fn fill(xs: edit c::List<int>, n: int) {
   i = 0;
   while i < n {
     xs.push(i);
@@ -18,7 +18,7 @@ fn fill(xs: inout c::List<int>, n: int) {
   }
 }
 
-fn grow(m: inout c::HashMap<Str, int>) {
+fn grow(m: edit c::HashMap<Str, int>) {
   i = 0;
   while i < 40 {
     // past several rehashes
@@ -37,7 +37,7 @@ fn describe(o: view Obj) -> Str {
 }
 
 fn main() -> int {
-  // An `inout` parameter and a borrow name the caller's list.
+  // An `edit` parameter and a borrow name the caller's list.
   xs = c::List<int>();
   fill(xs, 3);
   xs.push(9);
@@ -51,11 +51,11 @@ fn main() -> int {
   h.xs.pop();
   io::println(Str(h.xs.len()));
 
-  // An `inout` parameter is the same map, through rehashes, and so is a
+  // An `edit` parameter is the same map, through rehashes, and so is a
   // borrow.
   m = c::HashMap<Str, int>();
   grow(m);
-  m2: inout c::HashMap<Str, int> = m;
+  m2: edit c::HashMap<Str, int> = m;
   m2.remove("k3");
   let left = m2.len();
   io::println(Str(m.len()) + " " + Str(left) + " " + Str(m.containsKey("k3"))
@@ -63,19 +63,19 @@ fn main() -> int {
 
   // A borrow of each of the other containers writes it.
   s = c::HashSet<int>();
-  t: inout c::HashSet<int> = s;
+  t: edit c::HashSet<int> = s;
   t.add(1);
   st = c::Stack<Str>();
-  st2: inout c::Stack<Str> = st;
+  st2: edit c::Stack<Str> = st;
   st2.push("a");
   q = c::Queue<Str>();
-  q2: inout c::Queue<Str> = q;
+  q2: edit c::Queue<Str> = q;
   q2.enqueue("b");
   lo = c::PriorityQueue<Str>(c::Order::Min);
-  lo2: inout c::PriorityQueue<Str> = lo;
+  lo2: edit c::PriorityQueue<Str> = lo;
   lo2.push("x", 2);
   hi = c::PriorityQueue<Str>(c::Order::Max);
-  hi2: inout c::PriorityQueue<Str> = hi;
+  hi2: edit c::PriorityQueue<Str> = hi;
   hi2.push("y", 2);
   io::println(Str(s.contains(1)) + " " + st.pop() + " " + q.dequeue() + " "
       + lo.pop() + " " + hi.pop());

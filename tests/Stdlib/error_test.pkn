@@ -18,7 +18,7 @@ fn checked(r: ! err::Status) -> Str {
 }
 
 /// A buffer of one Code slot, grown and never set.
-fn unset(b: inout mem::Buffer<err::Code>) -> ! err::Status {
+fn unset(b: edit mem::Buffer<err::Code>) -> ! err::Status {
   try b.grow(1);
 }
 

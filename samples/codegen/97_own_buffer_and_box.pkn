@@ -40,7 +40,7 @@ class Box<T> {
 
 impl Box<T> {
   /// The buffer, one element shorter at each call.
-  fn get() -> inout mem::Buffer<T> {
+  fn get() -> edit mem::Buffer<T> {
     match self.__data.shrink(1) { _ { } }
     return self.__data;
   }

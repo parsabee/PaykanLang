@@ -500,7 +500,7 @@ TEST(BufferDeath, BadCountsPanic) {
 // What the lowering knows of the Buffer functions (Names.h,
 // kPaykanBufferFunctions, read in src/Lowering/LoweringHolds.cpp) is what
 // Buffer.c does: the table has every function it defines, none of them
-// replaces the buffer an `inout` handle names, and only those the table
+// replaces the buffer an `edit` handle names, and only those the table
 // says drop values let go of one.  A read the lowering keeps in place
 // across a call of one is only safe while this holds.
 TEST(Buffer, TheFunctionsDoWhatTheLoweringKnowsOfThem) {

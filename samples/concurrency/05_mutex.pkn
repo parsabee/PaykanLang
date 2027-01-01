@@ -13,7 +13,7 @@ class Counts {
 // The cell crosses as a handle; the tasks bump buckets under its lock.
 async fn record(counts: mutex Counts, id: int, n: int) -> int {
   for i in 0..n {
-    lock counts as c: inout {
+    lock counts as c: edit {
       c.hits[(id + i) % 16] += 1;
       c.total += 1;
     }

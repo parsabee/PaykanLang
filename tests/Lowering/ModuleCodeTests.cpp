@@ -494,7 +494,7 @@ fn @scale(%p.1: box, %by.2: i64, %xs.3: ptr, %n.4: i64, %acc.5: ptr) -> box {
         ctor.Name = "Point";
         ctor.ReturnTypeName = "Point";
         ctor.ParamTypeNames = {"int", "Str"};
-        // A slice parameter is its address and its length, an `inout` one its
+        // A slice parameter is its address and its length, an `edit` one its
         // address.
         pkm::FuncRec scale;
         scale.Name = "scale";
@@ -671,7 +671,7 @@ fn @scale(%p.1: box, %by.2: i64, %xs.3: ptr, %n.4: i64, %acc.5: ptr) -> box {
             }),
             "");
   // Behind every qualifier a template writes before its type argument too
-  // (`atomic T`; `Slot<shared T>`, whose argument's own has an `@`).
+  // (`atomic T`; `Slot<shared view T>`, whose argument's own has an `@`).
   for (const char *cell :
        {"atomic atomic int", "@shared atomic int", "@mutex atomic int",
         "@atomic atomic u8?", "mutex atomic bool"})

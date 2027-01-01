@@ -1356,7 +1356,7 @@ private:
   }
 
   /// A parameter's or a local borrow's optional `(qual view)` /
-  /// `(qual inout)` into @p out; false (after failing) for any other
+  /// `(qual edit)` into @p out; false (after failing) for any other
   /// `(qual ...)`.
   bool paramMode(Fields &f, ParamMode &out) {
     const SExpr *q = f.optionalList("qual");
@@ -1368,7 +1368,7 @@ private:
         out = m;
         return true;
       }
-    fail(*q, "expected (qual view) or (qual inout)");
+    fail(*q, "expected (qual view) or (qual edit)");
     return false;
   }
 
@@ -1396,15 +1396,15 @@ private:
       if (!init)
         return nullptr;
     }
-    // A local borrow (`x: view = e;`) carries (qual view) or (qual inout),
-    // `let x = e;` a trailing (let) and `y: weak T? = e;` (or a class's
+    // A local borrow (`x: view = e;`) carries (qual view) or (qual edit),
+    // `let x = e;` a trailing (let) and `y: weak view T? = e;` (or a class's
     // `weak` field) a trailing (weak); a borrow or a let has an initialiser.
     ParamMode mode = ParamMode::Value;
     if (!paramMode(f, mode))
       return nullptr;
     const bool borrow = mode != ParamMode::Value;
     if (bindsLock && (!borrow || init))
-      return fail(e, "a lock block's binding is a view or an inout with no "
+      return fail(e, "a lock block's binding is a view or an edit with no "
                      "initialiser"),
              nullptr;
     if (borrow && !init && !bindsLock)
@@ -1534,9 +1534,9 @@ private:
       if (!spelling)
         return nullptr;
       Qualifier qual;
-      if (*spelling == "shared")
+      if (*spelling == "shared view")
         qual = {QualForm::Shared, false};
-      else if (*spelling == "shared mutable")
+      else if (*spelling == "shared")
         qual = {QualForm::Shared, true};
       else if (*spelling == "atomic")
         qual = {QualForm::Atomic, false};
@@ -1544,7 +1544,7 @@ private:
         qual = {QualForm::Mutex, true};
       else
         return fail(e, "unknown qualifier \"" + *spelling +
-                           "\" (shared, shared mutable, atomic, mutex)"),
+                           "\" (shared, shared view, atomic, mutex)"),
                nullptr;
       // No level of its own, as the parser counts none (docs/grammar.md
       // section 9): the type it qualifies is never another qualified one.
@@ -1781,7 +1781,7 @@ private:
       out = Ctx.make<WhileStmt>(loc, cond, body);
     } else if (t == "lock") {
       // (lock LOC CELL (var ...) BLOCK): the concurrency prototype's
-      // `lock cell as v: inout|view { }`.
+      // `lock cell as v: edit|view { }`.
       Expr *cell = expr(f, "the mutex");
       const SExpr *v = cell ? f.list("var") : nullptr;
       VarDecl *binding = v ? varDecl(*v, false, true) : nullptr;
@@ -1926,7 +1926,7 @@ private:
           if (!ty)
             return nullptr;
         }
-        // `w: weak Node?`: a trailing (weak), as a weak `var`'s; its type,
+        // `w: weak view Node?`: a trailing (weak), as a weak `var`'s; its type,
         // absent, is the element's.
         const SExpr *weak = tf.optionalList("weak");
         if (weak && !weak->Items.empty())

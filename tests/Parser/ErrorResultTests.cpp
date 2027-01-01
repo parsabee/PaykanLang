@@ -228,7 +228,7 @@ TEST(ErrorResult, FunctionTypes) {
 // A qualifier covers the plain type inside the `!`: the set describes the
 // function's exit, not the value's storage.
 TEST(ErrorResult, QualifiersCoverTheSuccess) {
-  auto r = parse("fn f(a: mutex C ! A, b: shared mutable C ! A, "
+  auto r = parse("fn f(a: mutex C ! A, b: shared C ! A, "
                  "c: atomic int ! A) -> view T ! E { }\n");
   ASSERT_TRUE(r.Ok);
   auto ps = paramTypes(r);
@@ -241,7 +241,7 @@ TEST(ErrorResult, QualifiersCoverTheSuccess) {
   ASSERT_NE(q, nullptr);
   EXPECT_TRUE(q->getQualifier().Mutable);
   EXPECT_EQ(typeName(a), "mutex C ! A");
-  EXPECT_EQ(typeName(ps[1]), "shared mutable C ! A");
+  EXPECT_EQ(typeName(ps[1]), "shared C ! A");
   EXPECT_EQ(typeName(ps[2]), "atomic int ! A");
   // `-> view T ! E` parses (the mode is read before the type); Sema rejects
   // it.
@@ -563,8 +563,8 @@ TEST(ErrorResult, WildcardArmTakesAMode) {
   // arm does.
   auto view = dumpAST("fn f() { match g() { e: view _ { } } }\n");
   EXPECT_TRUE(has(view, "MatchArm wildcard binding='e' view\n")) << view;
-  auto inout = dumpAST("fn f() { match g() { e: inout _ { } } }\n");
-  EXPECT_TRUE(has(inout, "MatchArm wildcard binding='e' inout\n")) << inout;
+  auto inout = dumpAST("fn f() { match g() { e: edit _ { } } }\n");
+  EXPECT_TRUE(has(inout, "MatchArm wildcard binding='e' edit\n")) << inout;
   // The mode still goes after the colon.
   EXPECT_EQ(firstError("fn f() { match g() { view e: _ { } } }\n"),
             "1:22: 'view' goes after the colon, before the type: write "
@@ -599,7 +599,7 @@ TEST(ErrorResult, ErrorArmMark) {
                  "    s: Status { }\n"
                  "    ! e: Status { }\n"
                  "    ! NotFound { }\n"
-                 "    ! e: inout Missing { }\n"
+                 "    ! e: edit Missing { }\n"
                  "    ! e: view Missing { }\n"
                  "    !e: Denied { }\n"
                  "    _ { }\n"

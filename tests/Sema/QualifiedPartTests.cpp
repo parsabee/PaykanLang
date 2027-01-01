@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Sema tests: qualifiers on the parts of a type (#368;
 // docs/language/19-concurrency.md, "Qualifiers in a type"): a type
-// argument (`List<shared Node>`), a tuple's or an array's element
-// (`(int, shared Node)`, `[shared Node; 4]`) and a function type's parameter
-// or result (`(shared Node) -> int`).  A qualified part is part of the
-// type: `List<shared Node>` is an instance of its own, Copyable where
-// `List<Node>` is not, and a qualifier written on `T` joins T's own.
+// argument (`List<shared view Node>`), a tuple's or an array's element
+// (`(int, shared view Node)`, `[shared view Node; 4]`) and a function type's
+// parameter or result (`(shared view Node) -> int`).  A qualified part is part
+// of the type: `List<shared view Node>` is an instance of its own, Copyable
+// where `List<Node>` is not, and a qualifier written on `T` joins T's own.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -34,46 +34,47 @@ void expectErrors(const SemaResult &r,
 TEST(QualifiedPart, PartsKeepTheirQualifier) {
   auto r = semaCheck(R"(import ::collections as cl;
 class Node { v: int; }
-fn keep(n: shared mutable Node) -> int { return n.v; }
+fn keep(n: shared Node) -> int { return n.v; }
 fn main() -> int {
-  s: shared mutable Node = Node(1);
-  t: (int, shared mutable Node) = (1, s);
+  s: shared Node = Node(1);
+  t: (int, shared Node) = (1, s);
   u = t;
-  xs: [shared mutable Node; 3] = [s, s, Node(2)];
+  xs: [shared Node; 3] = [s, s, Node(2)];
   ys = xs;
-  l = cl::List<shared mutable Node>();
+  l = cl::List<shared Node>();
   l.push(s);
   l.push(Node(3));
   first = l.get(0);
   first.v = 4;
-  f: (shared mutable Node) -> int = keep;
+  f: (shared Node) -> int = keep;
   return u.1.v + ys[2].v + f(s) + keep(t.1);
 }
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
-  // `List<shared Node>` is not `List<Node>`, and a `shared` element never
-  // becomes a unique one.
+  // `List<shared view Node>` is not `List<Node>`, and a `shared view` element
+  // never becomes a unique one.
   auto distinct = semaCheck(R"(import ::collections as cl;
 class Node { v: int; }
 fn main() -> int {
-  a: cl::List<Node> = cl::List<shared Node>();
+  a: cl::List<Node> = cl::List<shared view Node>();
   t = (1, Node(2));
-  b: (int, shared Node) = move t;
-  s: shared Node = Node(3);
+  b: (int, shared view Node) = move t;
+  s: shared view Node = Node(3);
   c: (int, Node) = (1, s);
   d = (1, s);
   e: (int, Node) = d;
   return 0;
 }
 )");
-  expectErrors(distinct,
-               {":4:3: error: initializer of type 'List<shared Node>' does not "
-                "match declared type 'List<Node>' for variable 'a'",
-                ":8:24: error: cannot store a 'shared Node' in an element of "
-                "the tuple, a unique reference: a 'shared' reference is "
-                "stored only as 'shared'",
-                ":10:3: error: initializer of type '(int, shared Node)' does "
-                "not match declared type '(int, Node)' for variable 'e'"});
+  expectErrors(
+      distinct,
+      {":4:3: error: initializer of type 'List<shared view Node>' does not "
+       "match declared type 'List<Node>' for variable 'a'",
+       ":8:24: error: cannot store a 'shared view Node' in an element of "
+       "the tuple, a unique reference: a 'shared view' reference is "
+       "stored only as 'shared view'",
+       ":10:3: error: initializer of type '(int, shared view Node)' does "
+       "not match declared type '(int, Node)' for variable 'e'"});
   EXPECT_EQ(distinct.ErrorCount, 3u) << distinct.Diagnostics;
 }
 
@@ -87,17 +88,18 @@ class Node { v: int; }
 fn main() -> int {
   a: (int, Node) = (1, Node(1));
   c: cl::List<mutex Node> = cl::List<mutex Node>();
-  e: (view shared Node) -> int = fn(n: view Node) => 1;
-  g: cl::List<shared int> = cl::List<shared int>();
+  e: (view shared view Node) -> int = fn(n: view Node) => 1;
+  g: cl::List<shared view int> = cl::List<shared view int>();
   return 0;
 }
 )");
   expectErrors(
-      r, {":5:3: error: 'mutex' cannot qualify a type argument yet: a "
-          "cell's contents are reached in a 'lock' block",
-          ":6:3: error: variable 'e' parameter 1 is 'view shared': a borrow "
-          "carries no qualifier",
-          ":7:3: error: 'shared' qualifies a reference; 'int' is a value"});
+      r,
+      {":5:3: error: 'mutex' cannot qualify a type argument yet: a "
+       "cell's contents are reached in a 'lock' block",
+       ":6:3: error: variable 'e' parameter 1 is 'view shared view': a borrow "
+       "carries no qualifier",
+       ":7:3: error: 'shared view' qualifies a reference; 'int' is a value"});
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
   auto fine = semaCheck(R"(import ::collections as cl;
 class Node { v: int; }
@@ -117,8 +119,8 @@ impl C {
 fn main() -> int {
   a: cl::List<Node> = cl::List<Node>();
   b: cl::List<atomic Node> = cl::List<atomic Node>();
-  c: (Node) -> shared Node = fn(n: Node) -> shared Node { return move n; };
-  d: [shared Node?; 2] = [None, Node(1)];
+  c: (Node) -> shared view Node = fn(n: Node) -> shared view Node { return move n; };
+  d: [shared view Node?; 2] = [None, Node(1)];
   e: (int, atomic Node) = (1, Node(1));
   f: (mutex Node, int) = (Node(1), 2);
   g: (atomic Node) -> int = fn(n: atomic Node) => 1;
@@ -143,8 +145,8 @@ fn main() -> int {
   a = f<atomic Node>([Node(1), Node(2)]);
   b = g<atomic Node>([Node(1), Node(2)]);
   w = W<atomic Node>([Node(1), Node(2)]);
-  c = f<shared mutable Node>([Node(1), Node(2)]);
-  d = g<shared Node>([Node(1), Node(2)]);
+  c = f<shared Node>([Node(1), Node(2)]);
+  d = g<shared view Node>([Node(1), Node(2)]);
   return 0;
 }
 )");
@@ -162,16 +164,18 @@ TEST(QualifiedPart, ATupleOrAFunctionTypeHoldsACell) {
   const std::string decls = R"(class Node { v: int; }
 fn read(n: mutex Node) -> int { return 0; }
 )";
-  const std::string locals = "fn main() -> int { c = True; m: mutex Node = "
-                             "Node(1); s: shared Node = Node(1); at: atomic "
-                             "Node = Node(1); ";
+  const std::string locals =
+      "fn main() -> int { c = True; m: mutex Node = "
+      "Node(1); s: shared view Node = Node(1); at: atomic "
+      "Node = Node(1); ";
   for (auto [body, type] :
        std::initializer_list<std::pair<const char *, const char *>>{
            {"x = (m, 1);", "(mutex Node, int)"},
            {"x = (at, 1);", "(atomic Node, int)"},
            {"x = if c then (m, 1) else (Node(2), 2);", "(mutex Node, int)"},
            {"x = if c then (Node(2), 2) else (m, 1);", "(mutex Node, int)"},
-           {"x = if c then (Node(2), 2) else (s, 1);", "(shared Node, int)"},
+           {"x = if c then (Node(2), 2) else (s, 1);",
+            "(shared view Node, int)"},
            {"x = [(m, 1), (Node(2), 2)];", "[(mutex Node, int); 2]"},
            {"x = [(Node(2), 2), (at, 1)];", "[(atomic Node, int); 2]"},
            {"x = read;", "(mutex Node) -> int"}}) {
@@ -191,7 +195,8 @@ fn read(n: mutex Node) -> int { return 0; }
             "cell: a reference becomes a 'mutex' only by 'move'"},
            {"x = if c then (s, 2) else (m, 1);",
             "cannot store a 'mutex Node' in an element of the tuple, a "
-            "'shared' reference: a 'mutex' cell is stored only as 'mutex'"},
+            "'shared view' reference: a 'mutex' cell is stored only as "
+            "'mutex'"},
            {"let f: (Node) -> int = read;",
             "initializer of type '(mutex Node) -> int' does not match "
             "declared type '(Node) -> int'"},
@@ -204,10 +209,10 @@ fn read(n: mutex Node) -> int { return 0; }
             "'mutex' holds an object, not 'int': share it as 'atomic int'"},
            {"t: (mutex Node, int) = (Node(1), 2); y = t.0.v;",
             "'t.0' is a 'mutex Node': reach its contents in 'lock t.0 as c: "
-            "view { }' (or 'inout')"},
+            "view { }' (or 'edit')"},
            {"t: (mutex Node, int) = (Node(1), 2); b = t.0 == t.0;",
             "'t.0' is a 'mutex Node': reach its contents in 'lock t.0 as c: "
-            "view { }' (or 'inout')"}}) {
+            "view { }' (or 'edit')"}}) {
     auto r = semaCheck(decls + locals + body + std::string(" return 0; }"));
     EXPECT_NE(r.Diagnostics.find(msg), std::string::npos) << body << "\n"
                                                           << r.Diagnostics;
@@ -333,14 +338,14 @@ impl Showable for S {
     return Str(r);
   }
 }
-struct A { a: atomic Node; s: shared Node; }
+struct A { a: atomic Node; s: shared view Node; }
 fn same<T is Equatable>(a: view T, b: view T) -> bool { return a == b; }
 fn show<T is Showable>(a: view T) -> Str { return Str(a); }
 fn main() -> int {
   m: mutex Node = Node(1);
   s = S(m, 2);
   a = A(Node(1), Node(2));
-  t: (atomic Node, shared Node) = (Node(1), Node(2));
+  t: (atomic Node, shared view Node) = (Node(1), Node(2));
   b = s == s and s != s and same(s, s) and a == a and same(a, a) and t == t;
   x = Str(s) + show(s) + Str(a) + show(a) + Str(t) + show(t);
   return 0;
@@ -353,11 +358,11 @@ fn main() -> int {
 // brackets, as any part is: an element that is a value takes none.
 TEST(QualifiedPart, AnArraysElementsCarryTheirQualifier) {
   auto r = semaCheck(R"(class Node { v: int; }
-fn total(xs: view [shared Node]) -> int { return xs[0].v + xs[1].v; }
+fn total(xs: view [shared view Node]) -> int { return xs[0].v + xs[1].v; }
 fn main() -> int {
-  s: shared Node = Node(1);
-  xs: [shared Node; 2] = [s, s];
-  ys: [[shared Node; 2]; 2] = [xs, [s, s]];
+  s: shared view Node = Node(1);
+  xs: [shared view Node; 2] = [s, s];
+  ys: [[shared view Node; 2]; 2] = [xs, [s, s]];
   copy = ys;
   return total(xs) + copy[1][0].v;
 }
@@ -365,34 +370,34 @@ fn main() -> int {
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   auto bad = semaCheck(R"(class Node { v: int; }
 fn main() -> int {
-  ns: [shared int; 2] = [1, 2];
-  s: shared Node = Node(1);
-  xs: [shared Node; 2] = [s, s];
+  ns: [shared view int; 2] = [1, 2];
+  s: shared view Node = Node(1);
+  xs: [shared view Node; 2] = [s, s];
   xs[0].v = 2;
   t = (1, s);
   t.1.v = 3;
   return 0;
 }
 )");
-  expectErrors(bad,
-               {":3:3: error: 'shared' qualifies a reference; 'int' is a "
-                "value",
-                ":6:3: error: element 'xs[0]' is immutable (a 'shared Node'; "
-                "write 'shared mutable Node' to change it)",
-                ":8:3: error: element 't.1' is immutable (a 'shared Node'"});
+  expectErrors(
+      bad, {":3:3: error: 'shared view' qualifies a reference; 'int' is a "
+            "value",
+            ":6:3: error: element 'xs[0]' is immutable (a 'shared view Node'; "
+            "write 'shared Node' to change it)",
+            ":8:3: error: element 't.1' is immutable (a 'shared view Node'"});
   EXPECT_EQ(bad.ErrorCount, 3u) << bad.Diagnostics;
 }
 
 // A qualifier written on `T` joins T's own (docs/design/concurrency.md,
-// "Generics and Copyable"): `T` with T = `shared mutable Node` is written
-// through it, `T?` with T = `shared Node` is `shared Node?`, and a join
-// that is no qualifier is an error.
+// "Generics and Copyable"): `T` with T = `shared Node` is written
+// through it, `T?` with T = `shared view Node` is `shared view Node?`, and a
+// join that is no qualifier is an error.
 TEST(QualifiedPart, AWrittenQualifierJoinsTheArgument) {
   auto r = semaCheck(R"(class Node { v: int; }
 struct Slot<T> { x: T; o: T?; }
 fn main() -> int {
-  s: shared mutable Node = Node(1);
-  w = Slot<shared mutable Node>(s, None);
+  s: shared Node = Node(1);
+  w = Slot<shared Node>(s, None);
   w.x.v = 2;
   w.o = s;
   return w.x.v;
@@ -401,24 +406,24 @@ fn main() -> int {
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   auto bad = semaCheck(R"(class Node { v: int; }
 struct Slot<T> { x: T; }
-struct Twice<T> { x: shared T; }
+struct Twice<T> { x: shared view T; }
 fn main() -> int {
-  s: shared Node = Node(1);
-  w = Slot<shared Node>(s);
-  m: shared mutable Node = Node(2);
-  t = Twice<shared mutable Node>(m);
+  s: shared view Node = Node(1);
+  w = Slot<shared view Node>(s);
+  m: shared Node = Node(2);
+  t = Twice<shared Node>(m);
   return 0;
 }
 )");
   expectErrors(
-      bad, {"error: 'shared' cannot qualify the type argument 'shared mutable "
-            "Node': a type takes one qualifier, and 'shared' and 'shared "
-            "mutable' are two"});
+      bad, {"error: 'shared view' cannot qualify the type argument 'shared "
+            "Node': a type takes one qualifier, and 'shared view' and 'shared"
+            "' are two"});
 }
 
-// A by-value `T` (or `T?`) parameter binds T to a `shared` argument's form,
-// so a shared reference meets `T is Copyable`; a unique argument beside it
-// joins that form; a borrow binds the plain type.
+// A by-value `T` (or `T?`) parameter binds T to a `shared view` argument's
+// form, so a shared reference meets `T is Copyable`; a unique argument beside
+// it joins that form; a borrow binds the plain type.
 TEST(QualifiedPart, InferenceBindsASharedForm) {
   auto r = semaCheck(R"(class Node { v: int; }
 fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
@@ -426,13 +431,13 @@ fn pick<T>(a: T, b: T) -> T { return a; }
 fn maybe<T is Copyable>(x: T?) -> (T?, T?) { return (x, x); }
 fn look<T>(x: view T) -> int { return 0; }
 fn main() -> int {
-  s: shared Node = Node(1);
+  s: shared view Node = Node(1);
   p = twice(s);
   q = pick(s, Node(2));
-  o: shared Node? = s;
+  o: shared view Node? = s;
   m = maybe(o);
   n = look(s);
-  e = twice<shared Node>(s);
+  e = twice<shared view Node>(s);
   return p.1.v + q.v + n + e.0.v;
 }
 )");
@@ -454,7 +459,7 @@ fn main() -> int {
 TEST(QualifiedPart, LiteralsAndDestructuringTakeTheElementsForms) {
   auto r = semaCheck(R"(class Node { v: int; }
 fn main() -> int {
-  s: shared Node = Node(1);
+  s: shared view Node = Node(1);
   t = (1, s);
   u = t;
   xs = [s, Node(2)];
@@ -463,7 +468,7 @@ fn main() -> int {
   ls = ks;
   a, b = t;
   c = b;
-  w: weak Node? = s;
+  w: weak view Node? = s;
   a, w = t;
   return u.1.v + ys[1].v + ls[2].v + c.v;
 }
@@ -471,19 +476,20 @@ fn main() -> int {
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   auto bad = semaCheck(R"(class Node { v: int; }
 fn main() -> int {
-  s: shared Node = Node(1);
-  m: shared mutable Node = Node(2);
+  s: shared view Node = Node(1);
+  m: shared Node = Node(2);
   xs = [s, m];
   t = (1, s);
   a, b: Node = t;
   return 0;
 }
 )");
-  expectErrors(bad, {":5:12: error: array literal has elements of two forms: "
-                     "'shared Node' and 'shared mutable Node'",
-                     ":7:6: error: cannot store element 1 of the tuple (a "
-                     "'shared Node') in variable 'b', a 'Node': a 'shared' "
-                     "reference is stored only as 'shared'"});
+  expectErrors(
+      bad, {":5:12: error: array literal has elements of two forms: "
+            "'shared view Node' and 'shared Node'",
+            ":7:6: error: cannot store element 1 of the tuple (a "
+            "'shared view Node') in variable 'b', a 'Node': a 'shared view' "
+            "reference is stored only as 'shared view'"});
 }
 
 // A function type's parts are part of it: a function value matches only
@@ -491,47 +497,47 @@ fn main() -> int {
 // parameter's form and its result the function type's.
 TEST(QualifiedPart, FunctionTypesCarryTheirPartsForms) {
   auto r = semaCheck(R"(class Node { v: int; }
-fn make() -> shared mutable Node { return Node(1); }
-fn read(n: shared Node) -> int { return n.v; }
+fn make() -> shared Node { return Node(1); }
+fn read(n: shared view Node) -> int { return n.v; }
 fn main() -> int {
-  f: () -> shared mutable Node = make;
+  f: () -> shared Node = make;
   n = f();
   n.v = 2;
   g = n;
-  h: (shared Node) -> int = read;
-  s: shared Node = Node(3);
+  h: (shared view Node) -> int = read;
+  s: shared view Node = Node(3);
   return h(s) + g.v;
 }
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   auto bad = semaCheck(R"(class Node { v: int; }
-fn read(n: shared Node) -> int { return n.v; }
+fn read(n: shared view Node) -> int { return n.v; }
 fn take(n: Node) -> int { return n.v; }
 fn main() -> int {
   f: (Node) -> int = read;
   g: (Node) -> int = take;
-  s: shared Node = Node(1);
+  s: shared view Node = Node(1);
   return g(s);
 }
 )");
-  expectErrors(bad,
-               {":5:3: error: initializer of type '(shared Node) -> int' does "
-                "not match declared type '(Node) -> int' for variable 'f'",
-                ":8:12: error: cannot store a 'shared Node' in parameter 1 of "
-                "'g', a unique reference: a 'shared' reference is stored only "
-                "as 'shared'"});
+  expectErrors(
+      bad, {":5:3: error: initializer of type '(shared view Node) -> int' does "
+            "not match declared type '(Node) -> int' for variable 'f'",
+            ":8:12: error: cannot store a 'shared view Node' in parameter 1 of "
+            "'g', a unique reference: a 'shared view' reference is stored only "
+            "as 'shared view'"});
 }
 
-// A template's `T` with T = `shared Node` is Copyable, and so Cloneable: its
-// clone is the copy, the same object, though Node has no `clone`.  A
+// A template's `T` with T = `shared view Node` is Copyable, and so Cloneable:
+// its clone is the copy, the same object, though Node has no `clone`.  A
 // reference declared `shared` is cloned by its class, into a new unique
 // object, which Node cannot.
 TEST(QualifiedPart, TheCloneOfASharedTypeArgumentIsItsCopy) {
   auto r = semaCheck(R"(class Node { v: int; }
 fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
 fn main() -> int {
-  s: shared mutable Node = Node(1);
-  c = dup<shared mutable Node>(s);
+  s: shared Node = Node(1);
+  c = dup<shared Node>(s);
   c.v = 2;
   return s.v;
 }
@@ -539,7 +545,7 @@ fn main() -> int {
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   auto bad = semaCheck(R"(class Node { v: int; }
 fn main() -> int {
-  s: shared mutable Node = Node(1);
+  s: shared Node = Node(1);
   c = s.clone();
   return 0;
 }
@@ -547,117 +553,117 @@ fn main() -> int {
   expectErrors(bad, {":4:7: error: class 'Node' is not Cloneable"});
 }
 
-// A `shared` part never crosses to another task, as a `shared` field does
-// not: not in a tuple, an array or a buffer.
+// A `shared view` part never crosses to another task, as a `shared view` field
+// does not: not in a tuple, an array or a buffer.
 TEST(QualifiedPart, ASharedPartDoesNotCross) {
   auto r = semaCheck(R"(import ::memory as mem;
 class Node { v: int; }
-class Pair { t: (int, shared Node); }
-class Row { xs: [shared Node; 2]; }
-class Store { b: mem::Buffer<shared Node>; }
+class Pair { t: (int, shared view Node); }
+class Row { xs: [shared view Node; 2]; }
+class Store { b: mem::Buffer<shared view Node>; }
 async fn pair(p: Pair) -> int { return 0; }
 async fn row(r: Row) -> int { return 0; }
 async fn store(s: Store) -> int { return 0; }
 fn main() -> int {
-  s: shared Node = Node(1);
+  s: shared view Node = Node(1);
   a = pair(Pair((1, s)));
   b = row(Row([s, s]));
-  c = store(Store(mem::Buffer<shared Node>()));
+  c = store(Store(mem::Buffer<shared view Node>()));
   return (await a) + (await b) + (await c);
 }
 )");
-  expectErrors(r, {"field 't.1' is 'shared Node': a 'shared' reference is "
+  expectErrors(r, {"field 't.1' is 'shared view Node': a 'shared' reference is "
                    "aliased on its own thread",
                    // An array's elements, not the field itself.
-                   "field 'xs' holds 'shared Node': a 'shared' reference",
-                   "field 'b' holds 'shared Node': a 'shared' reference"});
+                   "field 'xs' holds 'shared view Node': a 'shared' reference",
+                   "field 'b' holds 'shared view Node': a 'shared' reference"});
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
 }
 
-// A `view T` or `inout T` whose T is a `shared` form reads as that form, so
+// A `view T` or `edit T` whose T is a `shared view` form reads as that form, so
 // the template's code may keep a copy: it takes exactly that form (a
-// `view` also a temporary), and inference binds an `inout` T to its
-// argument's form, so `mem::replace` of a `shared mutable` place gives back a
-// `shared mutable` reference, never the object as a unique one.
+// `view` also a temporary), and inference binds an `edit` T to its
+// argument's form, so `mem::replace` of a `shared` place gives back a
+// `shared` reference, never the object as a unique one.
 TEST(QualifiedPart, ABorrowOfATypeArgumentsFormTakesThatForm) {
   auto r = semaCheck(R"(import ::memory as mem;
 class Node { id: int; }
-fn grab<T>(a: T, x: inout T) -> T { return x; }
-fn put<T>(slot: inout T, v: T) { slot = v; }
+fn grab<T>(a: T, x: edit T) -> T { return x; }
+fn put<T>(slot: edit T, v: T) { slot = v; }
 fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
 fn main() -> int {
-  s: shared mutable Node = Node(1);
+  s: shared Node = Node(1);
   u: Node = Node(2);
   a = grab(s, u);
-  w: shared mutable Node = Node(3);
-  ro: shared Node = Node(4);
+  w: shared Node = Node(3);
+  ro: shared view Node = Node(4);
   put(w, ro);
   f = dup<atomic Node>(u);
-  m: shared mutable Node = Node(5);
+  m: shared Node = Node(5);
   let back: Node = mem::replace(m, Node(6));
   return 0;
 }
 )");
   expectErrors(
-      r,
-      {":9:15: error: cannot pass 'u' (a 'Node') to parameter 'x' of "
-       "'grab<shared mutable Node>', an 'inout shared mutable Node': a borrow "
-       "of a "
-       "type argument's form takes that form, which the callee may keep a "
-       "copy of",
-       ":12:3: error: cannot infer type parameter 'T' of 'put': deduced as "
-       "both 'shared mutable Node' and 'shared Node'",
-       ":13:24: error: cannot pass 'u' (a 'Node') to parameter 'x' of "
-       "'dup<atomic Node>', a 'view atomic Node'",
-       ":15:3: error: cannot store a 'shared mutable Node' in variable 'back', "
-       "a unique reference: a 'shared mutable' reference is stored only as "
-       "'shared mutable'"});
+      r, {":9:15: error: cannot pass 'u' (a 'Node') to parameter 'x' of "
+          "'grab<shared Node>', an 'edit shared Node': a borrow "
+          "of a "
+          "type argument's form takes that form, which the callee may keep a "
+          "copy of",
+          ":12:3: error: cannot infer type parameter 'T' of 'put': deduced as "
+          "both 'shared Node' and 'shared view Node'",
+          ":13:24: error: cannot pass 'u' (a 'Node') to parameter 'x' of "
+          "'dup<atomic Node>', a 'view atomic Node'",
+          ":15:3: error: cannot store a 'shared Node' in variable 'back', "
+          "a unique reference: a 'shared' reference is stored only as "
+          "'shared'"});
   auto fine = semaCheck(R"(import ::memory as mem;
 class Node { id: int; }
 fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
 fn main() -> int {
-  m: shared mutable Node = Node(5);
+  m: shared Node = Node(5);
   let back = mem::replace(m, Node(6));
   back.id = 7;
-  a: shared mutable Node = Node(1);
-  b: shared mutable Node = Node(2);
+  a: shared Node = Node(1);
+  b: shared Node = Node(2);
   mem::swap(a, b);
-  c = dup<shared mutable Node>(Node(3));
-  d = dup<shared mutable Node>(a);
+  c = dup<shared Node>(Node(3));
+  d = dup<shared Node>(a);
   return back.id + c.id + d.id;
 }
 )");
   EXPECT_TRUE(fine.Ok) << fine.Diagnostics;
 }
 
-// A tuple of unique references converts into one of `shared` ones only as
+// A tuple of unique references converts into one of `shared view` ones only as
 // a temporary or by `move`: under a `view` the place would still own the
 // object the `shared` copy names.  An element declared `shared` is never
-// changed through an `inout`.
+// changed through an `edit`.
 TEST(QualifiedPart, APlacesUniqueElementsStayUnique) {
   auto r = semaCheck(R"(class Node { id: int; }
-fn dup(t: view (int, shared Node)) -> (int, shared Node) { return t.clone(); }
-fn grow(n: inout Node) { n = Node(2); }
+fn dup(t: view (int, shared view Node)) -> (int, shared view Node) { return t.clone(); }
+fn grow(n: edit Node) { n = Node(2); }
 fn main() -> int {
   u = (1, Node(5));
   let d = dup(u);
-  s: shared Node = Node(1);
-  xs: [shared Node; 2] = [s, s];
+  s: shared view Node = Node(1);
+  xs: [shared view Node; 2] = [s, s];
   grow(xs[0]);
   return 0;
 }
 )");
-  expectErrors(r, {":6:15: error: argument 1 of 'dup' has type '(int, Node)', "
-                   "expected '(int, shared Node)'",
-                   ":9:8: error: element 'xs[0]' is a 'shared Node', which "
-                   "nothing changes, so it cannot be passed to 'inout' "
-                   "parameter 'n'"});
+  expectErrors(r,
+               {":6:15: error: argument 1 of 'dup' has type '(int, Node)', "
+                "expected '(int, shared view Node)'",
+                ":9:8: error: element 'xs[0]' is a 'shared view Node', which "
+                "nothing changes, so it cannot be passed to 'edit' "
+                "parameter 'n'"});
   auto fine = semaCheck(R"(class Node { id: int; }
-fn dup(t: view (int, shared Node)) -> (int, shared Node) { return t.clone(); }
+fn dup(t: view (int, shared view Node)) -> (int, shared view Node) { return t.clone(); }
 fn main() -> int {
   u = (1, Node(5));
   let d = dup((2, Node(6)));
-  let e: (int, shared Node) = move u;
+  let e: (int, shared view Node) = move u;
   return d.1.id + e.1.id;
 }
 )");
@@ -671,16 +677,16 @@ TEST(QualifiedPart, InferenceSeesThePartsForms) {
 fn head<T is Cloneable>(xs: view [T]) -> T { return xs[0].clone(); }
 fn first<T is Copyable>(t: (T, int)) -> T { return t.0; }
 fn call<T>(f: (T) -> int, x: T) -> int { return f(move x); }
-fn read(n: shared Node) -> int { return n.id; }
-fn same(n: shared Node) => n;
+fn read(n: shared view Node) -> int { return n.id; }
+fn same(n: shared view Node) => n;
 fn main() -> int {
-  s: shared Node = Node(1);
-  xs: [shared Node; 2] = [s, s];
+  s: shared view Node = Node(1);
+  xs: [shared view Node; 2] = [s, s];
   let h = head(xs);
   let x = first((s, 1));
-  let f = fn(n: shared Node) => n;
-  let k: shared Node = f(s);
-  let j: shared Node = same(s);
+  let f = fn(n: shared view Node) => n;
+  let k: shared view Node = f(s);
+  let j: shared view Node = same(s);
   return h.id + x.id + call(read, Node(1)) + k.id + j.id;
 }
 )");
@@ -690,48 +696,49 @@ fn main() -> int {
 // What a `view` of a type argument's form takes beyond that form: a fresh
 // unique value only (a new object, a unique result, `move u`), never one
 // whose form is another (a call's `shared` result, a field of a call's
-// result, a branch of a conditional).  An `inout` result names storage of
-// exactly its form, and an `inout` of an object's field writes the object.
+// result, a branch of a conditional).  An `edit` result names storage of
+// exactly its form, and an `edit` of an object's field writes the object.
 TEST(QualifiedPart, OnlyAFreshValueTakesABorrowsForm) {
   auto r = semaCheck(R"(class Node { id: int; }
-class H { n: Node; m: shared mutable Node; }
+class H { n: Node; m: shared Node; }
 fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
-fn giveRO(r: shared Node) -> shared Node { return r; }
-fn getH(h: shared mutable H) -> shared mutable H { return h; }
-fn slot(xs: inout [shared Node; 2]) -> inout Node { return xs[0]; }
-fn put<T>(s: inout T, v: T) { s = v; }
+fn giveRO(r: shared view Node) -> shared view Node { return r; }
+fn getH(h: shared H) -> shared H { return h; }
+fn slot(xs: edit [shared view Node; 2]) -> edit Node { return xs[0]; }
+fn put<T>(s: edit T, v: T) { s = v; }
 fn main() -> int {
-  ro: shared Node = Node(1);
-  a = dup<shared mutable Node>(giveRO(ro));
-  h: shared mutable H = H(Node(2), Node(6));
-  b = dup<shared mutable Node>(getH(h).n);
+  ro: shared view Node = Node(1);
+  a = dup<shared Node>(giveRO(ro));
+  h: shared H = H(Node(2), Node(6));
+  b = dup<shared Node>(getH(h).n);
   u: Node = Node(3);
-  c = dup<shared Node>(if ro.id > 0 then ro else u);
-  let fixed: shared H = H(Node(4), Node(7));
+  c = dup<shared view Node>(if ro.id > 0 then ro else u);
+  let fixed: shared view H = H(Node(4), Node(7));
   put(fixed.m, Node(5));
   return 0;
 }
 )");
   expectErrors(
-      r, {":10:32: error: cannot pass 'giveRO(...)' (a 'shared Node') to "
-          "parameter "
-          "'x' of 'dup<shared mutable Node>', a 'view shared mutable Node'",
-          ":12:32: error: cannot pass 'getH(...).n' (a 'Node')",
-          ":14:50: error: cannot pass 'u' (a 'Node') to parameter 'x' of "
-          "'dup<shared Node>'",
-          ":6:60: error: element 'xs[0]' is a 'shared Node', which nothing "
-          "changes, so it cannot be returned 'inout'",
-          ":16:7: error: 'fixed' is immutable (a 'shared H'; write 'shared "
-          "mutable H' to change it); its field 'm' cannot be passed to 'inout' "
-          "parameter 's'"});
+      r,
+      {":10:24: error: cannot pass 'giveRO(...)' (a 'shared view Node') to "
+       "parameter "
+       "'x' of 'dup<shared Node>', a 'view shared Node'",
+       ":12:24: error: cannot pass 'getH(...).n' (a 'Node')",
+       ":14:55: error: cannot pass 'u' (a 'Node') to parameter 'x' of "
+       "'dup<shared view Node>'",
+       ":6:63: error: element 'xs[0]' is a 'shared view Node', which nothing "
+       "changes, so it cannot be returned 'edit'",
+       ":16:7: error: 'fixed' is immutable (a 'shared view H'; write 'shared"
+       " H' to change it); its field 'm' cannot be passed to 'edit' "
+       "parameter 's'"});
   auto fine = semaCheck(R"(class Node { id: int; }
 fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
 fn make() -> Node { return Node(1); }
 fn main() -> int {
-  a = dup<shared mutable Node>(Node(1));
+  a = dup<shared Node>(Node(1));
   b = dup<atomic Node>(make());
   u: Node = Node(2);
-  c = dup<shared Node>(move u);
+  c = dup<shared view Node>(move u);
   return a.id + b.id + c.id;
 }
 )");
@@ -739,28 +746,28 @@ fn main() -> int {
 }
 
 // A form the template writes is its own: in a template's code, the clone
-// of a `shared` variable of a concrete type, or of a `shared T`, is its
+// of a `shared` variable of a concrete type, or of a `shared view T`, is its
 // class's, as in the program's code; only a type argument's form clones
 // as its copy.  A trait's type argument keeps its form.
 TEST(QualifiedPart, ATemplatesOwnFormsCloneByTheirClass) {
   auto r = semaCheck(R"(class Node { id: int; }
 impl Cloneable for Node;
 class Box1<T> {
-  item: shared T;
+  item: shared view T;
   view fn fresh() -> T { return self.item.clone(); }
 }
-fn gen<T>(x: T, s: shared mutable Node) -> Node { return s.clone(); }
+fn gen<T>(x: T, s: shared Node) -> Node { return s.clone(); }
 trait Src<T> { view fn count() -> int; }
 class Bag<T> { item: T; }
 impl Src<T> for Bag<T> { view fn count() -> int { return 1; } }
 fn need<S is Src<U>, U>(s: view S) -> int { return 1; }
 fn main() -> int {
-  s: shared mutable Node = Node(1);
+  s: shared Node = Node(1);
   b = Box1<Node>(Node(2));
   let f: Node = b.fresh();
   let g = gen(0, s);
-  let bag = Bag<shared mutable Node>(s);
-  return need<Bag<shared mutable Node>, shared mutable Node>(bag) + f.id + g.id;
+  let bag = Bag<shared Node>(s);
+  return need<Bag<shared Node>, shared Node>(bag) + f.id + g.id;
 }
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
@@ -770,14 +777,13 @@ class Bag<T> { item: T; }
 impl Src<T> for Bag<T> { view fn count() -> int { return 1; } }
 fn need<S is Src<U>, U>(s: view S) -> int { return 1; }
 fn main() -> int {
-  s: shared mutable Node = Node(1);
-  let bag = Bag<shared mutable Node>(s);
-  return need<Bag<shared mutable Node>, Node>(bag);
+  s: shared Node = Node(1);
+  let bag = Bag<shared Node>(s);
+  return need<Bag<shared Node>, Node>(bag);
 }
 )");
-  expectErrors(bad,
-               {":9:10: error: 'Bag<shared mutable Node>' does not implement "
-                "trait 'Src<Node>'"});
+  expectErrors(bad, {":9:10: error: 'Bag<shared Node>' does not implement "
+                     "trait 'Src<Node>'"});
 }
 
 // A function type holds only the forms a caller sees, and a borrow carries
@@ -791,16 +797,16 @@ fn grow(n: Node) -> int { n.id += 1; return n.id; }
 fn mk() -> Node { return Node(1); }
 fn apply(f: (Node) -> int, n: Node) -> int { return f(move n); }
 fn make(g: () -> Node) -> Node { return g(); }
-fn pick(c: bool, s: shared mutable Node) -> (int, shared mutable Node) {
+fn pick(c: bool, s: shared Node) -> (int, shared Node) {
   return if c then (1, s) else (2, Node(0));
 }
 fn main() -> int {
   let n = apply(grow, Node(1));
   let m = make(mk);
-  s: shared Node = Node(2);
+  s: shared view Node = Node(2);
   let a = (1, s);
   let same = a == (1, Node(2));
-  let h: H<shared Node> = H(Node(3));
+  let h: H<shared view Node> = H(Node(3));
   return n + m.id + h.v.id + pick(True, Node(4)).1.id;
 }
 )");
@@ -809,23 +815,23 @@ fn main() -> int {
 
 // Where a form must be the same: an override's result and by-value
 // parameters, as a caller through the base sees them; a copy of what an
-// `-> inout` result names (another owner); a conditional made a cell or
+// `-> edit` result names (another owner); a conditional made a cell or
 // frozen whole; a `parallel for` reading a payload of references.
 TEST(QualifiedPart, FormsThatMustAgree) {
   auto r = semaCheck(R"(class Node { v: int; }
 class Base { fn make() -> Node { return Node(1); } }
 class Der extn Base {
-  s: shared mutable Node;
-  fn make() -> shared mutable Node { return self.s; }
+  s: shared Node;
+  fn make() -> shared Node { return self.s; }
 }
-class H { n: Node; fn slot() -> inout Node { return self.n; } }
+class H { n: Node; fn slot() -> edit Node { return self.n; } }
 enum E<T> { A(v: T), B }
 fn main() -> int {
   h: H = H(Node(2));
   let c = h.slot();
   l: mutex Node = Node(3);
   let m: mutex Node = if c.v > 0 then l else Node(4);
-  let e = E<shared mutable Node>::A(Node(5));
+  let e = E<shared Node>::A(Node(5));
   total = 0;
   parallel for i in 0..4 {
     match e { a: A { total += a.v.v; } B { } }
@@ -834,42 +840,41 @@ fn main() -> int {
 }
 )");
   expectErrors(
-      r,
-      {":5:3: error: override of 'Base.make() -> Node' takes and gives the "
-       "forms "
-       "it does: its result is 'shared mutable Node', not 'Node'",
-       ":11:3: error: cannot copy 'h.slot()' (a unique 'Node')",
-       "has a branch of that form and a new value: make the new value 'mutex"
-       "' first",
-       ":17:11: error: 'e' (an 'E<shared mutable Node>') cannot be used in a "
-       "'parallel for' body"});
+      r, {":5:3: error: override of 'Base.make() -> Node' takes and gives the "
+          "forms "
+          "it does: its result is 'shared Node', not 'Node'",
+          ":11:3: error: cannot copy 'h.slot()' (a unique 'Node')",
+          "has a branch of that form and a new value: make the new value 'mutex"
+          "' first",
+          ":17:11: error: 'e' (an 'E<shared Node>') cannot be used in a "
+          "'parallel for' body"});
 }
 
 // What the rules leave free: a type argument's form through destructuring,
 // a function value's result and an inferred result; a `T` given a
-// `shared mutable` argument; arrays of tuples, slices and literals whose parts
+// `shared` argument; arrays of tuples, slices and literals whose parts
 // join; a returned local, `move` and `None` as fresh values.
 TEST(QualifiedPart, FormsTheRulesLeaveFree) {
   auto r = semaCheck(R"(class Node { v: int; }
 fn bump<T>(x: T) -> T { return x; }
 fn sum<T>(xs: view [T], n: T) -> int { return 0; }
-fn pair(s: shared Node) -> (int, shared Node) {
+fn pair(s: shared view Node) -> (int, shared view Node) {
   let u = (1, Node(2));
   return u;
 }
 async fn make() -> Node { return Node(9); }
 fn keep<T is Cloneable>(x: view T) -> T { return x.clone(); }
 fn main() -> int {
-  s: shared mutable Node = Node(1);
+  s: shared Node = Node(1);
   let b = bump(s);
   let n = sum([Node(1), Node(2)], b);
-  let xs: [(int, shared Node); 2] = [(1, Node(1)), (2, Node(2))];
-  let r: shared Node = Node(3);
+  let xs: [(int, shared view Node); 2] = [(1, Node(1)), (2, Node(2))];
+  let r: shared view Node = Node(3);
   let ys = [(1, r), (2, Node(4))];
-  let o: (int, shared Node)? = if b.v > 0 then (1, Node(5)) else None;
+  let o: (int, shared view Node)? = if b.v > 0 then (1, Node(5)) else None;
   let t = make();
   made = await t;
-  let k = keep<shared Node>(move made);
+  let k = keep<shared view Node>(move made);
   return pair(r).0 + ys[1].0 + k.v + n;
 }
 )");
@@ -877,7 +882,7 @@ fn main() -> int {
 }
 
 // A borrow of a type argument's form is held to it everywhere: an
-// override's `view T` or `-> inout T` of a base's plain borrow, a local
+// override's `view T` or `-> edit T` of a base's plain borrow, a local
 // `v: view T`; and a `move` takes only what it owns, never a borrowed
 // result or a conditional as a whole.
 TEST(QualifiedPart, ABorrowsFormHoldsEverywhere) {
@@ -892,10 +897,10 @@ fn poke<T is Cloneable>(n: view Node, w: T) -> T {
   v: view T = n;
   return v.clone();
 }
-class H { n: Node; fn slot() -> inout Node { return self.n; } }
+class H { n: Node; fn slot() -> edit Node { return self.n; } }
 fn main() -> int {
-  let c = Copier<shared mutable Node>();
-  s: shared mutable Node = Node(1);
+  let c = Copier<shared Node>();
+  s: shared Node = Node(1);
   let p = poke(Node(2), s);
   h: H = H(Node(3));
   let m = move h.slot();
@@ -908,9 +913,9 @@ fn main() -> int {
   expectErrors(
       r,
       {":6:3: error: override of 'Base.alias(Node) -> int' takes and gives the "
-       "forms it does: its parameter 'x' is 'shared mutable Node', not 'Node'",
-       ":9:15: error: cannot pass 'n' (a 'Node') to local 'v', a 'view shared "
-       "mutable Node': a borrow of a type argument's form takes that form",
+       "forms it does: its parameter 'x' is 'shared Node', not 'Node'",
+       ":9:15: error: cannot pass 'n' (a 'Node') to local 'v', a 'view shared"
+       " Node': a borrow of a type argument's form takes that form",
        ":18:11: error: cannot move 'h.slot()': it is a borrow of storage its "
        "owner keeps",
        ":21:11: error: cannot move a conditional: write 'move' in each "
@@ -919,36 +924,37 @@ fn main() -> int {
 
 // An array or a slice of results held in a form is spelled with the form
 // inside the parentheses, on the value it qualifies (#519):
-// `[shared Node ! Status]` was the form of the slice, which no source
+// `[shared view Node ! Status]` was the form of the slice, which no source
 // may write.  Every spelling a message shows is the type it names.
 TEST(QualifiedPart, AnArrayOfResultsIsSpelledAsWritten) {
   auto r = semaCheck(R"(import ::error as err;
 class Node { id: int; }
-fn count(xs: view [shared Node ! err::Status]) -> int { return 0; }
-fn grid(xs: view [[shared mutable Node ! err::Status; 3]; 2]) -> int { return 0; }
+fn count(xs: view [shared view Node ! err::Status]) -> int { return 0; }
+fn grid(xs: view [[shared Node ! err::Status; 3]; 2]) -> int { return 0; }
 fn main() -> int {
   a = [1, 2];
   return count(a) + count([3]) + grid(a);
 }
 )");
   expectErrors(
-      r, {":7:16: error: argument 1 of 'count' has type '[int; 2]', expected "
-          "'[shared Node ! Status]' (a slice takes a fixed-size array of "
-          "exactly its element type)",
-          ":7:28: error: array literal element of type 'int' does not match "
-          "the element type 'Node ! Status' of '[shared Node ! Status; 1]'",
-          ":7:39: error: argument 1 of 'grid' has type '[int; 2]', expected "
-          "'[[shared mutable Node ! Status; 3]; 2]'"});
+      r,
+      {":7:16: error: argument 1 of 'count' has type '[int; 2]', expected "
+       "'[shared view Node ! Status]' (a slice takes a fixed-size array of "
+       "exactly its element type)",
+       ":7:28: error: array literal element of type 'int' does not match "
+       "the element type 'Node ! Status' of '[shared view Node ! Status; 1]'",
+       ":7:39: error: argument 1 of 'grid' has type '[int; 2]', expected "
+       "'[[shared Node ! Status; 3]; 2]'"});
   // As shown, it compiles.
   auto ok = semaCheck(R"(
 class Node { id: int; }
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "d"; }
-fn count(xs: view [shared Node ! D]) -> int { return xs.len(); }
-fn grid(xs: view [[shared mutable Node ! D; 3]; 2]) -> int { return 0; }
+fn count(xs: view [shared view Node ! D]) -> int { return xs.len(); }
+fn grid(xs: view [[shared Node ! D; 3]; 2]) -> int { return 0; }
 fn main() -> int {
-  s: shared Node = Node(1);
-  r: shared Node ! D = s;
+  s: shared view Node = Node(1);
+  r: shared view Node ! D = s;
   return count([r, r]);
 }
 )");
@@ -956,10 +962,10 @@ fn main() -> int {
 }
 
 // A result's form is its value's, and inference takes it as it takes a
-// plain argument's (#546): a `T ! E` given a `shared Node ! E` binds T to
-// `shared Node`, through a function, a generic method, a struct's and a
+// plain argument's (#546): a `T ! E` given a `shared view Node ! E` binds T to
+// `shared view Node`, through a function, a generic method, a struct's and a
 // variant's field and a `T? ! E`.  The plain `Node` gave the shared object
-// back as a unique one, which a `mutable` local then wrote.
+// back as a unique one, which a local then wrote.
 TEST(QualifiedPart, AResultArgumentBindsItsValuesForm) {
   auto r = semaCheck(R"(
 class Node { id: int; }
@@ -972,9 +978,9 @@ impl H { view fn pass<T>(x: T ! D) -> T ! D { return x; } }
 fn pass<T>(x: T ! D) -> T ! D { return x; }
 fn opt<T>(x: T? ! D) -> T? ! D { return x; }
 fn main() -> int {
-  s: shared Node = Node(1);
-  x: shared Node ! D = s;
-  o: shared Node? ! D = s;
+  s: shared view Node = Node(1);
+  x: shared view Node ! D = s;
+  o: shared view Node? ! D = s;
   h = H(1);
   match pass(x) { n: Node { k: Node = move n; } ! e: D { } }
   match h.pass(x) { n: Node { k: Node = move n; } ! e: D { } }
@@ -986,12 +992,14 @@ fn main() -> int {
 )");
   expectErrors(
       r,
-      {":16:29: error: cannot store a 'shared Node' in variable 'k'",
-       "'k', a unique reference: a 'shared' reference is stored only as",
-       ":17:31: error: cannot store a 'shared Node' in variable 'k'",
-       ":18:29: error: cannot store a 'shared Node?' in variable 'k'",
-       ":19:3: error: initializer of type 'Bx<shared Node>' does not match",
-       ":20:3: error: initializer of type 'Ev<shared Node>' does not match"});
+      {":16:29: error: cannot store a 'shared view Node' in variable 'k'",
+       "'k', a unique reference: a 'shared view' reference is stored only as",
+       ":17:31: error: cannot store a 'shared view Node' in variable 'k'",
+       ":18:29: error: cannot store a 'shared view Node?' in variable 'k'",
+       ":19:3: error: initializer of type 'Bx<shared view Node>' does not "
+       "match",
+       ":20:3: error: initializer of type 'Ev<shared view Node>' does not "
+       "match"});
   EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
   // A call that only reads the result compiles, and leaves it as it was.
   auto ok = semaCheck(R"(
@@ -1000,10 +1008,10 @@ struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "d"; }
 fn pass<T>(x: T ! D) -> T ! D { return x; }
 fn main() -> int {
-  s: shared Node = Node(1);
-  x: shared Node ! D = s;
+  s: shared view Node = Node(1);
+  x: shared view Node ! D = s;
   n = 0;
-  match pass(x) { v: shared Node { n = v.id; } ! e: D { } }
+  match pass(x) { v: shared view Node { n = v.id; } ! e: D { } }
   match x { v: view Node { n = n + v.id; } ! e: view D { } }
   return n + s.id;
 }

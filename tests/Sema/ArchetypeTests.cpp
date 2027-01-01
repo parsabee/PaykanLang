@@ -204,7 +204,7 @@ fn main() -> int { return 0; }
 }
 
 // In a template's code a `view` of a type argument's Copyable form is
-// copied as the argument is (#368): T = `shared mutable Node` meets
+// copied as the argument is (#368): T = `shared Node` meets
 // `T is Copyable`, and its copy is the same object.
 TEST(Archetype, ACopyableArgumentsFormIsCopiedOutOfABorrow) {
   auto r = semaCheck(R"(class Node { v: int; }
@@ -213,12 +213,12 @@ impl Box<T is Copyable> { fn __init__(v: T) { self.v = move v; } }
 fn first<T is Copyable>(xs: view [T]) -> T { return xs[0]; }
 fn keep<T is Copyable>(x: view T) -> T { let k = x; return k; }
 fn main() -> int {
-  s: shared mutable Node = Node(1);
-  let b = Box<shared mutable Node>(s);
+  s: shared Node = Node(1);
+  let b = Box<shared Node>(s);
   let g = b.get();
-  let a: [shared mutable Node; 2] = [s, s];
-  let t = first<shared mutable Node>(a);
-  let k = keep<shared mutable Node>(s);
+  let a: [shared Node; 2] = [s, s];
+  let t = first<shared Node>(a);
+  let k = keep<shared Node>(s);
   return g.v + t.v + k.v;
 }
 )");
@@ -324,17 +324,17 @@ fn main() -> int { return 0; }
 
 // An unconditional derived `clone` is every T's that has one: an archetype
 // stands for any, so the template is still checked.  A bounded parameter
-// a value cannot stand in for (`shared K`) takes a reference instead.
+// a value cannot stand in for (`shared view K`) takes a reference instead.
 TEST(Archetype, ATemplateIsCheckedWhateverItsStandIns) {
   auto r =
       semaCheck(R"(class Box<T> { v: T; view fn get() -> T { return self.v; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 impl Cloneable for Box<T>;
-fn keys<K is Hashable, V>(k: shared K, v: V) -> (V, V) { return (v, v); }
+fn keys<K is Hashable, V>(k: shared view K, v: V) -> (V, V) { return (v, v); }
 fn main() -> int { return 0; }
 )");
   expectErrors(r, {":1:50: error: 'T' is not 'Copyable'",
-                   ":4:66: error: 'V' is not 'Copyable'"});
+                   ":4:71: error: 'V' is not 'Copyable'"});
 }
 
 // The check leaves nothing behind: an unused template's methods get no
@@ -357,8 +357,8 @@ fn main() -> int { return 0; }
 class Box<T is Copyable> { v: T; fn get() -> T { return self.v; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn main() -> int {
-  s: shared mutable Node = Node(1);
-  b: Box<shared mutable Node> = Box<shared mutable Node>(s);
+  s: shared Node = Node(1);
+  b: Box<shared Node> = Box<shared Node>(s);
   let g = b.get();
   return g.k - 1;
 }
@@ -372,9 +372,9 @@ fn keep<T is Copyable>(c: bool, x: view T, u: view Node) -> T {
   return k;
 }
 fn main() -> int {
-  s: shared Node = Node(0);
+  s: shared view Node = Node(0);
   n: Node = Node(1);
-  let a = keep<shared Node>(True, s, n);
+  let a = keep<shared view Node>(True, s, n);
   return a.v;
 }
 )");
@@ -480,22 +480,22 @@ fn keep<T is Copyable>(c: bool, x: view T, h: view Holder) -> T? {
   }
 }
 fn main() -> int {
-  s: shared mutable Node = Node(0);
+  s: shared Node = Node(0);
   let h = Holder();
-  let a = keep<shared mutable Node>(True, s, h);
+  let a = keep<shared Node>(True, s, h);
   return 0;
 }
 )");
   expectErrors(view, {"'k' binds part of a conditional whose branches have "
-                      "two forms, 'shared mutable Node' and 'Node'"});
+                      "two forms, 'shared Node' and 'Node'"});
   auto clone = semaCheck(R"(class Node { v: int; }
 fn keep<T is Copyable>(c: bool, x: view T, u: view Node) -> T {
   return (if c then u else x).clone();
 }
 fn main() -> int {
-  s: shared mutable Node = Node(0);
+  s: shared Node = Node(0);
   let n = Node(1);
-  let a = keep<shared mutable Node>(True, s, n);
+  let a = keep<shared Node>(True, s, n);
   return 0;
 }
 )");
@@ -503,25 +503,25 @@ fn main() -> int {
 }
 
 // What an archetype stands for, it is in every part: a derived `clone`
-// holding it in a part, a bound of `shared T`, the `clone()` its
+// holding it in a part, a bound of `shared view T`, the `clone()` its
 // `Cloneable` bound gives (another archetype, whose copies are its own),
-// and a `shared K` stand-in for a `Copyable` parameter.
+// and a `shared view K` stand-in for a `Copyable` parameter.
 TEST(Archetype, AnArchetypeIsWhatItStandsForInEveryPart) {
   auto r = semaCheck(R"(class Box<T is Cloneable> { v: T?; }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 impl Cloneable for Box<T>;
 impl Box<T> { fn dup(x: T) -> (T, T) { return (x, x); } }
 class Need<U is Hashable> { u: U; }
-fn f<T is Hashable>(n: view Need<shared T>, x: T) -> (T, T) { return (x, x); }
+fn f<T is Hashable>(n: view Need<shared view T>, x: T) -> (T, T) { return (x, x); }
 fn g<T is Cloneable>(xs: view [T]) -> (T, T) { let c = xs[0].clone(); return (c, c); }
-fn keys<K is Hashable & Copyable, V>(k: shared K, v: V) -> (V, V) { return (v, v); }
+fn keys<K is Hashable & Copyable, V>(k: shared view K, v: V) -> (V, V) { return (v, v); }
 fn main() -> int { return 0; }
 )");
   expectErrors(r, {":4:48: error: 'T' is not 'Copyable'",
-                   ":6:71: error: 'T' is not "
+                   ":6:76: error: 'T' is not "
                    "'Copyable'",
                    ":7:79: error: 'T' is not 'Copyable'",
-                   ":8:77: error: 'V' is not 'Copyable'"});
+                   ":8:82: error: 'V' is not 'Copyable'"});
 }
 
 // An `impl` block's names are its own methods': another template's instance
@@ -563,21 +563,21 @@ fn main() -> int { return 0; }
 TEST(Archetype, EachBranchIsItself) {
   auto temps = semaCheck(R"(class Node { v: int; }
 fn main() -> int {
-  s: shared mutable Node = Node(1);
+  s: shared Node = Node(1);
   let c = False;
   n: Node = if c then (Node(2), 0).0 else (s, 0).0;
   return n.v;
 }
 )");
-  expectErrors(temps, {"cannot store a 'shared mutable Node' in variable 'n'"});
+  expectErrors(temps, {"cannot store a 'shared Node' in variable 'n'"});
   auto forms = semaCheck(R"(class Node { v: int; }
 fn f<T is Copyable, U>(c: bool, t: view T, u: view U) -> T {
   return (if c then t else u).clone();
 }
 fn main() -> int {
-  a: shared mutable Node = Node(1);
+  a: shared Node = Node(1);
   b: Node = Node(2);
-  let z = f<shared mutable Node, Node>(False, a, b);
+  let z = f<shared Node, Node>(False, a, b);
   return z.v;
 }
 )");
@@ -589,8 +589,8 @@ class Box<T is Copyable> {
 }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn main() -> int {
-  s: shared mutable Node = Node(1);
-  b: Box<shared mutable Node> = Box<shared mutable Node>(s);
+  s: shared Node = Node(1);
+  b: Box<shared Node> = Box<shared Node>(s);
   let g = b.get(False, s);
   return g.k - 1;
 }
@@ -609,26 +609,25 @@ fn pick<T is Copyable>(x: view T, y: view Node) -> view T { return y; }
 class Box<T is Copyable> { v: T; other: Node; view fn peek() -> view T { return self.other; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; self.other = Node(2); } }
 fn main() -> int {
-  s: shared mutable Node = Node(1);
+  s: shared Node = Node(1);
   n: Node = Node(2);
-  let a = pick<shared mutable Node>(s, n);
-  let b = Box<shared mutable Node>(Node(3));
+  let a = pick<shared Node>(s, n);
+  let b = Box<shared Node>(Node(3));
   return 0;
 }
 )");
-  expectErrors(r,
-               {":2:68: error: a 'view' result of a type argument's form "
-                "is held as 'shared mutable Node', but what it returns is held "
-                "as 'Node'",
-                ":3:81: error: a 'view' result of a type argument's form"});
+  expectErrors(r, {":2:68: error: a 'view' result of a type argument's form "
+                   "is held as 'shared Node', but what it returns is held "
+                   "as 'Node'",
+                   ":3:81: error: a 'view' result of a type argument's form"});
   auto fine = semaCheck(R"(class Node { id: int; }
 fn pick<T is Copyable>(x: view T, y: view T) -> view T { return y; }
 class Box<T is Copyable> { v: T; view fn peek() -> view T { return self.v; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn main() -> int {
-  s: shared mutable Node = Node(1);
-  let b = Box<shared mutable Node>(s);
-  return pick<shared mutable Node>(s, s).id + b.peek().id;
+  s: shared Node = Node(1);
+  let b = Box<shared Node>(s);
+  return pick<shared Node>(s, s).id + b.peek().id;
 }
 )");
   EXPECT_TRUE(fine.Ok) << fine.Diagnostics;
@@ -647,13 +646,13 @@ fn main() -> int {
 }
 
 // One slot, one error per distinct message: two branches of one form, or
-// two calls of one `inout` result, say the same thing.
+// two calls of one `edit` result, say the same thing.
 TEST(Archetype, BranchesWithOneErrorReportItOnce) {
   auto r = semaCheck(R"(class Node { v: int; }
-class B { n: Node; fn get() -> inout Node { return self.n; } }
+class B { n: Node; fn get() -> edit Node { return self.n; } }
 fn main() -> int {
-  let s: shared Node = Node(1);
-  let t: shared Node = Node(2);
+  let s: shared view Node = Node(1);
+  let t: shared view Node = Node(2);
   c = True;
   a: Node = if c then s else t;
   b: B = B(Node(3));
@@ -662,7 +661,8 @@ fn main() -> int {
 }
 )");
   EXPECT_EQ(
-      count(r.Diagnostics, "cannot store a 'shared Node' in variable 'a'"), 1u)
+      count(r.Diagnostics, "cannot store a 'shared view Node' in variable 'a'"),
+      1u)
       << r.Diagnostics;
   EXPECT_EQ(count(r.Diagnostics, "cannot copy 'b.get()'"), 1u) << r.Diagnostics;
 }
@@ -721,7 +721,7 @@ fn main() -> int { return 0; }
 // under the function's name: tests/Driver/PkmTests.cpp,
 // `AStandInNamedLikeAFunctionLeavesTheFunction`).
 TEST(Archetype, AStandInNamedLikeOneOfTheProgramsInstancesIsTheChecks) {
-  // In a signature, with no `shared Str` to try (`ValueType`).
+  // In a signature, with no `shared view Str` to try (`ValueType`).
   expectCopiesBesideResultAt(R"(import result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
 fn other<T is Copyable & ValueType, U>(r: view res::Result<T, int>, u: U) -> (U, U) { return (u, u); }

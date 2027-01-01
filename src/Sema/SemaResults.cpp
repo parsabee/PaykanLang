@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Borrowed results (docs/language/03-functions.md, "Borrowed
 // results"): `-> view T` returns a borrow of what the function was given as
-// one, `self` or a `view` / `inout` parameter, never a new value, and
-// `-> inout T` the storage of part of `self` or of an `inout` parameter,
+// one, `self` or a `view` / `edit` parameter, never a new value, and
+// `-> edit T` the storage of part of `self` or of an `edit` parameter,
 // which its caller keeps alive: not storage in an object reached through a
 // field of another one.  A call's `view` result is a `view`, so what a
-// caller may do with it follows the rules of a `view` local; an `inout`
-// result is a place, as an `inout` local's is.
+// caller may do with it follows the rules of a `view` local; an `edit`
+// result is a place, as an `edit` local's is.
 
 #include "Names.h"
 #include "Sema.h"
@@ -113,7 +113,7 @@ bool Sema::checkResultDecl(const ast::FuncDecl *fn, bool method) {
   case ast::ParamMode::Inout:
     if (fn->isView()) {
       error(fn->getLocation(), "'view fn " + fn->getName() +
-                                   "' cannot return 'inout': it does not "
+                                   "' cannot return 'edit': it does not "
                                    "change 'self'");
       return false;
     }
@@ -156,7 +156,7 @@ void Sema::noteBorrowResult(const ast::Expr *call, const std::string &callee,
     r.PastFrom.push_back(ct ? !ct->isBuiltin()
                             : reachesPlace(recvTy, resultTy));
   }
-  // An `inout` result can only be part of an `inout` argument: of the
+  // An `edit` result can only be part of an `edit` argument: of the
   // storage passed as the parameter's type (a slice's, an array), or of an
   // object a reference held there refers to.
   for (size_t i = 0; i < args.size(); ++i)
@@ -186,39 +186,37 @@ std::string Sema::borrowedResultError(const ast::Expr *e, bool holder) {
   }
   const bool inout = CurrentResult.Mode == ast::ParamMode::Inout;
   // What a method of a struct with a `__deinit__` is called on stays the
-  // value it is (#378): a caller of an `inout` result could replace it.
+  // value it is (#378): a caller of an `edit` result could replace it.
   if (inout)
     if (std::string why = wholeSelfLent(e); !why.empty())
-      return "'self' cannot be returned 'inout': " + why;
+      return "'self' cannot be returned 'edit': " + why;
   const std::string what =
-      inout ? "an 'inout' result must be part of 'self' or of an 'inout' "
+      inout ? "an 'edit' result must be part of 'self' or of an 'edit' "
               "parameter"
             : "a 'view' result must be part of 'self' or of a 'view' or "
-              "'inout' parameter";
+              "'edit' parameter";
   // A field or element of a conditional's object, `(if c then a else b).n`,
   // is in what one of its branches holds: each must hold what may be
-  // returned.  Whether it is an `inout` place is checked once, of the whole
+  // returned.  Whether it is an `edit` place is checked once, of the whole
   // place: a conditional's struct, tuple or array is a temporary, and a
   // field of its object is in the object (frozenPlace looks at each
   // branch).
   if (const auto *te = ast::dyn_cast<ast::TernaryExpr>(placeBase(e))) {
     if (inout && !holder)
-      if (std::string why = inoutPlaceError(e, "returned 'inout'");
-          !why.empty())
+      if (std::string why = inoutPlaceError(e, "returned 'edit'"); !why.empty())
         return why;
     std::string why = borrowedResultError(te->getTrueExpr(), /*holder=*/true);
     return why.empty() ? borrowedResultError(te->getFalseExpr(), true) : why;
   }
   // A borrow of what a call borrowed: each of those must be ours to lend,
-  // and the place in the call's `inout` result one an `inout` could name
+  // and the place in the call's `edit` result one an `edit` could name
   // (not an element of a tuple or a character of a string).
   if (const BorrowResult *r = borrowResultOf(e)) {
     if (inout && r->Mode != ast::ParamMode::Inout)
       return "the result of '" + r->Callee +
-             "' is a 'view'; it cannot be returned 'inout'";
+             "' is a 'view'; it cannot be returned 'edit'";
     if (inout && !holder)
-      if (std::string why = inoutPlaceError(e, "returned 'inout'");
-          !why.empty())
+      if (std::string why = inoutPlaceError(e, "returned 'edit'"); !why.empty())
         return why;
     for (const ast::Expr *from : r->From) {
       // `self` is not returned when it is the receiver: what the call
@@ -231,9 +229,9 @@ std::string Sema::borrowedResultError(const ast::Expr *e, bool holder) {
     }
     return "";
   }
-  // The storage an `inout` result names is an `inout` argument's.
+  // The storage an `edit` result names is an `edit` argument's.
   if (inout && !holder)
-    if (std::string why = inoutPlaceError(e, "returned 'inout'"); !why.empty())
+    if (std::string why = inoutPlaceError(e, "returned 'edit'"); !why.empty())
       return why;
   const auto *id = ast::dyn_cast<ast::Identifier>(placeBase(e));
   if (!id)
@@ -289,7 +287,7 @@ int Sema::inoutReach(const ast::Expr *e, const ast::Expr *&past,
     }
     return reach;
   }
-  // A call's `inout` result is in what it borrowed, or in an object one
+  // A call's `edit` result is in what it borrowed, or in an object one
   // reference past it: as far from what the caller keeps alive as the
   // farthest of those.
   if (auto it = BorrowResults.find(e); it != BorrowResults.end()) {
@@ -318,7 +316,7 @@ int Sema::inoutReach(const ast::Expr *e, const ast::Expr *&past,
     }
     return reach;
   }
-  // `self` or an `inout` parameter: the objects a slice's array holds are
+  // `self` or an `edit` parameter: the objects a slice's array holds are
   // not kept alive.
   return ast::isa<ast::SliceType>(e->getResolvedType()) ? 0 : 1;
 }
@@ -335,17 +333,17 @@ std::string Sema::separateObjectError(const ast::Expr *e) const {
   std::string msg =
       "'" + displayName(CurrentResult.Fn->getName()) + "' returns ";
   msg +=
-      via ? "the 'inout' result of '" + via->Callee + "', which can point into "
-          : std::string("an 'inout' reference into ");
+      via ? "the 'edit' result of '" + via->Callee + "', which can point into "
+          : std::string("an 'edit' reference into ");
   // The object `past` refers to, or one a value holds; a slice's are in
-  // its caller's array.  A call's `inout` result is no object: the call
+  // its caller's array.  A call's `edit` result is no object: the call
   // names the object its reference refers to, and its receiver or argument
   // where the result is.
   const ast::Identifier *root = placeRoot(past);
   const bool slice = root && ast::isa<ast::SliceType>(root->getResolvedType());
   std::string object = "that object";
   if (auto call = BorrowResults.find(past); call != BorrowResults.end()) {
-    msg += "a separate object, the one referred to by the 'inout' result of '" +
+    msg += "a separate object, the one referred to by the 'edit' result of '" +
            call->second.Callee + "', which can point into " +
            resultPlaceText(call->second);
   } else {
@@ -357,8 +355,8 @@ std::string Sema::separateObjectError(const ast::Expr *e) const {
     else
       msg += "an object " + object + " holds";
   }
-  msg += ": an 'inout' result can only point into 'self' or into an "
-         "'inout' parameter's storage";
+  msg += ": an 'edit' result can only point into 'self' or into an "
+         "'edit' parameter's storage";
   if (slice)
     msg += ", and its caller keeps no object in a slice alive";
   return msg + "; return a copy, or call an accessor on " + object +

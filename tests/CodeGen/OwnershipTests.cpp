@@ -33,7 +33,7 @@ using namespace paykan::test;
 // -- A1 — `self` used as a value
 //
 // A plain method borrows its receiver, so handing `self` on there is an
-// error; a `shared fn`'s `self` is a `shared mutable` reference, which it may
+// error; a `shared fn`'s `self` is a `shared` reference, which it may
 // return, pass and copy.
 
 namespace {
@@ -60,14 +60,14 @@ TEST(Ownership, ReturnSelf) {
   auto r = compileAndRun(R"(import ::io;
     class B {
       x: int;
-      shared fn me() -> shared mutable B { return self; }
+      shared fn me() -> shared B { return self; }
     }
 
     impl B {
       fn __init__() { self.x = 1; }
     }
     fn main() -> int {
-      b: shared mutable = B();
+      b: shared = B();
       c = b.me();
       io::println(Str(c.x));
       return 0;
@@ -94,14 +94,14 @@ TEST(Ownership, ReturnSelfChained) {
   auto r = compileAndRun(R"(import ::io;
     class B {
       x: int;
-      shared fn bump() -> shared mutable B { self.x = self.x + 1; return self; }
+      shared fn bump() -> shared B { self.x = self.x + 1; return self; }
     }
 
     impl B {
       fn __init__() { self.x = 0; }
     }
     fn main() -> int {
-      b: shared mutable = B();
+      b: shared = B();
       c = b.bump().bump().bump();
       io::println(Str(c.x));
       return 0;
@@ -121,7 +121,7 @@ TEST(Ownership, ReturnSelfChained) {
                        "B");
 }
 
-// Passing a `shared fn`'s `self` to a function whose `shared mutable` parameter
+// Passing a `shared fn`'s `self` to a function whose `shared` parameter
 // consumes a +1 box.
 TEST(Ownership, PassSelfAsArgument) {
   LeakGuard g;
@@ -134,9 +134,9 @@ TEST(Ownership, PassSelfAsArgument) {
     impl B {
       fn __init__() { self.x = 1; }
     }
-    fn probe(b: shared mutable B) { io::println(Str(b.x)); }
+    fn probe(b: shared B) { io::println(Str(b.x)); }
     fn main() -> int {
-      b: shared mutable = B();
+      b: shared = B();
       b.send();
       return 0;
     }
@@ -172,7 +172,7 @@ TEST(Ownership, AssignSelfToLocal) {
       fn __init__() { self.x = 7; }
     }
     fn main() -> int {
-      a: shared mutable = A();
+      a: shared = A();
       n = a.grab();
       io::println(Str(n));
       io::println(Str(a.x));
@@ -240,10 +240,10 @@ TEST(Ownership, MatchBindingVarDecls) {
       fn __init__() { self.x = 5; }
     }
     fn main() -> int {
-      o: shared Obj = A();
+      o: shared view Obj = A();
       match o {
-        b: shared A {
-          c: shared A = b;
+        b: shared view A {
+          c: shared view A = b;
           d = b;
           io::println(Str<int>(c.x + d.x));
         }
@@ -338,9 +338,9 @@ TEST(Ownership, MatchBindingCopied) {
       fn __init__() { self.x = 5; }
     }
     fn main() -> int {
-      o: shared Obj = A();
+      o: shared view Obj = A();
       match o {
-        b: shared A {
+        b: shared view A {
           c = b;
           io::println(Str<int>(c.x));
         }
@@ -560,7 +560,7 @@ TEST(Ownership, AssignNarrowsBaseVar) {
 // (or the field of the object that holds it), and makes objects of the same
 // size, which take the freed memory over: what the statement uses is what
 // it read, alive until it is used (docs/pir.md §7, "Reads a call may
-// replace").  The objects the call is given are `shared mutable`: the call
+// replace").  The objects the call is given are `shared`: the call
 // replaces what the statement reads through another name for it.
 
 // A method's receiver, the operands of `+` and `==`, the object a field
@@ -572,36 +572,36 @@ TEST(Ownership, ReadsThroughObjectsACallReplacesStayAlive) {
       s: Str;
       a: [int; 3];
       names: [Str; 2];
-      fn m(h: shared mutable H) -> Str {
+      fn m(h: shared H) -> Str {
         swap(h);
         return self.s.clone();
       }
     }
     class H { b: B; }
-    fn swap(h: shared mutable H) {
+    fn swap(h: shared H) {
       h.b = B("other" + Str(9), [7, 8, 9], ["p" + Str(0), "q"]);
       y = B("reused" + Str(1), [4, 5, 6], ["r" + Str(1), "t"]);
     }
-    fn g(h: shared mutable H) -> Str {
+    fn g(h: shared H) -> Str {
       swap(h);
       return "!";
     }
-    fn same(h: shared mutable H) -> Str {
+    fn same(h: shared H) -> Str {
       swap(h);
       return "first" + Str(1);
     }
-    fn gi(h: shared mutable H) -> int {
+    fn gi(h: shared H) -> int {
       swap(h);
       return 1;
     }
-    fn made(h: shared mutable H) -> Str {
+    fn made(h: shared H) -> Str {
       s = "x" + Str(5);
       swap(h);
       return s;
     }
     fn mk() -> H { return H(B("first" + Str(1), [1, 2, 3], ["n" + Str(1), "o"])); }
     fn main() -> int {
-      h: shared mutable = mk();
+      h: shared = mk();
       io::println("receiver: " + h.b.m(h));
       h = mk();
       io::println("operand: " + (h.b.s + g(h)));
@@ -642,11 +642,11 @@ TEST(Ownership, AReceiverItsMethodReplacesStaysAlive) {
   auto r = compileAndRun(R"(import ::io;
     class Node {
       name: Str;
-      parent: shared mutable Holder?;
+      parent: shared Holder?;
       fire: () -> void;
       fn drop() -> Str {
         match self.parent {
-          p: inout Holder { p.node = Node("other" + Str(0), None, fn() {}); }
+          p: edit Holder { p.node = Node("other" + Str(0), None, fn() {}); }
           None { }
         }
         y = Node("y" + Str(9), None, fn() {});
@@ -659,11 +659,11 @@ TEST(Ownership, AReceiverItsMethodReplacesStaysAlive) {
     }
     class Holder { node: Node; }
     fn main() -> int {
-      h: shared mutable = Holder(Node("first" + Str(1), None, fn() {}));
+      h: shared = Holder(Node("first" + Str(1), None, fn() {}));
       h.node.parent = h;
       io::println("method: " + h.node.drop());
       h.node.parent = None;
-      w: shared mutable = Holder(Node("one" + Str(1), None, fn() {}));
+      w: shared = Holder(Node("one" + Str(1), None, fn() {}));
       v = w;
       w.node = Node("two" + Str(2), None, fn() {
         v.node = Node("three" + Str(3), None, fn() {});
@@ -688,31 +688,31 @@ TEST(Ownership, AReadAcrossACallOfAnEnumsMethodStaysAlive) {
   auto r = compileAndRun(R"(import ::io;
 class B { s: Str; }
 class K { b: B; }
-class H { k: shared mutable K; }
+class H { k: shared K; }
 enum Tool<T> { X(v: T) }
 impl Tool<T> {
-  view fn go(h: shared mutable H) -> Str {
+  view fn go(h: shared H) -> Str {
     h.k.b = B("other" + Str(9));
     y = B("reused" + Str(1));
     return "!";
   }
-  static fn run(h: shared mutable H) -> Str {
+  static fn run(h: shared H) -> Str {
     h.k.b = B("other" + Str(8));
     y = B("reused" + Str(2));
     return "?";
   }
 }
-fn f(h: shared mutable H) -> Str {
+fn f(h: shared H) -> Str {
   t = Tool::X(1);
   return t.go(h);
 }
-fn s(h: shared mutable H) -> Str { return Tool<int>::run(h); }
+fn s(h: shared H) -> Str { return Tool<int>::run(h); }
 fn main() -> int {
-  k: shared mutable = K(B("first" + Str(1)));
-  h: shared mutable = H(k);
+  k: shared = K(B("first" + Str(1)));
+  h: shared = H(k);
   io::println(k.b.s + f(h));
-  k2: shared mutable = K(B("second" + Str(2)));
-  h2: shared mutable = H(k2);
+  k2: shared = K(B("second" + Str(2)));
+  h2: shared = H(k2);
   io::println(k2.b.s + s(h2));
   return 0;
 }
@@ -725,15 +725,15 @@ fn main() -> int {
 
 // The storage of a value held in an object's field, used where it is while
 // a call replaces the object: passed to a `view` slice or by value (its
-// clone), a struct method's `self`, an `inout` argument, an `inout` result
-// (a function's or a method's), an `inout` local of either.  A write lands
+// clone), a struct method's `self`, an `edit` argument, an `edit` result
+// (a function's or a method's), an `edit` local of either.  A write lands
 // in the object it was read from, which nothing else keeps.
 TEST(Ownership, StorageInAnObjectACallReplacesStaysAlive) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     struct S { v: Str; }
     impl S {
-      view fn take(h: shared mutable H) -> Str {
+      view fn take(h: shared H) -> Str {
         swap(h);
         return self.v + "";
       }
@@ -742,34 +742,34 @@ TEST(Ownership, StorageInAnObjectACallReplacesStaysAlive) {
       arr: [Str; 2];
       s: S;
       k: Str;
-      fn slot(h: shared mutable H) -> inout Str {
+      fn slot(h: shared H) -> edit Str {
         swap(h);
         return self.k;
       }
-      fn key() -> inout Str { return self.k; }
+      fn key() -> edit Str { return self.k; }
     }
     class H { a: A; }
-    fn swap(h: shared mutable H) {
+    fn swap(h: shared H) {
       h.a = A(["p" + Str(0), "q"], S("zero" + Str(0)), "zk" + Str(0));
       y = A(["r" + Str(1), "t"], S("three" + Str(3)), "tk" + Str(3));
     }
-    fn first(xs: view [Str], h: shared mutable H) -> Str {
+    fn first(xs: view [Str], h: shared H) -> Str {
       swap(h);
       return xs[0] + "";
     }
     fn copied(s: S, t: Str) -> Str { return s.v + t; }
-    fn bang(h: shared mutable H) -> Str {
+    fn bang(h: shared H) -> Str {
       swap(h);
       return "!";
     }
-    fn put(x: inout Str, h: shared mutable H) {
+    fn put(x: edit Str, h: shared H) {
       swap(h);
       x = "five" + Str(5);
     }
-    fn pick(x: inout Str) -> inout Str { return x; }
+    fn pick(x: edit Str) -> edit Str { return x; }
     fn mk() -> H { return H(A(["one" + Str(1), "two"], S("one" + Str(1)), "k" + Str(1))); }
     fn main() -> int {
-      h: shared mutable = mk();
+      h: shared = mk();
       io::println("slice: " + first(h.a.arr, h));
       h = mk();
       io::println("by value: " + copied(h.a.s.clone(), bang(h)));
@@ -777,25 +777,25 @@ TEST(Ownership, StorageInAnObjectACallReplacesStaysAlive) {
       io::println("self: " + h.a.s.take(h));
       h = mk();
       put(h.a.s.v, h);
-      io::println("inout field: " + h.a.s.v);
+      io::println("edit field: " + h.a.s.v);
       h = mk();
       put(h.a.slot(h), h);
-      io::println("inout result: " + h.a.k);
+      io::println("edit result: " + h.a.k);
       h = mk();
       c = h;
-      x: inout = h.a.s.v;
+      x: edit = h.a.s.v;
       swap(c);
       x = "six" + Str(6);
       io::println("local: " + x + " " + c.a.s.v);
       h = mk();
       c = h;
-      y: inout = pick(h.a.k);
+      y: edit = pick(h.a.k);
       swap(c);
       y = "seven" + Str(7);
       io::println("picked: " + y + " " + c.a.k);
       h = mk();
       c = h;
-      z: inout = h.a.key();
+      z: edit = h.a.key();
       swap(c);
       z = "eight" + Str(8);
       io::println("bound result: " + z + " " + c.a.k);
@@ -805,13 +805,13 @@ TEST(Ownership, StorageInAnObjectACallReplacesStaysAlive) {
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.ExitCode, 0);
   EXPECT_EQ(r.StdOut, "slice: one1\nby value: one1!\nself: one1\n"
-                      "inout field: zero0\ninout result: zk0\n"
+                      "edit field: zero0\nedit result: zk0\n"
                       "local: six6 zero0\npicked: seven7 zk0\n"
                       "bound result: eight8 zk0\n");
   g.expectNoLeaks("StorageInAnObjectACallReplacesStaysAlive");
 }
 
-// A `match` arm's `n: inout` of a struct's field in an object, a tuple
+// A `match` arm's `n: edit` of a struct's field in an object, a tuple
 // compared in place, the object an array field is assigned in.
 TEST(Ownership, MatchedAndComparedStorageACallReplacesStaysAlive) {
   LeakGuard g;
@@ -824,22 +824,22 @@ TEST(Ownership, MatchedAndComparedStorageACallReplacesStaysAlive) {
       arr: [Str; 2];
     }
     class D { c: C; }
-    fn swap(d: shared mutable D) -> (Str, int) {
+    fn swap(d: shared D) -> (Str, int) {
       d.c = C(T(Box("zero" + Str(0))), ("zp" + Str(0), 0), ["za" + Str(0), "zb"]);
       y = C(T(Box("three" + Str(3))), ("tp" + Str(3), 3), ["ta" + Str(3), "tb"]);
       return ("one" + Str(1), 1);
     }
-    fn fresh(d: shared mutable D) -> [Str; 2] {
+    fn fresh(d: shared D) -> [Str; 2] {
       xs = ["new" + Str(1), "x"];
       swap(d);
       return xs;
     }
     fn mk() -> D { return D(C(T(Box("one" + Str(1))), ("one" + Str(1), 1), ["a" + Str(1), "b"])); }
     fn main() -> int {
-      d: shared mutable = mk();
+      d: shared = mk();
       e = d;
       match d.c.t.b {
-        n: inout Box {
+        n: edit Box {
           swap(e);
           n = Box("five" + Str(5));
           io::println("match: " + n.v + " " + e.c.t.b.v);
@@ -860,9 +860,9 @@ TEST(Ownership, MatchedAndComparedStorageACallReplacesStaysAlive) {
   g.expectNoLeaks("MatchedAndComparedStorageACallReplacesStaysAlive");
 }
 
-// What an `inout` parameter, a slice or a struct method's `self` names is
+// What an `edit` parameter, a slice or a struct method's `self` names is
 // the caller's, here an object's field a call replaces in place; a native
-// function's borrowed argument; an `inout` result read after its call; a
+// function's borrowed argument; an `edit` result read after its call; a
 // field returned as `Str(self.s)`, a reference of the caller's own.
 TEST(Ownership, CallersStorageACallReplacesStaysAlive) {
   LeakGuard g;
@@ -871,7 +871,7 @@ TEST(Ownership, CallersStorageACallReplacesStaysAlive) {
     class A {
       k: Str;
       arr: [Str; 2];
-      fn slot(h: shared mutable H) -> inout Str {
+      fn slot(h: shared H) -> edit Str {
         h.a = A("zk" + Str(0), ["p" + Str(0), "q"]);
         y = A("tk" + Str(3), ["r" + Str(1), "t"]);
         return self.k;
@@ -885,38 +885,38 @@ TEST(Ownership, CallersStorageACallReplacesStaysAlive) {
     struct S { v: Str; }
     class G { s: S; }
     impl S {
-      view fn both(g: shared mutable G) -> Str { return self.v + reset(g); }
+      view fn both(g: shared G) -> Str { return self.v + reset(g); }
     }
-    fn reset(g: shared mutable G) -> Str {
+    fn reset(g: shared G) -> Str {
       g.s = S("zero" + Str(0));
       y = S("three" + Str(3));
       return "!";
     }
-    fn bump(h: shared mutable H) -> Str {
+    fn bump(h: shared H) -> Str {
       h.a.k = "zk" + Str(0);
       h.a.arr[0] = "p" + Str(0);
       h.s = "zs" + Str(0);
       y = "tk" + Str(3);
       return "!";
     }
-    fn index(h: shared mutable H) -> int {
+    fn index(h: shared H) -> int {
       bump(h);
       return 1;
     }
-    fn param(x: inout Str, h: shared mutable H) -> Str { return x + bump(h); }
-    fn slice(xs: view [Str], h: shared mutable H) -> Str { return xs[0] + bump(h); }
+    fn param(x: edit Str, h: shared H) -> Str { return x + bump(h); }
+    fn slice(xs: view [Str], h: shared H) -> Str { return xs[0] + bump(h); }
     fn mk() -> H { return H(A("k" + Str(1), ["one" + Str(1), "two"]), "ab" + Str(1)); }
     fn main() -> int {
-      h: shared mutable = mk();
-      io::println("inout parameter: " + param(h.a.k, h));
+      h: shared = mk();
+      io::println("edit parameter: " + param(h.a.k, h));
       h = mk();
       io::println("slice: " + slice(h.a.arr, h));
-      g: shared mutable = G(S("one" + Str(1)));
+      g: shared = G(S("one" + Str(1)));
       io::println("struct self: " + g.s.both(g));
       h = mk();
       io::println("native: " + Str(charAt(h.s, index(h))));
       h = mk();
-      io::println("inout result: " + (h.a.slot(h) + "!"));
+      io::println("edit result: " + (h.a.slot(h) + "!"));
       h = mk();
       io::println("Str of a field: " + h.show() + h.show());
       return 0;
@@ -924,8 +924,8 @@ TEST(Ownership, CallersStorageACallReplacesStaysAlive) {
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.ExitCode, 0);
-  EXPECT_EQ(r.StdOut, "inout parameter: k1!\nslice: one1!\nstruct self: one1!\n"
-                      "native: b\ninout result: k1!\n"
+  EXPECT_EQ(r.StdOut, "edit parameter: k1!\nslice: one1!\nstruct self: one1!\n"
+                      "native: b\nedit result: k1!\n"
                       "Str of a field: ab1ab1\n");
   g.expectNoLeaks("CallersStorageACallReplacesStaysAlive");
 }
@@ -937,16 +937,16 @@ TEST(Ownership, AFieldOfWhatALastUseHandedOnStaysAlive) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Node { name: Str; }
-    class Holder { node: shared Node; }
-    fn take(n: shared Node) -> Str { return "took"; }
-    fn replace(h: shared mutable Holder) -> Str {
+    class Holder { node: shared view Node; }
+    fn take(n: shared view Node) -> Str { return "took"; }
+    fn replace(h: shared Holder) -> Str {
       h.node = Node("other");
       return "!";
     }
-    fn use(h: shared mutable Holder) -> Str { return h.node.name + replace(h); }
+    fn use(h: shared Holder) -> Str { return h.node.name + replace(h); }
     fn main() -> int {
-      a: shared = Node("first" + Str(1));
-      h: shared mutable = Holder(a);
+      a: shared view = Node("first" + Str(1));
+      h: shared = Holder(a);
       t = take(a);
       io::println(t + " " + use(h));
       return 0;
@@ -958,10 +958,10 @@ TEST(Ownership, AFieldOfWhatALastUseHandedOnStaysAlive) {
   g.expectNoLeaks("AFieldOfWhatALastUseHandedOnStaysAlive");
 }
 
-// An `inout` result in the object an `inout` argument of a class holds
-// (`return b.k;` of `b: inout B`), used after its call while another
-// reference to the holder replaces that object: bound to an `inout` local,
-// passed on to an `inout` parameter, a method's, an `inout` parameter passed
+// An `edit` result in the object an `edit` argument of a class holds
+// (`return b.k;` of `b: edit B`), used after its call while another
+// reference to the holder replaces that object: bound to an `edit` local,
+// passed on to an `edit` parameter, a method's, an `edit` parameter passed
 // on, a field of a field.  The caller holds the object the argument held
 // when the call returned; the write lands in it, and the object made next
 // keeps its own value.
@@ -976,17 +976,17 @@ TEST(Ownership, AnInoutResultInAnInoutArgumentsObjectStaysAlive) {
     }
     class P {
       n: int;
-      fn pick(b: inout B) -> inout Str { return b.k; }
+      fn pick(b: edit B) -> edit Str { return b.k; }
     }
-    fn pick(b: inout B) -> inout Str { return b.k; }
-    fn put(x: inout Str, h: shared mutable H) -> Str {
+    fn pick(b: edit B) -> edit Str { return b.k; }
+    fn put(x: edit Str, h: shared H) -> Str {
       h.b = B("zero" + Str(0));
       y = B("three" + Str(3));
       x = "five" + Str(5);
       return move y.k;
     }
-    fn passOn(b: inout B, c: shared mutable H) -> Str {
-      x: inout = pick(b);
+    fn passOn(b: edit B, c: shared H) -> Str {
+      x: edit = pick(b);
       c.b = B("zero" + Str(0));
       y = B("three" + Str(3));
       x = "five" + Str(5);
@@ -994,9 +994,9 @@ TEST(Ownership, AnInoutResultInAnInoutArgumentsObjectStaysAlive) {
     }
     fn mk() -> H { return H(B("one" + Str(1)), X(B("two" + Str(2)))); }
     fn main() -> int {
-      h: shared mutable = mk();
-      c: shared mutable = h;
-      x: inout = pick(h.b);
+      h: shared = mk();
+      c: shared = h;
+      x: edit = pick(h.b);
       c.b = B("zero" + Str(0));
       y = B("three" + Str(3));
       x = "five" + Str(5);
@@ -1006,16 +1006,16 @@ TEST(Ownership, AnInoutResultInAnInoutArgumentsObjectStaysAlive) {
       h = mk();
       c = h;
       p = P(1);
-      m: inout = p.pick(h.b);
+      m: edit = p.pick(h.b);
       c.b = B("zero" + Str(0));
       w = B("three" + Str(3));
       m = "five" + Str(5);
       io::println("method: " + m + " " + w.k + " " + c.b.k);
       h = mk();
-      io::println("inout parameter: " + passOn(h.b, h) + " " + h.b.k);
+      io::println("edit parameter: " + passOn(h.b, h) + " " + h.b.k);
       h = mk();
       c = h;
-      d: inout = pick(h.x.b);
+      d: edit = pick(h.x.b);
       c.x.b = B("zero" + Str(0));
       z = B("three" + Str(3));
       d = "five" + Str(5);
@@ -1027,14 +1027,14 @@ TEST(Ownership, AnInoutResultInAnInoutArgumentsObjectStaysAlive) {
   EXPECT_EQ(r.ExitCode, 0);
   EXPECT_EQ(r.StdOut, "bound: five5 three3 zero0\npassed on: three3 zero0\n"
                       "method: five5 three3 zero0\n"
-                      "inout parameter: five5 three3 zero0\n"
+                      "edit parameter: five5 three3 zero0\n"
                       "field of a field: five5 three3 zero0\n");
   g.expectNoLeaks("AnInoutResultInAnInoutArgumentsObjectStaysAlive");
 }
 
 // The same for an object held in a value held in memory: in a struct
 // argument's field, a struct receiver's field, a tuple argument's element,
-// an array argument's element, and for an `inout` local of the result in a
+// an array argument's element, and for an `edit` local of the result in a
 // loop.  The caller holds a copy of the value, its references retained.
 TEST(Ownership, AnInoutResultInAnObjectAValueHoldsStaysAlive) {
   LeakGuard g;
@@ -1045,17 +1045,17 @@ TEST(Ownership, AnInoutResultInAnObjectAValueHoldsStaysAlive) {
       n: int;
     }
     impl S {
-      fn slot() -> inout Str { return self.b.k; }
+      fn slot() -> edit Str { return self.b.k; }
     }
     class H {
       s: S;
       t: (B, int);
       a: [B; 6];
     }
-    fn pick(s: inout S) -> inout Str { return s.b.k; }
-    fn first(t: inout (B, int)) -> inout Str { return t.0.k; }
-    fn last(a: inout [B; 6]) -> inout Str { return a[5].k; }
-    fn put(x: inout Str, h: shared mutable H) -> Str {
+    fn pick(s: edit S) -> edit Str { return s.b.k; }
+    fn first(t: edit (B, int)) -> edit Str { return t.0.k; }
+    fn last(a: edit [B; 6]) -> edit Str { return a[5].k; }
+    fn put(x: edit Str, h: shared H) -> Str {
       h.s = S(B("zero" + Str(0)), 0);
       y = B("three" + Str(3));
       x = "five" + Str(5);
@@ -1066,9 +1066,9 @@ TEST(Ownership, AnInoutResultInAnObjectAValueHoldsStaysAlive) {
       return H(S(B("one" + Str(1)), 1), (B("one" + Str(1)), 1), six("one" + Str(1)));
     }
     fn main() -> int {
-      h: shared mutable = mk();
+      h: shared = mk();
       c = h;
-      x: inout = pick(h.s);
+      x: edit = pick(h.s);
       c.s = S(B("zero" + Str(0)), 0);
       y = B("three" + Str(3));
       x = "five" + Str(5);
@@ -1077,21 +1077,21 @@ TEST(Ownership, AnInoutResultInAnObjectAValueHoldsStaysAlive) {
       io::println("passed on: " + put(pick(h.s), h) + " " + h.s.b.k);
       h = mk();
       c = h;
-      r: inout = h.s.slot();
+      r: edit = h.s.slot();
       c.s = S(B("zero" + Str(0)), 0);
       w = B("three" + Str(3));
       r = "five" + Str(5);
       io::println("struct self: " + r + " " + w.k + " " + c.s.b.k);
       h = mk();
       c = h;
-      t: inout = first(h.t);
+      t: edit = first(h.t);
       c.t = (B("zero" + Str(0)), 0);
       u = B("three" + Str(3));
       t = "five" + Str(5);
       io::println("tuple: " + t + " " + u.k + " " + c.t.0.k);
       h = mk();
       c = h;
-      e: inout = last(h.a);
+      e: edit = last(h.a);
       c.a = six("zero" + Str(0));
       v = B("three" + Str(3));
       e = "five" + Str(5);
@@ -1099,7 +1099,7 @@ TEST(Ownership, AnInoutResultInAnObjectAValueHoldsStaysAlive) {
       h = mk();
       c = h;
       for i in 0..2 {
-        l: inout = pick(h.s);
+        l: edit = pick(h.s);
         c.s = S(B("zero" + Str(i)), i);
         q = B("three" + Str(3));
         l = "five" + Str(i);
@@ -1117,9 +1117,9 @@ TEST(Ownership, AnInoutResultInAnObjectAValueHoldsStaysAlive) {
   g.expectNoLeaks("AnInoutResultInAnObjectAValueHoldsStaysAlive");
 }
 
-// An `inout` result in an object reached through a field of `self` was the
+// An `edit` result in an object reached through a field of `self` was the
 // one its caller could not keep alive: with another reference replacing
-// `h.c` while the result was used, `put(h.slot(), h)` and an `inout` local
+// `h.c` while the result was used, `put(h.slot(), h)` and an `edit` local
 // of `h.slot()` wrote to freed memory.  Such a result, the place itself or
 // a call's result there, is now a compile error.
 TEST(Ownership, AnInoutResultInAnObjectReachedThroughAFieldIsAnError) {
@@ -1127,14 +1127,14 @@ TEST(Ownership, AnInoutResultInAnObjectReachedThroughAFieldIsAnError) {
     auto r = compileAndRun(std::string(R"(import ::io;
       class C {
         k: Str;
-        fn key() -> inout Str { return self.k; }
+        fn key() -> edit Str { return self.k; }
       }
       class H {
         c: C;
-        fn slot() -> inout Str { )") +
+        fn slot() -> edit Str { )") +
                            ret + R"( }
       }
-      fn put(x: inout Str, h: H) {
+      fn put(x: edit Str, h: H) {
         h.c = C("zero" + Str(0));
         y = C("three" + Str(3));
         x = "five" + Str(5);
@@ -1143,7 +1143,7 @@ TEST(Ownership, AnInoutResultInAnObjectReachedThroughAFieldIsAnError) {
         h = H(C("one" + Str(1)));
         put(h.slot(), h);
         d = h;
-        x: inout = h.slot();
+        x: edit = h.slot();
         d.c = C("zero" + Str(0));
         y = C("three" + Str(3));
         x = "five" + Str(5);
@@ -1154,12 +1154,12 @@ TEST(Ownership, AnInoutResultInAnObjectReachedThroughAFieldIsAnError) {
     EXPECT_FALSE(r.CompileOk) << ret;
     const std::string what =
         std::string(ret).find("key") == std::string::npos
-            ? "'slot' returns an 'inout' reference into 'self.c', a separate "
+            ? "'slot' returns an 'edit' reference into 'self.c', a separate "
               "object"
-            : "'slot' returns the 'inout' result of 'key', which can point "
+            : "'slot' returns the 'edit' result of 'key', which can point "
               "into 'self.c', a separate object";
-    EXPECT_NE(r.StdErr.find(what + ": an 'inout' result can only point into "
-                                   "'self' or into an 'inout' parameter's "
+    EXPECT_NE(r.StdErr.find(what + ": an 'edit' result can only point into "
+                                   "'self' or into an 'edit' parameter's "
                                    "storage; return a copy, or call an "
                                    "accessor on 'self.c' directly"),
               std::string::npos)
@@ -1169,10 +1169,10 @@ TEST(Ownership, AnInoutResultInAnObjectReachedThroughAFieldIsAnError) {
 
 // The accessor of the object itself, called where its result is used
 // (`h.c.slot()`), keeps that object alive while the result is: passed to an
-// `inout` parameter, or bound to an `inout` local, while another reference
+// `edit` parameter, or bound to an `edit` local, while another reference
 // replaces `h.c`, the write lands in the object the result was in, which
-// nothing else keeps.  So do the `inout` results that may still return a
-// call's: another method's in `self`, one in an `inout` parameter's object,
+// nothing else keeps.  So do the `edit` results that may still return a
+// call's: another method's in `self`, one in an `edit` parameter's object,
 // one in an object a struct parameter holds.  A `view` result in an object
 // reached through a field is a copy, which the replacement leaves as it was.
 TEST(Ownership, AnAccessorOfTheObjectItselfKeepsItAlive) {
@@ -1180,47 +1180,47 @@ TEST(Ownership, AnAccessorOfTheObjectItselfKeepsItAlive) {
   auto r = compileAndRun(R"(import ::io;
     class C {
       k: Str;
-      fn slot() -> inout Str { return self.k; }
+      fn slot() -> edit Str { return self.k; }
     }
     struct S {
       c: C;
       n: int;
     }
     impl S {
-      fn slot() -> inout Str { return self.c.k; }
+      fn slot() -> edit Str { return self.c.k; }
     }
     class H {
       c: C;
       k: Str;
       s: S;
-      fn key() -> inout Str { return self.k; }
-      fn viaKey() -> inout Str { return self.key(); }
+      fn key() -> edit Str { return self.k; }
+      fn viaKey() -> edit Str { return self.key(); }
       view fn peek() -> view Str { return self.c.k; }
     }
-    fn pick(c: inout C) -> inout Str { return c.slot(); }
-    fn viaS(s: inout S) -> inout Str { return s.slot(); }
-    fn swap(h: shared mutable H) -> Str {
+    fn pick(c: edit C) -> edit Str { return c.slot(); }
+    fn viaS(s: edit S) -> edit Str { return s.slot(); }
+    fn swap(h: shared H) -> Str {
       h.c = C("zero" + Str(0));
       h.s = S(C("zero" + Str(0)), 0);
       y = C("three" + Str(3));
       return move y.k;
     }
-    fn put(x: inout Str, h: shared mutable H) -> Str {
+    fn put(x: edit Str, h: shared H) -> Str {
       t = swap(h);
       x = "five" + Str(5);
       return t;
     }
-    fn show(s: view Str, h: shared mutable H) -> Str {
+    fn show(s: view Str, h: shared H) -> Str {
       t = swap(h);
       return s + " " + t;
     }
     fn mk() -> H { return H(C("one" + Str(1)), "k" + Str(1), S(C("one" + Str(1)), 1)); }
     fn main() -> int {
-      h: shared mutable = mk();
+      h: shared = mk();
       io::println("accessor: " + put(h.c.slot(), h) + " " + h.c.k);
       h = mk();
       c = h;
-      x: inout = h.c.slot();
+      x: edit = h.c.slot();
       t = swap(c);
       x = "five" + Str(5);
       io::println("bound accessor: " + x + " " + t + " " + c.c.k);
@@ -1252,7 +1252,7 @@ TEST(Ownership, AnAccessorOfTheObjectItselfKeepsItAlive) {
   g.expectNoLeaks("AnAccessorOfTheObjectItselfKeepsItAlive");
 }
 
-// A call's `inout` result is one object past what it borrowed only when
+// A call's `edit` result is one object past what it borrowed only when
 // that object can hold a place of its type.  A `C` holds no `S` and no `C`,
 // so `self.s.me()`, `self.s.ref()` and `self.w.get()` return storage in
 // `self`, and `s.ref().k` a field of the object the struct parameter holds,
@@ -1271,46 +1271,46 @@ TEST(Ownership, AnInoutResultOfATypeNoObjectHoldsStaysInItsStorage) {
       n: int;
     }
     impl S {
-      fn me() -> inout S { return self; }
-      fn ref() -> inout C { return self.c; }
+      fn me() -> edit S { return self; }
+      fn ref() -> edit C { return self.c; }
     }
     struct W<T> {
       v: T;
     }
     impl W<T> {
-      fn get() -> inout T { return self.v; }
+      fn get() -> edit T { return self.v; }
     }
     class H {
       s: S;
       w: W<C>;
-      fn num() -> inout int { return self.s.me().n; }
-      fn whole() -> inout S { return self.s.me(); }
-      fn ref() -> inout C { return self.s.ref(); }
-      fn get() -> inout C { return self.w.get(); }
+      fn num() -> edit int { return self.s.me().n; }
+      fn whole() -> edit S { return self.s.me(); }
+      fn ref() -> edit C { return self.s.ref(); }
+      fn get() -> edit C { return self.w.get(); }
     }
-    fn key(s: inout S) -> inout Str { return s.ref().k; }
-    fn swap(h: shared mutable H) -> Str {
+    fn key(s: edit S) -> edit Str { return s.ref().k; }
+    fn swap(h: shared H) -> Str {
       h.s = S(C("zero" + Str(0), 0), 0);
       h.w = W<C>(C("zero" + Str(0), 0));
       y = C("three" + Str(3), 3);
       return move y.k;
     }
-    fn putN(x: inout int, h: shared mutable H) -> Str {
+    fn putN(x: edit int, h: shared H) -> Str {
       t = swap(h);
       x = 5;
       return t;
     }
-    fn putS(x: inout S, h: shared mutable H) -> Str {
+    fn putS(x: edit S, h: shared H) -> Str {
       t = swap(h);
       x = S(C("five" + Str(5), 5), 5);
       return t;
     }
-    fn putC(x: inout C, h: shared mutable H) -> Str {
+    fn putC(x: edit C, h: shared H) -> Str {
       t = swap(h);
       x = C("five" + Str(5), 5);
       return t;
     }
-    fn putK(x: inout Str, h: shared mutable H) -> Str {
+    fn putK(x: edit Str, h: shared H) -> Str {
       t = swap(h);
       x = "five" + Str(5);
       return t;
@@ -1319,7 +1319,7 @@ TEST(Ownership, AnInoutResultOfATypeNoObjectHoldsStaysInItsStorage) {
       return H(S(C("one" + Str(1), 1), 1), W<C>(C("one" + Str(1), 1)));
     }
     fn main() -> int {
-      h: shared mutable = mk();
+      h: shared = mk();
       io::println("struct's field: " + putN(h.num(), h) + " " + Str(h.s.n));
       h = mk();
       io::println("struct: " + putS(h.whole(), h) + " " + h.s.c.k);
@@ -1331,7 +1331,7 @@ TEST(Ownership, AnInoutResultOfATypeNoObjectHoldsStaysInItsStorage) {
       io::println("struct parameter's object: " + putK(key(h.s), h) + " " + h.s.c.k);
       h = mk();
       c = h;
-      x: inout = h.ref();
+      x: edit = h.ref();
       t = swap(c);
       x = C("five" + Str(5), 5);
       io::println("bound: " + x.k + " " + t + " " + c.s.c.k);
@@ -1351,7 +1351,7 @@ TEST(Ownership, AnInoutResultOfATypeNoObjectHoldsStaysInItsStorage) {
 
 // A call of a function whose own body makes no store that releases a
 // reference still replaces what its callees, a recursion, a method a
-// subclass overrides, its `inout` parameter or a struct method's `self`
+// subclass overrides, its `edit` parameter or a struct method's `self`
 // replace: the receiver read from a field stays alive through the call, and
 // so does a field's value read before it.  A method that stores a number
 // and calls only such methods, and a stdlib map's lookups, replace nothing.
@@ -1362,10 +1362,10 @@ TEST(Ownership, AReleaseInACalleesCalleeStillHoldsTheRead) {
     class B {
       s: Str;
       n: int;
-      fn virt(h: shared mutable H) -> Str { return self.s.clone(); }
+      fn virt(h: shared H) -> Str { return self.s.clone(); }
     }
     class D extn B {
-      fn virt(h: shared mutable H) -> Str { return clear(h) + self.s; }
+      fn virt(h: shared H) -> Str { return clear(h) + self.s; }
     }
     impl B {
       view fn count() -> int { return self.n; }
@@ -1373,19 +1373,19 @@ TEST(Ownership, AReleaseInACalleesCalleeStillHoldsTheRead) {
         self.n = self.n + 1;
         return self.count();
       }
-      view fn viaFree(h: shared mutable H) -> Str {
+      view fn viaFree(h: shared H) -> Str {
         t = clear(h);
         return t + self.s;
       }
-      view fn ping(k: int, h: shared mutable H) -> Str {
+      view fn ping(k: int, h: shared H) -> Str {
         if k == 0 {
           t = clear(h);
           return t + self.s;
         }
         return self.pong(k - 1, h);
       }
-      view fn pong(k: int, h: shared mutable H) -> Str { return self.ping(k, h); }
-      view fn rec(k: int, h: shared mutable H) -> Str {
+      view fn pong(k: int, h: shared H) -> Str { return self.ping(k, h); }
+      view fn rec(k: int, h: shared H) -> Str {
         if k == 0 {
           h.b = B("other" + Str(9), 9);
           y = B("reuse" + Str(1), 1);
@@ -1393,12 +1393,12 @@ TEST(Ownership, AReleaseInACalleesCalleeStillHoldsTheRead) {
         }
         return self.rec(k - 1, h);
       }
-      view fn setIt(x: inout Str) -> Str {
+      view fn setIt(x: edit Str) -> Str {
         x = "new" + Str(222);
         y = B("QQQQQ" + Str(8), 8);
         return "!";
       }
-      fn viaVirt(h: shared mutable H) -> Str { return self.virt(h); }
+      fn viaVirt(h: shared H) -> Str { return self.virt(h); }
     }
     struct S {
       b: B;
@@ -1415,21 +1415,21 @@ TEST(Ownership, AReleaseInACalleesCalleeStillHoldsTheRead) {
       c: B;
     }
     class W { s: S; }
-    fn clear(h: shared mutable H) -> Str {
+    fn clear(h: shared H) -> Str {
       h.b = B("other" + Str(9), 9);
       y = B("reuse" + Str(1), 1);
       return "!";
     }
     fn mk() -> H { return H(B("first" + Str(1), 1), B("c", 3)); }
     fn main() -> int {
-      h: shared mutable = mk();
+      h: shared = mk();
       io::println("free: " + h.b.viaFree(h));
       h = mk();
       io::println("mutual: " + h.b.ping(3, h));
       h = mk();
       io::println("self: " + h.b.rec(3, h));
       h = mk();
-      io::println("inout: " + h.b.s + h.c.setIt(h.b.s) + h.b.s);
+      io::println("edit: " + h.b.s + h.c.setIt(h.b.s) + h.b.s);
       h = mk();
       h.b = D("first" + Str(1), 1);
       io::println("virtual: " + h.b.viaVirt(h));
@@ -1446,7 +1446,7 @@ TEST(Ownership, AReleaseInACalleesCalleeStillHoldsTheRead) {
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.ExitCode, 0);
   EXPECT_EQ(r.StdOut, "free: !first1\nmutual: !first1\nself: !first1\n"
-                      "inout: first1!new222\nvirtual: !first1\n"
+                      "edit: first1!new222\nvirtual: !first1\n"
                       "struct: first1!other9\nnumber: first122\n"
                       "map: 1True1\n");
   g.expectNoLeaks("AReleaseInACalleesCalleeStillHoldsTheRead");
@@ -1454,14 +1454,14 @@ TEST(Ownership, AReleaseInACalleesCalleeStillHoldsTheRead) {
 
 // The counterexamples of the analysis that lets a call keep reads it cannot
 // replace in place (docs/pir.md §7): a call that replaces a field through a
-// narrowed `inout` arm (`d: inout Derived<int>` on a `shared mutable Base`
-// field, which a `weak mutable` one watches) frees the object a read of the
+// narrowed `edit` arm (`d: edit Derived<int>` on a `shared Base`
+// field, which a `weak` one watches) frees the object a read of the
 // field holds, though the object's class is exact and holds no `Base`; one
-// given only a Wrap replaces the field an `inout` parameter names (its slot
+// given only a Wrap replaces the field an `edit` parameter names (its slot
 // is of the parameter's superclass); a call given a parameter the function
 // may hand on replaces a field of its object.  Each method runs on, and each
 // string is the one of, the object that was there.  (`run` is a function of
-// an `inout` Holder: a method cannot hand its `self` on.)
+// an `edit` Holder: a method cannot hand its `self` on.)
 TEST(Ownership, AReadACallReplacesThroughANarrowedPlaceLivesThroughIt) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
@@ -1481,7 +1481,7 @@ TEST(Ownership, AReadACallReplacesThroughANarrowedPlaceLivesThroughIt) {
     impl Plain {
       fn __init__(n: int, t: Str) { __super__(n); self.tag = move t; }
     }
-    class Holder { b: shared mutable Base; w: weak mutable Base?; }
+    class Holder { b: shared Base; w: weak Base?; }
     impl Holder {
       fn __init__() { self.b = Derived<int>(100, 9); self.w = self.b; }
       fn state() -> Str {
@@ -1491,23 +1491,23 @@ TEST(Ownership, AReadACallReplacesThroughANarrowedPlaceLivesThroughIt) {
         }
       }
     }
-    fn reset(h: inout Holder) -> int {
+    fn reset(h: edit Holder) -> int {
       match h.b {
-        d: inout Derived<int> { d = Derived<int>(1, 9); }
+        d: edit Derived<int> { d = Derived<int>(1, 9); }
         _ { }
       }
       return 7;
     }
-    fn run(h: inout Holder) -> int { return h.b.m(reset(h)); }
-    class Wrap { h: shared mutable Holder; }
-    fn clobber(w: inout Wrap) -> int {
+    fn run(h: edit Holder) -> int { return h.b.m(reset(h)); }
+    class Wrap { h: shared Holder; }
+    fn clobber(w: edit Wrap) -> int {
       w.h.b = Base(100);
       return 5;
     }
-    fn use(x: inout Plain, w: inout Wrap) -> int { return x.m(clobber(w)); }
+    fn use(x: edit Plain, w: edit Wrap) -> int { return x.m(clobber(w)); }
     class Node { name: Str; }
     class Pair { node: Node; }
-    fn replace(p: inout Pair) -> Str {
+    fn replace(p: edit Pair) -> Str {
       p.node = Node("o" + Str(2));
       return "!";
     }
@@ -1516,13 +1516,13 @@ TEST(Ownership, AReadACallReplacesThroughANarrowedPlaceLivesThroughIt) {
       h = Holder();
       r = run(h);
       io::println("arm: " + Str(r) + " " + h.state());
-      h2: shared mutable = Holder();
+      h2: shared = Holder();
       h2.b = Plain(1, "abc");
       w = Wrap(h2);
       match h2.b {
-        s: inout Plain {
+        s: edit Plain {
           s = Plain(2, "fresh");
-          io::println("inout: " + Str(use(s, w)));
+          io::println("edit: " + Str(use(s, w)));
         }
         _ { }
       }
@@ -1532,7 +1532,7 @@ TEST(Ownership, AReadACallReplacesThroughANarrowedPlaceLivesThroughIt) {
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.ExitCode, 0);
-  EXPECT_EQ(r.StdOut, "arm: 107 freed\ninout: 12\nn1!\n");
+  EXPECT_EQ(r.StdOut, "arm: 107 freed\nedit: 12\nn1!\n");
   g.expectNoLeaks("AReadACallReplacesThroughANarrowedPlaceLivesThroughIt");
 }
 
@@ -1587,7 +1587,7 @@ TEST(Ownership, AStableReadKeepsTheHandOffsTiming) {
   LeakGuard g;
   auto r = compileMoveAndRun(R"(import ::io;
     class Pet<X> { name: Str; }
-    class Probe { p: weak Pet<int>?; }
+    class Probe { p: weak view Pet<int>?; }
     impl Probe {
       view fn state() -> Str {
         match self.p {
@@ -1596,7 +1596,7 @@ TEST(Ownership, AStableReadKeepsTheHandOffsTiming) {
         }
       }
     }
-    class Tag { p: shared Pet<int>; }
+    class Tag { p: shared view Pet<int>; }
     class Sink<T> { last: Str; }
     impl Sink<T> {
       fn offer(v: T) { self.last = "seen"; }
@@ -1610,7 +1610,7 @@ TEST(Ownership, AStableReadKeepsTheHandOffsTiming) {
     }
     fn main() -> int {
       p = Pile(Sink<Tag>("none"));
-      x: shared = Pet<int>("rex");
+      x: shared view = Pet<int>("rex");
       probe = Probe(x);
       io::println(p.push(Tag(move x), probe) + " " + probe.state());
       return 0;
@@ -1626,20 +1626,20 @@ TEST(Ownership, AStableReadKeepsTheHandOffsTiming) {
 // methods (docs/pir.md §7): `self.item.name` needs no hold across a call
 // whose overrides let go of nothing (`Hush.run`, the pure `Shape.area`'s
 // `Square` one), and keeps one across `Shout.run`, which replaces the Item
-// it is in (its `inout` parameter): the string read is the one of the Item
+// it is in (its `edit` parameter): the string read is the one of the Item
 // that was there, which dies when the call replaces it.  A map of Kennels,
 // each holding a Dog whose death lets go of a string only, reads its table
 // in place across put and remove, and every replaced Dog dies when it is let
-// go of.  The Item and the Dogs are `shared` (`shared mutable` where a call
-// replaces one), since a `weak` reference names only a `shared` object, and
-// a struct holds the `shared` Dog (a map's value can be `shared` itself
-// since #368; the test keeps the struct).
+// go of.  The Item and the Dogs are `shared view` (`shared` where a call
+// replaces one), since a `weak` reference names only a `shared view` object,
+// and a struct holds the `shared view` Dog (a map's value can be `shared view`
+// itself since #368; the test keeps the struct).
 TEST(Ownership, AProgramsVirtualCallsHoldOnlyWhatTheirOverridesMayLetGo) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     import ::collections as c;
     class Item { name: Str; }
-    class Probe { it: weak mutable Item?; }
+    class Probe { it: weak Item?; }
     impl Probe {
       view fn state() -> Str {
         match self.it {
@@ -1650,15 +1650,15 @@ TEST(Ownership, AProgramsVirtualCallsHoldOnlyWhatTheirOverridesMayLetGo) {
     }
     class Quiet { view fn run(h: view Holder) -> int { return 1; } }
     class Hush extn Quiet { view fn run(h: view Holder) -> int { return 2; } }
-    class Loud { fn run(it: inout Item) -> int; }
+    class Loud { fn run(it: edit Item) -> int; }
     class Shout extn Loud {
-      fn run(it: inout Item) -> int {
+      fn run(it: edit Item) -> int {
         it = Item("new" + Str(1));
         return 3;
       }
     }
     class Holder {
-      item: shared mutable Item;
+      item: shared Item;
       quiet: Quiet;
       loud: Loud;
       fn viaQuiet() -> Str { return self.item.name + Str(self.quiet.run(self)); }
@@ -1675,8 +1675,8 @@ TEST(Ownership, AProgramsVirtualCallsHoldOnlyWhatTheirOverridesMayLetGo) {
       return t;
     }
     class Dog { name: Str; }
-    struct Kennel { dog: shared Dog; }
-    class Watch { d: weak Dog?; }
+    struct Kennel { dog: shared view Dog; }
+    class Watch { d: weak view Dog?; }
     impl Watch {
       view fn state() -> Str {
         match self.d {
@@ -1693,7 +1693,7 @@ TEST(Ownership, AProgramsVirtualCallsHoldOnlyWhatTheirOverridesMayLetGo) {
       shapes: [Shape; 2] = [Square(2), Square(3)];
       io::println(Str(total(shapes)));
       m = c::HashMap<Str, Kennel>();
-      rex: shared = Dog("rex" + Str(1));
+      rex: shared view = Dog("rex" + Str(1));
       w = Watch(rex);
       m.put("d", Kennel(move rex));
       rex = Dog("max");
@@ -1721,7 +1721,7 @@ TEST(Ownership, AProgramsStableReadKeepsTheHandOffsTiming) {
   LeakGuard g;
   auto r = compileMoveAndRun(R"(import ::io;
     class Pet { name: Str; }
-    class Probe { p: weak Pet?; }
+    class Probe { p: weak view Pet?; }
     impl Probe {
       view fn state() -> Str {
         match self.p {
@@ -1730,18 +1730,18 @@ TEST(Ownership, AProgramsStableReadKeepsTheHandOffsTiming) {
         }
       }
     }
-    class Sink { last: Str; fn offer(v: shared Pet) { self.last = "seen"; } }
-    class Loud extn Sink { fn offer(v: shared Pet) { self.last = v.name.clone(); } }
+    class Sink { last: Str; fn offer(v: shared view Pet) { self.last = "seen"; } }
+    class Loud extn Sink { fn offer(v: shared view Pet) { self.last = v.name.clone(); } }
     struct Pile { sink: Sink; }
     impl Pile {
-      fn push(v: shared Pet, probe: view Probe) -> Str {
+      fn push(v: shared view Pet, probe: view Probe) -> Str {
         self.sink.offer(move v);
         return probe.state();
       }
     }
     fn main() -> int {
       p = Pile(Loud("none"));
-      x: shared = Pet("rex" + Str(1));
+      x: shared view = Pet("rex" + Str(1));
       probe = Probe(x);
       io::println(p.push(move x, probe) + " " + probe.state() + " " + p.sink.last);
       return 0;
@@ -1756,15 +1756,15 @@ TEST(Ownership, AProgramsStableReadKeepsTheHandOffsTiming) {
 // A field no code stores into once its object is made keeps the reference
 // its object's `__init__` gave it (docs/pir.md §7): `self.fixed.name` is
 // read in place across a closure that replaces `moving` and, through an
-// `inout` argument, `byArg`.  Their reads keep a reference of their own:
+// `edit` argument, `byArg`.  Their reads keep a reference of their own:
 // each is the string of the Item that was there, which dies once the
-// statement has used it.  The Items are `shared mutable`, so a `weak mutable`
+// statement has used it.  The Items are `shared`, so a `weak`
 // reference can name each.
 TEST(Ownership, AFieldStoredOnlyAtConstructionIsReadInPlace) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Item { name: Str; }
-    class Probe { it: weak mutable Item?; }
+    class Probe { it: weak Item?; }
     impl Probe {
       view fn state() -> Str {
         match self.it {
@@ -1773,11 +1773,11 @@ TEST(Ownership, AFieldStoredOnlyAtConstructionIsReadInPlace) {
         }
       }
     }
-    fn bump(s: inout Item) { s = Item("arg" + Str(3)); }
+    fn bump(s: edit Item) { s = Item("arg" + Str(3)); }
     class Holder {
-      fixed: shared mutable Item;
-      moving: shared mutable Item;
-      byArg: shared mutable Item;
+      fixed: shared Item;
+      moving: shared Item;
+      byArg: shared Item;
       view fn viaFixed(f: view () -> int) -> Str { return self.fixed.name + Str(f()); }
       view fn viaMoving(f: view () -> int) -> Str { return self.moving.name + Str(f()); }
       view fn viaArg(f: view () -> int) -> Str { return self.byArg.name + Str(f()); }
@@ -1790,7 +1790,7 @@ TEST(Ownership, AFieldStoredOnlyAtConstructionIsReadInPlace) {
       }
     }
     fn main() -> int {
-      h: shared mutable = Holder();
+      h: shared = Holder();
       fixed = Probe(h.fixed);
       moving = Probe(h.moving);
       f = fn() -> int {
@@ -1815,8 +1815,8 @@ TEST(Ownership, AFieldStoredOnlyAtConstructionIsReadInPlace) {
 
 // An `__init__`'s store into another object of its class is no
 // construction: `a.f` keeps a reference of its own across `remake`, whose
-// `__init__` replaces the `f` of the object it is given (the same `shared
-// mutable` A), and `tag` runs on the Item that was there, which dies once the
+// `__init__` replaces the `f` of the object it is given (the same `shared`
+// A), and `tag` runs on the Item that was there, which dies once the
 // statement has used it.  (A binding cannot be named `self` there: Sema
 // rejects it.)
 TEST(Ownership, AnInitsStoreIntoAnotherObjectIsNoConstruction) {
@@ -1829,21 +1829,21 @@ TEST(Ownership, AnInitsStoreIntoAnotherObjectIsNoConstruction) {
     }
     class A { f: Item; }
     impl A {
-      fn __init__(other: shared mutable A?) {
+      fn __init__(other: shared A?) {
         self.f = Item("original" + Str(100));
         match other {
-          o: inout A { o.f = Item("replaced" + Str(2)); }
+          o: edit A { o.f = Item("replaced" + Str(2)); }
           None { }
         }
       }
     }
-    fn run(a: shared mutable A) -> Str { return a.f.tag(remake(a)); }
-    fn remake(a: shared mutable A) -> int {
+    fn run(a: shared A) -> Str { return a.f.tag(remake(a)); }
+    fn remake(a: shared A) -> int {
       b = A(a);
       return 1;
     }
     fn main() -> int {
-      a: shared mutable = A(None);
+      a: shared = A(None);
       io::println(run(a));
       io::println(a.f.s);
       return 0;
@@ -1868,35 +1868,35 @@ TEST(Ownership, WhatAnInitReplacesDiesWhereItIsReplaced) {
   auto r = compilePassesAndRun(R"(import ::io;
     class Node { name: Str; }
     impl Cloneable for Node;
-    class Watcher { target: weak Node?; }
+    class Watcher { target: weak view Node?; }
     fn report(w: view Watcher, tag: view Str) {
       match w.target {
         t: view Node { io::println(tag + ": alive"); }
         None { io::println(tag + ": gone"); }
       }
     }
-    class Pair { a: shared Node; b: shared Node?; c: weak Node?; }
-    class Twice { n: shared Node; }
+    class Pair { a: shared view Node; b: shared view Node?; c: weak view Node?; }
+    class Twice { n: shared view Node; }
     impl Twice {
-      fn __init__(first: shared Node, second: shared Node, w: view Watcher) {
+      fn __init__(first: shared view Node, second: shared view Node, w: view Watcher) {
         self.n = move first;
         self.n = move second;
         report(w, "twice");
       }
     }
-    class Late { a: int; o: shared Node?; }
+    class Late { a: int; o: shared view Node?; }
     impl Late {
-      fn fill(n: shared Node) -> Node { self.o = move n; return Node("result"); }
-      fn __init__(n: shared Node, w: view Watcher) {
+      fn fill(n: shared view Node) -> Node { self.o = move n; return Node("result"); }
+      fn __init__(n: shared view Node, w: view Watcher) {
         self.a = 1;
         self.o = self.fill(move n);
         report(w, "late");
       }
     }
-    class Base { s: shared Node; }
-    class Kid extn Base { t: shared Node; }
+    class Base { s: shared view Node; }
+    class Kid extn Base { t: shared view Node; }
     impl Kid {
-      fn __init__(a: shared Node, b: shared Node, w: view Watcher) {
+      fn __init__(a: shared view Node, b: shared view Node, w: view Watcher) {
         __super__(move a);
         self.t = b.clone();
         self.s = move b;
@@ -1904,9 +1904,9 @@ TEST(Ownership, WhatAnInitReplacesDiesWhereItIsReplaced) {
       }
     }
     fn main() -> int {
-      x: shared = Node("x");
+      x: shared view = Node("x");
       wx = Watcher(x);
-      wk: weak = x;
+      wk: weak view = x;
       p = Pair(move x, Node("y"), wk);
       match p.c {
         c: view Node { io::println(p.a.name + " " + c.name); }
@@ -1914,13 +1914,13 @@ TEST(Ownership, WhatAnInitReplacesDiesWhereItIsReplaced) {
       }
       p = Pair(Node("z"), None, None);
       report(wx, "pair");
-      f: shared = Node("first");
+      f: shared view = Node("first");
       wf = Watcher(f);
       t = Twice(move f, Node("second"), wf);
-      m: shared = Node("m");
+      m: shared view = Node("m");
       wm = Watcher(m);
       l = Late(move m, wm);
-      a: shared = Node("a");
+      a: shared view = Node("a");
       wa = Watcher(a);
       k = Kid(move a, Node("b"), wa);
       io::println(t.n.name + " " + k.s.name + " " + k.t.name);
@@ -1950,18 +1950,18 @@ TEST(Ownership, AStringIsReadBeforeItsIndex) {
       a: [Str; 2];
     }
     class H { b: B; }
-    fn g(h: shared mutable H) -> int {
+    fn g(h: shared H) -> int {
       h.b = B("XY" + Str(9), ["X" + Str(9), "Y"]);
       y = "QQ" + Str(8);
       return 0;
     }
-    fn bump(s: inout Str) -> int {
+    fn bump(s: edit Str) -> int {
       s = "XY" + Str(9);
       y = "QQ" + Str(8);
       return 0;
     }
     fn main() -> int {
-      h: shared mutable = H(B("ab" + Str(1), ["a" + Str(1), "b"]));
+      h: shared = H(B("ab" + Str(1), ["a" + Str(1), "b"]));
       c1 = h.b.a[g(h)].clone();
       h.b = B("ab" + Str(1), ["a" + Str(1), "b"]);
       c2 = h.b.s[g(h)];
@@ -1994,7 +1994,7 @@ TEST(Ownership, ALentParameterTheCalleeKeepsLivesAsLongAsItsKeeper) {
   paykan::pir::Statistics stats;
   auto r = compilePassesAndRun(R"(import ::io;
     class Node { name: Str; }
-    class Probe { p: weak Node?; }
+    class Probe { p: weak view Node?; }
     impl Probe {
       view fn state() -> Str {
         match self.p {
@@ -2003,25 +2003,25 @@ TEST(Ownership, ALentParameterTheCalleeKeepsLivesAsLongAsItsKeeper) {
         }
       }
     }
-    class Holder { n: shared Node?; }
+    class Holder { n: shared view Node?; }
     impl Holder {
-      fn take(n: shared Node) { self.n = n; }
-      view fn relay(n: shared Node, other: inout Holder) { other.take(n); }
+      fn take(n: shared view Node) { self.n = n; }
+      view fn relay(n: shared view Node, other: edit Holder) { other.take(n); }
     }
     class B { name: Str; }
     class A { b: B; }
     class X {
       a: A;
     }
-    fn m(x: shared mutable X) -> Str { return x.a.b.name + g(x); }
-    fn g(x: shared mutable X) -> Str {
+    fn m(x: shared X) -> Str { return x.a.b.name + g(x); }
+    fn g(x: shared X) -> Str {
       x.a = A(B("new"));
       return "!";
     }
     fn main() -> int {
       h = Holder(None);
       k = Holder(None);
-      n: shared = Node("n");
+      n: shared view = Node("n");
       probe = Probe(n);
       h.take(n);
       h.relay(n, k);
@@ -2032,12 +2032,12 @@ TEST(Ownership, ALentParameterTheCalleeKeepsLivesAsLongAsItsKeeper) {
       io::println("h let go: " + probe.state());
       k.n = None;
       io::println("k let go: " + probe.state());
-      last: shared = Node("last");
+      last: shared view = Node("last");
       lastProbe = Probe(last);
       h.take(last);
       h.n = None;
       io::println("handed over: " + lastProbe.state() + " " + n.name);
-      x: shared mutable = X(A(B("old" + "name")));
+      x: shared = X(A(B("old" + "name")));
       io::println(m(x) + " now " + x.a.b.name);
       return 0;
     }

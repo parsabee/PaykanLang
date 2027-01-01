@@ -155,8 +155,8 @@ TEST(Array, MalformedArrayTypes) {
 // the array's (which Sema refuses: an array is a value).
 TEST(Array, AQualifierInsideTheBracketsIsTheElements) {
   auto [ok, driver] = parse(R"(class N { v: int; }
-fn f(a: [shared N; 3], b: [atomic int; 4], c: [mutex N; 2], d: atomic [int; 4],
-     e: view [shared mutable N]) { }
+fn f(a: [shared view N; 3], b: [atomic int; 4], c: [mutex N; 2], d: atomic [int; 4],
+     e: view [shared N]) { }
 )");
   ASSERT_TRUE(ok);
   const FuncDecl *f = driver->getRoot()->getFuncDecls().back();
@@ -171,10 +171,10 @@ fn f(a: [shared N; 3], b: [atomic int; 4], c: [mutex N; 2], d: atomic [int; 4],
     auto *q = elem ? dyn_cast<QualifiedType>(elem) : nullptr;
     return q ? std::string(q->getQualifier().spelling()) : "";
   };
-  EXPECT_EQ(elementQualifier(0), "shared");
+  EXPECT_EQ(elementQualifier(0), "shared view");
   EXPECT_EQ(elementQualifier(1), "atomic");
   EXPECT_EQ(elementQualifier(2), "mutex");
-  EXPECT_EQ(elementQualifier(4), "shared mutable");
+  EXPECT_EQ(elementQualifier(4), "shared");
   auto *outer = dyn_cast<QualifiedType>(f->getParams()[3].ParamType);
   ASSERT_NE(outer, nullptr);
   EXPECT_EQ(std::string(outer->getQualifier().spelling()), "atomic");

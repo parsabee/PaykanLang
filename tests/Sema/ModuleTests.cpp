@@ -1203,15 +1203,15 @@ TEST(Module, AModuleIsCheckedAsAProgramIs) {
       {"class Counts { total: int; }\n"
        "class Gate { c: mutex Counts; n: int; }\n"
        "impl Gate { fn __init__(n: int) { self.c = Counts(n); self.n = n; "
-       "lock self.c as v: inout { v.total = n; } } }\n"
-       "fn f(counts: mutex Counts) -> int { lock counts as c: inout { "
+       "lock self.c as v: edit { v.total = n; } } }\n"
+       "fn f(counts: mutex Counts) -> int { lock counts as c: edit { "
        "let made = Gate(3); } return 0; }\n",
        "'Gate' may wait (it takes a lock); a 'lock' block cannot call it"},
       {"class Counts { total: int; }\n"
        "struct Meter { c: mutex Counts; }\n"
        "impl Meter { static fn mk() -> Meter { let m = Meter(Counts(1)); "
-       "lock m.c as v: inout { v.total = 2; } return m; } }\n"
-       "fn f(counts: mutex Counts) -> int { lock counts as c: inout { "
+       "lock m.c as v: edit { v.total = 2; } return m; } }\n"
+       "fn f(counts: mutex Counts) -> int { lock counts as c: edit { "
        "let m = Meter::mk(); } return 0; }\n",
        "'Meter::mk' may wait (it takes a lock)"},
       // A result inferred through a `static fn` of the module's type.
@@ -1271,7 +1271,7 @@ TEST(Module, AModuleIsCheckedAsAProgramIs) {
       {"class Dog extn Animal;\n",
        "superclass 'Animal' of class 'Dog' is not defined"},
       {"class C { v: int; }\n"
-       "impl C { shared view fn share() -> shared C { return self; } }\n"
+       "impl C { shared view fn share() -> shared view C { return self; } }\n"
        "fn pick<T>(x: view T) -> view T { return x; }\n"
        "fn g() -> int { a: C = C(1); let s = pick(a).share(); return s.v; }\n",
        "'pick<C>(...)' is a 'C'"},
@@ -1506,8 +1506,8 @@ TEST(Module, AnImportedInstancesConstructorTakesWhatItsInitTakes) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_imported_ctor").string();
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "hold.pkn",
-            "class Holder<T> { v: shared T; }\n"
-            "impl Holder<T> { fn __init__(v: shared T) { self.v = v; } }\n"
+            "class Holder<T> { v: shared view T; }\n"
+            "impl Holder<T> { fn __init__(v: shared view T) { self.v = v; } }\n"
             "class Cell<T> { v: T; }\n");
   writeFile(tmp, "use.pkn",
             "import hold;\n"
@@ -1516,12 +1516,12 @@ TEST(Module, AnImportedInstancesConstructorTakesWhatItsInitTakes) {
   auto shared = writeFile(tmp, "main.pkn",
                           "import hold;\n"
                           "import use;\n"
-                          "fn g(t: shared Str) -> int {\n"
+                          "fn g(t: shared view Str) -> int {\n"
                           "  let h = hold::Holder<Str>(t);\n"
                           "  return use::len(h) + t.len();\n"
                           "}\n"
                           "fn main() -> int {\n"
-                          "  let s: shared Str = \"a\" + \"b\";\n"
+                          "  let s: shared view Str = \"a\" + \"b\";\n"
                           "  let u = \"c\" + \"d\";\n"
                           "  let c = hold::Cell<Str>(move u);\n"
                           "  return g(s) + use::size(c);\n"
@@ -1680,14 +1680,15 @@ TEST(Module, TheBoxAdvisedForAValueNamesItAsTheFileDoes) {
   auto main = writeFile(tmp, "main.pkn",
                         "import lib::other;\n"
                         "fn main() -> int {\n"
-                        "  let p: shared other::Pt = other::Pt(\"a\");\n"
+                        "  let p: shared view other::Pt = other::Pt(\"a\");\n"
                         "  return 0;\n"
                         "}\n");
-  expectOneError(semaCheckFile(main, tmp),
-                 "main.pkn:3:3: error: 'shared' qualifies a reference; 'Pt' "
-                 "is a value: box it ('mem::Box<other::Pt>') to share what it "
-                 "holds",
-                 tmp);
+  expectOneError(
+      semaCheckFile(main, tmp),
+      "main.pkn:3:3: error: 'shared view' qualifies a reference; 'Pt' "
+      "is a value: box it ('mem::Box<other::Pt>') to share what it "
+      "holds",
+      tmp);
   std::filesystem::remove_all(tmp);
 }
 

@@ -71,7 +71,7 @@ copied around like a number. A struct can be generic, like a class
   of an `__init__` declared in an `impl` block, which must assign every field.
 - Fields: `p.x` reads a field, `p.x = v` assigns it **in place**, in the variable, field
   or array element that holds the struct (the field of an object through the reference its
-  owner holds, or a `shared mutable` one).  Chains work: `line.a.x = 0`, `shape.at.y`, `ps[1].x = 2`.
+  owner holds, or a `shared` one).  Chains work: `line.a.x = 0`, `shape.at.y`, `ps[1].x = 2`.
 - A struct is a **value held in place**, like a tuple: `q = p` copies it, and passing
   or returning one copies it, when its fields are Copyable; one holding a `Str` or a
   unique object moves, and `clone()` copies it.  A copy of a struct holding a `shared`
@@ -91,8 +91,8 @@ copied around like a number. A struct can be generic, like a class
   an `is` list, `impl Hashable for` and user traits work as for classes; a struct's
   `Hashable` crosses modules with it (a user trait's does not yet, #147).
 - Parameter modes work as for tuples: a plain parameter is a copy, `view` reads the
-  caller's struct, `inout` is the caller's struct.  A field of a struct variable or field
-  is an `inout` place (`bump(p.x)`).
+  caller's struct, `edit` is the caller's struct.  A field of a struct variable or field
+  is an `edit` place (`bump(p.x)`).
 - Generic: `struct Pair<A, B> { a: A; b: B; }` is a template, instantiated by its type
   arguments (`Pair<int, Str>`) or inferred from a constructor call (`Pair(1, "a")`),
   with `impl Pair<A, B>` blocks, as a generic class is ([Generics](13-generics.md)).
@@ -241,8 +241,7 @@ The field is assigned where the struct is **changeable**:
   'let'; its fields are part of its value and cannot be assigned`), nor in a `let`
   variable's struct field or array element;
 - not in an object the reference to it only reads: a struct field of an object is assigned
-  through the reference its owner holds, as `s` holds the `Shape` above, or a `shared
-  mutable` one (`'s' is immutable (a 'shared Shape'; write 'shared mutable Shape' to change
+  through the reference its owner holds, as `s` holds the `Shape` above, or a `shared` one (`'s' is immutable (a 'shared view Shape'; write 'shared Shape' to change
   it); cannot assign to its field 'x'`);
 - not through a `view` (`'a' is a 'view' parameter; cannot assign to its field 'x'`),
   nor in a `view fn`'s `self` (`'self' is read-only in 'view fn bad'; cannot assign to
@@ -286,7 +285,7 @@ leaves the original as it was; changing the shared object is seen through both.
 import ::io;
 
 class Node { n: int; view fn toString() -> Str { return "Node" + Str(self.n); } }
-struct Item { name: Str; node: shared mutable Node; }
+struct Item { name: Str; node: shared Node; }
 
 fn rename(it: Item) -> Item { it.name = it.name + "'"; return it; }   // its own copy
 
@@ -321,14 +320,14 @@ keep the struct in a field of a class.
 
 A struct goes anywhere a type does: a field of a class or of another struct, a parameter,
 a result, an array element (`[Point; 3]`), a tuple element (`(Point, Str)`), a type argument
-(`Box<Point>`, `List<Point>`) and a `view` or `inout` local.
+(`Box<Point>`, `List<Point>`) and a `view` or `edit` local.
 
 ### Parameter modes and places
 
-[Parameter modes](03-functions.md#parameter-modes-view-and-inout) work on a struct as on a
+[Parameter modes](03-functions.md#parameter-modes-view-and-edit) work on a struct as on a
 tuple ([Tuples as Values](10-tuples.md#tuples-as-values)): a plain
 parameter is the callee's own copy, a `view` parameter reads the caller's struct, and an
-`inout` parameter is the caller's variable or field, which the callee changes in place or
+`edit` parameter is the caller's variable or field, which the callee changes in place or
 replaces whole.  A `view` of a struct of value types is copied when it is assigned, like a
 `view int`; one holding a reference is a `view` of what it holds, so it is read or passed
 on to a `view` parameter but never stored or returned except as a `view`.
@@ -339,15 +338,15 @@ import ::io;
 struct Point { x: int; y: int; }
 
 fn sum(p: view Point) -> int { return p.x + p.y; }
-fn shift(p: inout Point, d: int) { p.x = p.x + d; p.y = p.y + d; }
-fn reset(p: inout Point) { p = Point(0, 0); }
-fn bump(n: inout int) { n = n + 1; }
+fn shift(p: edit Point, d: int) { p.x = p.x + d; p.y = p.y + d; }
+fn reset(p: edit Point) { p = Point(0, 0); }
+fn bump(n: edit int) { n = n + 1; }
 
 fn main() -> int {
   p = Point(1, 2);
   shift(p, 10);
-  bump(p.x);                       // a field is an inout place
-  k: inout int = p.y;              // another name for p.y
+  bump(p.x);                       // a field is an edit place
+  k: edit int = p.y;              // another name for p.y
   k = k + 100;
   io::println(Str(sum(p)) + " " + Str(p.x) + " " + Str(p.y));
   reset(p);
@@ -363,11 +362,11 @@ Output:
 Point(x: 0, y: 0)
 ```
 
-A field of a struct is an `inout` place when the struct is one: a variable, a field (of an
-object or of another struct), an element of a fixed-size array (`ps[1].n`), an `inout`
+A field of a struct is an `edit` place when the struct is one: a variable, a field (of an
+object or of another struct), an element of a fixed-size array (`ps[1].n`), an `edit`
 parameter or result.  A field of a temporary is not (`a field of a struct that is not a
 variable or a field (a temporary, which dies with the statement) cannot be passed to
-'inout' parameter 'n'`), and neither is a field of a struct in a tuple.
+'edit' parameter 'n'`), and neither is a field of a struct in a tuple.
 
 ---
 
@@ -380,12 +379,12 @@ yet`), and a method name is declared once (`struct 'A' already has a method 'm'`
 struct has no vtable: every call is resolved at compile time.
 
 In a method `self` is the **receiver's storage**, not a copy and not an object: `p.m()`
-reads and writes `p` itself, as if `p` were passed to an `inout` parameter.  So a method
+reads and writes `p` itself, as if `p` were passed to an `edit` parameter.  So a method
 assigns `self.x` to change the receiver, and may pass `self` or a field of `self` on to an
-`inout` parameter.  `self` cannot be assigned whole (`cannot assign to 'self': assign its
+`edit` parameter.  `self` cannot be assigned whole (`cannot assign to 'self': assign its
 fields instead`), nor can a variable of the method take its name, as in a class's method.
 A `view fn` reads `self` and cannot change it, call a method on it that is not a `view fn`,
-or pass it to an `inout` parameter; a `view fn` may copy a `self` of value types out
+or pass it to an `edit` parameter; a `view fn` may copy a `self` of value types out
 (`q = self`, `return self`), while one holding a reference is a `view` of
 what it holds, so it is returned, as are its reference fields, only as a `view` (`'self'
 is read-only in 'view fn name', so part of it can only be returned as a 'view': write
@@ -408,19 +407,19 @@ impl Counter {
   view fn get() -> int { return self.n; }
   view fn label() -> view Str { return self.name; }
   view fn same(other: view Counter) -> bool { return self.n == other.n; }
-  fn slot() -> inout int { return self.n; }
+  fn slot() -> edit int { return self.n; }
   static fn named(s: Str) -> Counter { return Counter(move s); }
 }
 
 class Box { c: Counter; }
 
-fn bump(n: inout int) { n = n + 1; }
+fn bump(n: edit int) { n = n + 1; }
 
 fn main() -> int {
   c = Counter::named("a");         // a static fn
   c.tick();
   c.tickTwice();                       // a method calling methods on self
-  bump(c.slot());                      // an inout result: c.n
+  bump(c.slot());                      // an edit result: c.n
   let b = Box(c.clone());     // a copy in the field
   b.c.tick();                          // the field's struct, through the Box's owner
   d = c.clone();                       // a copy
@@ -440,7 +439,7 @@ Output:
 ```
 
 The receiver of a method call is any expression of the struct type: a variable, a field (a
-field of an object through the reference its owner holds, or a `shared mutable` one, for a
+field of an object through the reference its owner holds, or a `shared` one, for a
 method that changes it: `b.c.tick()`
 above), an array element, a call's result or a temporary (a temporary that a method changes
 is dropped with the statement).  `__init__`, `static fn`s and the method names are the
@@ -544,7 +543,7 @@ is Cloneable when it is: its `clone` calls the struct's.
 
 - a variable's, when its scope ends: a scope's variables go in the reverse of the order they
   were declared in, objects and values alike;
-- a parameter's, when the function returns (a `view` or `inout` parameter is the caller's
+- a parameter's, when the function returns (a `view` or `edit` parameter is the caller's
   value, and ends nothing);
 - a temporary's, once the expression that made it has used it. A part read out of a
   temporary into a variable, a field or an element leaves it (`let l = pair().first;`): the
@@ -562,15 +561,15 @@ As with a class's, a panic aborts the program and runs none.
 
 **In `__deinit__`**, `self` is the value's storage, as in any method: the code reads and
 changes the fields, calls the struct's other methods, and lends `self` to a `view`
-parameter and its fields to `inout` ones. It cannot hand the value on (`cannot copy 'self'
+parameter and its fields to `edit` ones. It cannot hand the value on (`cannot copy 'self'
 (a 'Lock'); a method borrows its receiver`), `await` (`'await' cannot be used in
 '__deinit__': a value is destroyed where its storage ends, which waits for no task`), or be
 called by name (`'__deinit__' cannot be called directly; it runs when the value is
 destroyed`).
 
 What a method of such a struct is called on stays the value it is: no method of it lends
-`self` whole to an `inout` parameter or an `inout` local, or returns it `inout`, which
-could put another value there (`'self' cannot be passed to 'inout' parameter 'slot': a
+`self` whole to an `edit` parameter or an `edit` local, or returns it `edit`, which
+could put another value there (`'self' cannot be passed to 'edit' parameter 'slot': a
 'Lock' has a '__deinit__', and what a method is called on stays the value it is (lend its
 fields)`). In `__deinit__`
 that would hand on the value being destroyed, and leave one that is never destroyed.
@@ -580,9 +579,9 @@ that would hand on the value being destroyed, and leave one that is never destro
 value, so what the binding reads is not replaced until its arm ends: `o = None` in that arm
 is `'o' cannot be assigned here: 'match' binding 'l' reads a value of it that runs a
 '__deinit__' where it is replaced, until its arm ends`, and so is writing the field,
-lending it `inout`, or calling a method that changes the object holding it (`s.release()`
+lending it `edit`, or calling a method that changes the object holding it (`s.release()`
 while a binding reads `s.held`). Another field of the holder is written as usual. `match
-move o` binds the value itself, and an `inout` binding has it for the arm.
+move o` binds the value itself, and an `edit` binding has it for the arm.
 
 What a `match` only looks at is destroyed after it: a subject read from a temporary (an
 object a call made, the value a `view` result is in) keeps the temporary until the match
@@ -619,7 +618,7 @@ A struct with a `__deinit__` implements the built-in trait `Deinitializable`
 - A value has no count. The compiler refuses to replace a value that a `match` binding or
   a `view` argument reads where it can see it (above; a call that reads and writes one
   variable's parts is refused as for any value). It cannot see code that reaches the object
-  holding the value through another `shared mutable` reference: such code can replace the value
+  holding the value through another `shared` reference: such code can replace the value
   while it is read, and the reader then reads it after its `__deinit__` ran. What the value
   holds is still alive (the reader's own references keep it), but what the `__deinit__`
   gave up is gone.
@@ -784,7 +783,7 @@ struct Pair<A, B> {
 
 impl Pair<A, B> {
   view fn first() -> view A { return self.a; }
-  fn swapWith(other: inout Pair<A, B>) { mem::swap(self.a, other.a); }
+  fn swapWith(other: edit Pair<A, B>) { mem::swap(self.a, other.a); }
   view fn flipped() -> Pair<B, A> { return Pair<B, A>(self.b.clone(), self.a.clone()); }
 }
 
@@ -925,7 +924,7 @@ Point(x: 4, y: 2) 6 True
 | `__deinit__` called or waiting | `g.__deinit__()`; an `await` in its body |
 | Copying a struct with a `__deinit__` | `q = p` or `f(p)`: `cannot copy 'p' (a 'Lock'); write 'move p' to transfer it`; a capture of `p`: `cannot capture 'p' (a unique 'Lock'): a function captures by copy`; `p.clone()` without an `impl Cloneable for Lock` block: `a struct with a '__deinit__' is Cloneable only with an 'impl Cloneable for Lock' block` |
 | Moving a field out of a struct with a `__deinit__` | `n = move g.name`: write `mem::replace(g.name, v)` |
-| `self` lent `inout` whole in a struct with a `__deinit__` | `mem::replace(self, v)`, `x: inout = self`, `fn me() -> inout Lock { return self; }` in one of its methods: `'self' cannot be passed to 'inout' parameter 'slot': a 'Lock' has a '__deinit__', and what a method is called on stays the value it is (lend its fields)` |
+| `self` lent `edit` whole in a struct with a `__deinit__` | `mem::replace(self, v)`, `x: edit = self`, `fn me() -> edit Lock { return self; }` in one of its methods: `'self' cannot be passed to 'edit' parameter 'slot': a 'Lock' has a '__deinit__', and what a method is called on stays the value it is (lend its fields)` |
 | Replacing what a `match` binding reads | `match o { l: view Lock { o = None; } None { } }`: `'o' cannot be assigned here: 'match' binding 'l' reads a value of it that runs a '__deinit__' where it is replaced, until its arm ends` |
 | A look into a temporary that ends first | `v: view = make().o;` for a `Lock?` part; a branch of a conditional `match` subject reading a part of a shared temporary object: `a branch of a 'match' subject cannot read 'make(...).o': it is in a temporary, which is destroyed before the arms run` |
 | A part leaving a temporary object that runs a `__deinit__` | `let g = makeObject().g;` where the object's class has one: `cannot move 'makeObject(...).g' out of 'makeObject(...)': a 'Loud' has a '__deinit__', which runs on the whole object` |
@@ -936,7 +935,7 @@ Point(x: 4, y: 2) 6 True
 | Field of a struct in an object that is not `mutable` | `let s = Shape(Point(0, 0)); s.at.x = 7;`: `'s' is immutable (a 'Shape'; write 'mutable Shape' to change it); cannot assign to its field 'x'` |
 | `view` field assignment | `fn f(a: view A) { a.x = 1; }`; in a `view fn` |
 | Field of a struct in a tuple | `t.1.x = 3` |
-| Field of a temporary as `inout` | `bump(mk().x)` |
+| Field of a temporary as `edit` | `bump(mk().x)` |
 | Built-in trait | `impl Showable for A;`; `impl ValueType for A;` |
 | A claim that is not true | `struct P is Copyable { name: Str; }`: `struct 'P' is not 'Copyable': its field 'name' has type 'Str', which is not Copyable`; `struct S is Deinitializable` without a `__deinit__` (see [Listing traits](06-traits.md#listing-traits-is)) |
 | Another module's struct | `impl other::A { ... }` |
@@ -948,7 +947,7 @@ Point(x: 4, y: 2) 6 True
 
 `match` on a struct (other than unwrapping a `Point?`), an `impl`
 block for a struct of another module, a
-field of an array element as an `inout` place, and a struct crossing into C other than as
+field of an array element as an `edit` place, and a struct crossing into C other than as
 a type argument of a generic native function ([Generic native
 functions](03-functions.md#generic-native-functions)).  Like a tuple, a struct has no `equals` method and cannot be ordered
 with `<`.

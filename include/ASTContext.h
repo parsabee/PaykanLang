@@ -232,7 +232,7 @@ public:
   /// @p elemTy (`[int; 3]`), creating it on first use.  @p elemTy must itself
   /// be canonical (a builtin singleton, a registered ClassType/EnumType, or
   /// another canonical type), so that type identity is pointer identity.
-  /// @p elemQual is the elements' qualifier (#368): `[shared Node; 4]`.
+  /// @p elemQual is the elements' qualifier (#368): `[shared view Node; 4]`.
   FixedArrayType *getFixedArrayType(Type *elemTy, int64_t length,
                                     Qualifier elemQual = {});
   /// The canonical slice of @p elemTy (see ast::SliceType); Sema-internal.
@@ -264,7 +264,7 @@ public:
   /// modes and result type (each canonical), creating it on first use.
   /// @p paramQuals and @p resultQual are the parts' qualifiers (#368):
   /// only a by-value parameter's and the result's shared forms are kept,
-  /// `mutable` and a borrow's being the function's own business; all unique is
+  /// a borrow's being the function's own business; all unique is
   /// the same as none.
   FunctionType *getFunctionType(std::vector<Type *> paramTys,
                                 std::vector<ParamMode> modes, Type *retTy,

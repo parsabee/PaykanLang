@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// Sema tests: `view` and `inout` parameters.
+// Sema tests: `view` and `edit` parameters.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -95,10 +95,10 @@ TEST(ParamMode, ModesApplyToEveryType) {
 impl Counter {
   fn __init__(s: view Str) { self.n = s.len(); }
 }
-fn f(o: view int?, xs: inout [int], t: view (int, int), b: view Obj) { }
-fn reset(c: inout Counter, s: inout Str) { c = Counter(s); s = "new"; }
+fn f(o: view int?, xs: edit [int], t: view (int, int), b: view Obj) { }
+fn reset(c: edit Counter, s: edit Str) { c = Counter(s); s = "new"; }
 fn first<T is Copyable>(x: view T) -> T { return x; }
-fn swap<T>(a: inout T, b: inout T) { t = a.clone(); a = b.clone(); b = move t; }
+fn swap<T>(a: edit T, b: edit T) { t = a.clone(); a = b.clone(); b = move t; }
 class Box<T> { n: int; }
 impl Box<T> { fn __init__(v: view T) { self.n = 1; } }
 fn main() -> int {
@@ -120,7 +120,7 @@ fn main() -> int {
 
 // What a `view` parameter holds cannot change through it, whatever its type:
 // no field or element write, no call of a method that is not a `view fn`, no
-// `inout` argument.  Reads and `view fn` calls are fine.
+// `edit` argument.  Reads and `view fn` calls are fine.
 TEST(ParamMode, ViewReferenceParameters) {
   auto r = semaCheck(R"(import ::io; class Counter {
   n: int;
@@ -130,8 +130,8 @@ TEST(ParamMode, ViewReferenceParameters) {
 impl Counter {
   fn __init__() { self.n = 0; }
 }
-fn reset(c: inout Counter) { c = Counter(); }
-fn bump(n: inout int) { n = n + 1; }
+fn reset(c: edit Counter) { c = Counter(); }
+fn bump(n: edit int) { n = n + 1; }
 fn look(c: view Counter, s: view Str, xs: view [int]) -> int {
   c.tick();
   c.n = 2;
@@ -152,33 +152,33 @@ fn main() -> int { return 0; })");
           "elements",
           ":15:3: error: cannot assign to 'view' parameter 's'",
           ":16:9: error: 'c' is a 'view' parameter; it cannot be passed to "
-          "'inout' parameter 'c'",
+          "'edit' parameter 'c'",
           ":17:8: error: 'c' is a 'view' parameter; it cannot be passed to "
-          "'inout' parameter 'n'"});
+          "'edit' parameter 'n'"});
 }
 
 // A field of a conditional's object is a field of what one of its branches
 // holds: it cannot change where either branch's could not, through an
-// assignment, a compound one, an `inout` argument or a call of a method that
+// assignment, a compound one, an `edit` argument or a call of a method that
 // is not a `view fn` (a `view` parameter, a `view` local, `self` in a `view
 // fn`, nested conditionals too), and a reference it holds (a `shared` one,
 // which copies) is not stored, passed to a parameter that is not `view` or
 // returned where a `view`'s could not be.  It used to change the object the
 // `view` holds.  Where both branches can change, it can, through a captured
-// copy's (`shared mutable`) object as well; and a method that changes `self` so
+// copy's (`shared`) object as well; and a method that changes `self` so
 // is not told to be a `view fn`.
 TEST(ParamMode, AConditionalsObjectIsEachBranchs) {
   auto r = semaCheck(R"(class Node {
   n: int;
-  next: shared Node?;
+  next: shared view Node?;
   fn inc() { self.n = self.n + 1; }
   view fn peek(o: Node, k: int) -> int { (if k == 0 then self else o).n = 9; return self.n; }
   fn setBoth(o: Node, k: int) { (if k == 0 then self else o).n = 1; }
 }
-struct S { o: shared mutable Node; }
-fn bump(x: inout int) { x = x + 1; }
-fn keep(x: shared Node?) -> int { return 0; }
-fn out(a: view Node, b: Node, k: int) -> shared Node? {
+struct S { o: shared Node; }
+fn bump(x: edit int) { x = x + 1; }
+fn keep(x: shared view Node?) -> int { return 0; }
+fn out(a: view Node, b: Node, k: int) -> shared view Node? {
   b.next = (if k == 0 then a else b).next;
   keep((if k == 0 then b else a).next);
   return (if k == 0 then a else b).next;
@@ -214,7 +214,7 @@ fn main() -> int { return 0; })");
           ":18:3: error: 'a' is a 'view' parameter; cannot assign to its "
           "field 'n'",
           ":19:8: error: 'a' is a 'view' parameter; it cannot be passed to "
-          "'inout' parameter 'x'",
+          "'edit' parameter 'x'",
           ":20:3: error: 'a' is a 'view' parameter; 'inc' is not a 'view fn'",
           ":21:3: error: 'a' is a 'view' parameter; cannot assign to its "
           "field 'n'",
@@ -226,7 +226,7 @@ fn main() -> int { return 0; })");
       << r.Diagnostics;
 }
 
-// The arguments of an `inout` parameter of a class type: a variable or field
+// The arguments of an `edit` parameter of a class type: a variable or field
 // of exactly that class, so a subclass variable cannot be given another
 // subclass; not `self`, and not a `let` local, though a field of what one
 // holds can be.
@@ -243,7 +243,7 @@ class Fast extn Counter;
 impl Fast { fn __init__() { __super__(); } }
 class Holder { c: Counter; }
 impl Holder { fn __init__() { self.c = Counter(); } }
-fn reset(c: inout Counter) { c = Counter(); }
+fn reset(c: edit Counter) { c = Counter(); }
 fn main() -> int {
   let k: Counter = Counter();
   k.n = 3;
@@ -258,11 +258,11 @@ fn main() -> int {
 })");
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
   expectErrors(
-      r, {":3:19: error: 'self' cannot be passed to 'inout' parameter 'c': the "
+      r, {":3:19: error: 'self' cannot be passed to 'edit' parameter 'c': the "
           "method would no longer know its object",
           ":17:9: error: 'k' is declared with 'let' and cannot be passed to "
-          "'inout' parameter 'c'",
-          ":21:9: error: argument 1 of 'reset' has type 'Fast', but 'inout' "
+          "'edit' parameter 'c'",
+          ":21:9: error: argument 1 of 'reset' has type 'Fast', but 'edit' "
           "parameter 'c' has type 'Counter'"});
 }
 
@@ -286,20 +286,20 @@ fn main() -> int { return 0; })");
                    "parameter 'k'"});
 }
 
-// The arguments of an `inout` parameter: a variable or a field of exactly
+// The arguments of an `edit` parameter: a variable or a field of exactly
 // its type, not a `view` parameter or a `let` local.
 TEST(ParamMode, InoutArguments) {
   auto r = semaCheck(R"(class C {
   n: int;
-  fn add(to: inout float) { }
+  fn add(to: edit float) { }
 }
 
 impl C {
-  fn __init__(n: inout int) { self.n = n; }
+  fn __init__(n: edit int) { self.n = n; }
 }
-fn bump(n: inout int) { n = n + 1; }
-fn put(c: inout char) { }
-fn take(v: view int, p: int, q: inout int) {
+fn bump(n: edit int) { n = n + 1; }
+fn put(c: edit char) { }
+fn take(v: view int, p: int, q: edit int) {
   let k = 1;
   x = 2;
   c = C(x);
@@ -322,22 +322,22 @@ fn take(v: view int, p: int, q: inout int) {
 fn main() -> int { return 0; })");
   expectErrors(
       r, {":15:8: error: 'v' is a 'view' parameter; it cannot be passed to "
-          "'inout' parameter 'n'",
+          "'edit' parameter 'n'",
           ":16:8: error: 'k' is declared with 'let' and cannot be passed to "
-          "'inout' parameter 'n'",
+          "'edit' parameter 'n'",
           ":17:8: error: argument 1 of 'bump' must be a variable or a field: "
-          "parameter 'n' is 'inout'",
+          "parameter 'n' is 'edit'",
           ":18:8: error: argument 1 of 'bump' must be a variable or a field: "
-          "parameter 'n' is 'inout'",
-          ":19:9: error: argument 1 of 'add' has type 'int', but 'inout' "
+          "parameter 'n' is 'edit'",
+          ":19:9: error: argument 1 of 'add' has type 'int', but 'edit' "
           "parameter 'to' has type 'float'",
-          ":23:7: error: a character of a string cannot be passed to 'inout' "
+          ":23:7: error: a character of a string cannot be passed to 'edit' "
           "parameter 'c'",
           ":28:10: error: 'k' is declared with 'let' and cannot be passed to "
-          "'inout' parameter 'n'",
+          "'edit' parameter 'n'",
           ":29:8: error: argument 1 of 'bump' has type 'Str', expected 'int'"});
   EXPECT_EQ(r.ErrorCount, 8u) << r.Diagnostics;
-  // Plain and `inout` parameters, variables, fields and an element of a
+  // Plain and `edit` parameters, variables, fields and an element of a
   // fixed-size array are accepted.
   for (const char *line : {":21:", ":24:", ":25:", ":26:", ":27:"})
     EXPECT_EQ(r.Diagnostics.find(line), std::string::npos) << line << "\n"
@@ -345,8 +345,8 @@ fn main() -> int { return 0; })");
 }
 
 // Exclusivity: one call cannot pass the same variable, or the same chain of
-// fields on one, to two `inout` parameters.  Other places, which might be the
-// same storage at run time (two `shared mutable` references to one object), are
+// fields on one, to two `edit` parameters.  Other places, which might be the
+// same storage at run time (two `shared` references to one object), are
 // accepted.
 TEST(ParamMode, InoutArgumentsAreExclusive) {
   auto r = semaCheck(R"(class P {
@@ -360,15 +360,15 @@ impl P {
 }
 class Box { p: P; }
 impl Box { fn __init__() { self.p = P(); } }
-fn swap(a: inout int, b: inout int) { t = a; a = b; b = t; }
-fn three(a: inout int, b: inout int, c: int) { }
+fn swap(a: edit int, b: edit int) { t = a; a = b; b = t; }
+fn three(a: edit int, b: edit int, c: int) { }
 fn main() -> int {
   k = 1;
   j = 2;
   swap(k, k);
   three(k, j, k);
-  p: shared mutable = P();
-  q: shared mutable = p;
+  p: shared = P();
+  q: shared = p;
   b = Box();
   swap(p.x, p.x);
   swap(b.p.x, b.p.x);
@@ -379,25 +379,25 @@ fn main() -> int {
   return 0;
 })");
   EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
-  expectErrors(r, {":3:28: error: 'self.x' is passed to two 'inout' "
+  expectErrors(r, {":3:28: error: 'self.x' is passed to two 'edit' "
                    "parameters ('a' and 'b')",
-                   ":17:11: error: 'k' is passed to two 'inout' parameters "
+                   ":17:11: error: 'k' is passed to two 'edit' parameters "
                    "('a' and 'b')",
-                   ":22:13: error: 'p.x' is passed to two 'inout' parameters "
+                   ":22:13: error: 'p.x' is passed to two 'edit' parameters "
                    "('a' and 'b')",
-                   ":23:15: error: 'b.p.x' is passed to two 'inout' "
+                   ":23:15: error: 'b.p.x' is passed to two 'edit' "
                    "parameters ('a' and 'b')"});
 }
 
-// What an `inout` argument names shares no storage with anything else the
-// call borrows: a `view` argument, another `inout` one, or the receiver of
+// What an `edit` argument names shares no storage with anything else the
+// call borrows: a `view` argument, another `edit` one, or the receiver of
 // a method that may change it or of a `view fn`.  A variable and a field
 // chain on it share storage; two fields of one variable don't.
 TEST(ParamMode, InoutOverlapsNothingElse) {
   auto r = semaCheck(R"(class P {
   x: int; y: int;
-  fn take(m: inout int) { self.y = m; }
-  view fn look(m: inout int) -> int { return self.x; }
+  fn take(m: edit int) { self.y = m; }
+  view fn look(m: edit int) -> int { return self.x; }
   fn merge(o: view P) { self.x = o.x; }
   fn own() { self.take(self.x); }
 }
@@ -407,11 +407,11 @@ impl P {
 }
 class Q { p: P; n: int; }
 impl Q { fn __init__() { self.p = P(); self.n = 0; } }
-fn both(a: view int, b: inout int) { }
-fn whole(a: view P, b: inout int) { }
-fn two(a: inout P, b: inout int) { }
-fn rev(a: inout int, b: view P) { }
-fn elem(a: view int, b: inout [int]) { }
+fn both(a: view int, b: edit int) { }
+fn whole(a: view P, b: edit int) { }
+fn two(a: edit P, b: edit int) { }
+fn rev(a: edit int, b: view P) { }
+fn elem(a: view int, b: edit [int]) { }
 fn main() -> int {
   k = 1;
   p = P();
@@ -434,32 +434,32 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 10u) << r.Diagnostics;
   expectErrors(
       r, {":6:24: error: 'self.x' is part of 'self', the receiver of 'take' "
-          "(not a 'view fn'); it cannot also be passed to 'inout' parameter "
+          "(not a 'view fn'); it cannot also be passed to 'edit' parameter "
           "'m'",
           ":24:11: error: 'k' is passed to 'view' parameter 'a'; it cannot "
-          "also be passed to 'inout' parameter 'b'",
+          "also be passed to 'edit' parameter 'b'",
           ":25:12: error: 'p.x' is part of 'p', passed to 'view' parameter "
-          "'a'; it cannot also be passed to 'inout' parameter 'b'",
-          ":26:10: error: 'p.x' is part of 'p', passed to 'inout' parameter "
-          "'a'; it cannot also be passed to 'inout' parameter 'b'",
-          ":27:12: error: 'p' contains 'p.x', passed to 'inout' parameter "
+          "'a'; it cannot also be passed to 'edit' parameter 'b'",
+          ":26:10: error: 'p.x' is part of 'p', passed to 'edit' parameter "
+          "'a'; it cannot also be passed to 'edit' parameter 'b'",
+          ":27:12: error: 'p' contains 'p.x', passed to 'edit' parameter "
           "'a'; it cannot also be passed to 'view' parameter 'b'",
           ":28:10: error: 'p.x' is part of 'p', the receiver of 'take' (not a "
-          "'view fn'); it cannot also be passed to 'inout' parameter 'm'",
+          "'view fn'); it cannot also be passed to 'edit' parameter 'm'",
           ":29:10: error: 'p.x' is part of 'p', the receiver of 'view fn "
-          "look'; it cannot also be passed to 'inout' parameter 'm'",
+          "look'; it cannot also be passed to 'edit' parameter 'm'",
           ":30:11: error: 'p' is the receiver of 'merge' (not a 'view fn'); "
           "it cannot also be passed to 'view' parameter 'o'",
           ":31:15: error: 'xs' contains 'xs[0]', passed to 'view' parameter "
-          "'a'; it cannot also be passed to 'inout' parameter 'b'",
+          "'a'; it cannot also be passed to 'edit' parameter 'b'",
           ":32:12: error: 'q.p.y' is part of 'q.p', the receiver of 'take' "
-          "(not a 'view fn'); it cannot also be passed to 'inout' parameter "
+          "(not a 'view fn'); it cannot also be passed to 'edit' parameter "
           "'m'"});
 }
 
 // A `view` argument (a slice's too) and the receiver of a struct's `view
 // fn` are borrowed until the call runs: a call in a later argument cannot
-// pass what shares their storage to an `inout` parameter, nor call a method
+// pass what shares their storage to an `edit` parameter, nor call a method
 // on it that may change it, a class's included.
 TEST(ParamMode, ABorrowLastsUntilItsCallRuns) {
   auto r = semaCheck(R"(struct P { a: int; }
@@ -471,13 +471,13 @@ struct H { p: P; }
 class C { p: P; fn change() -> int { self.p = P(0); return 0; } }
 class K { n: int; fn tick() -> int { self.n = self.n + 1; return 0; } }
 fn sum(xs: view [int], k: int) -> int => xs[0] + k;
-fn bump(a: inout [int; 3]) -> int { a = [9, 9, 9]; return 0; }
-fn clear(xs: inout [int]) -> int { xs[0] = 0; return 0; }
-fn e4(xs: inout [int]) -> int => sum(xs, clear(xs));
-fn bumpP(p: inout P) -> int { p = P(9); return 0; }
-fn bumpH(h: inout H) -> int { h = H(P(9)); return 0; }
-fn bumpN(n: inout int) -> int { n = 9; return 0; }
-fn bumpK(k: inout K) -> int { k = K(0); return 0; }
+fn bump(a: edit [int; 3]) -> int { a = [9, 9, 9]; return 0; }
+fn clear(xs: edit [int]) -> int { xs[0] = 0; return 0; }
+fn e4(xs: edit [int]) -> int => sum(xs, clear(xs));
+fn bumpP(p: edit P) -> int { p = P(9); return 0; }
+fn bumpH(h: edit H) -> int { h = H(P(9)); return 0; }
+fn bumpN(n: edit int) -> int { n = 9; return 0; }
+fn bumpK(k: edit K) -> int { k = K(0); return 0; }
 fn look(p: view P, x: int) -> int => p.a;
 fn showK(k: view K, x: int) -> int => k.n;
 fn main() -> int {
@@ -500,24 +500,24 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 10u) << r.Diagnostics;
   expectErrors(
       r,
-      {":12:48: error: 'xs' is passed to 'view' parameter 'xs' of 'sum'; a "
-       "later argument of 'sum' cannot pass it to 'inout' parameter 'xs' of "
+      {":12:47: error: 'xs' is passed to 'view' parameter 'xs' of 'sum'; a "
+       "later argument of 'sum' cannot pass it to 'edit' parameter 'xs' of "
        "'clear'",
        ":25:21: error: 'arr' is passed to 'view' parameter 'xs' of 'sum'; a "
-       "later argument of 'sum' cannot pass it to 'inout' parameter 'a' of "
+       "later argument of 'sum' cannot pass it to 'edit' parameter 'a' of "
        "'bump'",
        ":26:21: error: 'p' is passed to 'view' parameter 'p' of 'look'; a "
-       "later argument of 'look' cannot pass it to 'inout' parameter 'p' of "
+       "later argument of 'look' cannot pass it to 'edit' parameter 'p' of "
        "'bumpP'",
        ":27:20: error: 'p' is the receiver of 'view fn show'; an argument of "
-       "'show' cannot pass it to 'inout' parameter 'p' of 'bumpP'",
+       "'show' cannot pass it to 'edit' parameter 'p' of 'bumpP'",
        ":28:15: error: 'p' is passed to 'view' parameter 'p' of 'look'; a "
        "later argument of 'look' cannot call 'reset' on it (not a 'view fn')",
        ":29:23: error: 'h' contains 'h.p', passed to 'view' parameter 'p' of "
-       "'look'; a later argument of 'look' cannot pass it to 'inout' "
+       "'look'; a later argument of 'look' cannot pass it to 'edit' "
        "parameter 'h' of 'bumpH'",
        ":30:21: error: 'p.a' is part of 'p', passed to 'view' parameter 'p' "
-       "of 'look'; a later argument of 'look' cannot pass it to 'inout' "
+       "of 'look'; a later argument of 'look' cannot pass it to 'edit' "
        "parameter 'n' of 'bumpN'",
        ":31:17: error: 'c' contains 'c.p', passed to 'view' parameter 'p' of "
        "'look'; a later argument of 'look' cannot call 'change' on it (not a "
@@ -525,7 +525,7 @@ fn main() -> int {
        ":32:16: error: 'k' is passed to 'view' parameter 'k' of 'showK'; a "
        "later argument of 'showK' cannot call 'tick' on it (not a 'view fn')",
        ":33:22: error: 'k' is passed to 'view' parameter 'k' of 'showK'; a "
-       "later argument of 'showK' cannot pass it to 'inout' parameter 'k' of "
+       "later argument of 'showK' cannot pass it to 'edit' parameter 'k' of "
        "'bumpK'"});
 }
 
@@ -547,9 +547,9 @@ impl D { fn __init__(p: P) { __super__(p, bumpP(p)); self.y = 0; } }
 class Shown { a: int; }
 impl Shown { fn __init__(p: view P, x: int) { self.a = p.a; } }
 class Maker { a: int; }
-impl Maker { fn __init__(p: inout P) { self.a = p.a; } }
+impl Maker { fn __init__(p: edit P) { self.a = p.a; } }
 class Holder { f: (view P, int) -> int; }
-fn bumpP(p: inout P) -> int { p = P(9); return 0; }
+fn bumpP(p: edit P) -> int { p = P(9); return 0; }
 fn look(p: view P, x: int) -> int => p.a;
 fn pick() -> (view P, int) -> int => look;
 fn main() -> int {
@@ -570,28 +570,28 @@ fn main() -> int {
   expectErrors(
       r,
       {":4:40: error: 'self' is the receiver of 'view fn show'; an argument "
-       "of 'show' cannot pass it to 'inout' parameter 'p' of 'bumpP'",
+       "of 'show' cannot pass it to 'edit' parameter 'p' of 'bumpP'",
        ":10:49: error: 'p' is passed to 'view' parameter 'p' of '__super__'; "
-       "a later argument of '__super__' cannot pass it to 'inout' parameter "
+       "a later argument of '__super__' cannot pass it to 'edit' parameter "
        "'p' of 'bumpP'",
        ":24:30: error: 'p' is passed to 'view' parameter 'p' of 'look'; a "
-       "later argument of 'look' cannot pass it to 'inout' parameter 'p' of "
+       "later argument of 'look' cannot pass it to 'edit' parameter 'p' of "
        "'bumpP'",
        ":25:22: error: 'p' is passed to 'view' parameter 'p' of 'Shown'; a "
-       "later argument of 'Shown' cannot pass it to 'inout' parameter 'p' of "
+       "later argument of 'Shown' cannot pass it to 'edit' parameter 'p' of "
        "'bumpP'",
        ":26:18: error: 'p' is passed to 'view' parameter '1' of 'g'; a later "
-       "argument of 'g' cannot pass it to 'inout' parameter 'p' of 'bumpP'",
+       "argument of 'g' cannot pass it to 'edit' parameter 'p' of 'bumpP'",
        ":27:25: error: 'p' is passed to 'view' parameter '1' of 'f'; a later "
-       "argument of 'f' cannot pass it to 'inout' parameter 'p' of 'bumpP'",
+       "argument of 'f' cannot pass it to 'edit' parameter 'p' of 'bumpP'",
        ":28:23: error: 'p' is passed to 'view' parameter '1' of '(view P, "
        "int) -> int'; a later argument of '(view P, int) -> int' cannot pass "
-       "it to 'inout' parameter 'p' of 'bumpP'",
+       "it to 'edit' parameter 'p' of 'bumpP'",
        ":29:21: error: 'p' is passed to 'view' parameter 'p' of 'look'; a "
-       "later argument of 'look' cannot pass it to 'inout' parameter 'p' of "
+       "later argument of 'look' cannot pass it to 'edit' parameter 'p' of "
        "'Maker'",
        ":30:21: error: 'p' is passed to 'view' parameter 'p' of 'look'; a "
-       "later argument of 'look' cannot pass it to 'inout' parameter '1' of "
+       "later argument of 'look' cannot pass it to 'edit' parameter '1' of "
        "'bumpV'"});
 }
 
@@ -601,7 +601,7 @@ fn main() -> int {
 // reported once, by the innermost call borrowing what it writes.
 TEST(ParamMode, ACallAnywhereInALaterArgumentCounts) {
   auto r = semaCheck(R"(struct P { a: int; }
-fn bumpP(p: inout P) -> int { p = P(9); return 0; }
+fn bumpP(p: edit P) -> int { p = P(9); return 0; }
 fn look(p: view P, x: int) -> int => p.a;
 fn pair(p: view P, q: view P, x: int) -> int => p.a + q.a;
 fn id(x: int) -> int => x;
@@ -622,7 +622,7 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 10u) << r.Diagnostics;
   const std::string later =
       "is passed to 'view' parameter 'p' of 'look'; a later argument of "
-      "'look' cannot pass it to 'inout' parameter 'p' of 'bumpP'";
+      "'look' cannot pass it to 'edit' parameter 'p' of 'bumpP'";
   for (const char *at :
        {":9:27", ":10:36", ":13:29", ":14:22", ":15:28", ":16:22", ":17:22"})
     EXPECT_NE(r.Diagnostics.find(std::string(at) + ": error: 'p' " + later),
@@ -632,30 +632,30 @@ fn main() -> int {
   expectErrors(
       r, {(":11:43: error: 'q' " + later).c_str(),
           ":12:24: error: 'p' is passed to 'view' parameter 'p' of 'pair'; a "
-          "later argument of 'pair' cannot pass it to 'inout' parameter 'p' of "
+          "later argument of 'pair' cannot pass it to 'edit' parameter 'p' of "
           "'bumpP'",
           ":12:35: error: 'q' is passed to 'view' parameter 'q' of 'pair'; a "
-          "later argument of 'pair' cannot pass it to 'inout' parameter 'p' of "
+          "later argument of 'pair' cannot pass it to 'edit' parameter 'p' of "
           "'bumpP'"});
 }
 
 // One write, one error.  A call in a later argument that reports a conflict
 // of its own arguments (`two(p, p.a)`) is not reported again for it, only
-// for its other writes.  And an `inout` result passed on to an `inout`
+// for its other writes.  And an `edit` result passed on to an `edit`
 // parameter is written by the call that returns it, which is the error, not
 // the call it is passed to: a method that is not a `view fn` (a struct's or
-// a class's), or a function through its `inout` parameter.  (Each was a
+// a class's), or a function through its `edit` parameter.  (Each was a
 // second error, at the same place or at the argument around it.)
 TEST(ParamMode, ACallInALaterArgumentIsReportedOncePerWrite) {
   auto r = semaCheck(R"(struct P { a: int; }
 struct H { p: P; q: P; }
-impl H { fn slotP() -> inout P { return self.p; } }
-class K { p: P; fn slotK() -> inout P { return self.p; } }
-fn slot(h: inout H) -> inout P { return h.p; }
+impl H { fn slotP() -> edit P { return self.p; } }
+class K { p: P; fn slotK() -> edit P { return self.p; } }
+fn slot(h: edit H) -> edit P { return h.p; }
 fn look(p: view P, x: int) -> int => p.a;
-fn bump(p: inout P) -> int { p = P(9); return 0; }
-fn bumpN(n: inout int) -> int { n = 9; return 0; }
-fn two(p: inout P, n: inout int) -> int => 0;
+fn bump(p: edit P) -> int { p = P(9); return 0; }
+fn bumpN(n: edit int) -> int { n = 9; return 0; }
+fn two(p: edit P, n: edit int) -> int => 0;
 fn main() -> int {
   p = P(1);
   h = H(P(1), P(2));
@@ -679,22 +679,22 @@ fn main() -> int {
         << r.Diagnostics;
   expectErrors(
       r,
-      {":14:22: error: 'p.a' is part of 'p', passed to 'inout' parameter 'p'; "
-       "it cannot also be passed to 'inout' parameter 'n'",
+      {":14:22: error: 'p.a' is part of 'p', passed to 'edit' parameter 'p'; "
+       "it cannot also be passed to 'edit' parameter 'n'",
        ":14:19: error: 'p' is passed to 'view' parameter 'p' of 'look'; a "
-       "later argument of 'look' cannot pass it to 'inout' parameter 'p' of "
+       "later argument of 'look' cannot pass it to 'edit' parameter 'p' of "
        "'two'",
        ":17:22: error: 'k' contains 'k.p', passed to 'view' parameter 'p' of "
        "'look'; a later argument of 'look' cannot call 'slotK' on it (not a "
        "'view fn')",
        ":18:27: error: 'h' contains 'h.p', passed to 'view' parameter 'p' of "
-       "'look'; a later argument of 'look' cannot pass it to 'inout' "
+       "'look'; a later argument of 'look' cannot pass it to 'edit' "
        "parameter 'h' of 'slot'"});
 }
 
 // What the rule does not see stays accepted, the caller copying what a later
 // argument may write (docs/language/02-basics.md, "Evaluation order"): a
-// plain parameter, a write through a `shared mutable` object (by a function, a
+// plain parameter, a write through a `shared` object (by a function, a
 // function value, a virtual method) or by a lambda's body, a borrow after
 // the write or in a call that has returned, another variable or another
 // field, and `==`'s operands.
@@ -703,27 +703,27 @@ TEST(ParamMode, ALaterArgumentMayWriteWhatNoBorrowNames) {
 impl P { view fn show(x: int) -> int => self.a; }
 struct Two { x: P; y: P; }
 class C { p: P; xs: [int; 3]; }
-class V { n: int; view fn write(c: shared mutable C) -> int => 0; }
+class V { n: int; view fn write(c: shared C) -> int => 0; }
 class W extn V {
   n2: int;
-  view fn write(c: shared mutable C) -> int { c.xs = [9, 9, 9]; return 0; }
+  view fn write(c: shared C) -> int { c.xs = [9, 9, 9]; return 0; }
 }
 fn sum(xs: view [int], k: int) -> int => xs[0] + k;
-fn bumpP(p: inout P) -> int { p = P(9); return 0; }
+fn bumpP(p: edit P) -> int { p = P(9); return 0; }
 fn look(p: view P, x: int) -> int => p.a;
 fn look2(x: int, p: view P) -> int => p.a;
 fn first(p: P, x: int) -> int => p.a;
 fn add(a: int, b: int) -> int => a + b;
-fn resetC(c: shared mutable C) -> int { c.p = P(9); c.xs = [9, 9, 9]; return 0; }
-fn applyP(f: (inout P) -> int) -> int { q = P(0); return f(q); }
+fn resetC(c: shared C) -> int { c.p = P(9); c.xs = [9, 9, 9]; return 0; }
+fn applyP(f: (edit P) -> int) -> int { q = P(0); return f(q); }
 fn gs(xs: view [int], f: () -> int) -> int => sum(xs, f());
-fn gv(p: view P, c: shared mutable C) -> int => look(p, resetC(c));
-fn gw(xs: view [int], v: V, c: shared mutable C) -> int => sum(xs, v.write(c));
+fn gv(p: view P, c: shared C) -> int => look(p, resetC(c));
+fn gw(xs: view [int], v: V, c: shared C) -> int => sum(xs, v.write(c));
 fn main() -> int {
   p = P(1);
   q = P(2);
   two = Two(P(1), P(2));
-  c: shared mutable = C(P(1), [1, 2, 3]);
+  c: shared = C(P(1), [1, 2, 3]);
   f = fn() -> int => resetC(c);
   n = first(p, bumpP(p));
   n = first(c.p, resetC(c));
@@ -734,7 +734,7 @@ fn main() -> int {
   n = gs(c.xs, move f) + gv(c.p, c) + gw(c.xs, W(0, 0), c);
   n = look2(bumpP(p), p);
   n = add(look(p, 0), bumpP(p));
-  n = look(p, applyP(fn(p: inout P) -> int => bumpP(p)));
+  n = look(p, applyP(fn(p: edit P) -> int => bumpP(p)));
   n = look(two.x, bumpP(two.y));
   n = look(p, bumpP(q));
   b = p == P(bumpP(p) + 9);
@@ -752,7 +752,7 @@ TEST(ParamMode, TheSamplesOfABorrowALaterArgumentWrites) {
     const char *Error;
   };
   const Sample samples[] = {
-      {R"(// ERROR: 'p' is passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot pass it to 'inout' parameter 'p' of 'bump'
+      {R"(// ERROR: 'p' is passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot pass it to 'edit' parameter 'p' of 'bump'
 // A `view` parameter is borrowed until the call runs, so a call in a later
 // argument cannot write it (docs/language/03-functions.md, "Exclusivity").
 struct P {
@@ -761,7 +761,7 @@ struct P {
 
 fn look(p: view P, x: int) -> int => p.a;
 
-fn bump(p: inout P) -> int {
+fn bump(p: edit P) -> int {
   p = P(9);
   return 0;
 }
@@ -772,15 +772,15 @@ fn main() -> int {
 }
 )",
        ":17:23: error: 'p' is passed to 'view' parameter 'p' of 'look'; a "
-       "later argument of 'look' cannot pass it to 'inout' parameter 'p' of "
+       "later argument of 'look' cannot pass it to 'edit' parameter 'p' of "
        "'bump'"},
-      {R"(// ERROR: 'arr' is passed to 'view' parameter 'xs' of 'total'; a later argument of 'total' cannot pass it to 'inout' parameter 'a' of 'bumpA'
+      {R"(// ERROR: 'arr' is passed to 'view' parameter 'xs' of 'total'; a later argument of 'total' cannot pass it to 'edit' parameter 'a' of 'bumpA'
 // A slice parameter is borrowed until the call runs, so a call in a later
 // argument cannot write its array (docs/language/03-functions.md,
 // "Exclusivity").
 fn total(xs: view [int], x: int) -> int => xs[0];
 
-fn bumpA(a: inout [int; 3]) -> int {
+fn bumpA(a: edit [int; 3]) -> int {
   a = [9, 9, 9];
   return 0;
 }
@@ -791,9 +791,9 @@ fn main() -> int {
 }
 )",
        ":14:27: error: 'arr' is passed to 'view' parameter 'xs' of 'total'; a "
-       "later argument of 'total' cannot pass it to 'inout' parameter 'a' of "
+       "later argument of 'total' cannot pass it to 'edit' parameter 'a' of "
        "'bumpA'"},
-      {R"(// ERROR: 'counter' is the receiver of 'view fn get'; an argument of 'get' cannot pass it to 'inout' parameter 'c' of 'bumpCounter'
+      {R"(// ERROR: 'counter' is the receiver of 'view fn get'; an argument of 'get' cannot pass it to 'edit' parameter 'c' of 'bumpCounter'
 // The receiver of a struct's `view fn` is borrowed until the method runs,
 // so a call in its arguments cannot write it
 // (docs/language/03-functions.md, "Exclusivity").
@@ -805,7 +805,7 @@ impl Counter {
   view fn get(x: int) -> int => self.k;
 }
 
-fn bumpCounter(c: inout Counter) -> int {
+fn bumpCounter(c: edit Counter) -> int {
   c = Counter(9);
   return 0;
 }
@@ -816,7 +816,7 @@ fn main() -> int {
 }
 )",
        ":20:34: error: 'counter' is the receiver of 'view fn get'; an argument "
-       "of 'get' cannot pass it to 'inout' parameter 'c' of 'bumpCounter'"},
+       "of 'get' cannot pass it to 'edit' parameter 'c' of 'bumpCounter'"},
   };
   for (const Sample &s : samples) {
     auto r = semaCheck(s.Source);
@@ -841,7 +841,7 @@ fn main() -> int { return base::twice(3); })"));
   expectErrors(r, {":2:32: error: override of 'add' must keep 'view' on "
                    "parameter 'k'"});
 
-  // `inout` across modules, through a module cache entry whose exports carry
+  // `edit` across modules, through a module cache entry whose exports carry
   // them.
   auto lib = writeModule(dir, "lib.pkn", "fn real() -> int { return 1; }\n");
   using paykan::ast::ParamMode;
@@ -879,21 +879,21 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
   expectErrors(
       r, {":3:50: error: 'n' is a 'view' parameter; it cannot be passed to "
-          "'inout' parameter 'n'",
-          ":5:3: error: override of 'put' must keep 'inout' on parameter 'n'",
+          "'edit' parameter 'n'",
+          ":5:3: error: override of 'put' must keep 'edit' on parameter 'n'",
           ":9:13: error: 'k' is declared with 'let' and cannot be passed to "
-          "'inout' parameter 'n'",
+          "'edit' parameter 'n'",
           ":10:16: error: argument 1 of 'lib::Box' must be a variable or a "
-          "field: parameter 'n' is 'inout'",
+          "field: parameter 'n' is 'edit'",
           ":11:9: error: argument 1 of 'put' must be a variable or a field: "
-          "parameter 'n' is 'inout'"});
+          "parameter 'n' is 'edit'"});
   std::filesystem::remove_all(dir);
 }
 
 // -- Local borrows
 
 // A `view` local reads any expression, with its type inferred or written:
-// it cannot be assigned, destructured into or passed to an `inout`
+// it cannot be assigned, destructured into or passed to an `edit`
 // parameter.
 TEST(LocalBorrow, ViewLocals) {
   auto ok = semaCheck(R"(
@@ -909,7 +909,7 @@ TEST(LocalBorrow, ViewLocals) {
   )");
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
 
-  auto r = semaCheck(R"(fn bump(n: inout int) { n = n + 1; }
+  auto r = semaCheck(R"(fn bump(n: edit int) { n = n + 1; }
 fn main() -> int {
   k = 3;
   v: view = k;
@@ -923,18 +923,18 @@ fn main() -> int {
   expectErrors(
       r, {":5:3: error: cannot assign to 'view' local 'v'",
           ":6:3: error: cannot assign to 'view' local 'v'",
-          ":7:8: error: 'v' is a 'view' local; it cannot be passed to 'inout' "
+          ":7:8: error: 'v' is a 'view' local; it cannot be passed to 'edit' "
           "parameter 'n'"});
 }
 
-// An `inout` local names a variable or a field (of a `let` local's object
+// An `edit` local names a variable or a field (of a `let` local's object
 // too) of exactly its type: not an expression, an array element (not yet), a
 // string's character, `self`, a `let` local or anything reached through a
 // `view`.
 TEST(LocalBorrow, InoutLocals) {
   auto r = semaCheck(R"(class Counter {
   n: int;
-  fn me() { m: inout = self; t: inout = self.n; t = 1; }
+  fn me() { m: edit = self; t: edit = self.n; t = 1; }
 }
 
 impl Counter {
@@ -942,47 +942,47 @@ impl Counter {
 }
 class Fast extn Counter;
 impl Fast { fn __init__() { __super__(); } }
-fn bump(n: inout int) { n = n + 1; }
+fn bump(n: edit int) { n = n + 1; }
 fn main() -> int {
   k = 1;
-  a: inout = k + 1;
+  a: edit = k + 1;
   xs = [1];
-  b: inout = xs[0];
+  b: edit = xs[0];
   s = "ab";
-  c: inout = s[0];
+  c: edit = s[0];
   let l = 2;
-  d: inout = l;
+  d: edit = l;
   v: view = Counter();
-  e: inout = v.n;
-  f: inout float = k;
+  e: edit = v.n;
+  f: edit float = k;
   fast = Fast();
-  g: inout Counter = fast;
+  g: edit Counter = fast;
   let lc: Counter = Counter();
-  h: inout = lc.n;
-  i: inout int = k;
+  h: edit = lc.n;
+  i: edit int = k;
   i = 3;
   bump(i);
   return 0;
 })");
   EXPECT_EQ(r.ErrorCount, 7u) << r.Diagnostics;
   expectErrors(
-      r, {":3:24: error: 'self' cannot be named by 'inout' local 'm': the "
+      r, {":3:23: error: 'self' cannot be named by 'edit' local 'm': the "
           "method would no longer know its object",
-          ":14:14: error: 'inout' local 'a' must name a variable or a field",
-          ":18:14: error: a character of a string cannot be named by 'inout' "
+          ":14:13: error: 'edit' local 'a' must name a variable or a field",
+          ":18:13: error: a character of a string cannot be named by 'edit' "
           "local 'c'",
-          ":20:14: error: 'l' is declared with 'let' and cannot be named by "
-          "'inout' local 'd'",
-          ":22:14: error: 'v' is a 'view' local; it cannot be named by "
-          "'inout' local 'e'",
-          ":23:20: error: 'inout' local 'f' has type 'float', but what it "
+          ":20:13: error: 'l' is declared with 'let' and cannot be named by "
+          "'edit' local 'd'",
+          ":22:13: error: 'v' is a 'view' local; it cannot be named by "
+          "'edit' local 'e'",
+          ":23:19: error: 'edit' local 'f' has type 'float', but what it "
           "names has type 'int'",
-          ":25:22: error: 'inout' local 'g' has type 'Counter', but what it "
+          ":25:21: error: 'edit' local 'g' has type 'Counter', but what it "
           "names has type 'Fast'"});
 }
 
 // Nothing reached through a `view` local of an object, string or array can
-// change: no field or element write, no `inout` argument, and only a
+// change: no field or element write, no `edit` argument, and only a
 // `view fn` (`toString`, an override of it, `len`) can be called on it.  A
 // `match` arm's name for it says `view` too.
 TEST(LocalBorrow, ViewOfReferenceTypes) {
@@ -995,8 +995,8 @@ TEST(LocalBorrow, ViewOfReferenceTypes) {
 impl Counter {
   fn __init__() { self.n = 0; }
 }
-fn bump(n: inout int) { n = n + 1; }
-fn fill(xs: inout [int]) { }
+fn bump(n: edit int) { n = n + 1; }
+fn fill(xs: edit [int]) { }
 fn main() -> int {
   v: view = Counter();
   v.tick();
@@ -1016,10 +1016,10 @@ fn main() -> int {
       r, {":14:3: error: 'v' is a 'view' local; 'tick' is not a 'view fn'",
           ":15:3: error: 'v' is a 'view' local; cannot assign to its field 'n'",
           ":16:8: error: 'v' is a 'view' local; it cannot be passed to "
-          "'inout' parameter 'n'",
+          "'edit' parameter 'n'",
           ":18:3: error: 's' is a 'view' local; 'concat' is not a 'view fn'",
           ":20:8: error: 'a' is a 'view' local; it cannot be passed to "
-          "'inout' parameter 'xs'",
+          "'edit' parameter 'xs'",
           ":21:3: error: 'a' is a 'view' local; cannot assign to its "
           "elements",
           ":22:31: error: 'x' is a 'view' local; 'tick' is not a 'view fn'",
@@ -1220,7 +1220,7 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
 }
 
-// Exclusivity: while an `inout` local is live, the variable it names cannot
+// Exclusivity: while an `edit` local is live, the variable it names cannot
 // be used; while a `view` local of a variable is live, the variable cannot
 // change (a value type can still be passed on as a copy).  A borrow lives
 // until its last use in its block, through a whole loop that uses it, and a
@@ -1235,15 +1235,15 @@ impl Counter {
   fn __init__() { self.n = 0; }
 }
 fn twice(n: int) -> int { return 2 * n; }
-fn report(c: shared mutable Counter) { }
+fn report(c: shared Counter) { }
 fn main() -> int {
   k = 1;
-  x: inout = k;
+  x: edit = k;
   x = 2;
   y = k;
   x = 3;
   z = k;
-  c: shared mutable = Counter();
+  c: shared = Counter();
   v: view = c;
   c.tick();
   c.n = 4;
@@ -1259,11 +1259,11 @@ fn main() -> int {
   m = 7;
   i = 0;
   a = 1;
-  ai: inout = a;
+  ai: edit = a;
   while i < 3 { a = a + 1; ai = ai + 1; i = i + 1; }
   p = 1;
-  pi: inout = p;
-  pj: inout = pi;
+  pi: edit = p;
+  pj: edit = pi;
   p = 2;
   pj = 3;
   p = 4;
@@ -1274,7 +1274,7 @@ fn main() -> int {
   const std::string kViewed =
       "error: 'c' is viewed by 'view' local 'v' until 'v' is last used; ";
   for (const std::string &diag :
-       {std::string(":15:7: error: 'k' is borrowed by 'inout' local 'x' until "
+       {std::string(":15:7: error: 'k' is borrowed by 'edit' local 'x' until "
                     "'x' is last used; it cannot be used before then"),
         ":20:3: " + kViewed + "'tick' is not a 'view fn'",
         ":21:3: " + kViewed + "cannot assign to its field 'n'",
@@ -1284,9 +1284,9 @@ fn main() -> int {
             "'report' is not one",
         std::string(":29:3: error: 'm' is viewed by 'view' local 'w' until "
                     "'w' is last used; it cannot be assigned"),
-        std::string(":35:21: error: 'a' is borrowed by 'inout' local 'ai' "
+        std::string(":35:21: error: 'a' is borrowed by 'edit' local 'ai' "
                     "until 'ai' is last used; it cannot be used before then"),
-        std::string(":39:3: error: 'p' is borrowed by 'inout' local 'pj' until "
+        std::string(":39:3: error: 'p' is borrowed by 'edit' local 'pj' until "
                     "'pj' is last used; it cannot be used before then")})
     EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
                                                            << r.Diagnostics;
@@ -1302,15 +1302,15 @@ fn main() -> int {
 // whose last use is in the value is over by the store: a cursor steps on
 // through an arm's `view` of it, in a branch too.  One used after the
 // assignment, or again in a loop around it, is still live there, and an
-// `inout` borrow, which names the storage, is never over early.
+// `edit` borrow, which names the storage, is never over early.
 TEST(LocalBorrow, AViewIsOverByTheStoreOfItsLastUse) {
   auto r = semaCheck(R"(import ::io;
-class Node { v: int; next: shared Node?; }
+class Node { v: int; next: shared view Node?; }
 class Chain {
-  head: shared Node?;
+  head: shared view Node?;
   view fn sum() -> int {
     total = 0;
-    cur: weak = self.head;
+    cur: weak view = self.head;
     while cur != None {
       match cur {
         n: view Node {
@@ -1322,21 +1322,21 @@ class Chain {
     return total;
   }
   view fn after() -> int {
-    cur: weak = self.head;
+    cur: weak view = self.head;
     match cur {
       n: view Node { cur = n.next; return n.v; }
       None { return 0; }
     }
   }
   view fn again() {
-    cur: weak = self.head;
+    cur: weak view = self.head;
     match cur {
       n: view Node { for i in 0..2 { cur = n.next; } }
       None { }
     }
   }
   view fn branch() -> int {
-    cur: weak = self.head;
+    cur: weak view = self.head;
     match cur {
       n: view Node { if n.v > 0 { cur = n.next; } return n.v; }
       None { return 0; }
@@ -1360,7 +1360,7 @@ fn late(s: Str) -> Str {
 }
 fn named() -> int {
   k = 1;
-  x: inout = k;
+  x: edit = k;
   k = x + 1;
   return k;
 }
@@ -1377,7 +1377,7 @@ fn main() -> int {
           (":35:35: " + kCur).c_str(),
           ":52:3: error: 't' is viewed by 'view' local 'v' until 'v' is last "
           "used; it cannot be assigned",
-          ":58:3: error: 'k' is borrowed by 'inout' local 'x' until 'x' is "
+          ":58:3: error: 'k' is borrowed by 'edit' local 'x' until 'x' is "
           "last used; it cannot be used before then"});
   EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
 }
@@ -1395,12 +1395,12 @@ impl Counter {
 fn twice(n: int) -> int { return n * 2; }
 fn main() -> int {
   k = 1;
-  x: inout = k;
+  x: edit = k;
   x = 5;
   io::println(Str(k));
   double = fn(n: int) -> int { return n * 2; };
   fs = [twice];
-  y: inout = k;
+  y: edit = k;
   y = 6;
   k = 7;
   io::println(Str(double(k)) + Str(fs[0](k)));
@@ -1421,14 +1421,14 @@ fn main() -> int {
   f = neg;
   io::println(Str(v(3)));
   g = sq;
-  s: inout = g;
+  s: edit = g;
   g = neg;
   s(3);
   return 0;
 })");
   expectErrors(r, {":7:3: error: 'f' is viewed by 'view' local 'v' until 'v' "
                    "is last used; it cannot be assigned",
-                   ":11:3: error: 'g' is borrowed by 'inout' local 's' until "
+                   ":11:3: error: 'g' is borrowed by 'edit' local 's' until "
                    "'s' is last used; it cannot be used before then"});
   EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
 }
@@ -1443,7 +1443,7 @@ class Node { name: Str; }
 class Holder { n: Node; }
 fn main() -> int {
   k = 1;
-  x: inout = k;
+  x: edit = k;
   f = fn() -> int { return k; };
   x = 5;
   h = Holder(Node("a"));
@@ -1457,7 +1457,7 @@ fn main() -> int {
   late = fn() -> int { return k; };
   return f() + late();
 })");
-  expectErrors(r, {":7:28: error: 'k' is borrowed by 'inout' local 'x' until "
+  expectErrors(r, {":7:28: error: 'k' is borrowed by 'edit' local 'x' until "
                    "'x' is last used; a function cannot capture it",
                    ":11:14: error: 'h' is viewed by 'view' local 'v' until 'v' "
                    "is last used; a function cannot capture it (it could "
@@ -1470,7 +1470,7 @@ fn main() -> int {
 // and keeps it live no longer.  So the borrowed variable can be used after
 // the borrow's last use, ahead of a lambda's parameter, a `for` loop's
 // variable, a `match` arm's binding or a declaration in an inner block of
-// that name.  (Each kept the borrow live: `'k' is borrowed by 'inout' local
+// that name.  (Each kept the borrow live: `'k' is borrowed by 'edit' local
 // 'r' until 'r' is last used`.)
 TEST(LocalBorrow, ABinderOfTheSameNameIsAnotherVariable) {
   auto program = [](const std::string &later) {
@@ -1478,7 +1478,7 @@ TEST(LocalBorrow, ABinderOfTheSameNameIsAnotherVariable) {
 fn main() -> int {
   k = 1;
   o: int? = 5;
-  r: inout = k;
+  r: edit = k;
   r = 5;
   io::println(Str(k));
   )" + later +
@@ -1512,7 +1512,7 @@ fn main() -> int {
   g = fn(v: int) => v + 1;
   b = B(E::R(1));
   match b.e {
-    r: inout R {
+    r: edit R {
       r.w += 100;
       io::println(b.e);
       h = fn(r: int) -> int => r * 2;
@@ -1538,7 +1538,7 @@ fn main() -> int {
   // initializer, an inner block before its declaration, and a destructuring
   // target without a type, which assigns the borrow.
   const char *const kBorrowed =
-      ":7:19: error: 'k' is borrowed by 'inout' local 'r' until 'r' is last "
+      ":7:19: error: 'k' is borrowed by 'edit' local 'r' until 'r' is last "
       "used; it cannot be used before then";
   for (const char *later :
        {"{ io::println(Str(r)); r: int = 7; }",
@@ -1558,7 +1558,7 @@ fn main() -> int {
         "f = fn(q: int) -> int { { r: int = 2; } return r * q; };",
         "{ g = fn() -> int { return r; }; r: int = 1; }"}) {
     auto r = semaCheck(program(later));
-    expectErrors(r, {kBorrowed, "error: 'r' is an 'inout' parameter or local; "
+    expectErrors(r, {kBorrowed, "error: 'r' is an 'edit' parameter or local; "
                                 "a function cannot capture a borrow"});
     EXPECT_EQ(r.ErrorCount, 2u) << later << "\n" << r.Diagnostics;
   }
@@ -1616,8 +1616,8 @@ fn main() -> int {
   EXPECT_EQ(r.Diagnostics.find(":24:"), std::string::npos) << r.Diagnostics;
 }
 
-// A `match` arm's `n: inout T` is the subject's storage: the subject must be
-// a variable or a field that an `inout` argument could be (not an
+// A `match` arm's `n: edit T` is the subject's storage: the subject must be
+// a variable or a field that an `edit` argument could be (not an
 // expression, `self`, a `let` local or a `view`), and while n is live the
 // subject's variable cannot be used.  A primitive inside an optional is
 // changed in place.
@@ -1635,26 +1635,26 @@ class Dog extn Animal;
 impl Dog { fn __init__(n: int) { __super__(n); } }
 fn make() -> Animal { return Dog(1); }
 fn look(v: view Animal) {
-  match v { d: inout Dog { } _ { } }
+  match v { d: edit Dog { } _ { } }
 }
 class Box {
   a: Animal;
-  fn swap() { match self { b: inout Box { } _ { } } }
-  view fn peek() { match self.a { d: inout Dog { } _ { } } }
+  fn swap() { match self { b: edit Box { } _ { } } }
+  view fn peek() { match self.a { d: edit Dog { } _ { } } }
 }
 
 impl Box {
   fn __init__() { self.a = Dog(2); }
 }
 fn main() -> int {
-  match make() { d: inout Dog { } _ { } }
+  match make() { d: edit Dog { } _ { } }
   let fixed: Animal = Dog(3);
-  match fixed { d: inout Dog { } _ { } }
+  match fixed { d: edit Dog { } _ { } }
   n: int? = 4;
-  match n { k: inout int { k = 5; } None { } }
+  match n { k: edit int { k = 5; } None { } }
   a: Animal = Dog(5);
   match a {
-    d: inout Dog {
+    d: edit Dog {
       a.tick();
       d = Animal(1);
       d.tick();
@@ -1666,14 +1666,14 @@ fn main() -> int {
 })");
   expectErrors(
       r,
-      {":13:9: error: 'v' is a 'view' parameter; it cannot be bound by 'inout' "
+      {":13:9: error: 'v' is a 'view' parameter; it cannot be bound by 'edit' "
        "arm 'd'",
-       ":17:21: error: 'self' cannot be bound by 'inout' arm 'b': the method "
+       ":17:21: error: 'self' cannot be bound by 'edit' arm 'b': the method "
        "would no longer know its object",
        ":18:26: error: 'self' is read-only in 'view fn peek'; it cannot be "
-       "bound by 'inout' arm 'd'",
-       ":25:9: error: 'inout' arm 'd' needs a variable or a field to match on",
-       ":33:7: error: 'a' is borrowed by 'inout' local 'd' until 'd' is last "
+       "bound by 'edit' arm 'd'",
+       ":25:9: error: 'edit' arm 'd' needs a variable or a field to match on",
+       ":33:7: error: 'a' is borrowed by 'edit' local 'd' until 'd' is last "
        "used; it cannot be used before then",
        ":34:7: error: cannot assign value of type 'Animal' to variable 'd' of "
        "type 'Dog'"});
@@ -1687,7 +1687,7 @@ fn main() -> int {
   EXPECT_EQ(r.Diagnostics.find(":36:"), std::string::npos) << r.Diagnostics;
 }
 
-// An `inout` arm changes the value inside an optional in place: an
+// An `edit` arm changes the value inside an optional in place: an
 // enum's, held like a primitive's, a tagged union's, held in memory, and an
 // `int`'s.
 TEST(LocalBorrow, InoutArmOnAnOptionalEnum) {
@@ -1695,11 +1695,11 @@ TEST(LocalBorrow, InoutArmOnAnOptionalEnum) {
 enum Sh { E, L(s: Str) }
 fn main() -> int {
   s: Suit? = Suit::Hearts;
-  match s { k: inout Suit { k = Suit::Spades; } None { } }
+  match s { k: edit Suit { k = Suit::Spades; } None { } }
   t: Sh? = Sh::E;
-  match t { k: inout Sh { k = Sh::L("x"); } None { } }
+  match t { k: edit Sh { k = Sh::L("x"); } None { } }
   n: int? = 1;
-  match n { k: inout int { k += 1; } None { } }
+  match n { k: edit int { k += 1; } None { } }
   return 0;
 })");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;

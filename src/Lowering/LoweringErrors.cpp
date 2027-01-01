@@ -720,7 +720,7 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
 
   // An arm naming a superclass of several members (#471) binds the object
   // of the case the subject holds, taken as one case's is below.  Sema
-  // refuses such an arm `inout`.
+  // refuses such an arm `edit`.
   auto bindSuperclass = [&](const std::vector<int64_t> &tags,
                             const std::string &name, ast::Type *bindTy) {
     pir::LocalId local = B.addLocal(name, Type::Box);
@@ -772,7 +772,7 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
         Val own = B.localAddr(local, name + ".addr");
         B.memZero(own, Val::i64(bl.Size));
         ast::EnumType *bet = payloadEnum(bindTy);
-        // An `inout` arm's binding goes back as the subject's case of its
+        // An `edit` arm's binding goes back as the subject's case of its
         // own: each of its tags, the subject's.  A struct with a
         // `__deinit__` in it is the binding's while the arm uses it, as
         // bindInoutArm makes it.
@@ -837,7 +837,7 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
                          Val::i64(t));
         } else {
           // A reference, retained unless it moves out of the slot, or a
-          // scalar; an `inout` one goes back as case t (emitWriteBack).
+          // scalar; an `edit` one goes back as case t (emitWriteBack).
           pir::LocalId local;
           if (ast::isCountedRef(bindTy)) {
             local = B.addLocal(name, Type::Box);

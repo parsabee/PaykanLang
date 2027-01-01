@@ -1,11 +1,11 @@
 // 104 — `shared view fn`: a method that hands on a read-only `self`
 // Exercises: a `shared view fn`, whose `self` is a `shared` reference, so
-//            it may return `self` (`-> shared Doc`), store it in a `weak`
+//            it may return `self` (`-> shared view Doc`), store it in a `weak`
 //            field (a note's back link to its document) and capture it in a
-//            lambda; calling one on a `shared` receiver and on a new object
+//            lambda; calling one on a `shared view` receiver and on a new object
 //            nothing else holds yet, which the call shares; a `shared fn`
-//            beside it, whose `self` is `shared mutable`, so it may change
-//            the object it hands on, called on a `shared mutable` receiver
+//            beside it, whose `self` is `shared`, so it may change
+//            the object it hands on, called on a `shared` receiver
 //            (each kind takes its receiver held its own way); and an
 //            override of a `shared view fn`, which is one too; the
 //            methods not overridden declared in an `impl` block
@@ -30,12 +30,12 @@ class Doc {
 }
 
 impl Doc {
-  // Returns its object, as the read-only `shared` form of `self`.
-  shared view fn reader() -> shared Doc { return self; }
+  // Returns its object, as the read-only `shared view` form of `self`.
+  shared view fn reader() -> shared view Doc { return self; }
   // Stores itself in a note's weak back link.
-  shared view fn pin(n: inout Note)     { n.doc = self; }
-  // A `shared fn` hands on a `shared mutable` self, which it may change.
-  shared fn edit() -> shared mutable Doc {
+  shared view fn pin(n: edit Note)           { n.doc = self; }
+  // A `shared fn` hands on a `shared` self, which it may change.
+  shared fn touch() -> shared Doc {
     self.edits = self.edits + 1;
     return self;
   }
@@ -50,7 +50,7 @@ class Draft extn Doc {
 
 class Note {
   text: Str;
-  doc: weak Doc?;
+  doc: weak view Doc?;
 }
 
 impl Note {
@@ -63,15 +63,15 @@ impl Note {
 }
 
 // The document lives only for this call; the note keeps no hold on it.
-fn pinBriefly(n: inout Note) {
-  let scratch: shared = Doc("scratch", 0);
+fn pinBriefly(n: edit Note) {
+  let scratch: shared view = Doc("scratch", 0);
   scratch.pin(n);
   io::println(n.where());
 }
 
 fn main() -> int {
   // A `shared` receiver: what the method hands on is read-only too.
-  let d: shared = Doc("plan", 0);
+  let d: shared view = Doc("plan", 0);
   let r = d.reader();
   n = Note("todo", None);
   r.pin(n);
@@ -79,16 +79,16 @@ fn main() -> int {
   let say = d.describer();
   io::println(say());
 
-  // A `shared fn` takes a `shared mutable` receiver, and may change it.
-  let m: shared mutable = Doc("log", 0);
-  m.edit().edit().edit();
+  // A `shared fn` takes a `shared` receiver, and may change it.
+  let m: shared = Doc("log", 0);
+  m.touch().touch().touch();
   io::println(m.title + " " + Str(m.edits));
 
   // A new object nothing else holds yet: the call shares it, and the
   // override runs.
   let g = Draft("sketch", 0).describer();
   io::println(g());
-  let base: shared Doc = Draft("outline", 0);
+  let base: shared view Doc = Draft("outline", 0);
   io::println(base.describer()());
 
   // A weak back link outlives its document.

@@ -345,7 +345,7 @@ inline constexpr const char *kPaykanBufferShrink = "PaykanBuffer_shrink";
 inline constexpr const char *kPaykanBufferIsSet = "PaykanBuffer_isSet";
 inline constexpr const char *kPaykanBufferPop = "PaykanBuffer_pop";
 inline constexpr const char *kPaykanBufferSwap = "PaykanBuffer_swap";
-/// `mem::swap<T>(a: inout T, b: inout T)`: each place takes the other's
+/// `mem::swap<T>(a: edit T, b: edit T)`: each place takes the other's
 /// value, with the references it owns (#369).
 inline constexpr const char *kPaykanMemSwap = "Paykan_mem_swap";
 inline constexpr const char *kPaykanMemMoveOut = "Paykan_mem_move_out";
@@ -359,7 +359,7 @@ inline constexpr const char *kPaykanBufferLenInline = "PaykanBuffer_len_inline";
 /// What each Buffer function may do to the values a buffer holds: let go of
 /// some of them, of its type argument's type (the one it overwrites, the
 /// ones it shrinks away, the one it moves out to its caller), or none.  None of
-/// them replaces the buffer an `inout Obj` handle names, keeps a value, or runs
+/// them replaces the buffer an `edit Obj` handle names, keeps a value, or runs
 /// program code.  The lowering reads a call of one by it
 /// (src/Lowering/LoweringHolds.cpp, nativeEffect), and
 /// tests/Runtime/BufferTests.cpp checks it against src/Runtime/Buffer.c.
@@ -564,7 +564,7 @@ inline constexpr const char *kKwNone = "None";
 /// `_` alone; a longer identifier that starts with `_` is an identifier.
 inline constexpr const char *kKwUnderscore = "_";
 inline constexpr const char *kKwView = "view";
-inline constexpr const char *kKwInout = "inout";
+inline constexpr const char *kKwEdit = "edit";
 inline constexpr const char *kKwLet = "let";
 inline constexpr const char *kKwWeak = "weak";
 inline constexpr const char *kKwStatic = "static";
@@ -583,7 +583,6 @@ inline constexpr const char *kKwAtomic = "atomic";
 inline constexpr const char *kKwShared = "shared";
 inline constexpr const char *kKwMutex = "mutex";
 inline constexpr const char *kKwLock = "lock";
-inline constexpr const char *kKwMutable = "mutable";
 inline constexpr const char *kKwFuture = "future";
 // Error results (docs/language/20-errors.md).
 inline constexpr const char *kKwRaise = "raise";

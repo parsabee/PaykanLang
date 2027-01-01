@@ -279,7 +279,7 @@ fn main() -> int {
 }
 
 // An imported module's struct and variant fields, optional and tuple results,
-// `inout` result and trait requirements of fixed-size arrays (#521, #524,
+// `edit` result and trait requirements of fixed-size arrays (#521, #524,
 // #513), used by an importer.
 TEST(Module, AnImportedModulesFixedSizeArrays) {
   auto tmpDir = paykan::test::tempDir() / "pkn_cg_imported_arrays";
@@ -287,13 +287,13 @@ TEST(Module, AnImportedModulesFixedSizeArrays) {
   writeTempFile(tmpDir.string(), "lib/geo.pkn",
                 R"(struct Tri { sides: [int; 3]; tags: [Str; 2]; }
 enum Shape { Poly(pts: [int; 4]), Dot }
-trait Rows { view fn r() -> view [int; 3]; fn put(xs: inout [int]); }
+trait Rows { view fn r() -> view [int; 3]; fn put(xs: edit [int]); }
 class G is Rows {
   cells: [int; 3];
   view fn r() -> view [int; 3] { return self.cells; }
-  fn put(xs: inout [int]) { xs[0] = self.cells[0]; }
+  fn put(xs: edit [int]) { xs[0] = self.cells[0]; }
 }
-fn row(m: inout [[int; 3]; 2], i: int) -> inout [int; 3] { return m[i]; }
+fn row(m: edit [[int; 3]; 2], i: int) -> edit [int; 3] { return m[i]; }
 fn maybe(n: int) -> [int; 2]? { if n > 0 { return [n, n]; } return None; }
 fn pair(n: int) -> (int, [int; 2]) { return (n, [n, n + 1]); }
 fn sides<T is Rows>(t: view T) -> int { return t.r()[1]; }
@@ -313,7 +313,7 @@ fn main() -> int {
   c.put(a);
   io::println(Str(a[0]) + " " + Str(g::sides(c)));
   m = [[1, 2, 3], [4, 5, 6]];
-  r: inout = g::row(m, 1);
+  r: edit = g::row(m, 1);
   r[2] = 66;
   io::println(m[1][2]);
   match g::maybe(4) { v: [int; 2] { io::println(v[1]); } None { } }

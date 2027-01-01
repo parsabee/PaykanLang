@@ -37,14 +37,14 @@ TEST(FunctionType, LambdasNamedFunctionsAndCalls) {
     fn square(x: int) -> int { return x * x; }
     fn apply(f: view (int) -> int, x: int) -> int { return f(x); }
     fn twice(f: (int) -> int) -> (int) -> int {
-      let b: shared = mem::Box<(int) -> int>(move f);   // what a closure may capture
+      let b: shared view = mem::Box<(int) -> int>(move f);   // what a closure may capture
       return fn(x: int) -> int { return b.value()(b.value()(x)); };
     }
     class Button { label: Str; onClick: (Str) -> void; }
     struct Op { name: Str; run: (int, int) -> int; }
     fn main() -> int {
       n = 10;
-      s: shared Str = "s";
+      s: shared view Str = "s";
       add = fn(x: int) -> int { return x + n; };   // captures n
       g = square;
       h = twice(fn(x: int) -> int { return x + n; });
@@ -53,7 +53,7 @@ TEST(FunctionType, LambdasNamedFunctionsAndCalls) {
       b = Button("ok", fn(l: Str) { io::println(l + s); });
       b.onClick("clicked ");
       o = Op("add", fn(a: int, b: int) -> int { return a + b; });
-      v = fn(x: view Str, c: inout int) -> bool { c = c + x.len(); return c > 3; };
+      v = fn(x: view Str, c: edit int) -> bool { c = c + x.len(); return c > 3; };
       m = 0;
       ok = v("abc", m);
       t: ((int) -> int, Str) = (square, "t");
@@ -79,7 +79,7 @@ TEST(FunctionType, CapturesAreCopiedAndReleased) {
   auto r = compileAndRun(R"(import ::io;
     class Node { n: int; view fn toString() -> Str { return "N" + Str(self.n); } }
     struct P { x: int; y: int; }
-    struct Named { node: shared Node; label: shared Str; }
+    struct Named { node: shared view Node; label: shared view Str; }
     class Counter {
       n: int;
       shared fn make() -> () -> int { return fn() -> int { return self.n + 1; }; }
@@ -97,7 +97,7 @@ TEST(FunctionType, CapturesAreCopiedAndReleased) {
       while i < xs.len() { total = total + f(xs[i]); i = i + 1; }   // a copy out of the view
       return total;
     }
-    fn describe(n: shared Node) -> (Str) -> Str {
+    fn describe(n: shared view Node) -> (Str) -> Str {
       p = P(1, 2);
       t = (Named(n, "t"), 0);
       xs: [int; 2] = [3, 4];
@@ -107,7 +107,7 @@ TEST(FunctionType, CapturesAreCopiedAndReleased) {
       };
     }
     fn main() -> int {
-      c: shared mutable = Counter(5);
+      c: shared = Counter(5);
       get = c.make();                  // captures self: the same object
       add = c.adder();
       add(10);
@@ -147,7 +147,7 @@ TEST(FunctionType, CapturesAreCopiedAndReleased) {
   for (const char *msg :
        {"cannot capture 'self': a method borrows its receiver, and a function "
         "captures by copy; a 'shared fn' may capture it, or a 'weak' local of "
-        "it ('me: weak mutable = self;')",
+        "it ('me: weak = self;')",
         "cannot capture 't' (a unique '(Node, Str)'): a function captures by "
         "copy"})
     EXPECT_NE(e.StdErr.find(msg), std::string::npos) << msg << "\n" << e.StdErr;
@@ -156,13 +156,13 @@ TEST(FunctionType, CapturesAreCopiedAndReleased) {
 // A captured name is read-only, not a `view`: read, it is a value like any
 // other, which the lambda returns, stores and passes on by value, whatever
 // it holds (a struct, a tuple, a tagged union holding a reference, here a
-// `shared Str`, since a function captures only Copyable values); the copy
+// `shared view Str`, since a function captures only Copyable values); the copy
 // holds the references the capture does.
 TEST(FunctionType, CapturedValuesAreReadAsValues) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    struct P { name: shared Str; }
-    enum Shape { Circle(r: int), Named(label: shared Str) }
+    struct P { name: shared view Str; }
+    enum Shape { Circle(r: int), Named(label: shared view Str) }
     fn constant<T is Copyable>(x: T) -> () -> T { return fn() -> T { return x; }; }
     fn show(p: P) -> Str { return p.name.clone(); }
     fn describe(s: Shape) -> Str {
@@ -187,7 +187,7 @@ TEST(FunctionType, CapturedValuesAreReadAsValues) {
 
 TEST(FunctionType, ValuesHeldInPlaceCrossTheCall) {
   // Structs, tuples and fixed-size arrays as parameters (by value, `view`
-  // and `inout`) and results of function values, and objects by value and
+  // and `edit`) and results of function values, and objects by value and
   // `view`: each passed and returned as a function's are.
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
@@ -196,7 +196,7 @@ TEST(FunctionType, ValuesHeldInPlaceCrossTheCall) {
     fn main() -> int {
       byVal = fn(p: P) -> P { return P(p.x + 1, p.name + "!"); };
       byView = fn(p: view P) -> int { return p.x + p.name.len(); };
-      byInout = fn(p: inout P) { p.x = p.x * 10; p.name = "changed"; };
+      byInout = fn(p: edit P) { p.x = p.x * 10; p.name = "changed"; };
       tup = fn(t: (int, Str)) -> (Str, int) { return (t.1.clone(), t.0); };
       arr = fn(a: [int; 2], s: view [Str]) -> [int; 2] { return [a[1] + s.len(), a[0]]; };
       objs = fn(n: Node, m: view Node) -> Node { return Node(n.n + m.n); };
@@ -260,18 +260,18 @@ TEST(FunctionType, TheCalleeOutlivesItsArguments) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class O { cb: (int) -> int; n: int; }
-    fn reset(o: shared mutable O) -> int {
+    fn reset(o: shared O) -> int {
       o.cb = fn(x: int) -> int { return x * 100; };
       o.n = o.n + 1;
       return o.n;
     }
-    fn swap(f: inout (int) -> int) -> int {
+    fn swap(f: edit (int) -> int) -> int {
       f = fn(x: int) -> int { return x - 1; };
       return 10;
     }
     fn main() -> int {
       k = 5;
-      o: shared mutable = O(fn(x: int) -> int { return x + k; }, 0);
+      o: shared = O(fn(x: int) -> int { return x + k; }, 0);
       a = o.cb(reset(o));              // the closure held before, with 1
       b = o.cb(1);                     // the replacement
       f = fn(x: int) -> int { return x + k; };
@@ -291,8 +291,8 @@ TEST(FunctionType, FunctionValuesAreValues) {
   // A function value is its code and its closure, held in place: Copyable
   // (copied with its closure shared), a ValueType, and optional with None
   // as no code.  A call through a field
-  // keeps its closure while an argument replaces it; the object is `shared
-  // mutable`, since a unique one cannot be copied into that argument.
+  // keeps its closure while an argument replaces it; the object is
+  // `shared`, since a unique one cannot be copied into that argument.
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     fn square(x: int) -> int { return x * x; }
@@ -301,12 +301,12 @@ TEST(FunctionType, FunctionValuesAreValues) {
     fn adder(n: int) -> (int) -> int { return fn(x: int) -> int { return x + n; }; }
     fn keep<T is ValueType>(x: T) -> T { return x; }
     fn pick(c: bool) -> ((int) -> int)? { return if c then square else None; }
-    fn swapIn(f: inout (int) -> int) { f = cube; }
+    fn swapIn(f: edit (int) -> int) { f = cube; }
     fn callView(f: view (int) -> int) -> int { return f(5); }
     struct Pair { f: (int) -> int; g: ((int) -> int)?; }
     class Holder { cb: ((int) -> int)?; }
     class Runner { run: (int) -> int; }
-    fn clear(x: shared mutable Runner) -> int { x.run = square; return 2; }
+    fn clear(x: shared Runner) -> int { x.run = square; return 2; }
     fn main() -> int {
       a = square;
       b = square;
@@ -328,7 +328,7 @@ TEST(FunctionType, FunctionValuesAreValues) {
       match pick(False) { f: (int) -> int { io::println("some"); } None { io::println("none"); } }
       match pick(True) { _ { io::println("any"); } }
       match pick(True) { f: (int) -> int { io::println(Str(f(4))); } _ { } }
-      run: shared mutable = Runner(adder(10));
+      run: shared = Runner(adder(10));
       io::println(Str(run.run(clear(run))) + " " + Str(run.run(2)));
       v = square;
       swapIn(v);
@@ -376,7 +376,7 @@ TEST(FunctionType, AcrossModules) {
 import ::memory as mem;
 fn square(x: int) -> int { return x * x; }
 fn twice(f: (int) -> int) -> (int) -> int {
-  let b: shared = mem::Box<(int) -> int>(move f);   // what a closure may capture
+  let b: shared view = mem::Box<(int) -> int>(move f);   // what a closure may capture
   return fn(x: int) -> int { return b.value()(b.value()(x)); };
 }
 class Button {

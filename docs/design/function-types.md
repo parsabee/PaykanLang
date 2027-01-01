@@ -3,7 +3,7 @@
 The design behind `docs/language/14-function-types.md`: what a function value
 is, what it may capture, how it is called, and how it is laid out at run time.
 The decisions were made to fit the language as it is (values held in place,
-objects behind reference-counted boxes, `view` / `inout` borrows checked at
+objects behind reference-counted boxes, `view` / `edit` borrows checked at
 compile time).  They add two PIR instructions, `fn.addr` and `icall`, and no
 change to the runtime ABI or the `.pkm` format; every format is versioned by
 the release (`docs/design/pkm.md` §11).  The open questions at
@@ -14,22 +14,22 @@ takes.
 
 | Topic | Decision |
 |-------|----------|
-| Type syntax | `(T1, T2) -> R`; `() -> R` for no parameters; `-> void` for no result; a parameter may have a mode, `(view Str, inout int) -> bool`; `->` is right-associative, and a function type is parenthesised to take a suffix (`[(int) -> int; 3]`, `((int) -> int)?`) |
+| Type syntax | `(T1, T2) -> R`; `() -> R` for no parameters; `-> void` for no result; a parameter may have a mode, `(view Str, edit int) -> bool`; `->` is right-associative, and a function type is parenthesised to take a suffix (`[(int) -> int; 3]`, `((int) -> int)?`) |
 | Values | a lambda `fn(x: int) -> int { return x + 1; }`, or a named function used without calling it (`square`, `m::square`): a free function of the module or an import, a `static fn` (`Point::origin`), not a method, a constructor, a builtin or an uninstantiated generic |
 | Representation | a value held in place, 16 bytes: the address of its code, and the box of its *closure*, a reference-counted object holding the captures (null when there are none); copying one copies the code and shares the closure; it has no `==` (it is not `Equatable`); it is a `ValueType`, not an `Obj`, and has no `toString` or `hash`; an optional one is the same 16 bytes, `None` having no code |
-| Captures | a lambda copies, when it is made, each variable of the enclosing function it uses (an `int` is copied, an object or a `Str` is retained, a struct or a tuple is copied like an assignment); only a plain variable (a local or a by-value parameter) or a class method's `self` can be captured, never a `view` or `inout` name, a `view fn`'s `self` or a struct's `self`; inside the lambda a captured name is read-only |
+| Captures | a lambda copies, when it is made, each variable of the enclosing function it uses (an `int` is copied, an object or a `Str` is retained, a struct or a tuple is copied like an assignment); only a plain variable (a local or a by-value parameter) or a class method's `self` can be captured, never a `view` or `edit` name, a `view fn`'s `self` or a struct's `self`; inside the lambda a captured name is read-only |
 | Calls | `f(args)` where `f` is a variable or parameter of function type, `obj.f(args)` where `f` is a field of function type (and `self.f(args)`), and any other expression of function type called in place (`fs[0](1)`, `pair.0(x)`, `twice(g)(2)`), with the arguments checked and passed exactly as for the function's own parameters, modes included |
 | Nominal? | structural: two function types are the same when their parameter types, modes and result type are |
 | Generics | a function type may name type parameters (`fn map<T, U>(xs: view [T], f: (view T) -> U)`), and a function value is a type argument (`List<(int) -> int>`) |
 | Optionals | `((int) -> int)?` is the same 16 bytes, `None` having no code; unwrapped with `match` like an optional object |
 | Modules | a function type crosses a module boundary in a signature or a field like any type; a function value made in one module is called in another through its code's address |
-| Not yet | borrowed results (`-> view T`) in a function type; methods as values (`p.shift` bound to `p`); generic lambdas; a lambda capturing a `view`, an `inout` or a struct's `self`; printing a function value |
+| Not yet | borrowed results (`-> view T`) in a function type; methods as values (`p.shift` bound to `p`); generic lambdas; a lambda capturing a `view`, an `edit` or a struct's `self`; printing a function value |
 
 ## Syntax
 
 ```
 functionType ::= "(" ( paramType ( "," paramType )* )? ")" "->" typeAnnotation
-paramType    ::= ( "view" | "inout" )? typeAnnotation
+paramType    ::= ( "view" | "edit" )? typeAnnotation
 lambda       ::= "fn" "(" paramList? ")" ( "->" typeAnnotation )? block
 ```
 
@@ -40,7 +40,7 @@ array of three functions, `((int) -> int)?` an optional function, and
 `(int) -> [int]` a function returning a slice-less error (its result is
 `[int]`, which is not a type a result may have).  The result of a function
 type is any type, `void` included (`(int) -> void` is the type of
-`fn log(n: int) { ... }`); `-> view T` and `-> inout T` are rejected.
+`fn log(n: int) { ... }`); `-> view T` and `-> edit T` are rejected.
 
 A lambda is written like a function without a name, in expression position:
 `fn(x: int) -> int { return x * 2; }`.  Its parameters are annotated (there is
@@ -80,14 +80,14 @@ variable do not reach the closure, and the closure does not change the
 variable.
 
 Inside the lambda a captured name is read-only: it cannot be assigned, passed
-to an `inout` parameter, have a field or an element assigned (when it is a
+to an `edit` parameter, have a field or an element assigned (when it is a
 value held in place) or be the subject of a changing method call.  An object
 reached through a captured reference can still be changed, as an object held
 by two variables can.  The reason: the closure's copy would be the one
 changed, which the program could not see and which would persist across calls
 (a closure is not meant to be a mutable cell; use an object for that).
 
-What cannot be captured: a `view` or `inout` parameter, a `view` or `inout`
+What cannot be captured: a `view` or `edit` parameter, a `view` or `edit`
 local, a `match` binding of one (they are borrows that end with the function;
 a closure may outlive it), `self` in a `view fn` (the copy could change the
 object the `view fn` promised not to), and `self` in a struct's method (it is
@@ -110,7 +110,7 @@ object's field of type `((int) -> int)?` is `None` already.
 
 * The code of a lambda is a function `fn.<module>.N.call(obj closure,
   params...) -> result`, the parameters passed as a method's are (a `view`
-  reference as a borrowed box, an `inout` as the address of the caller's
+  reference as a borrowed box, an `edit` as the address of the caller's
   storage, a value held in memory by address, a result held in memory
   through a trailing pointer).  It reads its captures from the closure.
 * The closure of a lambda that captures something is an object of the class
@@ -159,13 +159,13 @@ closure through slot 0 as it does any object.
 | a mode in a tuple type | `(view int, int)` |
 | mismatched function types | `f: (int) -> int = fn(x: float) -> int { ... }` |
 | calling a non-function | `n = 1; n(2)` |
-| wrong arguments to a function value | `f(1, 2)` for `f: (int) -> int`; `f("a")`; a `view` argument to an `inout` parameter |
+| wrong arguments to a function value | `f(1, 2)` for `f: (int) -> int`; `f("a")`; a `view` argument to an `edit` parameter |
 | a builtin, constructor or generic as a value | `p = Str;`, `c = Point;`, `g = first;` |
 | a method as a value | `m = p.shift;` |
 | capturing a borrow | `fn f(v: view Str) { g = fn() -> int { return v.len(); }; }` |
 | capturing `self` in a `view fn` or a struct method | `view fn m() { g = fn() { self.x = 1; }; }` |
 | assigning a captured name | `n = 1; g = fn() { n = 2; };` |
-| a captured name as an `inout` argument | `g = fn() { bump(n); };` |
+| a captured name as an `edit` argument | `g = fn() { bump(n); };` |
 | a lambda's `break` outside its own loop | `while c { g = fn() { break; }; }` |
 | `toString`, `print` on a function value | `io::println(f)`, `f.toString()` |
 

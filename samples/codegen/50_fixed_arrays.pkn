@@ -5,7 +5,7 @@
 // `[int; 3]`s.
 // Exercises: arrays of int, float, char, an enum and Str, a copy changed
 // apart from its source, an assigned literal reading the old value, a 2D
-// grid walked with len(), an `inout` local.  Run with --track-heap: zero
+// grid walked with len(), an `edit` local.  Run with --track-heap: zero
 // live blocks.
 
 import ::io;
@@ -44,7 +44,7 @@ fn main() -> int {
     i = i + 1;
   }
 
-  corner: inout = grid;
+  corner: edit = grid;
   corner[1][2] = 600;
   let ws: [float; 2] = [1, 4];
   let word: [char; 2] = ['h', 'i'];

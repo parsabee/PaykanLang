@@ -727,21 +727,22 @@ TEST(BinderName, OrdinaryNamesAreStillAccepted) {
 // form included (#543): its uses are checked as the form it is declared in,
 // with no follow-on error, and the mismatch names the form.
 TEST(Poison, ARefusedInitializerKeepsTheDeclaredForm) {
-  const std::string decls = "import ::error as err;\n"
-                            "class Base { id: int; }\n"
-                            "fn keep(b: shared Base) -> int { return b.id; }\n"
-                            "fn main() -> int {\n";
+  const std::string decls =
+      "import ::error as err;\n"
+      "class Base { id: int; }\n"
+      "fn keep(b: shared view Base) -> int { return b.id; }\n"
+      "fn main() -> int {\n";
   struct Case {
     const char *Body;
     const char *Error;
   };
   for (const Case &c : std::initializer_list<Case>{
-           {"let m: shared Base = 3;\n return keep(m);\n}",
+           {"let m: shared view Base = 3;\n return keep(m);\n}",
             "5:1: error: initializer of type 'int' does not match declared "
-            "type 'shared Base' for variable 'm'"},
-           {"let m: shared Base = nosuch();\n return keep(m);\n}",
+            "type 'shared view Base' for variable 'm'"},
+           {"let m: shared view Base = nosuch();\n return keep(m);\n}",
             "error: call to undeclared function 'nosuch'"},
-           {"let m: shared Base = Str<int>(2.5);\n return keep(m);\n}",
+           {"let m: shared view Base = Str<int>(2.5);\n return keep(m);\n}",
             kBadMsg.c_str()},
            {"m: mutex Base = 3;\n lock m as n: view { }\n return 0;\n}",
             "does not match declared type 'mutex Base' for variable 'm'"},
@@ -750,12 +751,12 @@ TEST(Poison, ARefusedInitializerKeepsTheDeclaredForm) {
             " return 0;\n}",
             "does not match declared type 'mutex Base ! Status' for "
             "variable 'm'"},
-           {"m: shared Base, k = (3, 4);\n return keep(m) + k;\n}",
+           {"m: shared view Base, k = (3, 4);\n return keep(m) + k;\n}",
             "5:1: error: element 0 of type 'int' does not match declared type "
-            "'shared Base' for target 'm'"},
-           {"m: shared mutable Base, k = (3, 4);\n m.id = 2;\n"
+            "'shared view Base' for target 'm'"},
+           {"m: shared Base, k = (3, 4);\n m.id = 2;\n"
             " return m.id + k;\n}",
-            "does not match declared type 'shared mutable Base' for target "
+            "does not match declared type 'shared Base' for target "
             "'m'"},
        }) {
     const std::string src = decls + c.Body + "\n";

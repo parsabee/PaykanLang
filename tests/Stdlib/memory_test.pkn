@@ -1,4 +1,4 @@
-// ::memory Buffer<T>: a struct holding its slots, which an `inout` borrow
+// ::memory Buffer<T>: a struct holding its slots, which an `edit` borrow
 // writes in place; new slots are zero (or unset); set/at/get/copy, growth,
 // shrinking and swap, for values and references; and the errors the
 // operations report instead of panicking.
@@ -55,7 +55,7 @@ fn main() -> int {
   io::println(Str(n.len()) + " " + Str(n.get(1)) + " " + Str(n.get(2)));
 
   // A borrow writes the buffer's own slots.
-  alias: inout mem::Buffer<int> = n;
+  alias: edit mem::Buffer<int> = n;
   must(alias.set(0, 42));
   io::println(n.get(0));
 

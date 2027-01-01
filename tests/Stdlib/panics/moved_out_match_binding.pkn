@@ -11,15 +11,15 @@ class Holder {
 }
 
 // Takes the holder's value out through the handle it is given.
-fn steal(k: shared mutable Holder) -> Node? {
+fn steal(k: shared Holder) -> Node? {
   return mem::take(k.o);
 }
 
 fn main() -> int {
-  let h: shared mutable = Holder(Node(1));
+  let h: shared = Holder(Node(1));
   // Another handle to the same holder: the write goes through `g`, which is
   // no path of `h`, so only the run-time check sees it.
-  let g: shared mutable = h;
+  let g: shared = h;
   match h.o {
     // 'n' reads the value 'h.o' holds: the path is not owned while it lives.
     n: view Node {

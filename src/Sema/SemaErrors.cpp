@@ -46,7 +46,7 @@ bool writtenFallible(const ast::ASTContext &ctx, const ast::Type *ty) {
 }
 
 /// @p arm as it would be written marked, naming the type spelled @p ty:
-/// `! e: inout Status`.
+/// `! e: edit Status`.
 std::string markedArmText(const ast::MatchArm *arm, const std::string &ty) {
   std::string text = "! ";
   if (arm->hasBinding())
@@ -1920,7 +1920,7 @@ bool Sema::reportReturnedError(const ast::ReturnStmt *node, ast::Type *valTy) {
   // The operand as written, where `raise` takes it as it stands: a call's
   // result, a variable the function owns, or a place whose value shares
   // nothing (a copy).  A place `raise` cannot take (a borrow, a field, a
-  // `shared` variable, a call's `view` or `inout` result) is raised as a
+  // `shared` variable, a call's `view` or `edit` result) is raised as a
   // copy when its type is Cloneable, and otherwise only a new error can be
   // raised.
   const ast::Expr *value = node->getReturnValue();
@@ -3340,13 +3340,13 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
             // What it binds goes back as the member's error, which an
             // object of the superclass written through it need not be.
             error(arm->getLocation(),
-                  "'inout' arm '" + arm->getBinding() + "' cannot bind " +
+                  "'edit' arm '" + arm->getBinding() + "' cannot bind " +
                       quotedList(taken) + " as " +
                       (taken.size() == 1 ? "its" : "their") + " superclass '" +
                       typeName(armTy) + "': an object of '" + typeName(armTy) +
                       "' written through it need not be " +
                       (taken.size() == 1 ? "one" : "one of them") +
-                      "; bind it without 'inout'");
+                      "; bind it without 'edit'");
             ok = false;
           } else {
             bindTy = armTy;

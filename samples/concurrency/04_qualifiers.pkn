@@ -1,10 +1,10 @@
 // The concurrency prototype: the qualifiers on places
 // (docs/design/concurrency.md).  The bare type is the cheapest form, a
 // unique reference its owner writes through; every qualifier adds
-// something: `shared` several owners, read-only through them, `shared
+// something: `shared view` several owners, read-only through them, `shared
 // mutable` several owners with writes, `atomic` an object frozen for every
 // thread, `mutex` an object written under a lock.  The conversions between
-// them; a `view` parameter taking every form; a `shared mutable` field,
+// them; a `view` parameter taking every form; a `shared` field,
 // which keeps its writes under a writable root and under an immutable one.
 // expect-stdout: a #1
 // expect-stdout: a #1
@@ -22,7 +22,7 @@ class Node {
 }
 class Pair {
   left: Node;
-  right: shared mutable Node;
+  right: shared Node;
 }
 
 fn describe(n: view Node) -> Str {
@@ -32,7 +32,7 @@ fn describe(n: view Node) -> Str {
 fn main() -> int {
   let a = Node(1, "a");                 // the bare type: one owner, which writes
   io::println(describe(a));             // a view parameter accepts every form
-  let d: shared Node = move a;          // several owners, none of them writing
+  let d: shared view Node = move a;          // several owners, none of them writing
   io::println(describe(d));
 
   let b = Node(2, "b");                 // written through its one owner
@@ -42,23 +42,23 @@ fn main() -> int {
   w.name = "bb";
   io::println(describe(w));
 
-  let s: shared mutable = Node(2, "s");     // shared mutable: aliases on this thread, each writing
-  let t = s;                                // t is shared mutable too
+  let s: shared = Node(2, "s");     // shared: aliases on this thread, each writing
+  let t = s;                                // t is shared too
   t.id = 22;
   io::println(s.name + " " + Str(s.id));
 
   let p = Pair(Node(3, "l"), Node(4, "r"));
-  let r = p.right;                      // a `shared mutable` field keeps its writes through any root
+  let r = p.right;                      // a `shared` field keeps its writes through any root
   r.id = 44;
   io::println(Str(p.right.id));
-  let q: shared = Pair(Node(3, "l"), Node(4, "r"));
-  let ro = q.right;                     // a `shared` root too: `ro` is `shared mutable Node`
+  let q: shared view = Pair(Node(3, "l"), Node(4, "r"));
+  let ro = q.right;                     // a `shared view` root too: `ro` is `shared Node`
 
   let f: atomic = Node(5, "f");  // frozen for every thread: from a temporary or by `move`
   io::println(describe(f));
 
-  let l: mutex = Node(6, "l");     // written under its lock, in an `inout` block
-  lock l as c: inout {
+  let l: mutex = Node(6, "l");     // written under its lock, in an `edit` block
+  lock l as c: edit {
     c.id = 66;
   }
   lock l as v: view {

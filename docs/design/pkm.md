@@ -363,19 +363,19 @@ instantiation keeps the template's name with canonical arguments
 
 A qualifier (docs/language/19-concurrency.md) is part of the type of a
 parameter, a field or a result, and a string-typed record spells it before
-the type's name, as a declaration writes it: `mutex Cell`, `shared mutable
+the type's name, as a declaration writes it: `mutex Cell`, `shared
 Node?`, `atomic Config` (the bare form spells none).  An importer
 reads it back as the declaration's qualifier (`Sema::injectModule`), so a
-call of `fn make() -> shared mutable Node` writes through its result there as
+call of `fn make() -> shared Node` writes through its result there as
 in the module.  A part of a type takes a qualifier too (#368), which the string
 spells before the part as `ast::typeName` does: a tuple's element `(int,
-shared Node)`, a type argument `List<shared mutable Node>`, a function type's
-parameter and result `(shared Node) -> shared mutable Node`, and an array's
-elements, whose `shared` or `shared mutable` is written before the type
+shared Node)`, a type argument `List<shared Node>`, a function type's
+parameter and result `(shared view Node) -> shared Node`, and an array's
+elements, whose `shared` or `shared view` is written before the type
 (`[shared Node; 4]`, four shared references), as the source grammar reads
 it.  A declaration's qualifier that a template's type argument gave a
-member of an instance (the `T` result of `get` in `List<shared mutable
-Node>`) is written with a leading `@`, `@shared mutable Node`, and the
+member of an instance (the `T` result of `get` in `List<shared
+Node>`) is written with a leading `@`, `@shared Node`, and the
 importer reads it back as such (`ast::Qualifier::FromArgument`: a borrow
 keeps it, and the clone of the value is its copy).
 
@@ -406,11 +406,11 @@ its parts (`Sema::checkInterfaceTypes`): `shared i16`, `mutex int` or
 `(shared int, int)` is a bad IFACE section, reported with the reason the
 source would give (`'shared' qualifies a reference; 'i16' is a value`).
 
-Parameter modes (`view`, `inout`) are appended to the string-typed records
+Parameter modes (`view`, `edit`) are appended to the string-typed records
 written today (`include/paykan/pkm/Interface.h`): `uleb n, (u8 mode, Str
 name)[n]` after a `FUNC` record's signature, and one such list per method
 after a `CLASS` record's methods, written only when a parameter has a mode
-(mode 0 by value, 1 `view`, 2 `inout`; `n` is 0 or the number of
+(mode 0 by value, 1 `view`, 2 `edit`; `n` is 0 or the number of
 parameters).  A borrowed result (`-> view T`) adds a `u8` result mode
 after a `FUNC` record's modes, and one per method after a `CLASS` record's
 lists, written only when a result is a borrow (the modes lists are then
@@ -428,7 +428,7 @@ resolve; docs/design/concurrency.md, "`mutex` and `lock` blocks"); a reader
 rejects any other bit,
 and a record without it is none of these.  It tells an importer
 what a call of the function does though another module compiles it: it
-keeps nothing it is lent and changes only what its `inout` arguments name,
+keeps nothing it is lent and changes only what its `edit` arguments name,
 so a field read given to it may be lent (#98 part 2, docs/pir.md §7).  A `CLASS` record's
 own flags byte, after its superclass's name, has bit 0 for a class the module declares
 itself and bit 1 for a `final class`, from which an importer derives no class
@@ -537,7 +537,7 @@ through `T_CLASS` by name, not by index).
 | 14 | `T_APPLY` | `Mod, Str tmpl, uleb n, Ty[n]` | a generic application `Box<int>`, `List<Pair<K,V>>`. Concrete iff no `T_PARAM` is reachable; a concrete application's identity is its canonical instantiation name (§4.4) |
 | 15 | `T_TRAIT_OBJ` | `Mod, Str trait, uleb n, Ty[n]` | reserved for #147 (bumps the interface minor when first written) |
 | 16 | `T_WEAK` | `Ty inner` | reserved for #99 |
-| 17 | `T_SLICE` | `Ty elem` | `[T]`, the slice of a `view` or `inout` parameter |
+| 17 | `T_SLICE` | `Ty elem` | `[T]`, the slice of a `view` or `edit` parameter |
 
 ### 3.5 `DECLS`
 
@@ -747,7 +747,7 @@ module-qualified, nested applications likewise:
 program-wide (`match`, `equals`, assignment all agree); `Sema::instantiationName`
 produces it once `typeName` spells imported classes canonically. Today's
 spelling has a space after commas (`Pair<Str, int>`), and a qualified
-argument is part of the name with its spaces (`List<shared mutable Node>`, a
+argument is part of the name with its spaces (`List<shared Node>`, a
 separate instance from `List<Node>`, #368); **open question 3.**
 
 ### 4.5 Hybrid erasure and the `INST` part (#160)
@@ -1707,7 +1707,7 @@ rebuilt and a prebuilt file is an error at the import, under
   optional of one are held in memory, so a parameter of one is its address
   (`ptr`) and a result of one is written where a last `ptr` parameter
   points, the function returning `void`; a slice parameter is its address
-  and its length, an `inout` parameter or result an address. And each slot
+  and its length, an `edit` parameter or result an address. And each slot
   of each class `CODE` defines names the function an importer's subclass
   inherits for it (`ModuleLowering::findConcreteMethodFuncName`): `X.m` for
   the first class `X` from the class up that has one, past a class of

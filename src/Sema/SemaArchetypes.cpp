@@ -654,7 +654,7 @@ bool Sema::checkArchetypes() {
   };
   // A template whose signature takes no such value (`atomic T`) takes the
   // first of these that meets its bounds instead; and one that takes no
-  // value there (`shared K`) is tried again with a reference.
+  // value there (`shared view K`) is tried again with a reference.
   const std::vector<ast::Type *> values = {Ctx.getIntTy(), Ctx.getFloatTy(),
                                            Ctx.getBoolTy(), Ctx.getStrTy()};
   const std::vector<ast::Type *> references = {

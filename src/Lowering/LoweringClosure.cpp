@@ -412,7 +412,7 @@ Val ModuleLowering::emitClosureCall(const Val &addr, ast::FunctionType *fnt,
       args.push_back(p);
       continue;
     }
-    if (passedByAddress(paramTy, arg)) { // `inout`: the argument's address
+    if (passedByAddress(paramTy, arg)) { // `edit`: the argument's address
       Val p = emitInoutArg(arg, keep);
       if (!p)
         return Val();
@@ -453,7 +453,7 @@ Val ModuleLowering::emitMemOptionalMatch(ast::MatchStmt *node) {
   auto *optTy = ast::dyn_cast<ast::OptionalType>(subjTy);
   ast::Type *inner = optTy ? optTy->getInnerType() : subjTy;
   // The subject, copied into a slot of the match's scope: its references are
-  // held until the match ends, on every way out of it.  With a `p: inout T`
+  // held until the match ends, on every way out of it.  With a `p: edit T`
   // arm it is read from its storage, where p goes back (emitMatchPlace).
   ScopeGuard matchGuard(*this);
   MemLayout l = memLayout(subjTy);
@@ -500,7 +500,7 @@ Val ModuleLowering::emitMemOptionalMatch(ast::MatchStmt *node) {
   if (valueArm && valueArm->hasBinding()) {
     ScopeGuard armGuard(*this);
     const std::string &name = valueArm->getBinding();
-    // The binding's own copy of the present value; `p: inout T` writes it
+    // The binding's own copy of the present value; `p: edit T` writes it
     // back after its last use (bindInoutArm): the whole of a function
     // value's (None has no code), the value after a presence flag of a
     // tuple's or a struct's, and the whole optional for an arm binding a

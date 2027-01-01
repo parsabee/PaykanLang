@@ -497,7 +497,7 @@ bool Sema::checkAssignable(ast::Type *dst, ast::Type *srcTy, ast::Expr *src) {
   // A value into a slot of an `atomic` type (the prototype): the slot takes
   // a new cell holding it (an `atomic` place's handle is passed as it is).
   // A cell keeps the class it was made with: through a handle of a wider
-  // one, an `inout` block could replace its contents with another class.
+  // one, an `edit` block could replace its contents with another class.
   if (auto *te = src ? ast::dyn_cast<ast::TernaryExpr>(src) : nullptr)
     for (ast::Expr *b : conditionalBranches(te))
       if (ast::Type *bt = b->getResolvedType();
@@ -1109,7 +1109,7 @@ bool Sema::errorSliceHere(ast::SourceLocation loc, ast::Type *ty,
                           const std::string &where) {
   error(loc, where + ": a slice ('" + typeName(ty) +
                  "') can only be indexed, measured with 'len()' or passed "
-                 "to a 'view' or 'inout' array parameter");
+                 "to a 'view' or 'edit' array parameter");
   return false;
 }
 
@@ -1239,7 +1239,7 @@ ast::Type *Sema::resolveType(ast::Type *ty, ast::SourceLocation loc,
   if (auto *ct = ast::dyn_cast<ast::ClassType>(ty))
     return resolveClassNameAnnotation(ct, loc, context, flags);
 
-  // `[T]` is a slice, the type of a `view` or `inout` parameter only.
+  // `[T]` is a slice, the type of a `view` or `edit` parameter only.
   if (auto *at = ast::dyn_cast<ast::ArrayType>(ty))
     return resolveSliceAnnotation(at, loc, context, flags);
 
@@ -1295,7 +1295,7 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
   if (!inner)
     return nullptr;
   // An array is a value, and its qualifier is in its brackets: the
-  // elements' (`[shared Node; 4]`, `[atomic int; 4]`).
+  // elements' (`[shared view Node; 4]`, `[atomic int; 4]`).
   if (std::string why = arrayQualifierRefusal(written, inner); !why.empty()) {
     error(loc, why);
     return nullptr;
@@ -1316,24 +1316,23 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
         isAtomicContents(ot->getInnerType()))
       return Ctx.getOptionalType(Ctx.getAtomicType(ot->getInnerType()));
   // What the inner annotation held: a template's type argument (`T` with
-  // T = `shared mutable Node`, `T?` with T = `shared Node`).  A qualifier
+  // T = `shared Node`, `T?` with T = `shared view Node`).  A qualifier
   // written on T joins it (#368).
   const ast::Qualifier held = std::exchange(slot, ast::Qualifier{});
   // Marked as a type argument's when the argument gave the form: `T` with
-  // T = `shared mutable Node` is, `shared mutable T` with T = `Node` is the
+  // T = `shared view Node` is, `shared view T` with T = `Node` is the
   // template's own.
   bool substituted = qt->isCanonical() || held.FromArgument;
   ast::Qualifier q = written;
   if (!joinQualifiers(written, held, q)) {
-    // `weak T` with T = `shared mutable Node`: the declaration's form.
+    // `weak view T` with T = `shared view Node`: the declaration's form.
     if (ResolvingWeakDecl) {
-      error(loc, std::string("a '") +
-                     (written.Mutable ? "weak mutable" : "weak") +
+      error(loc, std::string("a '") + (written.Mutable ? "weak" : "weak view") +
                      "' reference names a '" + written.spelling() +
                      "' object, and the type argument is '" +
                      qualifiedName(held, inner) + "'" +
                      (held == ast::Qualifier{ast::QualForm::Shared, true}
-                          ? ": write 'weak mutable'"
+                          ? ": write 'weak'"
                           : ""));
       return nullptr;
     }
@@ -1725,14 +1724,14 @@ const ast::FuncDecl *Sema::enclosingFunction() const {
   return fn;
 }
 
-// `[T]` is a slice, the type of a `view` or `inout` parameter only.
+// `[T]` is a slice, the type of a `view` or `edit` parameter only.
 ast::Type *Sema::resolveSliceAnnotation(ast::ArrayType *at,
                                         ast::SourceLocation loc,
                                         const TypeContext &context,
                                         const TypeFlags &flags) {
   if (!flags.Slice) {
     error(loc, context.str() + " has type '" + typeName(at) +
-                   "': a slice can only be a 'view' or 'inout' parameter, "
+                   "': a slice can only be a 'view' or 'edit' parameter, "
                    "and an array has a length ('[" +
                    typeName(at->getElementType()) + "; 3]')");
     return nullptr;
@@ -1825,7 +1824,7 @@ ast::Type *Sema::resolveGenericAnnotation(ast::GenericType *gt,
     const TypeContext argument(
         context, {" type argument ", n, " of '", gt->getName(), "'"});
     // A qualified argument is part of the instance (#368):
-    // `List<shared Node>` is not `List<Node>`.
+    // `List<shared view Node>` is not `List<Node>`.
     auto *arg = resolveTypeArgument(gt->getArgs()[i], loc, argument);
     if (!arg)
       return nullptr;
@@ -1838,7 +1837,7 @@ ast::Type *Sema::resolveGenericAnnotation(ast::GenericType *gt,
     return nullptr;
   }
   // The template's own declarations are no part of this type: their
-  // qualifiers stand (`fn put(o: mutable Obj)` of a `Tag<int>` in a tuple),
+  // qualifiers stand (`fn put(o: shared Obj)` of a `Tag<int>` in a tuple),
   // and are theirs, not this annotation's.
   const size_t savedBase = std::exchange(PartBase, PartFrames.size());
   const size_t savedSlotBase = std::exchange(SlotBase, SlotForms.size());
@@ -1886,7 +1885,7 @@ ast::Type *Sema::resolveFunctionAnnotation(ast::FunctionType *fnt,
                                            ast::SourceLocation loc,
                                            const TypeContext &context) {
   // `(int, view Str) -> bool`: the parameters as a function's (a slice
-  // for a `view` or `inout` one, a fixed-size array for any), the result
+  // for a `view` or `edit` one, a fixed-size array for any), the result
   // any type but a fixed-size array; then the canonical instance.
   // Each part's qualifier is part of the type (#368): a resolved one's
   // are kept.
@@ -2154,7 +2153,7 @@ static bool isPlaceExpr(const ast::Expr *e) {
 }
 
 /// Whether a `match` on @p e reads storage (#368): a place, a call's
-/// `inout` or `view` result, or a conditional with a branch that is one.
+/// `edit` or `view` result, or a conditional with a branch that is one.
 /// A binding of a move-only part of it is a borrow of that storage, never
 /// a copy, and none of it is a new value.
 bool Sema::readsStorage(const ast::Expr *e) const {
@@ -2174,7 +2173,7 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
   };
   std::string msg;
   arm->setBindsUncounted(false);
-  // The binding holds its subject's form (#368: on a `shared Obj`, `p:
+  // The binding holds its subject's form (#368: on a `shared view Obj`, `p:
   // Node` binds a `shared Node`), which a qualifier written on the arm must
   // be; a borrow's arm takes none written, but a type argument's.
   // A result's or a set value's arm that binds errors holds them unique,
@@ -2229,7 +2228,7 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
   // A borrow reads storage, and a subject the `match` owns (`match move x`,
   // or a temporary) has none to lend: there the bare spelling is the owning
   // one, whatever the arm binds -- an error included, which takes no
-  // qualifier but is owned all the same.  (An `inout` arm of one is refused
+  // qualifier but is owned all the same.  (An `edit` arm of one is refused
   // below, for wanting a variable or a field to match on.)
   if (!MatchSubjectIsView && arm->getMode() == ast::ParamMode::View &&
       !readsStorage(subject)) {
@@ -2240,7 +2239,7 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
     declarePoisoned(CurrentScope, name);
     return false;
   }
-  // An arm says how it binds a place: `view` to read it, `inout` to change
+  // An arm says how it binds a place: `view` to read it, `edit` to change
   // it, or a form the subject has, to copy the reference in it.  A part that
   // copies on its own out of a unique place (a number, a Copyable value) is
   // no choice, and keeps the bare spelling.  An error arm says it too: the
@@ -2256,7 +2255,7 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
                                   "' to read it"};
     // (Through a `view`, nothing is changed.)
     if (!MatchSubjectIsView && (form.isUnique() || form.Mutable))
-      ways.push_back("'" + mark + name + ": inout " + spelt + "' to change it");
+      ways.push_back("'" + mark + name + ": edit " + spelt + "' to change it");
     // An error takes no qualifier, and a `_` binding none yet: only a mode.
     if (!form.isUnique() && !arm->isWildcard() && !bindsError)
       ways.push_back("'" + name + ": " + formName(form.form(), bindTy) +
@@ -2271,7 +2270,7 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
   }
   // A conditional is held in its true branch's form (qualifierOf), which
   // each branch must have, a `None` aside: a frozen object is never bound
-  // `shared mutable`, a `shared mutable` one never `atomic`.  A new
+  // `shared`, a `shared` one never `atomic`.  A new
   // object may become `shared` (only a whole conditional is made a cell or
   // frozen); storage of a unique one never does.
   if (ast::isRefType(bindTy) && ast::isa<ast::TernaryExpr>(subject)) {
@@ -2307,10 +2306,10 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
     }
   }
   if (arm->getMode() == ast::ParamMode::Inout) {
-    // `n: inout T` is another name for the subject's storage, as an `inout`
-    // local is for what it names, a call's `inout` result too; a T written
+    // `n: edit T` is another name for the subject's storage, as an `edit`
+    // local is for what it names, a call's `edit` result too; a T written
     // through it fits there.
-    const std::string what = "'inout' arm '" + name + "'";
+    const std::string what = "'edit' arm '" + name + "'";
     // A `let` subject lends its storage as a `let`: the arm reaches the
     // objects it holds, which are their own, while what the subject holds in
     // its own value stays frozen.  Nothing is reassigned through the
@@ -2330,11 +2329,11 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
       msg = inoutPlaceError(subject, "bound by " + what, !letRoot.empty());
       InoutArmBindsError = saved;
     }
-    if (msg.empty() && !checkParallelWrite(subject, nullptr, "bound 'inout'",
+    if (msg.empty() && !checkParallelWrite(subject, nullptr, "bound 'edit'",
                                            arm->getLocation())) {
       // Reported.
     } else if (msg.empty()) {
-      // The storage's writes; a `shared mutable` subject's binding is that
+      // The storage's writes; a `shared` subject's binding is that
       // form (#368), so `mem::replace` through it trades shared references.
       CurrentScope->Kinds[name] =
           letRoot.empty() ? VarKind::Inout : VarKind::Let;
@@ -2369,7 +2368,7 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
     // A `view` of a subject that is a borrow itself counts nothing (#368):
     // the subject's holder keeps the object for the whole arm.  A binding
     // that is a copy (a `shared` part, of a `shared fn`'s `self` too) may
-    // be assigned, moved or passed `inout`, and is counted.
+    // be assigned, moved or passed `edit`, and is counted.
     if (view)
       if (const auto *id = ast::dyn_cast<ast::Identifier>(subject)) {
         const VarKind k = varKind(id->getName());
@@ -2379,7 +2378,7 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
                                k == VarKind::ViewBinding);
       }
     // A plain binding is a copy of the subject's reference and keeps its
-    // form (the prototype): a `mutable` subject's object stays writable.  A
+    // form (the prototype): a `shared` subject's object stays writable.  A
     // borrow's keeps it too, for what it reads (a type argument's form, a
     // clone of which is its copy in a template's code).
     return declare(form.isUnique() ? ast::Qualifier{} : form);
@@ -2393,7 +2392,7 @@ bool Sema::checkArmForm(const ast::Expr *subject, ast::Type *bindTy,
                         ast::Qualifier written, const std::string &who,
                         ast::SourceLocation loc) {
   // A result's form is its success's, a reference's at any depth
-  // (`shared K ! N`, `(shared K ! N) ! B`), as an optional's is.
+  // (`shared view K ! N`, `(shared view K ! N) ! B`), as an optional's is.
   const auto holdsRef = [](ast::Type *ty) {
     for (auto *ft = ast::dyn_cast<ast::FallibleType>(ty); ft;
          ft = ast::dyn_cast<ast::FallibleType>(ty)) {
@@ -2407,7 +2406,7 @@ bool Sema::checkArmForm(const ast::Expr *subject, ast::Type *bindTy,
   if (written.isUnique() || (!ast::isRefType(bindTy) && !holdsRef(bindTy)))
     return true;
   const ast::Qualifier form = qualifierOf(subject);
-  // Narrowing is the arm's to ask for: a `shared mutable` subject binds as
+  // Narrowing is the arm's to ask for: a `shared` subject binds as
   // `shared`, which buys fewer writes than the subject has, never more.
   // Asking for writes it has not is what the message below refuses.
   if (written.Form == form.Form && (form.Mutable || !written.Mutable))
@@ -3301,7 +3300,7 @@ ast::Type *Sema::ExprChecker::visitUnaryExpr(ast::UnaryExpr *node) {
                   typeName(t) + "'");
       return nullptr;
     }
-    // Other tasks run while this one waits: what it borrowed `inout` from
+    // Other tasks run while this one waits: what it borrowed `edit` from
     // storage it does not own may change under it.
     S.checkBorrowsAcrossWait(node);
     ast::Type *value = tt->getInnerType();
@@ -4506,9 +4505,9 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
 
   // `x.clone()` in a template's code of a reference whose form a type
   // argument gave, `shared`, `atomic` or `mutex` (#368: a `T` with
-  // T = `shared Node`, an element of a `[T]`): T is Copyable, and a
+  // T = `shared view Node`, an element of a `[T]`): T is Copyable, and a
   // Copyable type's clone is its copy, the same object.  A form the
-  // template or the program writes (`s: shared Node`) is cloned by its
+  // template or the program writes (`s: shared view Node`) is cloned by its
   // class, into a new unique object.
   // A conditional's is each branch's: qualifierOf joins a unique one into
   // the other's form.
@@ -4979,13 +4978,13 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
   S.noteBorrowResult(node, node->getMethodName(), method->getParamModes(),
                      paramTys, method->getReturnType(), node->getArguments(),
                      node->getReceiver());
-  // An `inout` result is part of the receiver, which must outlive the call.
+  // An `edit` result is part of the receiver, which must outlive the call.
   if (method->getParamModes().Result == ast::ParamMode::Inout &&
       !S.placeRoot(node->getReceiver()) &&
       !S.isInoutResult(S.placeBase(node->getReceiver())))
     S.error(node->getReceiver()->getLocation(),
             "the receiver of '" + node->getMethodName() +
-                "' must be a variable or a field: its 'inout' result is part "
+                "' must be a variable or a field: its 'edit' result is part "
                 "of it");
 
   if (method->isAsync() && !S.checkAsyncMethodCall(node, method))
@@ -5679,8 +5678,8 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
     }
     // The tuple owns its elements: a move-only one moves in (#369), and
     // each converts into its element's form (#368), the slot's or, with
-    // none, its own (`(1, s)` is an `(int, shared Node)`, `(m, 1)` with `m:
-    // mutex Node` a `(mutex Node, int)`), a result's value's too (#494).  A
+    // none, its own (`(1, s)` is an `(int, shared view Node)`, `(m, 1)` with
+    // `m: mutex Node` a `(mutex Node, int)`), a result's value's too (#494).  A
     // soft slot's unique form (a conditional's other arm) is no slot's: the
     // element keeps its own, and the arms join (joinPartForms).
     ast::Qualifier q;
@@ -5777,7 +5776,7 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
   // reported as undeclared: an annotated target whose type resolves takes that
   // type, any other new target is poisoned, and a visible variable keeps its
   // type.
-  // Whether @p target writes its type: `w: weak` names none, and takes its
+  // Whether @p target writes its type: `w: weak view` names none, and takes its
   // element's.
   auto writesType = [](const ast::DestructureStmt::Target &target) {
     const auto *qt = target.DeclType
@@ -5907,7 +5906,7 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
     return false;
   };
   // Element @p i into a weak variable @p name of type @p varTy, which
-  // names a `shared` (`shared mutable`, @p want) object: an element held
+  // names a `shared` (`shared`, @p want) object: an element held
   // so (#368), or a literal's None; else the error, and false.
   const auto *literal = ast::dyn_cast<ast::TupleLiteralExpr>(node->getValue());
   auto weakElementFlows = [&](size_t i, ast::Qualifier want,
@@ -5919,7 +5918,7 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
     if ((elem && ast::isa<ast::NoneLiteral>(elem)) ||
         tt->getElemQual(i) == want)
       return true;
-    const char *form = want.Mutable ? "weak mutable" : "weak";
+    const char *form = want.Mutable ? "weak" : "weak view";
     error(loc, "cannot store element " + std::to_string(i) +
                    " of the tuple (a '" +
                    qualifiedName(tt->getElemQual(i), tt->getElementType(i)) +
@@ -5928,20 +5927,20 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
                    qualifiedName(want, nullptr) + "' object");
     return false;
   };
-  // `w: weak Node?` (or `w: weak`, the element's class): a new weak
-  // variable, as `w: weak Node? = e;` declares one (visitVarDecl), naming
+  // `w: weak view Node?` (or `w: weak view`, the element's class): a new weak
+  // variable, as `w: weak view Node? = e;` declares one (visitVarDecl), naming
   // element @p i.  Declared in its form even when the element is refused.
   auto declareWeakTarget = [&](size_t i,
                                const ast::DestructureStmt::Target &target) {
     const std::string &name = target.getName();
     ast::Type *elemTy = tt->getElementType(i);
-    // Its type is the `shared` (`shared mutable`) form, as a weak
-    // VarDecl's: written, or, from another frontend, plain or absent.
+    // Its type is the `shared` (`shared view`) form, as a weak VarDecl's:
+    // written, or, from another frontend, plain or absent (a bare `weak`'s).
     const auto *qt = target.DeclType
                          ? ast::dyn_cast<ast::QualifiedType>(target.DeclType)
                          : nullptr;
     ast::Qualifier want =
-        qt ? qt->getQualifier() : ast::Qualifier{ast::QualForm::Shared, false};
+        qt ? qt->getQualifier() : ast::Qualifier{ast::QualForm::Shared, true};
     ast::Type *declTy = elemTy;
     if (writesType(target)) {
       const SlotType decl = resolveTarget(target);
@@ -5953,7 +5952,7 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
       if (qt)
         want = decl.Qual.form();
     } else if (ast::isa<ast::ClassType>(declTy)) {
-      declTy = Ctx.getOptionalType(declTy); // `w: weak` of a `Node`
+      declTy = Ctx.getOptionalType(declTy); // `w: weak view` of a `Node`
     }
     if (!checkWeakType(declTy, target.Loc,
                        "destructuring target '" + name + "'")) {
@@ -5967,7 +5966,7 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
       error(target.Loc, "element " + std::to_string(i) + " of type '" +
                             typeName(elemTy) +
                             "' does not match declared type '" +
-                            (want.Mutable ? "weak mutable " : "weak ") +
+                            (want.Mutable ? "weak " : "weak view ") +
                             typeName(declTy) + "' for target '" + name + "'");
       return false;
     }
@@ -6077,7 +6076,7 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
       ok = false;
       continue;
     }
-    // A weak variable names a `shared` (`shared mutable`) object: an element
+    // A weak variable names a `shared` (`shared`) object: an element
     // held so (#368), or a literal's None.
     const ast::Qualifier want = qualifierOfVar(name);
     if (const VarKind k = varKind(name);
@@ -7204,7 +7203,7 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
     return false;
   }
   // A `weak` variable owns nothing: assigning it copies no owner.  It
-  // names a `shared` object (`weak mutable`, a `shared mutable` one).
+  // names a `shared` object (`weak`, a `shared` one).
   const VarKind kind = varKind(varName);
   if ((kind == VarKind::Weak || kind == VarKind::WeakView) &&
       !checkWeakStore(node->getValue(), qualifierOfVar(varName),
@@ -7212,7 +7211,7 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
                       "variable '" + varName + "'", node->getLocation()))
     return false;
   // (A variable is storage a string is changed in place through, an
-  // `inout` binding the storage of its lender's: #363.)
+  // `edit` binding the storage of its lender's: #363.)
   if (kind != VarKind::Weak && kind != VarKind::WeakView &&
       !checkQualifiedFlow(qualifierOfVar(varName), node->getValue(),
                           "variable '" + varName + "'", node->getLocation(),
@@ -7286,7 +7285,8 @@ bool Sema::visitReturnStmt(ast::ReturnStmt *node) {
       return false;
     }
     // An inferred result (`=> x`) is held as its value is, as an inferred
-    // variable is (#368): `fn(n: shared Node) => n` gives a `shared Node`.
+    // variable is (#368): `fn(n: shared view Node) => n` gives a `shared view
+    // Node`.
     if (!CurrentReturnType && CurrentResult.Mode == ast::ParamMode::Value)
       if (const ast::Qualifier q = qualifierOf(node->getReturnValue());
           q.isSharedForm() || q.Form == ast::QualForm::Mutex)
@@ -7306,12 +7306,12 @@ bool Sema::visitReturnStmt(ast::ReturnStmt *node) {
       // conversion can happen (not a subclass to its base).
       if (why.empty() && CurrentResult.Mode == ast::ParamMode::Inout &&
           !typesEqual(valTy, CurrentReturnType))
-        why = "an 'inout' result has type '" + typeName(CurrentReturnType) +
+        why = "an 'edit' result has type '" + typeName(CurrentReturnType) +
               "', but what it returns has type '" + typeName(valTy) + "'";
-      // Nor in form (#368), as an `inout` parameter takes it: a plain
-      // `-> inout C` names a unique or a `shared mutable` slot (an `inout`
+      // Nor in form (#368), as an `edit` parameter takes it: a plain
+      // `-> edit C` names a unique or a `shared` slot (an `edit`
       // takes either), and a type argument's form names exactly its own
-      // (`-> inout T` with T = `shared mutable Node`).
+      // (`-> edit T` with T = `shared Node`).
       if (const ast::Qualifier have = qualifierOf(node->getReturnValue());
           why.empty() && CurrentResult.Mode == ast::ParamMode::Inout &&
           ast::isRefType(valTy) &&
@@ -7319,7 +7319,7 @@ bool Sema::visitReturnStmt(ast::ReturnStmt *node) {
             (have.Form == ast::QualForm::Unique ||
              have == ast::Qualifier{ast::QualForm::Shared, true})) &&
           !(have == CurrentResultQual))
-        why = "an 'inout' result is held as '" +
+        why = "an 'edit' result is held as '" +
               qualifiedName(CurrentResultQual, CurrentReturnType) +
               "', but what it returns is held as '" +
               qualifiedName(have, valTy) + "'";
@@ -7563,7 +7563,7 @@ bool Sema::visitForStmt(ast::ForStmt *node) {
   return ok && bodyOk;
 }
 
-// `lock c as v: inout|view { }` (the concurrency prototype): the cell is a
+// `lock c as v: edit|view { }` (the concurrency prototype): the cell is a
 // `mutex` place; the binding is a local borrow of its contents for the
 // block, which holds the lock to its end.
 bool Sema::visitLockStmt(ast::LockStmt *node) {
@@ -7994,7 +7994,7 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
 // template typed by a bare type parameter by address instead, so any type
 // crosses there.  Its parameters are checked by checkNativeParamModes (a
 // template's when it is registered), and a `view` result is part of a
-// `view` or `inout` one; `-> inout` would need C to return an address into
+// `view` or `edit` one; `-> edit` would need C to return an address into
 // Paykan storage.
 bool Sema::checkNativeSignature(ast::FuncDecl *node, ast::Type *retTy,
                                 const std::vector<ast::Type *> &paramTypes) {
@@ -8028,13 +8028,13 @@ bool Sema::checkNativeSignature(ast::FuncDecl *node, ast::Type *retTy,
     borrowed |= p.Mode != ast::ParamMode::Value;
   if (node->getResultMode() == ast::ParamMode::Inout) {
     error(node->getLocation(), "native function '" + node->getName() +
-                                   "' cannot return 'inout'; a native "
+                                   "' cannot return 'edit'; a native "
                                    "function returns a copy or a view");
     ok = false;
   } else if (node->getResultMode() == ast::ParamMode::View && !borrowed) {
     error(node->getLocation(),
           "native function '" + node->getName() +
-              "' returns a 'view' but has no 'view' or 'inout' parameter for "
+              "' returns a 'view' but has no 'view' or 'edit' parameter for "
               "it to be part of");
     ok = false;
   }
@@ -8102,7 +8102,7 @@ bool Sema::checkNativeSymbol(const ast::FuncDecl *node) {
 }
 
 // Only a scalar crosses into C by value.  C borrows anything else, as a
-// `view`, or changes it in place, as an `inout`, so a call never shares a
+// `view`, or changes it in place, as an `edit`, so a call never shares a
 // reference with C.  @p types are the parameters' types; a template's are its
 // annotations, so `x: T` is rejected whatever T will be.
 bool Sema::checkNativeParamModes(const ast::FuncDecl *node,
@@ -8119,7 +8119,7 @@ bool Sema::checkNativeParamModes(const ast::FuncDecl *node,
     const std::string ty = typeName(types[i]);
     error(node->getLocation(),
           "native function '" + node->getName() + "': parameter '" +
-              p.getName() + "' must be 'view' or 'inout' ('" + p.getName() +
+              p.getName() + "' must be 'view' or 'edit' ('" + p.getName() +
               ": view " + ty +
               "'); only int, float, bool, char, a sized numeric type and "
               "an enum without fields cross into C by value");
@@ -8551,10 +8551,10 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
   // Resolve the declared type.
   ast::Type *declTy = nullptr;
   // The qualifier (the concurrency prototype): the annotation's, or, in
-  // `x: shared = e;`, written alone with the type inferred.
+  // `x: shared view = e;`, written alone with the type inferred.
   ast::Qualifier qual;
   bool qualified = false;
-  // Whether the qualifier stands alone (`x: shared = e;`): an annotation
+  // Whether the qualifier stands alone (`x: shared view = e;`): an annotation
   // with a type has its qualifier checked as the type resolves.
   bool bareQual = false;
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(node->getType());
@@ -8756,14 +8756,15 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
   }
 
   // A `weak` local holds a weak reference: its type is `T?` of a class `T`
-  // (`y: weak = x;` with `x: T` or `x: T?` infers `T?`).  `None` names no
+  // (`y: weak view = x;` with `x: T` or `x: T?` infers `T?`).  `None` names no
   // class, so it infers none.
   if (node->isWeak()) {
     if (!node->getType() && node->getInitExpr() &&
         isNoneValue(node->getInitExpr())) {
-      error(node->getLocation(), "cannot infer the class of weak local '" +
-                                     node->getName() + "' from None; write '" +
-                                     node->getName() + ": weak T? = None'");
+      error(node->getLocation(),
+            "cannot infer the class of weak local '" + node->getName() +
+                "' from None; write '" + node->getName() +
+                (qual.Mutable ? ": weak" : ": weak view") + " T? = None'");
       declarePoisoned(CurrentScope, node->getName());
       return false;
     }
@@ -8783,13 +8784,13 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
   // the initializer's (a copy of a `shared` reference is `shared`); a
   // qualified slot takes what converts into it.
   if (!sharesStorage(declTy) || node->isWeak()) {
-    // One written alone (`x: shared = 1;`, `w: weak mutable = n;`) is
-    // checked as an annotation's is (resolveValueType).  A weak variable is
-    // `weak` (the `shared` form) or `weak mutable` (`shared mutable`): it names
-    // a `shared` object, or a `shared mutable` one.
+    // One written alone (`x: shared view = 1;`, `w: weak view = n;`) is checked
+    // as an annotation's is (resolveValueType).  A weak variable is `weak` (the
+    // `shared` form) or `weak view` (`shared view`): it names a `shared`
+    // object, or a `shared view` one.
     if (node->isWeak() && qual.Form != ast::QualForm::Shared) {
       error(node->getLocation(), "weak variable '" + node->getName() +
-                                     "' is 'weak' or 'weak mutable': a weak "
+                                     "' is 'weak' or 'weak view': a weak "
                                      "reference names a 'shared' "
                                      "object");
       declarePoisoned(CurrentScope, node->getName());
@@ -8807,7 +8808,7 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
       return false;
     }
     // A weak variable holds nothing: it reads as the `shared` (`shared
-    // mutable`) reference it names, while its object lives.
+    // view`) reference it names, while its object lives.
     if (!node->isWeak())
       qual = ast::Qualifier{};
   } else if (!qualified && node->getInitExpr()) {
@@ -8838,7 +8839,7 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
                        "local '" + node->getName() + "'"))
     viewOk = false;
   if (node->getMode() == ast::ParamMode::Inout && node->getInitExpr() &&
-      !checkParallelWrite(node->getInitExpr(), nullptr, "bound 'inout'",
+      !checkParallelWrite(node->getInitExpr(), nullptr, "bound 'edit'",
                           node->getLocation()))
     viewOk = false;
   // A `view` of a part of a temporary would read it after the temporary,
@@ -8859,7 +8860,7 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
                             ? wholeSelfLent(node->getInitExpr())
                             : std::string();
       !why.empty()) {
-    error(node->getLocation(), "'self' cannot be bound 'inout': " + why);
+    error(node->getLocation(), "'self' cannot be bound 'edit': " + why);
     viewOk = false;
   }
   node->setQualifier(qual);
@@ -9095,7 +9096,7 @@ bool Sema::visitMemberAssignStmt(ast::MemberAssignStmt *node) {
     return false;
   }
   // A `weak` field owns nothing: storing a reference there copies no owner.
-  // It names a `shared` object (`weak mutable`, a `shared mutable` one).
+  // It names a `shared` object (`weak`, a `shared` one).
   if (weakField)
     return checkWeakStore(node->getValue(), fieldQual, fieldTy,
                           "field '" + node->getFieldName() + "'",
@@ -9333,7 +9334,7 @@ bool Sema::checkEnumMatch(ast::MatchStmt *node, ast::EnumType *subjectTy) {
         ok = false;
       }
       // `x: V { }` binds the variant's fields, a struct: a copy, or with
-      // `view` / `inout` the subject's own (bindArmName).
+      // `view` / `edit` the subject's own (bindArmName).
       if (arm->hasBinding()) {
         int64_t idx = variant.empty() ? -1 : subjectTy->findVariant(variant);
         ast::StructType *payload =
@@ -9554,7 +9555,7 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
         // 4. Declare the binding variable with the narrowed (arm) type.  An
         //    arm naming a type parameter that is an optional `X?` binds the
         //    `X` it matches too (ASTCloner): the subject is never None, so an
-        //    `inout` binding of a `T` could not go back to it.
+        //    `edit` binding of a `T` could not go back to it.
         arm->setBindType(nullptr);
         if (!armCt) {
           if (arm->hasBinding())

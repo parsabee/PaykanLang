@@ -5,7 +5,7 @@
 // `view` parameter, a `view` local and a `match` arm's name for either,
 // `self` in a `view fn` (docs/language/05-classes.md, "Methods that don't
 // change self"), and everything reached through them.  None of those may be
-// assigned, have a field or element assigned, be passed to an `inout` parameter
+// assigned, have a field or element assigned, be passed to an `edit` parameter
 // or have a method called on it that is not a `view fn`.
 //
 // While objects, strings and arrays are references, a copy of one would
@@ -51,7 +51,8 @@ std::string Sema::frozenPlace(const ast::Expr *e, bool borrows, bool copy,
   // is that object, which a copy of the branch would name as well.
   if (const auto *te = ast::dyn_cast<ast::TernaryExpr>(placeBase(e))) {
     // A part on the way held `shared` is immutable whichever branch it is
-    // of (#368: `(if c then t else u).1.n = 5` with a `(int, shared Node)`).
+    // of (#368: `(if c then t else u).1.n = 5` with a `(int, shared view
+    // Node)`).
     if (!copy)
       if (std::string why = constPlace(e); !why.empty())
         return why;
@@ -70,13 +71,13 @@ std::string Sema::frozenPlace(const ast::Expr *e, bool borrows, bool copy,
   }
   const ast::Identifier *root = placeRoot(e);
   // Rooted in a call: a temporary, changeable but for what its form
-  // forbids (a `shared` result, a template's `T` with T = `shared Node`).
+  // forbids (a `shared` result, a template's `T` with T = `shared view Node`).
   if (!root)
     return copy ? "" : constPlace(e);
   const std::string &name = root->getName();
   if (name == names::kSelf && CurrentClassCtx &&
       !CurrentClassCtx->MethodName.empty()) {
-    // A `shared view fn`'s `self` is a `shared T` reference, which copies
+    // A `shared view fn`'s `self` is a `shared view T` reference, which copies
     // (stored, passed on); what it names is still read-only.
     if (CurrentClassCtx->ViewMethod && CurrentClassCtx->SharedMethod && copy &&
         e == root)
@@ -337,7 +338,7 @@ bool Sema::checkViewArgs(const ast::ParamModes &modes,
                          const std::string &callee) {
   bool ok = true;
   for (size_t i = 0; i < args.size(); ++i) {
-    // An `inout` parameter takes no `view` either (checkInoutArgs).  An
+    // An `edit` parameter takes no `view` either (checkInoutArgs).  An
     // argument of the wrong type was reported by the call's own check.
     if (modes.mode(i) != ast::ParamMode::Value || !args[i]->getResolvedType())
       continue;
@@ -492,7 +493,7 @@ void Sema::noteExchange(ast::Expr *e, const std::vector<ast::Expr *> &args,
     // A `shared` reference is copied, unless the parameter is of the plain
     // type: then what the call puts in another place of that type may be
     // the object its other handles hold (`mem::swap<Node>(q, n)` with `q:
-    // shared mutable Node`, #547).
+    // shared Node`, #547).
     const ast::Qualifier q = qualifierOf(a);
     const auto *pq = i < params.size() && params[i]
                          ? ast::dyn_cast<ast::QualifiedType>(params[i])
@@ -535,7 +536,7 @@ void Sema::noteMovedFrom(ast::Expr *e) {
   auto *valueCall = ast::dyn_cast<ast::CallValueExpr>(e);
   if (!call && !method && !valueCall)
     return;
-  // What a function exchanges between an `inout` place of its caller's that
+  // What a function exchanges between an `edit` place of its caller's that
   // is borrowed and one that is owned (`mem::swap`) is checked where it
   // arrives.
   if (call && !call->calleeIsValue() && !inMemoryModuleTake())
@@ -741,7 +742,7 @@ bool Sema::checkViewNotReturned(const ast::Expr *e, const ast::Type *ty) {
   // may return it, and so hands out a way to change `self`.  A `view`
   // belongs to the caller.
   const ast::Identifier *root = placeRoot(e);
-  // A `shared view fn`'s `self` is a `shared T`, which it returns.
+  // A `shared view fn`'s `self` is a `shared view T`, which it returns.
   if (root && root == e && root->getName() == names::kSelf && CurrentClassCtx &&
       CurrentClassCtx->SharedMethod)
     return true;

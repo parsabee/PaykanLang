@@ -559,7 +559,7 @@ std::string typeName(Type *ty) {
   }
   if (auto *st = dyn_cast<ErrorSetType>(ty))
     return members(st->getMembers());
-  // A part's qualifier (#368) is written before it: `(int, shared Node)`.
+  // A part's qualifier (#368) is written before it: `(int, shared view Node)`.
   auto qualified = [](const Qualifier &q, Type *part) {
     std::string s = q.spelling();
     return (s.empty() ? s : s + " ") + typeName(part);
@@ -580,7 +580,7 @@ std::string typeName(Type *ty) {
     return s + ") -> " + qualified(fnt->getResultQual(), fnt->getReturnType());
   }
   // An array's or a slice's elements, in their qualifier (#368), inside its
-  // brackets: `[shared Node; 4]`, `[int ! E]`.
+  // brackets: `[shared view Node; 4]`, `[int ! E]`.
   auto length = [](const FixedArrayType *f) {
     return f->isInferred() ? std::string("_") : std::to_string(f->getLength());
   };

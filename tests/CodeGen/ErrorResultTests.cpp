@@ -170,8 +170,8 @@ TEST(ErrorResultCodeGen, AnArrayLiteralWidensItsResults) {
   EXPECT_EQ(run(R"pkn(class Node { v: int; }
 fn hb(ok: bool) -> int ! Base { if ok { return 1; } raise Base(); }
 fn hs(ok: bool) -> int ! Sub { if ok { return 2; } raise Sub(); }
-fn nb(ok: bool) -> shared Node ! Base { if ok { return Node(3); } raise Base(); }
-fn ns(ok: bool) -> shared Node ! Sub { if ok { return Node(4); } raise Sub(); }
+fn nb(ok: bool) -> shared view Node ! Base { if ok { return Node(3); } raise Base(); }
+fn ns(ok: bool) -> shared view Node ! Sub { if ok { return Node(4); } raise Sub(); }
 fn vb(ok: bool) -> ! Base { if not ok { raise Base(); } }
 fn vs(ok: bool) -> ! Sub { if not ok { raise Sub(); } }
 fn ja(ok: bool) -> int ! A { if ok { return 5; } raise A(); }
@@ -516,7 +516,7 @@ class Other;
 impl Other { view fn message() -> Str { return "other"; } }
 impl Raisable for Other;
 class Node { v: int; }
-struct Tag { s: shared Node; }
+struct Tag { s: shared view Node; }
 impl Tag { view fn message() -> Str { return "tag " + Str(self.s.v); } }
 impl Raisable for Tag;
 fn code(k: int) -> int ! Errno | Other {
@@ -524,11 +524,11 @@ fn code(k: int) -> int ! Errno | Other {
   if k == 2 { raise Other(); }
   return 0;
 }
-fn tagged(n: shared Node) -> int ! Tag { raise Tag(n); }
+fn tagged(n: shared view Node) -> int ! Tag { raise Tag(n); }
 fn main() -> int {
   match code(1) { n: int { } e: _ { io::println(e.message()); } }
   match code(2) { n: int { } e: _ { io::println(e.message()); } }
-  let node: shared = Node(9);
+  let node: shared view = Node(9);
   let t = tagged(node);
   let w: int ! Tag | Other = t;
   match w {
@@ -772,19 +772,19 @@ fn main() -> int {
 }
 
 TEST(ErrorResultCodeGen, InoutKeepsWhatWasWritten) {
-  // An `inout` parameter keeps the writes made before a raise; an `inout`
+  // An `edit` parameter keeps the writes made before a raise; an `edit`
   // arm goes back to its subject on a raise and on a failing `try`.
   EXPECT_EQ(run(R"pkn(struct Pt { x: int; y: int; }
 enum Shape { Circle(r: int), Square(s: int) }
 fn fail(c: bool) -> int ! A { if c { raise A(); } return 1; }
-fn bump(n: inout int, c: bool) -> ! A {
+fn bump(n: edit int, c: bool) -> ! A {
   n = n + 1;
   if c { raise A(); }
   n = n + 10;
 }
-fn edit(s: inout Shape, c: bool) -> int ! A {
+fn reshape(s: edit Shape, c: bool) -> int ! A {
   match s {
-    sq: inout Square {
+    sq: edit Square {
       sq.s = 99;
       let n = try fail(c);
       sq.s = 100;
@@ -793,9 +793,9 @@ fn edit(s: inout Shape, c: bool) -> int ! A {
   }
   return 0;
 }
-fn editRes(r: inout (Pt ! A), c: bool) -> int ! A {
+fn editRes(r: edit (Pt ! A), c: bool) -> int ! A {
   match r {
-    p: inout Pt {
+    p: edit Pt {
       p.x = 7;
       if c { raise A(); }
       p.y = 8;
@@ -812,9 +812,9 @@ fn main() -> int {
   match bump(n, False) { void { io::println("bumped " + Str(n)); } ! e: A { } }
   match bump(n, True) { void { } ! e: A { io::println("kept " + Str(n)); } }
   s: Shape = Shape::Square(1);
-  match edit(s, True) { k: int { } ! e: A { io::println("edit failed"); } }
+  match reshape(s, True) { k: int { } ! e: A { io::println("reshape failed"); } }
   show(s);
-  match edit(s, False) { k: int { } ! e: A { } }
+  match reshape(s, False) { k: int { } ! e: A { } }
   show(s);
   r: Pt ! A = Pt(1, 2);
   match editRes(r, True) { k: int { } ! e: A { io::println("editRes failed"); } }
@@ -825,14 +825,14 @@ fn main() -> int {
 }
 )pkn",
                 "Inout"),
-            "bumped 11\nkept 12\nedit failed\nsquare 99\nsquare 100\n"
+            "bumped 11\nkept 12\nreshape failed\nsquare 99\nsquare 100\n"
             "editRes failed\n7 2\n7 8\n");
 }
 
 TEST(ErrorResultCodeGen, AnInoutArmWritesBackWhateverItBinds) {
-  // An `inout` arm on a result or a set value goes back as its case,
+  // An `edit` arm on a result or a set value goes back as its case,
   // whatever it binds: a scalar, enum, `Str`, class or optional success (a
-  // reference one `mutable`), a class error replaced (the old object
+  // reference one unique), a class error replaced (the old object
   // released, the new one retained) or changed, a struct error; an
   // assignment of the subject after the binding's last use stays.
   EXPECT_EQ(run(R"pkn(class Miss { n: int; }
@@ -857,35 +857,35 @@ fn show(r: view (int ! Miss)) {
 }
 fn main() -> int {
   r: int ! Miss = 1;
-  match r { n: inout int { n = n + 41; } ! e: inout Miss { } }
+  match r { n: edit int { n = n + 41; } ! e: edit Miss { } }
   show(r);
   r = miss(1);
-  match r { n: inout int { } ! e: inout Miss { e = Miss(e.n + 5); } }
+  match r { n: edit int { } ! e: edit Miss { e = Miss(e.n + 5); } }
   show(r);
-  match r { n: int { } ! e: inout Miss { e.n = e.n * 10; } }
+  match r { n: int { } ! e: edit Miss { e.n = e.n * 10; } }
   show(r);
-  match r { n: int { } ! e: inout Miss { e = Miss(7); r = 3; } }
+  match r { n: int { } ! e: edit Miss { e = Miss(7); r = 3; } }
   show(r);
   b: bool ! Miss = True;
-  match b { x: inout bool { x = False; } ! e: view Miss { } }
+  match b { x: edit bool { x = False; } ! e: view Miss { } }
   match b { x: view bool { io::println(Str(x)); } ! e: view Miss { } }
   f: float ! Miss = 1.5;
-  match f { x: inout float { x = x * 2.0; } ! e: view Miss { } }
+  match f { x: edit float { x = x * 2.0; } ! e: view Miss { } }
   match f { x: view float { io::println(Str(x)); } ! e: view Miss { } }
   s: Str ! Miss = "hi";
-  match s { x: inout Str { x = x + " there"; } ! e: view Miss { } }
+  match s { x: edit Str { x = x + " there"; } ! e: view Miss { } }
   match s { x: view Str { io::println(x); } ! e: view Miss { } }
   k: K ! Miss = K(1);
-  match k { x: inout K { x = K(x.v + 9); } ! e: view Miss { } }
+  match k { x: edit K { x = K(x.v + 9); } ! e: view Miss { } }
   match k { x: view K { io::println("K " + Str(x.v)); } ! e: view Miss { } }
   o: int? ! Miss = 3;
-  match o { x: inout int? { x = None; } ! e: view Miss { } }
+  match o { x: edit int? { x = None; } ! e: view Miss { } }
   match o { x: view int? { io::println(Str(x)); } ! e: view Miss { } }
   ok: K? ! Miss = None;
-  match ok { x: inout K? { x = K(4); } ! e: view Miss { } }
+  match ok { x: edit K? { x = K(4); } ! e: view Miss { } }
   match ok { x: view K? { match x { y: view K { io::println("K? " + Str(y.v)); } None { } } } ! e: view Miss { } }
   su: Suit ! Miss = Suit::Hearts;
-  match su { x: inout Suit { x = Suit::Spades; } ! e: view Miss { } }
+  match su { x: edit Suit { x = Suit::Spades; } ! e: view Miss { } }
   match su {
     x: Suit { match x { Spades { io::println("spades"); } _ { io::println("hearts"); } } }
     ! e: view Miss { }
@@ -894,10 +894,10 @@ fn main() -> int {
     void { }
     e: _ {
       v = move e;
-      match v { m: inout Miss { m = Miss(77); } x: inout Bad { } }
+      match v { m: edit Miss { m = Miss(77); } x: edit Bad { } }
       match v { m: view Miss { io::println(m.message()); } x: Bad { } }
       v = Bad(1);
-      match v { m: inout Miss { } x: inout Bad { x.n = 8; } }
+      match v { m: edit Miss { } x: edit Bad { x.n = 8; } }
       io::println(v.message());
     }
   }
@@ -910,7 +910,7 @@ fn main() -> int {
 }
 
 TEST(ErrorResultCodeGen, AnInoutErrorArmGoesBackAsItsCase) {
-  // An error's `inout` arm goes back as the case its tag names: a strict
+  // An error's `edit` arm goes back as the case its tag names: a strict
   // subclass's arm, and its base's; a struct error with a `__deinit__` runs
   // it once, when it is replaced.
   EXPECT_EQ(run(R"pkn(class Gone { n: int; }
@@ -946,16 +946,16 @@ fn show(r: view (int ! Gone | B | Dd)) {
 }
 fn main() -> int {
   r = three(3);
-  match r { n: view int { } ! g: inout Gone { } ! d: inout Dd { } ! b: view B { } }
+  match r { n: view int { } ! g: edit Gone { } ! d: edit Dd { } ! b: view B { } }
   show(r);
   r = three(2);
-  match r { ! l: inout Late { l = Late(l.n + 20); } n: int { } e: view _ { } }
+  match r { ! l: edit Late { l = Late(l.n + 20); } n: int { } e: view _ { } }
   show(r);
-  match r { n: int { } ! g: inout Gone { g = Gone(g.n + 1); } e: view _ { } }
+  match r { n: int { } ! g: edit Gone { g = Gone(g.n + 1); } e: view _ { } }
   show(r);
   v = noValue(1);
-  match v { void { } ! d: inout Dd { d = Dd(d.n + 1); } ! g: view Gone { } }
-  match v { void { } ! d: inout Dd { d.n = 40; } ! g: view Gone { } }
+  match v { void { } ! d: edit Dd { d = Dd(d.n + 1); } ! g: view Gone { } }
+  match v { void { } ! d: edit Dd { d.n = 40; } ! g: view Gone { } }
   match v { void { io::println("void"); } ! d: view Dd { io::println(d.message()); } ! g: view Gone { } }
   return 0;
 }
@@ -966,8 +966,8 @@ fn main() -> int {
 }
 
 TEST(ErrorResultCodeGen, AnInoutArmOnAResultInAnyPlace) {
-  // An `inout` arm's subject in an `inout` parameter, a field of a `mutable`
-  // parameter or of a `shared mutable` object, an array's element, and a
+  // An `edit` arm's subject in an `edit` parameter, a field of a by-value
+  // parameter or of a `shared` object, an array's element, and a
   // result nested in a result.
   EXPECT_EQ(run(R"pkn(class Miss { n: int; }
 impl Miss {
@@ -987,12 +987,12 @@ fn show(r: view (int ! Miss)) {
     ! e: view Miss { io::println(e.message()); }
   }
 }
-fn bump(r: inout (int ! Miss)) {
-  match r { n: inout int { n = n * 2; } ! e: inout Miss { e = Miss(e.n * 2); } }
+fn bump(r: edit (int ! Miss)) {
+  match r { n: edit int { n = n * 2; } ! e: edit Miss { e = Miss(e.n * 2); } }
 }
-fn edit(h: Holder) -> Holder {
-  match h.r { k: inout K? { k = K(3); } ! e: view Miss { } }
-  match h.arr[0] { n: inout int { n = 10; } ! e: view Miss { } }
+fn rework(h: Holder) -> Holder {
+  match h.r { k: edit K? { k = K(3); } ! e: view Miss { } }
+  match h.arr[0] { n: edit int { n = 10; } ! e: view Miss { } }
   return h;
 }
 fn main() -> int {
@@ -1003,28 +1003,28 @@ fn main() -> int {
   bump(q);
   show(q);
   h: Holder = Holder();
-  h = edit(move h);
+  h = rework(move h);
   match h.r { k: view K? { match k { x: view K { io::println("K " + Str(x.v)); } None { } } } ! e: view Miss { } }
   show(h.arr[0]);
-  match h.r { k: inout K? { k = None; } ! e: view Miss { } }
+  match h.r { k: edit K? { k = None; } ! e: view Miss { } }
   match h.r { k: view K? { io::println(Str(k == None)); } ! e: view Miss { } }
-  match h.arr[1] { n: int { } ! e: inout Miss { } }
-  sh: shared mutable Holder = Holder();
-  match sh.arr[1] { n: inout int { n = 22; } ! e: view Miss { } }
+  match h.arr[1] { n: int { } ! e: edit Miss { } }
+  sh: shared Holder = Holder();
+  match sh.arr[1] { n: edit int { n = 22; } ! e: view Miss { } }
   show(sh.arr[1]);
   xs: [int ! Miss; 2] = [miss(5), 6];
-  match xs[0] { n: int { } ! e: inout Miss { e = Miss(e.n + 50); } }
+  match xs[0] { n: int { } ! e: edit Miss { e = Miss(e.n + 50); } }
   show(xs[0]);
   nr = missOuter(3);
   match nr {
-    inner: inout int ! Miss {
-      match inner { n: int { } ! e: inout Miss { e = Miss(e.n + 30); } }
+    inner: edit int ! Miss {
+      match inner { n: int { } ! e: edit Miss { e = Miss(e.n + 30); } }
     }
     ! b: view B { }
   }
   match nr { inner: view int ! Miss { show(inner); } ! b: view B { } }
   match nr {
-    inner: inout int ! Miss { inner = 8; }
+    inner: edit int ! Miss { inner = 8; }
     ! b: view B { }
   }
   match nr { inner: view int ! Miss { show(inner); } ! b: view B { } }
@@ -1038,7 +1038,7 @@ fn main() -> int {
 
 TEST(ErrorResultCodeGen, AParallelForChangesAnArrayOfValueResults) {
   // A result whose parts are values is a value: each iteration binds its
-  // own element 'inout', and the elements go back as their cases.
+  // own element 'edit', and the elements go back as their cases.
   EXPECT_EQ(run(R"pkn(struct S { n: int; }
 impl S { view fn message() -> Str { return "S" + Str(self.n); } }
 impl Raisable for S;
@@ -1054,15 +1054,15 @@ fn main() -> int {
   zs: [! S; 3] = [okV(), errV(7), okV()];
   parallel for i in 0..4 {
     match xs[i] {
-      n: inout int { n = n * 10; }
-      ! e: inout S { e = S(e.n + 1000); }
-      ! t: inout T { t.k = t.k + 100; }
+      n: edit int { n = n * 10; }
+      ! e: edit S { e = S(e.n + 1000); }
+      ! t: edit T { t.k = t.k + 100; }
     }
   }
   parallel for i in 0..3 {
     match zs[i] {
       void { }
-      ! e: inout S { e.n = e.n * 3; }
+      ! e: edit S { e.n = e.n * 3; }
     }
   }
   total = 0;
@@ -1092,7 +1092,7 @@ fn main() -> int {
 }
 
 TEST(ErrorResultCodeGen, AnInoutArmGoesBackOnEveryWayOut) {
-  // An `inout` arm's binding goes back when the arm leaves early: by a
+  // An `edit` arm's binding goes back when the arm leaves early: by a
   // `raise`, a failing `try`, a `return`, a `break` or a `continue`.
   EXPECT_EQ(run(R"pkn(class Miss { n: int; }
 impl Miss {
@@ -1108,30 +1108,30 @@ fn show(r: view (Str ! Miss)) {
     ! e: view Miss { io::println(e.message()); }
   }
 }
-fn viaRaise(r: inout (Str ! Miss), c: bool) -> ! B {
+fn viaRaise(r: edit (Str ! Miss), c: bool) -> ! B {
   match r {
-    x: inout Str { x = x + "+r"; if c { raise B(); } x = x + "!"; }
-    ! e: inout Miss { e = Miss(e.n + 1); if c { raise B(); } }
+    x: edit Str { x = x + "+r"; if c { raise B(); } x = x + "!"; }
+    ! e: edit Miss { e = Miss(e.n + 1); if c { raise B(); } }
   }
 }
-fn viaTry(r: inout (Str ! Miss), c: bool) -> int ! B {
+fn viaTry(r: edit (Str ! Miss), c: bool) -> int ! B {
   match r {
-    x: inout Str { x = x + "+t"; let k = try fail(c); x = x + Str(k); }
-    ! e: inout Miss { e = Miss(e.n + 10); let k = try fail(c); }
-  }
-  return 0;
-}
-fn viaReturn(r: inout (Str ! Miss), c: bool) -> int {
-  match r {
-    x: inout Str { x = x + "+ret"; if c { return 1; } x = x + "?"; }
-    ! e: inout Miss { e = Miss(e.n + 100); if c { return 1; } }
+    x: edit Str { x = x + "+t"; let k = try fail(c); x = x + Str(k); }
+    ! e: edit Miss { e = Miss(e.n + 10); let k = try fail(c); }
   }
   return 0;
 }
-fn reraise(r: inout (int ! Miss)) -> ! Miss {
+fn viaReturn(r: edit (Str ! Miss), c: bool) -> int {
   match r {
-    n: inout int { n = 5; }
-    ! e: inout Miss { e = Miss(e.n + 1000); raise Miss(e.n); }
+    x: edit Str { x = x + "+ret"; if c { return 1; } x = x + "?"; }
+    ! e: edit Miss { e = Miss(e.n + 100); if c { return 1; } }
+  }
+  return 0;
+}
+fn reraise(r: edit (int ! Miss)) -> ! Miss {
+  match r {
+    n: edit int { n = 5; }
+    ! e: edit Miss { e = Miss(e.n + 1000); raise Miss(e.n); }
   }
 }
 fn missI(n: int) -> int ! Miss { raise Miss(n); }
@@ -1158,14 +1158,14 @@ fn main() -> int {
   show(s);
   i = 0;
   while i < 3 {
-    match s { x: inout Str { } ! e: inout Miss { e = Miss(e.n + 1); if i == 1 { break; } } }
+    match s { x: edit Str { } ! e: edit Miss { e = Miss(e.n + 1); if i == 1 { break; } } }
     i = i + 1;
   }
   show(s);
   i = 0;
   while i < 3 {
     i = i + 1;
-    match s { x: inout Str { } ! e: inout Miss { e = Miss(e.n * 2); if i < 3 { continue; } } }
+    match s { x: edit Str { } ! e: edit Miss { e = Miss(e.n * 2); if i < 3 { continue; } } }
   }
   show(s);
   q = missI(7);
@@ -1626,7 +1626,7 @@ TEST(ErrorResultCodeGen, TryOfAPlaceGivesItsReference) {
 impl W { view fn get() -> int { return self.n; } }
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "D"; }
-fn sw(k: int) -> shared W ! D {
+fn sw(k: int) -> shared view W ! D {
   if k == 1 { raise D(1); }
   return W(k);
 }
@@ -2222,8 +2222,8 @@ fn main() -> int {
 }
 
 TEST(ErrorResultCodeGen, AComparisonBorrowsItsOperands) {
-  // Results whose forms differ compare (`mutable`, `shared`, plain), in a
-  // generic instance, through `view` and `inout` parameters, a `let` and a
+  // Results whose forms differ compare (unique, `shared view`), in a
+  // generic instance, through `view` and `edit` parameters, a `let` and a
   // lambda; a move-only result compared is used afterwards.
   EXPECT_EQ(run(R"pkn(class Ce {
   code: int;
@@ -2252,16 +2252,16 @@ impl K { fn __init__(v: int) { self.v = v; } }
 fn ks(n: int) -> K ! Ce { if n < 0 { raise Ce(0 - n); } return K(n); }
 fn same<T is Equatable>(a: view T, b: view T) -> bool { return a == b; }
 fn eqv(a: view (K ! Ce), b: view (K ! Ce)) -> bool { return a == b; }
-fn eqi(a: inout (K ! Ce), b: K ! Ce) -> bool { return a != b; }
+fn eqi(a: edit (K ! Ce), b: K ! Ce) -> bool { return a != b; }
 fn tf(x: bool) -> Str { if x { return "T"; } return "F"; }
 fn main() -> int {
-  // Forms that differ compare: a 'mutable', a 'shared' and a plain result.
+  // Forms that differ compare: unique and 'shared view' results.
   m: K ! Ce = K(1);
   k = ks(1);
-  sh: shared K ! Ce = K(1);
+  sh: shared view K ! Ce = K(1);
   let l = ks(-1);
   io::println(tf(m == k) + tf(sh == k) + tf(m == sh) + tf(m != ks(2)) + tf(sh == l));
-  // In a generic instance, through 'view' and 'inout' parameters, a 'let'
+  // In a generic instance, through 'view' and 'edit' parameters, a 'let'
   // and a lambda.
   io::println(tf(same(m, k)) + tf(same(k, l)) + tf(eqv(k, ks(1))) + tf(eqv(l, k)) +
               tf(eqi(m, ks(2))) + tf(eqi(m, ks(1))) + tf(l == ks(-1)) + tf(l == ks(-2)));
@@ -2327,7 +2327,7 @@ fn main() -> int {
 
 TEST(ErrorResultCodeGen, AnErrorArmTakesTheErrorOfAValueThatIsOne) {
   // `A ! A`: an unmarked arm takes the value, a `!` arm the error, each
-  // with its binding, `inout` ones written back as their own case.
+  // with its binding, `edit` ones written back as their own case.
   EXPECT_EQ(run(R"pkn(import ::error as err;
 import ::memory as mem;
 class N { n: int; }
@@ -2377,8 +2377,8 @@ fn main() -> int {
   }
   r: N ! N = N(5);
   match r {
-    v: inout N { v = N(v.n + 1); }
-    ! e: inout N { e = N(e.n + 100); }
+    v: edit N { v = N(v.n + 1); }
+    ! e: edit N { e = N(e.n + 100); }
   }
   show(r);
   q: N ! N = N(0);
@@ -2416,8 +2416,8 @@ fn fail() -> N ! N { raise N(1); }
 fn main() -> int {
   r: N ! N = fail();
   match r {
-    v: inout N { v = N(v.n + 1); }
-    ! e: inout N { e = N(e.n + 100); }
+    v: edit N { v = N(v.n + 1); }
+    ! e: edit N { e = N(e.n + 100); }
   }
   match r {
     v: view N { io::println("value " + v.message()); }
@@ -2426,7 +2426,7 @@ fn main() -> int {
   return 0;
 }
 )pkn",
-                "inout error arm"),
+                "edit error arm"),
             "error N101\n");
 }
 
@@ -3080,29 +3080,29 @@ fn main() -> int {
 }
 
 TEST(ErrorResultCodeGen, AResultWithASharedValueIsCopiedNotMoved) {
-  // `shared Node ! D` is Copyable: the callee's copy is another owner of the
-  // `Node`, retained, and the caller's value stays as it was.  So for a
+  // `shared view Node ! D` is Copyable: the callee's copy is another owner of
+  // the `Node`, retained, and the caller's value stays as it was.  So for a
   // `mutex` value (a handle), an optional of a result, a lambda, a function
   // value, a `view fn` of a class and of a struct, a struct's field, a
   // tuple's element, an array of structs, a capture and a repeated element.
   EXPECT_EQ(run(R"pkn(class Node { id: int; }
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "D"; }
-struct H { r: shared Node ! D; }
-class K { view fn take(x: shared Node ! D) { } }
+struct H { r: shared view Node ! D; }
+class K { view fn take(x: shared view Node ! D) { } }
 struct SK { a: int; }
-impl SK { view fn take(x: shared Node ! D) { } }
-fn take(x: shared Node ! D) { }
+impl SK { view fn take(x: shared view Node ! D) { } }
+fn take(x: shared view Node ! D) { }
 fn takeM(x: mutex Node ! D) { }
-fn takeO(o: (shared Node ! D)?) { }
+fn takeO(o: (shared view Node ! D)?) { }
 fn takeH(h: H) { }
-fn takeT(t: (shared Node ! D, int)) { }
+fn takeT(t: (shared view Node ! D, int)) { }
 fn takeA(a: [H; 2]) { }
-fn show(x: shared Node ! D) {
-  match x { n: shared Node { io::print(Str(n.id) + " "); } ! e: D { } }
+fn show(x: shared view Node ! D) {
+  match x { n: shared view Node { io::print(Str(n.id) + " "); } ! e: D { } }
 }
 fn main() -> int {
-  x: shared Node ! D = Node(1);
+  x: shared view Node ! D = Node(1);
   take(x);
   show(x);
   m: mutex Node ! D = Node(2);
@@ -3111,12 +3111,12 @@ fn main() -> int {
     n: mutex Node { lock n as v: view { io::print(Str(v.id) + " "); } }
     ! e: D { }
   }
-  o: (shared Node ! D)? = Node(3);
+  o: (shared view Node ! D)? = Node(3);
   takeO(o);
-  match o { r: shared Node ! D { show(r); } None { io::print("None "); } }
-  let f = fn(y: shared Node ! D) { };
+  match o { r: shared view Node ! D { show(r); } None { io::print("None "); } }
+  let f = fn(y: shared view Node ! D) { };
   f(x);
-  let g: (shared Node ! D) -> void = take;
+  let g: (shared view Node ! D) -> void = take;
   g(x);
   K().take(x);
   SK(0).take(x);
@@ -3124,7 +3124,7 @@ fn main() -> int {
   let h = H(Node(4));
   takeH(h);
   show(h.r);
-  let t: (shared Node ! D, int) = (Node(5), 0);
+  let t: (shared view Node ! D, int) = (Node(5), 0);
   takeT(t);
   show(t.0);
   let a = [H(Node(6)), H(Node(7))];
@@ -3151,7 +3151,7 @@ impl D { view fn message() -> Str => "D"; }
 async fn bump(x: mutex Node ! D) -> int {
   r = 0;
   match x {
-    n: mutex Node { lock n as v: inout { v.id += 1; r = v.id; } }
+    n: mutex Node { lock n as v: edit { v.id += 1; r = v.id; } }
     ! e: D { }
   }
   return r;
@@ -3180,27 +3180,27 @@ TEST(ErrorResultCodeGen, AResultWithASharedValueClonesAsItsCopy) {
   EXPECT_EQ(run(R"pkn(class Node { id: int; }
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "D" + Str(self.code); }
-struct H { r: shared Node ! D; }
-fn take(x: shared Node ! D) { }
+struct H { r: shared view Node ! D; }
+fn take(x: shared view Node ! D) { }
 fn show(x: view Node ! D) {
   match x {
     n: view Node { io::print(Str(n.id) + " "); }
     ! e: D { io::print(e.message() + " "); }
   }
 }
-fn fail() -> shared Node ! D { raise D(4); }
+fn fail() -> shared view Node ! D { raise D(4); }
 fn main() -> int {
-  x: shared Node ! D = Node(1);
+  x: shared view Node ! D = Node(1);
   y = x.clone();
   take(y);
   show(x);
   show(y);
-  e: shared Node ! D = fail();
+  e: shared view Node ! D = fail();
   f = e.clone();
   show(f);
-  o: (shared Node ! D)? = Node(2);
+  o: (shared view Node ! D)? = Node(2);
   p = o.clone();
-  match p { r: shared Node ! D { show(r); } None { io::print("None "); } }
+  match p { r: shared view Node ! D { show(r); } None { io::print("None "); } }
   h = H(Node(3));
   z = h.r.clone();
   show(z);
@@ -3234,8 +3234,8 @@ fn show(r: view Node ! Tag | Gone) -> Str {
     e: view _ { return e.message(); }
   }
 }
-fn bump(r: inout Node ! Tag | Gone) {
-  match r { n: inout Node { n.k = n.k * 10; } ! t: inout Tag { t.k = 0; } ! g: inout Gone { g.what = "x"; } }
+fn bump(r: edit Node ! Tag | Gone) {
+  match r { n: edit Node { n.k = n.k * 10; } ! t: edit Tag { t.k = 0; } ! g: edit Gone { g.what = "x"; } }
 }
 struct H { r: Node ! Tag | Gone; }
 fn twice<T is Cloneable>(x: view T) -> (T, T) { return (x.clone(), x.clone()); }
@@ -3280,8 +3280,8 @@ TEST(ErrorResultCodeGen, AResultHeldSharedClonesItsErrorsAndSharesItsValue) {
   EXPECT_EQ(run(R"pkn(import ::error as err;
 class Node { k: int; }
 impl Node { fn __deinit__() { io::println("drop " + Str(self.k)); } }
-struct H { r: shared Node ! err::Status; }
-class C is Cloneable { r: shared Node ! err::Status; }
+struct H { r: shared view Node ! err::Status; }
+class C is Cloneable { r: shared view Node ! err::Status; }
 fn mk(i: int) -> Node ! err::Status {
   if i > 0 { return Node(i); }
   raise err::Status(err::Code::NotFound, "gone " + Str(i));
@@ -3290,14 +3290,14 @@ fn show(r: view Node ! err::Status) -> Str {
   match r { n: view Node { return Str(n.k); } ! s: view err::Status { return s.message(); } }
 }
 fn local(i: int) {
-  x: shared Node ! err::Status = mk(i);
+  x: shared view Node ! err::Status = mk(i);
   y = x.clone();
   io::println(show(y) + " " + show(x));
 }
 fn optional() {
-  o: (shared Node ! err::Status)? = mk(2);
+  o: (shared view Node ! err::Status)? = mk(2);
   p = o.clone();
-  match p { r: shared Node ! err::Status { io::println(show(r)); } None { } }
+  match p { r: shared view Node ! err::Status { io::println(show(r)); } None { } }
 }
 class Oops is Cloneable & Raisable { k: int; }
 impl Oops {
@@ -3306,12 +3306,12 @@ impl Oops {
 }
 fn bad(i: int) -> Node ! Oops { raise Oops(i); }
 fn errs() {
-  z: shared Node ! Oops = bad(6);
+  z: shared view Node ! Oops = bad(6);
   w = z.clone();
-  match w { n: shared Node { } ! o: view Oops { io::print(o.message() + " "); } }
-  match z { n: shared Node { } ! o: view Oops { io::println(o.message()); } }
+  match w { n: shared view Node { } ! o: view Oops { io::print(o.message() + " "); } }
+  match z { n: shared view Node { } ! o: view Oops { io::println(o.message()); } }
 }
-enum Ref { R(n: shared Node), Z }
+enum Ref { R(n: shared view Node), Z }
 fn fields() {
   h = H(mk(3));
   g = h.r.clone();
@@ -3356,7 +3356,7 @@ fn takeS(x: atomic Node ! D) -> int {
 fn takeM(x: mutex Node ! D) -> int {
   r = 0;
   match x {
-    n: mutex Node { lock n as v: inout { v.id += 1; r = v.id; } }
+    n: mutex Node { lock n as v: edit { v.id += 1; r = v.id; } }
     ! e: D { }
   }
   return r;
@@ -3398,7 +3398,7 @@ enum S { Full(f: mutex Node ! D), Empty }
 fn bump(m: mutex Node ! D) -> int {
   r = -1;
   match m {
-    v: mutex Node { lock v as n: inout { n.id += 1; r = n.id; } }
+    v: mutex Node { lock v as n: edit { n.id += 1; r = n.id; } }
     ! e: D { }
   }
   return r;
@@ -3487,7 +3487,7 @@ fn makeDE(i: int) -> Node ! D | E { return Node(i); }
 fn show(m: mutex Node ! D | E) {
   match m {
     v: mutex Node {
-      lock v as n: inout { n.id += 100; io::print(Str(n.id) + " "); }
+      lock v as n: edit { n.id += 100; io::print(Str(n.id) + " "); }
     }
     ! d: D { io::print(d.message() + " "); }
     e: _ { io::print(e.message() + " "); }
@@ -3511,7 +3511,7 @@ async fn rd(x: atomic Node ! E | D) -> int => read(move x);
 async fn bump(x: mutex Node ! D | E) -> int {
   r = 0;
   match x {
-    n: mutex Node { lock n as v: inout { v.id += 1; r = v.id; } }
+    n: mutex Node { lock n as v: edit { v.id += 1; r = v.id; } }
     e: view _ { }
   }
   return r;
@@ -3558,28 +3558,28 @@ fn main() -> int {
 
 TEST(ErrorResultCodeGen, ADestructuredOrBorrowedResultKeepsItsValuesForm) {
   // A destructuring stores a `shared` result's value in a `shared` result
-  // and a unique one in a `mutable` one; a `view` borrows a result held
-  // `shared` or `atomic`, and an `inout` a unique one (#494).  The
+  // and a unique one's in a unique one; a `view` borrows a result held
+  // `shared` or `atomic`, and an `edit` a unique one (#494).  The
   // `shared` object is never written, and each object dies once.
   EXPECT_EQ(run(R"pkn(class Node { id: int; }
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "D"; }
-fn r(s: shared Node) -> shared Node ! D { return s; }
+fn r(s: shared view Node) -> shared view Node ! D { return s; }
 fn make(i: int) -> Node ! D { return Node(i); }
 fn peek(x: view Node ! D) -> int {
   match x { n: view Node { return n.id; } ! e: D { return -1; } }
 }
-fn setTo(x: inout Node ! D, i: int) { x = make(i); }
+fn setTo(x: edit Node ! D, i: int) { x = make(i); }
 fn main() -> int {
-  let s: shared Node = Node(1);
-  a: shared Node ! D = make(0);
+  let s: shared view Node = Node(1);
+  a: shared view Node ! D = make(0);
   k = 0;
   let t = (r(s), 2);
   a, k = move t;
   b: Node ! D = make(0);
   let u = (make(3), 4);
   b, k = move u;
-  match b { n: inout Node { n.id += 10; } ! e: D { } }
+  match b { n: edit Node { n.id += 10; } ! e: D { } }
   io::print(Str(peek(b)) + " ");
   g: atomic Node ! D = make(5);
   setTo(b, 6);
@@ -3609,7 +3609,7 @@ fn idOf(x: atomic Node ! D) -> int {
 }
 async fn bump(x: mutex Node ! D) -> int {
   for i in 0..100 {
-    match x { n: mutex Node { lock n as v: inout { v.id += 1; } } ! e: D { } }
+    match x { n: mutex Node { lock n as v: edit { v.id += 1; } } ! e: D { } }
   }
   return 0;
 }
@@ -3724,31 +3724,31 @@ fn main() -> int {
 }
 
 TEST(ErrorResultCodeGen, AResultWithASharedValueAndAUniqueErrorMoves) {
-  // `shared Node ! Status` holds the error's message uniquely: it moves, out
-  // of a field and a tuple too, and each object dies once.
+  // `shared view Node ! Status` holds the error's message uniquely: it moves,
+  // out of a field and a tuple too, and each object dies once.
   EXPECT_EQ(run(R"pkn(import ::error as err;
 class Node { id: int; }
-struct H { r: shared Node ! err::Status; }
-fn show(r: shared Node ! err::Status) {
+struct H { r: shared view Node ! err::Status; }
+fn show(r: shared view Node ! err::Status) {
   match r {
-    n: shared Node { io::println(Str(n.id)); }
+    n: shared view Node { io::println(Str(n.id)); }
     ! e: view err::Status { io::println(e.message()); }
   }
 }
 fn take(h: H) { show(move h.r); }
-fn takeT(t: (shared Node ! err::Status, int)) {
+fn takeT(t: (shared view Node ! err::Status, int)) {
   a, _ = move t;
   show(move a);
 }
-fn fail() -> shared Node ! err::Status {
+fn fail() -> shared view Node ! err::Status {
   raise err::Status(err::Code::NotFound, "gone");
 }
 fn main() -> int {
-  x: shared Node ! err::Status = Node(1);
+  x: shared view Node ! err::Status = Node(1);
   show(move x);
   let h = H(Node(2));
   take(move h);
-  let t: (shared Node ! err::Status, int) = (Node(3), 0);
+  let t: (shared view Node ! err::Status, int) = (Node(3), 0);
   takeT(move t);
   take(H(fail()));
   return 0;
@@ -3759,7 +3759,7 @@ fn main() -> int {
 }
 
 TEST(ErrorResultCodeGen, AResultWithSeveralErrorsAndASharedValueIsCopied) {
-  // With several errors in any order, `shared Node ! D | E` copies as one
+  // With several errors in any order, `shared view Node ! D | E` copies as one
   // with one error does: into a parameter, a `mutex` one, an optional, a
   // field, a tuple's element, a capture, a clone and a `try` that widens,
   // its error side too; the caller's value stays.  One unique error among
@@ -3770,37 +3770,37 @@ struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "D"; }
 struct E is Raisable { code: int; }
 impl E { view fn message() -> Str => "E"; }
-struct H { r: shared Node ! E | D; }
-fn show(x: shared Node ! D | E) {
+struct H { r: shared view Node ! E | D; }
+fn show(x: shared view Node ! D | E) {
   match x {
-    n: shared Node { io::print(Str(n.id) + " "); }
+    n: shared view Node { io::print(Str(n.id) + " "); }
     ! d: D { io::print("D "); }
     e: _ { io::print("rest "); }
   }
 }
-fn take(x: shared Node ! D | E) { }
+fn take(x: shared view Node ! D | E) { }
 fn takeM(x: mutex Node ! E | D) { }
-fn takeO(o: (shared Node ! D | E)?) { }
+fn takeO(o: (shared view Node ! D | E)?) { }
 fn takeH(h: H) { }
-fn takeT(t: (shared Node ! D | E, int)) { }
-fn wide(x: shared Node ! D | E) -> shared Node ! E | err::Status | D {
+fn takeT(t: (shared view Node ! D | E, int)) { }
+fn wide(x: shared view Node ! D | E) -> shared view Node ! E | err::Status | D {
   let n = try x;
   return n;
 }
-fn fail() -> shared Node ! D | E { raise E(9); }
-fn showS(r: shared Node ! D | err::Status) {
+fn fail() -> shared view Node ! D | E { raise E(9); }
+fn showS(r: shared view Node ! D | err::Status) {
   match r {
-    n: shared Node { io::print(Str(n.id) + " "); }
+    n: shared view Node { io::print(Str(n.id) + " "); }
     ! e: view err::Status { io::print(e.message() + " "); }
     ! d: D { io::print("D "); }
   }
 }
-fn moveH(r: shared Node ! D | err::Status) { showS(move r); }
-fn gone() -> shared Node ! D | err::Status {
+fn moveH(r: shared view Node ! D | err::Status) { showS(move r); }
+fn gone() -> shared view Node ! D | err::Status {
   raise err::Status(err::Code::NotFound, "gone");
 }
 fn main() -> int {
-  x: shared Node ! D | E = Node(1);
+  x: shared view Node ! D | E = Node(1);
   take(x);
   show(x);
   m: mutex Node ! D | E = Node(2);
@@ -3809,26 +3809,26 @@ fn main() -> int {
     n: mutex Node { lock n as v: view { io::print(Str(v.id) + " "); } }
     e: view _ { }
   }
-  o: (shared Node ! E | D)? = Node(3);
+  o: (shared view Node ! E | D)? = Node(3);
   takeO(o);
-  match o { r: shared Node ! D | E { show(r); } None { io::print("None "); } }
+  match o { r: shared view Node ! D | E { show(r); } None { io::print("None "); } }
   let h = H(Node(4));
   takeH(h);
   show(h.r);
-  let t: (shared Node ! D | E, int) = (Node(5), 0);
+  let t: (shared view Node ! D | E, int) = (Node(5), 0);
   takeT(t);
   show(t.0);
   let c = fn() { take(x); };
   c();
   let y = x.clone();
   show(y);
-  match wide(x) { n: shared Node { io::print(Str(n.id) + " "); } e: _ { } }
+  match wide(x) { n: shared view Node { io::print(Str(n.id) + " "); } e: _ { } }
   show(x);
   let f = fail();
   take(f);
   show(f);
   showS(gone());
-  s: shared Node ! D | err::Status = Node(6);
+  s: shared view Node ! D | err::Status = Node(6);
   moveH(move s);
   io::println("");
   return 0;
@@ -3839,36 +3839,36 @@ fn main() -> int {
 }
 
 TEST(ErrorResultCodeGen, AQualifierOverAResultIsItsValues) {
-  // A `shared` result given to a generic function, inferred or written
-  // (`id<T>` with T = `shared K ! A | B`), an array of them returned and a
-  // variable's lone `shared`: the arms read the object the caller holds,
-  // and a `shared mutable` one is written through.  Each object dies once.
+  // A `shared view` result given to a generic function, inferred or written
+  // (`id<T>` with T = `shared view K ! A | B`), an array of them returned and a
+  // variable's lone `shared view`: the arms read the object the caller holds,
+  // and a `shared` one is written through.  Each object dies once.
   EXPECT_EQ(run(R"pkn(class K { v: int; }
-fn r(s: shared K, fail: bool) -> shared K ! A | B {
+fn r(s: shared view K, fail: bool) -> shared view K ! A | B {
   if fail { raise B(); }
   return s;
 }
-fn rm(s: shared mutable K) -> shared mutable K ! A { return s; }
+fn rm(s: shared K) -> shared K ! A { return s; }
 fn id<T>(x: T) -> T { return x; }
-fn many(s: shared K) -> [shared K ! A | B; 2] {
+fn many(s: shared view K) -> [shared view K ! A | B; 2] {
   return [r(s, False), r(s, True)];
 }
-fn show(x: shared K ! A | B) {
+fn show(x: shared view K ! A | B) {
   match x {
     k: view K { io::println("value " + Str(k.v)); }
     e: view _ { io::println("error " + e.message()); }
   }
 }
 fn main() -> int {
-  let s: shared K = K(1);
+  let s: shared view K = K(1);
   show(id(r(s, False)));
-  show(id<shared K ! A | B>(r(s, True)));
-  let w: shared mutable K = K(2);
+  show(id<shared view K ! A | B>(r(s, True)));
+  let w: shared K = K(2);
   match id(rm(w)) {
     k: K { k.v = 3; }
     ! e: A { }
   }
-  let y: shared = r(s, False);
+  let y: shared view = r(s, False);
   show(move y);
   let a = many(s);
   match a[1] {

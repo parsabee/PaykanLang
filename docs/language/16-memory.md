@@ -43,11 +43,11 @@ A value type has no identity beyond its bits: assigning one `int` to another pro
 independent values. A reference type has identity, and one owner: `q = move p` hands the
 object to `q`, and `p` cannot be read again, while `q = p` is an error
 ([Ownership transfers](#ownership-transfers)). Two names refer to the **same** object only
-when its reference is `shared` (or `shared mutable`, to change it): then assigning one variable
+when its reference is `shared view` (or `shared`, to change it): then assigning one variable
 to another makes both names refer to it, and a change through one is visible through the
 other. **A reference with one owner is written through**: through a plain `Point` the object's
 fields are assigned and its methods called, since no other name of the object sees the
-write. A `shared` reference is read only, and `shared mutable` buys back the writes
+write. A `shared view` reference is read only, and `shared` buys back the writes
 ([Objects are references](05-classes.md#objects-are-references);
 [Concurrency](19-concurrency.md) has the qualifiers in full).
 
@@ -59,7 +59,7 @@ b = 2;           // a is still 1
 p: Point = Point(1, 2);
 q = move p;      // the same object, now q's: p is gone
 
-s: shared mutable Point = Point(1, 2);
+s: shared Point = Point(1, 2);
 t = s;           // same object — both names share it
 s.x = 99;        // t.x is now 99 too
 ```
@@ -172,7 +172,7 @@ reference names it:
   until it returns or until it hands the reference on in turn. A `shared` argument the caller
   keeps alive for the whole call is lent instead, and the function takes a reference of its
   own to it only where it keeps it (see [Borrowed parameters](#borrowed-parameters)). A `view`
-  or `inout` parameter is a borrow: the caller keeps the object, and no count changes.
+  or `edit` parameter is a borrow: the caller keeps the object, and no count changes.
 - **Returning** transfers ownership of the result to the caller; `return x` of a local
   moves it.
 - **Storing into a field or array slot** takes the stored reference (moved, or a retained
@@ -224,7 +224,7 @@ import ::io;
 
 class Person {
   name: Str;
-  friend: shared mutable Person?;
+  friend: shared Person?;
 }
 
 impl Person {
@@ -232,8 +232,8 @@ impl Person {
 }
 
 fn main() -> int {
-  let a: shared mutable Person = Person("Ada");
-  let b: shared mutable Person = Person("Grace");
+  let a: shared Person = Person("Ada");
+  let b: shared Person = Person("Grace");
   a.friend = b;
   b.friend = a;          // a -> b -> a: a cycle
   io::println(a.name + " and " + b.name + " are friends");
@@ -256,15 +256,15 @@ PaykanLang has no cycle collector. The fix is a **weak reference**: a field (or 
 whose type is qualified `weak` is a `shared` reference that owns nothing. It refers to a
 shared object without counting as a reference to it, so it never keeps the object alive.
 Its type is an optional, because it reads as `None` once the object is gone. Make the back
-link weak and the cycle is no cycle at all; the people are `shared mutable`, so the link is
-`weak mutable`, the form that names a `shared mutable` object:
+link weak and the cycle is no cycle at all; the people are `shared`, so the link is
+`weak`, the form that names a `shared` object:
 
 ```pkn
 import ::io;
 
 class Person {
   name: Str;
-  friend: weak mutable Person?;
+  friend: weak Person?;
 }
 
 impl Person {
@@ -278,8 +278,8 @@ impl Person {
 }
 
 fn main() -> int {
-  let a: shared mutable Person = Person("Ada");
-  b: shared mutable Person = Person("Grace");
+  let a: shared Person = Person("Ada");
+  b: shared Person = Person("Grace");
   a.friend = b;
   b.friend = a;
   io::println(a.name + " and " + a.friendName() + " are friends");
@@ -306,8 +306,8 @@ children but not back, never form cycles and need no care.
 
 A closure is an object too, and its captures are its fields: a lambda that captures an object
 (a `shared` reference, since a capture is a copy) and is then stored in that object (`h.cb =
-fn() -> int { return h.n; };` with `h` a `shared mutable Holder`) forms a cycle like any other,
-and leaks the same way unless the capture is a `weak` variable (`me: weak mutable = h; h.cb =
+fn() -> int { return h.n; };` with `h` a `shared Holder`) forms a cycle like any other,
+and leaks the same way unless the capture is a `weak` variable (`me: weak = h; h.cb =
 fn() -> int { match me { ... } };`) or the field is overwritten before `h` goes out of
 scope.
 
@@ -318,15 +318,15 @@ object without being counted as one of its owners, so it never keeps the object 
 it reads as `None` once the object is gone. `weak` qualifies the type of a local or a class
 field, after the colon, in the two forms a shared object has:
 
-- `x: weak T?` names a `shared` object, and reads as a `shared T?`: the object is read
+- `x: weak view T?` names a `shared view` object, and reads as a `shared view T?`: the object is read
   through it;
-- `x: weak mutable T?` names a `shared mutable` object, and reads as a `shared mutable T?`: the object
+- `x: weak T?` names a `shared` object, and reads as a `shared T?`: the object
   is changed through it too.
 
 Its type is `T?` for a class `T` (a user class, `Str` or `Obj`). It may be left off a local
-declaration that has an initializer (`u: weak mutable = a;`), and a local with no initializer
-starts as `None` (`e: weak Node?;`). Here a tree's nodes are held `shared mutable`, by `main`
-and by their parents, and each child's back link to its parent is `weak mutable`, so the tree
+declaration that has an initializer (`u: weak = a;`), and a local with no initializer
+starts as `None` (`e: weak view Node?;`). Here a tree's nodes are held `shared`, by `main`
+and by their parents, and each child's back link to its parent is `weak`, so the tree
 holds no cycle:
 
 ```pkn
@@ -334,9 +334,9 @@ import ::io;
 
 class Node {
   name: Str;
-  parent: weak mutable Node?;   // a back link that does not own the parent
-  first: shared mutable Node?;
-  next: shared mutable Node?;
+  parent: weak Node?;   // a back link that does not own the parent
+  first: shared Node?;
+  next: shared Node?;
 }
 
 impl Node {
@@ -346,7 +346,7 @@ impl Node {
     self.first = None;
     self.next = None;
   }
-  shared fn add(child: shared mutable Node) {   // stores self: a 'shared fn'
+  shared fn add(child: shared Node) {   // stores self: a 'shared fn'
     child.parent = self;
     child.next = self.first;
     self.first = child;
@@ -360,16 +360,16 @@ impl Node {
 }
 
 fn main() -> int {
-  root: shared mutable Node = Node("root");
-  let a: shared mutable Node = Node("a");   // held by main and by root
+  root: shared Node = Node("root");
+  let a: shared Node = Node("a");   // held by main and by root
   root.add(a);
-  w: weak mutable Node? = root;   // reads as root while something holds it
-  u: weak mutable = a;            // inferred Node?
+  w: weak Node? = root;   // reads as root while something holds it
+  u: weak = a;            // inferred Node?
   io::println(a.path() + " " + Str(w == None));
   root = Node("other");       // the first root dies: it was held by nothing else
   io::println(a.path() + " " + Str(w == None));
   match u {
-    n: shared mutable Node { n.name = "b"; io::println(a.name); }   // the form
+    n: shared Node { n.name = "b"; io::println(a.name); }   // the form
     None { io::println("gone"); }
   }
   return 0;
@@ -385,41 +385,40 @@ b
 ```
 
 Reading a weak variable or field gives the object while it is alive and `None` once it has
-been destroyed, as the optional of its form: a `weak` one reads as a `shared T?`, a `weak
-mutable` one as a `shared mutable T?`. The value read is an ordinary optional of that form,
+been destroyed, as the optional of its form: a `weak view` one reads as a `shared view T?`, a `weak` one as a `shared T?`. The value read is an ordinary optional of that form,
 matched with `match`, compared with `== None`, passed (to a `view` parameter or one of that
 form), returned, or stored in a strong variable or field, which then keeps the object
-alive. The `T` a `match` arm binds from it has the same form: through a `weak mutable`
-reference the object is changed (`n.name = "b"` above), and through a `weak` one it is only
-read (`'n' is immutable (a 'shared Node'; write 'shared mutable Node' to change it); cannot
+alive. The `T` a `match` arm binds from it has the same form: through a `weak`
+reference the object is changed (`n.name = "b"` above), and through a `weak view` one it is only
+read (`'n' is immutable (a 'shared view Node'; write 'shared Node' to change it); cannot
 assign to its field 'name'`).
 
 Storing makes a weak variable or field refer to an object without retaining it, and
 assigning `None` makes it refer to nothing. A destructuring stores in one too, and declares
-one as a target: `w: weak Node?, k = (a, 1);`, or `w: weak, k = (a, 1);` with the type the
+one as a target: `w: weak view Node?, k = (a, 1);`, or `w: weak view, k = (a, 1);` with the type the
 element's. What is stored has exactly the weak reference's
-form: a `shared T` (or `shared T?`) in a `weak` one, a `shared mutable T` in a `weak mutable` one,
+form: a `shared view T` (or `shared view T?`) in a `weak view` one, a `shared T` in a `weak` one,
 and `None` in either. Anything else is an error, and so is passing it to the parameter of a
 generated `__init__` that fills a weak field:
 
 ```pkn
 class Node {
   name: Str;
-  next: shared mutable Node?;
-  tail: weak mutable Node?;
+  next: shared Node?;
+  tail: weak Node?;
 }
 
 impl Node {
-  fn link(n: shared mutable Node) { n.tail = self; }
+  fn link(n: shared Node) { n.tail = self; }
 }
 
 fn main() -> int {
   let a = Node("a", None, None);
-  let b: shared = Node("b", None, None);
-  let c: shared mutable = Node("c", None, None);
+  let b: shared view = Node("b", None, None);
+  let c: shared = Node("c", None, None);
   c.tail = a;
   c.tail = b;
-  w: weak = c;
+  w: weak view = c;
   let d = Node("d", None, b);
   return 0;
 }
@@ -428,30 +427,30 @@ fn main() -> int {
 Error:
 
 ```
-cannot store 'self' (a 'Node') in field 'tail', a 'weak mutable Node?': a 'weak mutable' reference names a 'shared mutable' object; a 'shared fn' has a 'shared mutable' 'self'
-cannot store 'a' (a 'Node') in field 'tail', a 'weak mutable Node?': a 'weak mutable' reference names a 'shared mutable' object; declare 'a' 'shared mutable Node'
-cannot store 'b' (a 'shared Node') in field 'tail', a 'weak mutable Node?': a 'weak mutable' reference names a 'shared mutable' object
-cannot store 'c' (a 'shared mutable Node') in variable 'w', a 'weak Node?': a 'weak' reference names a 'shared' object
-cannot pass 'b' (a 'shared Node') to parameter 'tail' of 'Node', a 'weak mutable' field's: a 'weak mutable' reference names a 'shared mutable' object
+cannot store 'self' (a 'Node') in field 'tail', a 'weak Node?': a 'weak' reference names a 'shared' object; a 'shared fn' has a 'shared' 'self'
+cannot store 'a' (a 'Node') in field 'tail', a 'weak Node?': a 'weak' reference names a 'shared' object; declare 'a' 'shared Node'
+cannot store 'b' (a 'shared view Node') in field 'tail', a 'weak Node?': a 'weak' reference names a 'shared' object
+cannot store 'c' (a 'shared Node') in variable 'w', a 'weak view Node?': a 'weak view' reference names a 'shared view' object
+cannot pass 'b' (a 'shared view Node') to parameter 'tail' of 'Node', a 'weak' field's: a 'weak' reference names a 'shared' object
 ```
 
 So **a unique object is never weakly referenced**. It has one reference, its owner's, and
 unique references form a tree, which has no cycle to break; a weak reference to one would be
 a second name for an object its owner believes it alone holds. A weak reference names an
 object that already has several owners, and a back link needs its object shared: the
-nodes of a tree held `shared mutable`, as above, and a method that stores `self` in a weak
+nodes of a tree held `shared`, as above, and a method that stores `self` in a weak
 field declared with a shared `self`. A plain method borrows a unique receiver, so its
-`self` cannot be stored (`link` above); a `shared fn`, whose `self` is `shared mutable`, stores
-it in a `weak mutable` field or local (`add` above), and a `shared view fn`, whose `self` is
-`shared`, in a `weak` one. Each is called on a receiver held in exactly that form, or on a
+`self` cannot be stored (`link` above); a `shared fn`, whose `self` is `shared`, stores
+it in a `weak` field or local (`add` above), and a `shared view fn`, whose `self` is
+`shared view`, in a `weak view` one. Each is called on a receiver held in exactly that form, or on a
 temporary ([Methods that hand on self](05-classes.md#methods-that-hand-on-self-shared-fn)).
-A store takes nothing from the object's owners: `u: weak mutable = a;` above, and `child.parent
+A store takes nothing from the object's owners: `u: weak = a;` above, and `child.parent
 = self` in `add`, leave `a` and `self` as they were.
 
-A `weak` local written without a type takes the class of its initializer (`u: weak mutable =
-a;` above is a `Node?`) and the form written, `weak` or `weak mutable`. `None` has no class:
-`a: weak = None;` is an error (`cannot infer the class of weak local 'a' from None; write
-'a: weak T? = None'`), and `a: weak Node? = None;` starts it as nothing.
+A `weak` local written without a type takes the class of its initializer (`u: weak =
+a;` above is a `Node?`) and the form written, `weak` or `weak view`. `None` has no class:
+`a: weak view = None;` is an error (`cannot infer the class of weak local 'a' from None; write
+'a: weak view T? = None'`), and `a: weak view Node? = None;` starts it as nothing.
 
 A lambda that captures a `weak` variable captures it weakly, so a closure can refer to the
 object that stores it without forming a cycle (see
@@ -459,14 +458,14 @@ object that stores it without forming a cycle (see
 however deeply nested: a closure that an outer closure returns (`let outer = fn() -> () ->
 Str { return fn() -> Str => if me == None then "gone" else "alive"; };`) holds the object
 weakly too, and reads `None` once it is gone. Inside the lambda the captured variable is
-read-only, as any capture is; the object a `weak mutable` capture reads is changed through it as
-through any `shared mutable` reference.
+read-only, as any capture is; the object a `weak` capture reads is changed through it as
+through any `shared` reference.
 
 A weak reference is not a place a strong reference could be written to, so it cannot be
-passed to an `inout` parameter, named by an `inout` local, or bound by an `inout` match arm
-(`'w' is a 'weak' reference and cannot be passed to 'inout' parameter 'n'`). It can be
-`view`ed, since a view only reads it. `weak` takes `mutable` and nothing else (`'weak' takes
-'mutable' or nothing: 'weak Node?' names a 'shared' object, 'weak mutable Node?' a 'shared mutable'
+passed to an `edit` parameter, named by an `edit` local, or bound by an `edit` match arm
+(`'w' is a 'weak' reference and cannot be passed to 'edit' parameter 'n'`). It can be
+`view`ed, since a view only reads it. `weak` takes `view` and nothing else (`'weak' takes
+'view' or nothing: 'weak Node?' names a 'shared' object, 'weak view Node?' a 'shared view'
 one`), and a weak local is never `let` (`a 'weak' local cannot be 'let': ...`): it is
 assigned as what it names changes. For now `weak` applies to locals and class fields: not
 to struct fields, tuple or array elements, parameters or results. The spelling of earlier
@@ -482,11 +481,10 @@ returned (`'n' is a 'view' local; it cannot be returned`) or captured by a funct
 a 'weak' local of a 'view'; a function cannot capture a borrow`). It may be assigned another
 `view`. That is how a `view fn` walks a chain of shared objects reached from `self` without
 copying a reference out of the view (a plain local could not hold one): with `head` and each
-node's `next` a `shared mutable` field, `cur: weak mutable = self.head;` then `match cur { n:
+node's `next` a `shared` field, `cur: weak = self.head;` then `match cur { n:
 view Node { ...; cur = n.next; } None { } }`. A method that may change `self` walks one the same way and
 returns what it finds, since there `self` is not a `view`. The standard library's
-[`LinkedList`](../stdlib/collections.md#linkedlist) is such a chain: its nodes are `shared
-mutable`, each owning the next and reaching the one before it by a `weak mutable` reference.
+[`LinkedList`](../stdlib/collections.md#linkedlist) is such a chain: its nodes are `shared`, each owning the next and reaching the one before it by a `weak` reference.
 
 The object's memory is kept, empty, while `weak` references to it remain (its own references
 are released when it is destroyed), and freed with the last of them — so a program that drops
@@ -498,7 +496,7 @@ Every value has an owner: the variable, parameter, field or element that holds i
 is **Copyable** or **move-only**, and which it is decides what reading it from one place into
 another does.
 
-- **Copyable** values copy freely: numbers, `bool`, `char`, `shared T` and `shared mutable T`
+- **Copyable** values copy freely: numbers, `bool`, `char`, `shared view T` and `shared T`
   references (a copy is another owner of the same object, and is counted), `atomic` and
   `mutex` handles of an object, function values (a copy shares the closure and
   counts it; one with no captures is just a function's address), and a struct, a tuple, a
@@ -522,10 +520,10 @@ an **owning slot**, a variable's initialisation or assignment, a plain (by-value
 - `x.clone()`, a new value, when the type is [Cloneable](06-traits.md#cloneable): a `Str`,
   an `atomic` cell (a new cell holding what it holds now), an aggregate of Cloneable parts,
   a class declared Cloneable (`class Node is Cloneable`).
-- A borrow instead of an owning slot: a `view` parameter, which only reads, or an `inout`
+- A borrow instead of an owning slot: a `view` parameter, which only reads, or an `edit`
   one, which changes the caller's storage in place
-  ([Parameter modes](03-functions.md#parameter-modes-view-and-inout)).
-- `shared`: a reference declared `shared` (or `shared mutable`) from the start is Copyable, for
+  ([Parameter modes](03-functions.md#parameter-modes-view-and-edit)).
+- `shared`: a reference declared `shared` (or `shared view`) from the start is Copyable, for
   a program in which several names hold one object.
 
 Anything else is an error that names the ways out, for a variable, a value holding a
@@ -597,7 +595,7 @@ fn main() -> int {
   let b = move a;                    // b owns the node; a is gone
   let c = b.clone();                 // a second node, with a name of its own
   io::println(show(b) + " " + keep(move c));
-  let s: shared Node = make("s");
+  let s: shared view Node = make("s");
   let t = s;                         // shared: two owners of one node
   io::println(show(s) + " " + s.name + t.name);
   return 0;
@@ -644,8 +642,8 @@ the elements already made of a literal it is in). There is no unwinding: an erro
 through the function's ordinary exit.
 
 A literal's element takes its slot's form, or with none its own `shared` one: `(1, s)` with
-`s` a `shared Node` is an `(int, shared Node)` and `[s; 3]` a `[shared Node; 3]`, while into
-a `Node` element it is `cannot store a 'shared Node' in an element of the tuple, a unique
+`s` a `shared view Node` is an `(int, shared view Node)` and `[s; 3]` a `[shared view Node; 3]`, while into
+a `Node` element it is `cannot store a 'shared view Node' in an element of the tuple, a unique
 reference: a 'shared' reference is stored only as 'shared'`. A frozen object
 goes in a struct's field, not an element, while a cell goes in either ([Qualifiers in a
 type](19-concurrency.md#qualifiers-in-a-type)).
@@ -660,9 +658,9 @@ as mem;`):
 - `mem::take(slot)`, for a `T?` slot, returns what it holds and leaves `None`;
 - `mem::swap(a, b)` exchanges the values of two places.
 
-Each takes its places as `inout` parameters, so a field is one of an object its owner
-writes through, or of a `shared mutable` one, and a variable is one that is not `let`. An array
-element cannot be passed to an `inout` parameter yet, so these do not reach one: an element
+Each takes its places as `edit` parameters, so a field is one of an object its owner
+writes through, or of a `shared` one, and a variable is one that is not `let`. An array
+element cannot be passed to an `edit` parameter yet, so these do not reach one: an element
 of a fixed-size array is assigned, and copied out with `clone()`.
 
 ```pkn
@@ -707,8 +705,8 @@ On a variable, a parameter or a field, a `match` arm that binds a move-only part
 it binds: `n: view Node` borrows the subject, which keeps the object, and the binding reads
 it and is passed to `view` parameters, but is not stored, moved, returned or written
 through (`'n' is a 'match' binding, a borrow of 'x' ('match move x' binds what it owns); it
-cannot be stored, only read or passed to a 'view' parameter`); an `n: inout Node` arm writes
-through to the subject; and on a `shared` subject `n: shared Node` copies the reference.
+cannot be stored, only read or passed to a 'view' parameter`); an `n: edit Node` arm writes
+through to the subject; and on a `shared` subject `n: shared view Node` copies the reference.
 The bare `n: Node` owns what it binds, so it takes a subject the `match` takes:
 `match move x { n: Node { ... } }` moves `x`, and the binding of a temporary
 (`match find() { ... }`) is owned, as a local is. A Copyable part is copied whatever the
@@ -738,10 +736,10 @@ class Node {
 }
 
 class Watcher {
-  target: weak Node?;
+  target: weak view Node?;
 }
 
-fn consume(n: shared Node) -> Str {
+fn consume(n: shared view Node) -> Str {
   return n.name.clone();
 }
 
@@ -753,7 +751,7 @@ fn report(w: view Watcher) {
 }
 
 fn main() -> int {
-  let n: shared = Node("first");
+  let n: shared view = Node("first");
   let w = Watcher(n);
   report(w);
   io::println(consume(move n));   // the move: consume holds the only reference
@@ -826,9 +824,9 @@ of a reference (the one an assignment replaces, say) while it uses an object it 
 reference to: a field's value reached through another variable, or anything reached through
 `self`. Where one branch of an `if` or one arm of a `match` hands the variable on and
 another does not, the other releases it when its scope ends. A copy of the variable while a
-`weak` local made from it (`u: weak = n;`, or `u: weak = if c then n else m;`, made from
+`weak` local made from it (`u: weak view = n;`, or `u: weak view = if c then n else m;`, made from
 either) is in scope stays a copy, whether or not that local is read again, so the local reads
-the object until the variable's scope ends. `self`, `inout`
+the object until the variable's scope ends. `self`, `edit`
 parameters and locals, fields, array elements and the members of a tuple or struct, and
 `view` parameters and variables, are never transferred, and a lambda's captures are always
 copies. The compiler's `--stats` option counts the transfers it made ([docs/pir.md
@@ -860,18 +858,18 @@ class Node {
 }
 
 class List {
-  head: shared mutable Node?;
+  head: shared Node?;
 }
 
-fn clear(l: shared mutable List) -> int {
+fn clear(l: shared List) -> int {
   l.head = None;
   return 0;
 }
 
 fn main() -> int {
-  let l: shared mutable List = List(Node("first"));
+  let l: shared List = List(Node("first"));
   match l.head {
-    n: shared mutable Node {
+    n: shared Node {
       let k = clear(l);
       io::println(n.name + " " + Str(k));   // n lives until the match ends
     }
@@ -904,7 +902,7 @@ passes it on: neither the caller nor the function retains it, and the function d
 release it. Where the function keeps it (stores it in a field or a variable, returns it), it
 retains it there, so the place it is kept in has a reference of its own. Which way an
 argument goes is decided at each call; nothing in the function's declaration says it. A
-`view` or `inout` parameter is a borrow by its declaration: it owns nothing, and costs no
+`view` or `edit` parameter is a borrow by its declaration: it owns nothing, and costs no
 count either way.
 
 ```pkn
@@ -915,7 +913,7 @@ class Node {
 }
 
 class Watcher {
-  target: weak Node?;
+  target: weak view Node?;
 }
 
 fn state(w: view Watcher) -> Str {
@@ -926,26 +924,26 @@ fn state(w: view Watcher) -> Str {
 }
 
 // Only reads its parameter: lent, its count never changes.
-fn show(n: shared Node) {
+fn show(n: shared view Node) {
   io::println(n.name);
 }
 
 class Holder {
-  n: shared Node?;
+  n: shared view Node?;
 }
 
 // Keeps its parameter: the field takes a reference of its own.
-fn keep(h: inout Holder, n: shared Node) {
+fn keep(h: edit Holder, n: shared view Node) {
   h.n = n;
 }
 
 // Given its parameter by 'move': handed over, it dies when consume returns.
-fn consume(n: shared Node) {
+fn consume(n: shared view Node) {
   io::println(n.name);
 }
 
 fn main() -> int {
-  let a: shared Node = Node("a");
+  let a: shared view Node = Node("a");
   let w = Watcher(a);
   show(a);                    // lent: main reads a again below
   h = Holder(None);
@@ -953,7 +951,7 @@ fn main() -> int {
   h.n = None;
   io::println("after the field let go: " + state(w));
   show(a);
-  let b: shared = Node("b");
+  let b: shared view = Node("b");
   let v = Watcher(b);
   consume(move b);            // handed over: b dies in consume
   io::println("after consume: " + state(v));
@@ -971,7 +969,7 @@ b
 after consume: gone
 ```
 
-A function that assigns its parameter (`n = Node("b")`, `s += "!"`, passing it to an `inout`
+A function that assigns its parameter (`n = Node("b")`, `s += "!"`, passing it to an `edit`
 parameter) owns it from its start instead, as every function did before: then the parameter
 is its own variable. Nothing else changes: an object is destroyed at the same point whether
 it is lent or not, a `weak` reference reads what it would, and the program frees the same
@@ -982,11 +980,11 @@ objects. `--stats` counts the arguments lent and the parameters
 
 `Str` is a heap, reference-counted class. String literals and the results of `+` concatenation
 are reference-counted objects like any other, and a `Str` is move-only as every unique object
-is: it is handed on by `move`, copied by `s.clone()` (a new string) or shared as a `shared
+is: it is handed on by `move`, copied by `s.clone()` (a new string) or shared as a `shared view
 Str`. A string is an object, so its owner writes
 through it: `concat` appends to it in place, where `s + "b"` reads `s` and makes a new
-string. A `shared Str` is read only (`'s' is immutable (a 'shared Str'; write 'shared
-mutable Str' to change it); 'concat' is not a 'view fn'`).
+string. A `shared view Str` is read only (`'s' is immutable (a 'shared view Str'; write 'shared
+Str' to change it); 'concat' is not a 'view fn'`).
 
 An array `[T; n]` is a value, not an object: it has no box and no count of its own, and lives
 where its variable or field does, inline in the stack frame, in the object or in the value
@@ -1000,7 +998,7 @@ holding it (a struct, a tuple, an optional). How it treats its
   all its elements when its variable goes out of scope or the object holding it is destroyed.
 
 Assigning an array, or passing it to a plain parameter, copies it when its elements are
-Copyable: a copy of an array of `shared` references (`[shared Node; 4]`), or of structs
+Copyable: a copy of an array of `shared` references (`[shared view Node; 4]`), or of structs
 holding them, retains each one's object, which the two arrays then share
 ([Qualifiers in a type](19-concurrency.md#qualifiers-in-a-type)). An array of move-only
 elements is moved instead, its references with it, and copied only by `clone()`
@@ -1012,7 +1010,7 @@ element that holds it. A tuple of value types (`(int, float)`) allocates nothing
 element (`Str`, a class, `Node?`) is a reference to the object, which the tuple holds. A
 tuple of Copyable elements is copied (an assignment, a plain parameter, a result, an array
 element), and each copy retains the `shared` references it and its structs hold once more
-(`(int, shared Node)`); one holding a move-only element moves, its references with it, and
+(`(int, shared view Node)`); one holding a move-only element moves, its references with it, and
 the variable it leaves releases none.
 A variable's references are released when it goes out of scope, a field's when its object
 is destroyed, an array element's with its array (see
@@ -1035,12 +1033,12 @@ with its ways out times the references its values' types can hold.
 
 An array, a tuple, a struct or a tagged union is passed by address: the callee copies a plain
 parameter when the call starts, and reads a `view` parameter where it is. So a call with an
-argument that may write that storage after it is read (`f(p, bump(p))` with `bump(p: inout
+argument that may write that storage after it is read (`f(p, bump(p))` with `bump(p: edit
 Point)`, `f(c.p, reset(c))` with `reset` storing into `c.p`) gives the callee a copy the caller
 takes where the argument is evaluated, its references retained and released after the call,
 as `==` does with its left operand: the value passed or compared is the one read
 ([Evaluation order](02-basics.md#evaluation-order)). For a `view` parameter, a slice and the
-receiver of a struct's `view fn`, a later `inout` argument or method that may change it
+receiver of a struct's `view fn`, a later `edit` argument or method that may change it
 naming that storage is an error instead ([Exclusivity](03-functions.md#exclusivity)), so
 their copies are taken for a write through an object or a function value. A slice parameter
 passed on to another names its caller's array, and is copied the same way when a later
@@ -1105,14 +1103,13 @@ describes which references may cross a thread.
 - You never write `free`, and you cannot double-free or use-after-free a value through ordinary
   language constructs — ownership is tracked by the compiler.
 - A move-only value has one owner. It is never copied behind your back: it moves by `move`
-  (and by a `return`), is copied only by `clone()`, and is lent to `view` and `inout`
+  (and by a `return`), is copied only by `clone()`, and is lent to `view` and `edit`
   parameters; several names hold one object only when its reference is `shared`, so a change
   through one name is seen through another only then.
 - A reference keeps its object alive for exactly as long as it is reachable.
 - A reference with one owner writes through: through a plain `T` the object's fields are
-  assigned, its methods called and it is passed to an `inout` parameter, and no other name
-  of the object sees any of it.  A `shared` reference reads the object, and `shared
-  mutable` writes through it, so a change several names see is written as one
+  assigned, its methods called and it is passed to an `edit` parameter, and no other name
+  of the object sees any of it.  A `shared view` reference reads the object, and `shared` writes through it, so a change several names see is written as one
   ([Objects are references](05-classes.md#objects-are-references)).
 - `destroy` runs automatically and releases everything an object owns, transitively.
 - A `weak` reference never keeps an object alive and never dangles: it reads as `None` once
@@ -1122,11 +1119,11 @@ describes which references may cross a thread.
   reference. A `memory::Buffer` reports it instead, as `OutOfMemory`
   ([::memory](../stdlib/memory.md)).
 - A borrowed result never outlives what it names. A `-> view T` result is held by its caller,
-  and an `-> inout T` result can only point into storage its caller keeps alive while the
-  result is used: `self`, or what an `inout` parameter names and the object a reference held
+  and an `-> edit T` result can only point into storage its caller keeps alive while the
+  result is used: `self`, or what an `edit` parameter names and the object a reference held
   there refers to. One in a separate object, reached through a field of another (`return
   self.c.k;`), is a compile error
-  ([Where an `inout` result can point](03-functions.md#where-an-inout-result-can-point)).
+  ([Where an `edit` result can point](03-functions.md#where-an-edit-result-can-point)).
 
 The two things the model does **not** do for you today are collecting reference cycles (break
 them with `weak`) and making reference counting safe across threads — both are known and on

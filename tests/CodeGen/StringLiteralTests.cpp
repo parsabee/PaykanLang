@@ -57,7 +57,7 @@ fn @main() -> i64 {
 
 // A change in place is its owner's alone, through every kind of place a
 // `Str` is held in: the literal reads the same at its next evaluation (each
-// is evaluated twice here), because a string that gains `mutable` by `move`, or
+// is evaluated twice here), because a string that is moved to a new owner, or
 // is stored in a field or an element, is one of its own from there on.
 TEST(StringLiterals, AChangeInPlaceIsItsOwnersAlone) {
   LeakGuard g;
@@ -67,12 +67,12 @@ class C { name: Str; }
 class D { p: P; t: (Str, int); }
 fn lit() -> Str { return "lit"; }
 fn litMutable() -> Str { let a = "tmp"; return move a; }
-fn grow(s: inout Str) { s.concat("+"); }
+fn grow(s: edit Str) { s.concat("+"); }
 fn own(s: Str) -> Str { s.concat("~"); return move s; }
 fn main() -> int {
   for round in 0..2 {
     let a = "abc";
-    b = move a;              // gains mutable by move
+    b = move a;              // a new owner by move
     b.concat("!");
     u = ("tup", 1);               // an element is written as its variable is
     u.0.concat("?");
@@ -91,7 +91,7 @@ fn main() -> int {
     let y = own("own");
     z = litMutable();
     z.concat("@");
-    fresh: Str = "new";       // a literal in a `mutable` slot is a new string
+    fresh: Str = "new";       // a literal in a writable slot is a new string
     fresh.concat(".");
     io::println(b + " " + u.0 + " " + p.name + " " + c.name + " " + d.p.name + " " + d.t.0 + " " + x + " " + arr[0] + arr[1] + " " + y + " " + z + " " + fresh);
   }
@@ -115,30 +115,30 @@ TEST(StringLiterals, ASharedStringIsItsHoldersOwn) {
   auto r = compileAndRun(R"pkn(import ::io;
 class Box<T> { v: T; }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
-class K { name: shared mutable Str; }
-struct S { name: shared mutable Str; n: int; }
+class K { name: shared Str; }
+struct S { name: shared Str; n: int; }
 fn lit() -> Str { return "lit"; }
-fn made() -> shared mutable Str { return "ret"; }
-fn madeVia() -> shared mutable Str { let a = "via"; return move a; }
-fn take(s: shared mutable Str) -> shared mutable Str { s.concat("+"); return s; }
+fn made() -> shared Str { return "ret"; }
+fn madeVia() -> shared Str { let a = "via"; return move a; }
+fn take(s: shared Str) -> shared Str { s.concat("+"); return s; }
 fn pick(c: bool) -> Str { return if c then "yes" else "no"; }
 fn main() -> int {
   for round in 0..2 {
-    let t1: (shared mutable Str, int) = ("tup", 1);
+    let t1: (shared Str, int) = ("tup", 1);
     let u1 = t1; t1.0.concat("!");
-    let a1: [shared mutable Str; 2] = ["e0", "e1"];
+    let a1: [shared Str; 2] = ["e0", "e1"];
     let b1 = a1; a1[0].concat("!");
     let k = K("field"); let kn = k.name; k.name.concat("!");
     let s = S("sfield", 1); let s2 = s; s.name.concat("!");
-    let o: shared mutable Str? = "opt";
+    let o: shared Str? = "opt";
     let o2 = o;
-    match o { x: inout Str { x.concat("!"); } _ {} }
-    let g = Box<shared mutable Str>("gen"); let gv = g.v; g.v.concat("!");
+    match o { x: edit Str { x.concat("!"); } _ {} }
+    let g = Box<shared Str>("gen"); let gv = g.v; g.v.concat("!");
     let r = made(); let r2 = r; r.concat("!");
     let v = madeVia(); let v2 = v; v.concat("!");
     let p = take("arg");
-    let q: shared mutable Str = pick(round == 0); let q2 = q; q.concat("!");
-    w: shared mutable Str = "first"; let w2 = w; w = "second"; let w3 = w; w.concat("!");
+    let q: shared Str = pick(round == 0); let q2 = q; q.concat("!");
+    w: shared Str = "first"; let w2 = w; w = "second"; let w3 = w; w.concat("!");
     io::println(u1.0 + " " + b1[0] + " " + kn + " " + s2.name + " " + o2.toString() + " " + gv + " " + r2 + " " + v2 + " " + p + " " + q2 + " " + w2 + " " + w3);
   }
   io::println(lit() + " " + pick(True) + " " + pick(False));
@@ -161,16 +161,16 @@ fn main() -> int {
 TEST(StringLiterals, AWeakReferenceSeesASharedStringGo) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
-class Holder { s: shared Str?; }
+class Holder { s: shared view Str?; }
 fn name() -> Str { return "named"; }
 fn main() -> int {
   h = Holder("held");
-  w: weak = h.s;
+  w: weak view = h.s;
   let before = if w == None then "gone" else "there";
   h.s = None;
   let after = if w == None then "gone" else "there";
-  let moved: shared Str = name();
-  v: weak = moved;
+  let moved: shared view Str = name();
+  v: weak view = moved;
   io::println(before + " " + after + " " + (if v == None then "gone" else "there"));
   return 0;
 }
@@ -186,7 +186,7 @@ fn main() -> int {
 // made to; an argument may replace the receiver's place; a receiver's chain
 // is evaluated once and leaks nothing; a temporary receiver, and a literal
 // in a conditional one, is changed as a string of its own; and a string
-// that a native function, an `inout` binding or a payload stores is one.
+// that a native function, an `edit` binding or a payload stores is one.
 TEST(StringLiterals, NothingTellsALiteralsStringFromAnother) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
@@ -199,13 +199,13 @@ impl C {
 }
 class D { c: C; }
 fn lit() -> Str { return "lit"; }
-fn grow(s: inout Str) -> Str { s.concat("+"); return "|"; }
-fn repl(s: inout Str) -> Str { s = "replaced-by-the-argument-" + Str(2); return "+arg"; }
-fn set(s: inout Str, v: Str) { s = move v; }
-fn keep(t: inout (Str, int)) -> Str { return "+arg"; }
+fn grow(s: edit Str) -> Str { s.concat("+"); return "|"; }
+fn repl(s: edit Str) -> Str { s = "replaced-by-the-argument-" + Str(2); return "+arg"; }
+fn set(s: edit Str, v: Str) { s = move v; }
+fn keep(t: edit (Str, int)) -> Str { return "+arg"; }
 fn make(n: int) -> C { return C(lit()); }
 fn pair() -> (Str, int) { return (lit(), 1); }
-fn next(n: inout int) -> int { n = n + 1; return 0; }
+fn next(n: edit int) -> int { n = n + 1; return 0; }
 fn main() -> int {
   for round in 0..2 {
     // an earlier read of a place names the string a later change is made to
@@ -237,7 +237,7 @@ fn main() -> int {
     (if round == 0 then objs[next(n)].name else "other").concat("!");
     (if round == 0 then s else r).concat("~");
     io::println(objs[0].name + " " + s + " " + r + " " + Str(n));
-    // through natives, an `inout` binding and a payload
+    // through natives, an `edit` binding and a payload
     x: Str = lit();
     let old = mem::replace(x, "new");
     x.concat("!");
@@ -247,7 +247,7 @@ fn main() -> int {
     set(x, "set");
     x.concat("$");
     m = Maybe::Just("just");
-    match m { j: inout Just { j.text.concat("%"); } _ {} }
+    match m { j: edit Just { j.text.concat("%"); } _ {} }
     shown: Str = "nothing";
     match m { j: view Just { shown = j.text.clone(); } _ {} }
     io::println(old + " " + x + " " + y + " " + shown);
@@ -267,22 +267,22 @@ fn main() -> int {
   g.expectNoLeaks("NothingTellsALiteralsStringFromAnother");
 }
 
-// A `mutable` parameter is the function's own string whoever calls it (#363):
+// A by-value parameter is the function's own string whoever calls it (#363):
 // a function value's type and an overridden method's signature do not say
-// `mutable`, and a method named `equals` is lent its argument, so the callers
-// cannot all make it one.  The second review's findings.
+// how the body uses it, and a method named `equals` is lent its argument, so
+// the callers cannot all make it one.  The second review's findings.
 TEST(StringLiterals, AMutableParameterIsItsFunctionsOwn) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
 struct S { n: int; }
 impl S {
   view fn check(s: Str) -> bool { s.concat("!"); io::println(s); return True; }
-  view fn same(s: shared mutable Str) -> bool { s.concat("="); io::println(s); return True; }
+  view fn same(s: shared Str) -> bool { s.concat("="); io::println(s); return True; }
 }
 class K {
   n: int;
   view fn equals(other: Obj) -> bool {
-    match other { s: inout Str { s.concat("!"); io::println(s); } _ {} }
+    match other { s: edit Str { s.concat("!"); io::println(s); } _ {} }
     return True;
   }
 }
@@ -296,7 +296,7 @@ fn app(s: Str) -> Str { s.concat("!"); return move s; }
 fn apply(f: (Str) -> Str, s: Str) -> Str { return f(move s); }
 fn twice<T>(f: (T) -> T, x: T) -> T { return f(f(move x)); }
 fn opt(o: Obj?) -> Str {
-  match o { s: inout Str { s.concat("?"); return s.clone(); } _ {} }
+  match o { s: edit Str { s.concat("?"); return s.clone(); } _ {} }
   return "none";
 }
 async fn later(s: Str) -> Str { s.concat("@"); return move s; }
@@ -312,7 +312,7 @@ fn main() -> int {
     io::println(f("f") + f(lit()) + g("g") + g(lit()) + apply(app, "p") +
                 apply(g, lit()) + o.f("o") + fs[round]("e") + m("m") +
                 twice(app, "t"));
-    // an override that adds `mutable`, called through its base
+    // an override that writes its parameter, called through its base
     b: B = D();
     io::println(b.take("b") + b.take(lit()));
     // a struct's method and a class's `equals`, which is lent its argument
@@ -375,33 +375,33 @@ fn objOf() -> Obj { return "obj"; }
 fn st(w: bool) -> Str { return if w then "gone" else "there"; }
 fn g(o: Obj) -> Str {
   p: Obj = move o;
-  match p { s: inout Str { s.concat("?"); return s.clone(); } _ {} }
+  match p { s: edit Str { s.concat("?"); return s.clone(); } _ {} }
   return "d";
 }
 fn main() -> int {
   for round in 0..2 {
     let o: Obj = "lit";
     p: Obj = move o;
-    match p { s: inout Str { s.concat("!"); } _ {} }
+    match p { s: edit Str { s.concat("!"); } _ {} }
     q: Obj = objOf();
-    match q { s: inout Str { s.concat("1"); } _ {} }
+    match q { s: edit Str { s.concat("1"); } _ {} }
     let o2: Obj = lit();
     h = H(move o2);
-    match h.o { s: inout Str { s.concat("2"); } _ {} }
+    match h.o { s: edit Str { s.concat("2"); } _ {} }
     let o3: Obj = lit();
-    let a: shared mutable Obj = move o3;
+    let a: shared Obj = move o3;
     let b = a;
-    match a { s: inout Str { s.concat("3"); } _ {} }
+    match a { s: edit Str { s.concat("3"); } _ {} }
     l = cl::List<Obj>();
     l.push("lo");
     e = l.pop();
-    match e { s: inout Str { s.concat("4"); } _ {} }
+    match e { s: edit Str { s.concat("4"); } _ {} }
     io::println(p.toString() + " " + q.toString() + " " + h.o.toString() + " " +
                 b.toString() + " " + e.toString() + " " + g("arg") + g(lit()));
     // a weak reference sees it go
     let o4: Obj = "weak";
-    sh: shared Obj? = move o4;
-    w: weak = sh;
+    sh: shared view Obj? = move o4;
+    w: weak view = sh;
     let before = st(w == None);
     sh = None;
     io::println(before + " " + st(w == None));
@@ -419,8 +419,8 @@ fn main() -> int {
   g.expectNoLeaks("AStringHeldAsAnObjIsUnsharedToo");
 }
 
-// A variable returned into a result of another form, `shared`, `shared
-// mutable`, `mutex` or `atomic`, is a string of its own from
+// A variable returned into a result of another form, `shared view`,
+// `shared`, `mutex` or `atomic`, is a string of its own from
 // there
 // (#363): its box is taken without the dispatch's hook (emitAsSharedRaw).
 TEST(StringLiterals, AReturnedVariableIsUnsharedForItsResult) {
@@ -428,18 +428,18 @@ TEST(StringLiterals, AReturnedVariableIsUnsharedForItsResult) {
   auto r = compileAndRun(R"pkn(import ::io;
 fn lit() -> Str { return "lit"; }
 fn st(w: bool) -> Str { return if w then "gone" else "there"; }
-fn sh(s: Str) -> shared mutable Str { return s; }
-fn arrow(s: Str) -> shared mutable Str => s;
-fn loc() -> shared mutable Str { let t = lit(); return t; }
-fn pick(c: bool, s: Str, t: Str) -> shared mutable Str { return if c then s else t; }
-fn un(o: Str?) -> shared mutable Str {
+fn sh(s: Str) -> shared Str { return s; }
+fn arrow(s: Str) -> shared Str => s;
+fn loc() -> shared Str { let t = lit(); return t; }
+fn pick(c: bool, s: Str, t: Str) -> shared Str { return if c then s else t; }
+fn un(o: Str?) -> shared Str {
   match move o { s: Str { return s; } _ {} }
   return "none";
 }
-fn opt(o: Str?) -> shared mutable Str? { return o; }
+fn opt(o: Str?) -> shared Str? { return o; }
 fn lk(s: Str) -> mutex Str { return s; }
 fn fr(s: Str) -> atomic Str { return s; }
-fn weakly(s: Str) -> shared Str? { return s; }
+fn weakly(s: Str) -> shared view Str? { return s; }
 fn mutableOf(s: Str) -> Str { return s; }
 fn main() -> int {
   for round in 0..2 {
@@ -460,22 +460,22 @@ fn main() -> int {
     e.concat("5");
     let f = opt("f");
     let f2 = f;
-    match f { z: inout Str { z.concat("6"); } _ {} }
-    let h = fn(s: Str) -> shared mutable Str => s;
+    match f { z: edit Str { z.concat("6"); } _ {} }
+    let h = fn(s: Str) -> shared Str => s;
     let i = h("i");
     let i2 = i;
     i.concat("7");
     io::println(a2 + b2 + c2 + d2 + e2 + f2.toString() + i2);
     let cell = lk("cell");
-    lock cell as v: inout { v.concat("!"); io::println(v); }
+    lock cell as v: edit { v.concat("!"); io::println(v); }
     let fz = fr("frozen");
     let fz2 = fz;
     mutableOf("m").concat("8");
     m = mutableOf("m");
     m.concat("9");
     io::println(fz + fz2 + m);
-    x: shared Str? = weakly("w");
-    w: weak = x;
+    x: shared view Str? = weakly("w");
+    w: weak view = x;
     x = None;
     io::println(st(w == None));
   }

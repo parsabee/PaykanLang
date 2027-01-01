@@ -1,6 +1,6 @@
 // 66 — reads a call of the same statement replaces
 // Exercises: a value read from a variable while a later part of the same
-//            statement replaces the variable, through an `inout` parameter
+//            statement replaces the variable, through an `edit` parameter
 //            or a struct's method that may change `self`
 //            (docs/language/03-functions.md, "Exclusivity"; docs/pir.md §7,
 //            "Reads a call may replace"): the value read before the call is
@@ -8,7 +8,7 @@
 //            variable held its only reference: a string, an object, a
 //            struct's field, a tuple's and an array's element.  So does
 //            what a function is handed at a variable's last use (`move`),
-//            and what a variable handed on was sharing (a `shared mutable Str`;
+//            and what a variable handed on was sharing (a `shared Str`;
 //            docs/language/16-memory.md, "Ownership transfers").
 // expect-stdout: string: first1! other9
 // expect-stdout: assigned: other9!
@@ -35,27 +35,27 @@ impl Holder {
   fn reset() -> Str { self.n = Node("reset" + Str(0)); return "!"; }
 }
 
-fn repl(x: inout Str) -> Str {
+fn repl(x: edit Str) -> Str {
   x = "other" + Str(9);
   return "!";
 }
 
-fn replNode(x: inout Node) -> Str {
+fn replNode(x: edit Node) -> Str {
   x = Node("new" + Str(9));
   return "?";
 }
 
-fn replTuple(t: inout (Str, int)) -> Str {
+fn replTuple(t: edit (Str, int)) -> Str {
   t = ("tup" + Str(2), 2);
   return "#";
 }
 
-fn replArray(a: inout [Node; 2]) -> Str {
+fn replArray(a: edit [Node; 2]) -> Str {
   a = [Node("a" + Str(0)), Node("b" + Str(0))];
   return "%";
 }
 
-fn take(s: shared mutable Str) -> Str {
+fn take(s: shared Str) -> Str {
   return s + ".";
 }
 
@@ -89,8 +89,8 @@ fn main() -> int {
   y = move x2;
   io::println("moved into: " + y.greet(replNode(y)) + " " + y.name);
 
-  let a: shared mutable = "first" + Str(1);
-  s2: shared mutable = a;
+  let a: shared = "first" + Str(1);
+  s2: shared = a;
   let t = take(a);
   io::println("shared: " + t + " " + (s2 + repl(s2)) + " " + s2);
   return 0;

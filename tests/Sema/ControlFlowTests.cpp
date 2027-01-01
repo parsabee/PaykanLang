@@ -127,7 +127,7 @@ TEST(ControlFlow, ForDiscardsItsVariable) {
 }
 
 TEST(ControlFlow, ForVariableIsReadOnly) {
-  auto r = semaCheck("fn bump(x: inout int) { x = x + 1; }\n" + wrapMain(R"(
+  auto r = semaCheck("fn bump(x: edit int) { x = x + 1; }\n" + wrapMain(R"(
     for i in 0..3 { i = 2; }
     for i in 0..3 { bump(i); }
     for i in 0..3 { f = fn() -> int { return i; }; }
@@ -135,7 +135,7 @@ TEST(ControlFlow, ForVariableIsReadOnly) {
   EXPECT_FALSE(r.Ok);
   for (const char *e :
        {"'i' is the variable of a 'for' loop and cannot be assigned",
-        "'i' is the variable of a 'for' loop and cannot be passed to 'inout' "
+        "'i' is the variable of a 'for' loop and cannot be passed to 'edit' "
         "parameter 'x'"})
     EXPECT_NE(r.Diagnostics.find(e), std::string::npos) << e << "\n"
                                                         << r.Diagnostics;

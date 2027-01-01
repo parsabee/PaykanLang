@@ -71,7 +71,7 @@ OMP_NUM_THREADS=8 build/benchmarks/bin/atomic_counter 4194304 5 16
   stack, written to the shared partials array once, at the chunk's end),
   so `reduce_counter` scales; `atomic_counter` is what sharing one line
   costs, and `stride` 16 and 256 show the cost falling with the rate of
-  sharing.  Writes through an `inout` array are at the loop's index only
+  sharing.  Writes through an `edit` array are at the loop's index only
   (Sema rejects any other index), so two threads write adjacent elements
   only at a chunk boundary, 255 lines at most.
 
@@ -153,7 +153,7 @@ What the numbers say:
   still loses to one thread at every count; per 256 iterations it scales to
   3.2x on 4 threads and falls off after.  An `atomic` in a parallel body
   is for a result that cannot be a reduction, touched rarely.
-- **False sharing** has nowhere to come from: an `inout` array is written
+- **False sharing** has nowhere to come from: an `edit` array is written
   at the loop's index only (Sema now rejects any other index, found while
   writing these), so two threads write neighbouring elements only at a
   chunk boundary, 255 lines in a loop at most.

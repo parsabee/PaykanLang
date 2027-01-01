@@ -317,7 +317,7 @@ pir::Signature ModuleLowering::functionSignature(ast::FuncDecl *node) {
   for (auto &p : node->getParams())
     appendParamTypes(sig.Params, p.ParamType, p.Mode);
   // A result held in memory is written where a last parameter points (but
-  // an `inout` one is its storage's address, like any other).
+  // an `edit` one is its storage's address, like any other).
   if (!inoutResult && ast::isMemType(retAstTy)) {
     sig.Params.push_back(Type::Ptr);
     sig.Ret = Type::Void;
@@ -888,7 +888,7 @@ bool ModuleLowering::exprProducesFreshBox(ast::Expr *expr) const {
     // An element of a temporary (`mk()[0]`, `mk().1`, `mk().x` of a
     // struct, or a held read's copy, noteHeldReads), or of a fresh object's
     // field (`mk().xs[0]`), is read as a +1 box: the temporary dies with the
-    // read.  A call with an `inout` result is no temporary: its element is
+    // read.  A call with an `edit` result is no temporary: its element is
     // borrowed from the storage the call names.
     ast::Expr *root = expr;
     for (;;) {
@@ -1118,7 +1118,7 @@ ModuleLowering::Receiver ModuleLowering::emitReceiver(ast::Expr *expr,
 // -- Scope cleanup
 
 void ModuleLowering::emitScopeCleanup(Scope &scope, bool wayOut) {
-  // An `inout` arm's binding goes back to its subject first: what it holds
+  // An `edit` arm's binding goes back to its subject first: what it holds
   // and the object of a field it names are released below.
   for (auto it = scope.WriteBacks.rbegin(); it != scope.WriteBacks.rend(); ++it)
     emitWriteBack(*it);
@@ -1407,7 +1407,7 @@ Val ModuleLowering::visitAssignStmt(ast::AssignStmt *node) {
   if (astTy && ast::isCountedRef(astTy)) {
     ast::ClassType *rhsCT = resolveExprClassType(node->getValue());
     // Every assignable ref-typed variable but a `weak` one (above) owns its
-    // box (match-arm bindings included), or is an `inout` parameter, a
+    // box (match-arm bindings included), or is an `edit` parameter, a
     // reference to the caller's; only `self` is unowned, and Sema rejects
     // assigning to it.
     if (!holdsBox(node->getVarName())) {
@@ -1512,7 +1512,7 @@ Val ModuleLowering::visitReturnStmt(ast::ReturnStmt *node) {
     Val val;
     if (B.function() && B.function()->Sig.Ret == Type::Ptr &&
         !ast::isa<ast::TaskType>(CurrentFuncReturnASTType)) {
-      val = emitPlaceAddress(retExpr); // an `inout` result
+      val = emitPlaceAddress(retExpr); // an `edit` result
     } else if (CurrentFuncReturnASTType &&
                (ast::isCountedRef(CurrentFuncReturnASTType) ||
                 ast::isa<ast::AtomicType>(CurrentFuncReturnASTType))) {
@@ -1775,7 +1775,7 @@ Val ModuleLowering::emitParallelFor(ast::ForStmt *node) {
   std::vector<Reduction> reductions;
   for (const ast::ForStmt::Reduction &r : node->getReductions()) {
     pir::LocalId target = CurrentScope->lookup(*r.Name);
-    // An `inout` variable's slot holds its address.
+    // An `edit` variable's slot holds its address.
     const Type pointee = CurrentScope->inoutType(*r.Name);
     Type rty = pointee != Type::Void ? pointee : B.localType(target);
     const Opcode op =
@@ -1847,8 +1847,8 @@ Val ModuleLowering::emitParallelFor(ast::ForStmt *node) {
   return Val();
 }
 
-// `lock c as v: inout|view { }` (the prototype): the cell's mutex is taken
-// for the block, and `v` is an `inout` local at the cell's payload slot,
+// `lock c as v: edit|view { }` (the prototype): the cell's mutex is taken
+// for the block, and `v` is an `edit` local at the cell's payload slot,
 // which holds the contents' box.  Sema lets nothing leave the block early,
 // so the unlock after it always runs.
 Val ModuleLowering::visitLockStmt(ast::LockStmt *node) {
@@ -2215,7 +2215,7 @@ Val ModuleLowering::visitVarDecl(ast::VarDecl *node) {
   ast::Type *declTy = canonicalizeDeclType(node->getType());
   Type pirTy = declTy ? toPIRType(declTy) : Type::Void;
 
-  // `y: weak T? = e;`: a weak reference to what the initializer names
+  // `y: weak view T? = e;`: a weak reference to what the initializer names
   // (none for a missing initializer or `None`), in a `weak` local.
   if (node->isWeak()) {
     Val weak = emitWeakOf(node->getInitExpr(), node->getName() + ".weak");
@@ -2446,10 +2446,10 @@ void ModuleLowering::emitAsyncMainEntry(const pir::Function &task) {
 
 // A `native fn` (#198) calls its C symbol with the runtime builtins'
 // convention: C borrows a reference argument as the raw object and gets an
-// `inout` one's address; a reference result is an owned box.  An instance
+// `edit` one's address; a reference result is an owned box.  An instance
 // of a generic one passes a PaykanType for each type argument first, and
 // what its template typed `T` by address: an argument as the address of its
-// value (an `inout` one's own), a `-> T` result as the address of a local C
+// value (an `edit` one's own), a `-> T` result as the address of a local C
 // writes, a `-> view T` result as the address C returns, which is copied.  A
 // call in the module that declares it calls C directly, with the caller's
 // own references (visitCallExpr); its body serves other modules' callers and
@@ -3065,7 +3065,7 @@ Val ModuleLowering::emitAsSharedRaw(ast::Expr *expr, bool lend) {
   }
   // Owned identifier: retain + return the existing box.  The copy of an
   // argument may be lent (docs/pir.md §6) unless a later part of the
-  // statement may replace the variable (noteHeldReads); what an `inout`
+  // statement may replace the variable (noteHeldReads); what an `edit`
   // parameter names, the caller's storage, only as a read of LentReads.
   if (auto *id = ast::dyn_cast<ast::Identifier>(expr)) {
     bool declared = CurrentScope->hasLocal(id->getName());

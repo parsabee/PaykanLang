@@ -77,12 +77,12 @@ std::string list(const std::vector<std::string> &v) {
 }
 
 /// A signature's parameter types, each after its mode when it has one
-/// (`inout int`).
+/// (`edit int`).
 std::string params(const std::vector<std::string> &types, const ModeRecs &m) {
   std::vector<std::string> out = types;
   for (size_t i = 0; i < out.size() && i < m.Modes.size(); ++i)
     if (m.Modes[i] != kModeValue)
-      out[i] = (m.Modes[i] == kModeView ? "view " : "inout ") + out[i];
+      out[i] = (m.Modes[i] == kModeView ? "view " : "edit ") + out[i];
   return list(out);
 }
 
@@ -90,7 +90,7 @@ std::string params(const std::vector<std::string> &types, const ModeRecs &m) {
 std::string result(const ModeRecs &m) {
   if (m.Result == kModeValue)
     return "";
-  return m.Result == kModeView ? "view " : "inout ";
+  return m.Result == kModeView ? "view " : "edit ";
 }
 
 void dumpHeader(const File &f, std::ostream &os) {

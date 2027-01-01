@@ -111,9 +111,9 @@ TEST(TraitList, TheAdviceCompilesWhenWritten) {
       {"trait Named { view fn name() -> Str; }\n"
        "class A is Named { n: int; }",
        "view fn name() -> Str", "A", "{ return \"a\"; }"},
-      {"trait Conv<T> { fn conv(x: view T, n: inout int) -> Self; }\n"
+      {"trait Conv<T> { fn conv(x: view T, n: edit int) -> Self; }\n"
        "class A is Conv<Str> { n: int; }",
-       "fn conv(x: view Str, n: inout int) -> A", "A",
+       "fn conv(x: view Str, n: edit int) -> A", "A",
        "{ n = 1; return A(x.len()); }"},
       {"trait Peer { shared fn peer(other: view Self) -> bool; }\n"
        "class A is Peer { n: int; }",
@@ -231,8 +231,8 @@ TEST(TraitList, FalseClaimsSayWhy) {
       {"enum E is Copyable { X(s: Str), Y }",
        "enum 'E' is not 'Copyable': its field 's' of variant 'X' has type "
        "'Str', which is not Copyable"},
-      {"class C { n: int; }\nstruct S is Sendable { c: shared C; }",
-       "struct 'S' is not 'Sendable': field 'c' is 'shared C': a 'shared' "
+      {"class C { n: int; }\nstruct S is Sendable { c: shared view C; }",
+       "struct 'S' is not 'Sendable': field 'c' is 'shared view C': a 'shared' "
        "reference is aliased on its own thread"},
       {"class A is ValueType;",
        "class 'A' is not 'ValueType': a class is shared by reference, not "
@@ -683,8 +683,8 @@ fn main() -> int {
   expectAll(r, {":2:20: error: 'Entry<Dir<int>>' is 'Cloneable' but has no "
                 "method 'clone'"});
   // A structural claim, of a struct and of an enum, either field first.
-  for (const char *fields :
-       {"g: G<K<T>>?; s: shared Obj?;", "s: shared Obj?; g: G<K<T>>?;"}) {
+  for (const char *fields : {"g: G<K<T>>?; s: shared view Obj?;",
+                             "s: shared view Obj?; g: G<K<T>>?;"}) {
     SCOPED_TRACE(fields);
     r = semaCheck(std::string(R"(fn need<T is Sendable>() -> int { return 1; }
 struct G<T> is Sendable { v: T?; }
@@ -694,7 +694,7 @@ fn main() -> int { let k: K<int>? = None; return 0; }
 )");
     expectErrors(r, 1);
     expectAll(r, {":2:16: error: struct 'G<K<int>>' is not 'Sendable': field "
-                  "'v.s' is 'shared Obj'"});
+                  "'v.s' is 'shared view Obj'"});
     std::string enumFields = fields;
     enumFields.replace(enumFields.find("G<K<T>>?"), 8, "W<K<T>>");
     r = semaCheck(R"(enum W<T> is Sendable { A, B(v: T?) }

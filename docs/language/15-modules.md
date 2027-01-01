@@ -545,7 +545,7 @@ impl TaskList {
 Finally `main.pkn` imports all three, the list module under the alias `tl`. It runs a few
 commands of the form `add <title>|<priority>` and `done <number>`; in [`::io`](../stdlib/io.md) they
 come from the command line and standard input instead. `run` adds to the list and completes
-its tasks in place, so it takes the list as an `inout tl::TaskList`, which `main` lends it
+its tasks in place, so it takes the list as an `edit tl::TaskList`, which `main` lends it
 on each call, and it only reads its line, a `view Str`:
 
 ```pkn
@@ -553,7 +553,7 @@ on each call, and it only reads its line, a `view Str`:
 import ::io;
 import tasks::{task, text, list as tl};
 
-fn run(tasks: inout tl::TaskList, line: view Str) {
+fn run(tasks: edit tl::TaskList, line: view Str) {
   command, rest = text::splitOnce(text::trim(line), ' ');
   match command {
     "add" {

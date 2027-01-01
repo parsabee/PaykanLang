@@ -242,7 +242,7 @@ private:
     /// reverse order, a value among the references as it was declared
     /// among them, so what a `__deinit__` prints or frees is in one order.
     std::vector<VarMeta> DeclOrder;
-    /// `inout` parameters declared in this scope: their local holds the
+    /// `edit` parameters declared in this scope: their local holds the
     /// address of the caller's storage, of this type.
     std::unordered_map<std::string, pir::Type> InoutVars;
     /// The type each of them was declared with, which an assignment never
@@ -250,7 +250,7 @@ private:
     /// storage it names.
     std::unordered_map<std::string, ast::Type *> InoutPlaceTypes;
     /// The function's names for storage it never hands on: a method's
-    /// `self`, its `inout`, `view` and slice parameters (markStable).
+    /// `self`, its `edit`, `view` and slice parameters (markStable).
     std::unordered_set<std::string> StableVars;
     /// Extra owned boxes released at scope exit (e.g. a match subject).
     std::vector<Val> PendingReleases;
@@ -258,10 +258,10 @@ private:
     /// match ends (emitMemMatchSubject): a MemTemp's value, type and
     /// length each.
     std::vector<std::tuple<Val, ast::Type *, Val>> PendingMemTemps;
-    /// What keeps each `inout` local's storage alive (holdObjects): a box's
+    /// What keeps each `edit` local's storage alive (holdObjects): a box's
     /// slot (null ASTType) or a value held in memory.
     std::unordered_map<std::string, std::vector<VarMeta>> ObjectHolds;
-    /// A `match` arm's `n: inout T` (bindInoutArm): after n's last use in
+    /// A `match` arm's `n: edit T` (bindInoutArm): after n's last use in
     /// the arm (emitArmBody), or at the scope's exit by any way out before
     /// it, ahead of every release, n's own value (`Binding`, of type
     /// `BindTy`) is assigned back to the subject's storage, whose address
@@ -317,14 +317,14 @@ private:
     /// and is lent where the subject is.
     void declareAlias(const std::string &name, const std::string &of,
                       ast::Type *astTy);
-    /// An `inout` parameter of type @p astTy, whose local holds the address
+    /// An `edit` parameter of type @p astTy, whose local holds the address
     /// of a @p pointee: the caller's storage, never owned here.
     void declareInout(const std::string &name, pir::LocalId local,
                       pir::Type pointee, ast::Type *astTy);
-    /// The type an `inout` parameter @p name points to; Void for any other
+    /// The type an `edit` parameter @p name points to; Void for any other
     /// variable.
     pir::Type inoutType(const std::string &name) const;
-    /// The type of the storage the `inout` name @p name names, as it was
+    /// The type of the storage the `edit` name @p name names, as it was
     /// declared; null for any other variable.
     ast::Type *inoutPlaceType(const std::string &name) const;
     /// Mark @p name, declared in this scope, as storage the function never
@@ -597,7 +597,7 @@ private:
   /// Note the reads among statement @p s's own expressions (not those of
   /// the statements in it) that a later part of the statement may replace
   /// while their value is in use: of a variable that holds a reference, in
-  /// a statement that also passes it to an `inout` parameter, calls a
+  /// a statement that also passes it to an `edit` parameter, calls a
   /// method of its struct that may change it (ast::Expr::isChangedByCall)
   /// or moves it (#425).  Such a read takes a reference of its own,
   /// released once it is used: a box, retained (exprProducesFreshBox), or
@@ -606,7 +606,7 @@ private:
   /// own (DetachedReads).
   void noteHeldReads(ast::Stmt *s);
   /// Note the reads among statement @p s's own expressions of storage the
-  /// function does not own (an object's, or what an `inout` parameter, a
+  /// function does not own (an object's, or what an `edit` parameter, a
   /// value passed by address or a struct method's `self` names) that a call
   /// may replace while their value or storage is in use: one given an
   /// object, or that storage to change (LoweringHolds.cpp).  A box read is
@@ -615,13 +615,13 @@ private:
   void noteBorrowedReads(ast::Stmt *s);
   struct BorrowedReads;
   /// The variables noteHeldReads found the statement it last read may
-  /// change (given to an `inout` parameter, or the receiver of a struct
+  /// change (given to an `edit` parameter, or the receiver of a struct
   /// method that may change it): no read of their storage is lent.
   std::unordered_set<std::string> HeldVars;
   /// The box reads noteBorrowedReads found given to a lending callee
   /// (docs/pir.md §3) as a box of their own, a copy the callee may be lent
   /// instead (`retain lend`, docs/pir.md §6): of a field, an element, or
-  /// what an `inout` parameter names, in storage of no variable of HeldVars.
+  /// what an `edit` parameter names, in storage of no variable of HeldVars.
   std::unordered_set<const ast::Expr *> LentReads;
   /// The reads of LentReads in use where a call is made that may let go of
   /// what they read: their copy is the caller's (not lent).
@@ -753,7 +753,7 @@ private:
   /// An arm that binds nothing has begun: the match's copy of a move-only
   /// subject in its slot at @p addr holds nothing any more.
   void dropMatchSlot(const Val &addr, ast::Type *ty);
-  /// The `view` or `inout` local @p vd's borrow is over: its hold goes now.
+  /// The `view` or `edit` local @p vd's borrow is over: its hold goes now.
   void endViewHold(const ast::VarDecl *vd);
   /// The statements of a block, ending each `view` local's hold after the
   /// last statement that uses it.
@@ -776,20 +776,20 @@ private:
     bool Releases = false;
     /// It may store into storage its caller may hold, a reference or not:
     /// a field of an object (but the one an `__init__` makes), an element
-    /// of such storage, what an `inout` name or a struct method's `self`
+    /// of such storage, what an `edit` name or a struct method's `self`
     /// names.
     bool Stores = false;
     /// Of those stores, the ones into an object's field (or a part of what
     /// it holds), by the field's name: what a pending read in another
     /// object's field of the same name, or of a value of one of
     /// StoredParts, may see written (BorrowedReads::writesThroughObjects).
-    /// Its stores through its own `inout` parameters and a struct method's
+    /// Its stores through its own `edit` parameters and a struct method's
     /// `self` are its callers', who give it what they name to change.
     std::unordered_set<std::string> StoredFields;
     /// What the values of StoredFields hold in memory (memPartKeys).
     std::unordered_set<std::string> StoredParts;
     /// It may store into storage it does not name: a slice's element, what
-    /// a call's `inout` result names.
+    /// a call's `edit` result names.
     bool StoresElsewhere = false;
     /// The classes of the slots whose references it may let go of: the
     /// ones it may store into, and every one an object or a value it lets
@@ -858,7 +858,7 @@ private:
   bool callsOwnSlot(ast::Type *ty, const std::string &method);
   /// What the native function @p native does, given @p args: a Buffer
   /// function of the runtime's what kPaykanBufferFunctions says, any other
-  /// nothing but through an `inout` argument, which makes it Unknown.
+  /// nothing but through an `edit` argument, which makes it Unknown.
   Effect nativeEffect(const ast::FuncDecl &native,
                       const std::vector<ast::Expr *> &args);
   /// What constructing the class or struct @p name does (its `__init__`'s),
@@ -866,7 +866,7 @@ private:
   std::optional<Effect> constructorEffect(const std::string &name);
   /// What a call of the function or constructor @p name, given @p args,
   /// does: another module's native function (SemaContext::ImportedNatives)
-  /// nothing but through an `inout` argument, as one of this module's.
+  /// nothing but through an `edit` argument, as one of this module's.
   Effect calleeEffect(const std::string &name,
                       const std::vector<ast::Expr *> &args);
   /// The type of the values the private `Obj` field @p field of the struct
@@ -962,8 +962,8 @@ private:
   /// Emit @p expr as a receiver; the unwrapped object is named @p name.
   /// Raw is void when the expression failed.
   Receiver emitReceiver(ast::Expr *expr, const std::string &name = "recv.obj");
-  /// The storage of a call's `inout` arguments (and of a struct receiver),
-  /// by address and type: what an `inout` result of the call may be part of
+  /// The storage of a call's `edit` arguments (and of a struct receiver),
+  /// by address and type: what an `edit` result of the call may be part of
   /// (takeInoutResult).
   using InoutPlaces = std::vector<std::pair<Val, ast::Type *>>;
 
@@ -1101,7 +1101,7 @@ private:
   void emitImplicitReturn(const pir::Signature &sig);
   void emitNativeBody(ast::FuncDecl *node, const pir::Function &fn);
   /// Call @p node's C symbol with @p args, one per parameter: a reference
-  /// as a borrowed box, an `inout` argument as its address, a value as is.
+  /// as a borrowed box, an `edit` argument as its address, a value as is.
   /// A value held in memory crosses by address: its argument in @p args is
   /// one, and a result of one is written to @p memResult.
   /// @p keep: the references among @p args that are the caller's own, which
@@ -1179,8 +1179,8 @@ private:
   public:
     ModuleLowering &L;
     explicit ExprEmitter(ModuleLowering &l) : L(l) {}
-    /// Set for one call whose `inout` result is wanted as its address (an
-    /// `inout` argument or local, a returned `inout` result) rather than
+    /// Set for one call whose `edit` result is wanted as its address (an
+    /// `edit` argument or local, a returned `edit` result) rather than
     /// read; the call consumes it.
     bool WantAddress = false;
 
@@ -1221,8 +1221,8 @@ private:
     /// The arguments of the method call @p node for @p method, whose PIR
     /// signature is @p sig (the receiver first, at index 0), appended to
     /// @p args: a slice as two values, a value held in memory by address,
-    /// an `inout` argument as its address (its kept objects in @p keep, and
-    /// its storage in @p places when the method returns `inout`), a
+    /// an `edit` argument as its address (its kept objects in @p keep, and
+    /// its storage in @p places when the method returns `edit`), a
     /// reference as a +1 box when the method is @p userDefined (a builtin
     /// borrows it), the owned temporaries among the rest in @p ownedArgs.
     /// False when an argument failed.
@@ -1234,7 +1234,7 @@ private:
                         std::vector<Val> &keep, InoutPlaces &places);
     /// A call of a method of the value type @p owner, a struct or an enum
     /// (LoweringStruct.cpp): the receiver's address, then the arguments;
-    /// @p wantAddress as for a call's `inout` result.
+    /// @p wantAddress as for a call's `edit` result.
     Val emitValueMethodCall(ast::MethodCallExpr *node, ast::Type *owner,
                             bool wantAddress);
     /// `b.at(i)`, `b.get(i)` and `b.len()` of a `mem::Buffer<T>` @p st
@@ -1532,7 +1532,7 @@ private:
     bool Temp = false;
   };
   /// The bytes of @p e, an expression of a type held in memory: a
-  /// variable's own (or, for an `inout` one, the value it names), an
+  /// variable's own (or, for an `edit` one, the value it names), an
   /// element's or a field's, or a temporary; for a read of SnapshotReads, a
   /// copy of them taken now, in a temporary.
   MemValue emitMemValue(ast::Expr *e);
@@ -1555,7 +1555,7 @@ private:
   /// The expression emitMemValue(@p e) passes to visit() before it emits
   /// anything else, or null: a call itself, the object of a class's field,
   /// and for an element or a struct's field, the same for the whole it is
-  /// in.  Null for a call with an `inout` result held in memory, which
+  /// in.  Null for a call with an `edit` result held in memory, which
   /// leaves what holds its storage in MemTemps for the consumer, past the
   /// mark that consumer took before it (ExprEmitter::emitChainBelow).
   ast::Expr *memValueVisitsFirst(ast::Expr *e);
@@ -1704,7 +1704,7 @@ private:
   pir::LocalId declareMemVar(const std::string &name, ast::Type *ty,
                              ast::Expr *init);
   /// Whether the argument @p arg of a parameter of type @p paramTy is passed
-  /// as its address: an `inout` one's, of a type other than a future's (a
+  /// as its address: an `edit` one's, of a type other than a future's (a
   /// task, a `ptr` too).
   static bool passedByAddress(pir::Type paramTy, const ast::Expr *arg) {
     return paramTy == pir::Type::Ptr &&
@@ -1755,20 +1755,20 @@ private:
   /// element in one, at any depth.
   bool placeMayBeReached(ast::Expr *place);
   /// Whether such code may reach the variable @p name's storage: that of an
-  /// `inout` name or a struct method's `self`, which is its caller's.  Not
+  /// `edit` name or a struct method's `self`, which is its caller's.  Not
   /// that of a variable that holds its value in place (a lambda captures a
   /// copy), nor the value a struct's `__init__` makes (StructInit), which
   /// no other code has yet.
   bool variableMayBeReached(const std::string &name);
   /// The type of the storage the variable @p name names, which an
-  /// assignment replaces: an `inout` name's declared type, never one an
+  /// assignment replaces: an `edit` name's declared type, never one an
   /// assignment narrowed; @p valueTy when nothing is known.
   ast::Type *variablePlaceType(const std::string &name, ast::Type *valueTy);
   /// The `__init__` of a struct being emitted (lowerStructMethod).
   const pir::Function *StructInit = nullptr;
   /// A parameter @p name of a type held in memory, whose value @p arg is the
   /// address of the caller's value: copied for a by-value one, the address
-  /// kept for a `view` or `inout` one.
+  /// kept for a `view` or `edit` one.
   void declareMemParam(const std::string &name, const pir::Value &arg,
                        ast::Type *ty, ast::ParamMode mode,
                        ast::Qualifier qual = {});
@@ -2037,10 +2037,10 @@ private:
   /// The number of elements of the slice parameter @p e names.
   Val emitSliceLength(ast::Expr *e);
 
-  // -- `inout` parameters (LoweringInout.cpp)
+  // -- `edit` parameters (LoweringInout.cpp)
 
   /// The PIR type of a parameter of type @p ty and mode @p mode: `ptr` for
-  /// `inout`, toPIRType's otherwise.
+  /// `edit`, toPIRType's otherwise.
   pir::Type paramPIRType(ast::Type *ty, ast::ParamMode mode);
   /// Append the PIR types of a parameter of type @p ty and mode @p mode to
   /// @p out: one, or a slice's two (the address of its elements and their
@@ -2073,14 +2073,14 @@ private:
   /// reference @p box carries and gives one back.
   Val ownIfUnshared(const ast::Expr *expr, const Val &box);
   /// Store @p v into variable @p name (local @p local) when it is an
-  /// `inout` parameter, through its address; false for any other variable.
+  /// `edit` parameter, through its address; false for any other variable.
   bool storeInout(const std::string &name, pir::LocalId local, const Val &v);
   /// True when variable @p name's storage holds a box: an owned reference
-  /// variable's own slot, or the caller's slot an `inout` reference
+  /// variable's own slot, or the caller's slot an `edit` reference
   /// parameter points to.
   bool holdsBox(const std::string &name) const;
   /// The box in variable @p name's storage, borrowed (holdsBox); an
-  /// `inout` parameter's slot is read by a `stable` load when @p stable
+  /// `edit` parameter's slot is read by a `stable` load when @p stable
   /// (isStableRead).
   Val loadVarBox(const std::string &name, bool stable = false);
   /// Put the +1 box @p newBox in variable @p name's storage (holdsBox),
@@ -2102,8 +2102,8 @@ private:
   /// Whether @p e reads a `weak` field of a class (`obj.next` with `weak
   /// next: Node?`): such a read is a fresh +1 box, like a call's result.
   bool isWeakFieldAccess(const ast::Expr *e) const;
-  /// The address passed for the `inout` argument @p arg: a variable's
-  /// `local.addr`, the address an `inout` parameter holds, or a field's
+  /// The address passed for the `edit` argument @p arg: a variable's
+  /// `local.addr`, the address an `edit` parameter holds, or a field's
   /// `field.addr`.  A +1 box the caller keeps for the duration of the call
   /// (a field's object that no variable holds) goes to @p keep, for
   /// releaseAfterCall.
@@ -2111,20 +2111,20 @@ private:
   /// holds it (a local borrow outlives the statement).
   Val emitInoutArg(ast::Expr *arg, std::vector<Val> &keep,
                    bool keepObject = false);
-  /// An `inout` local (`x: inout = k;`): a `ptr` local holding the address
+  /// An `edit` local (`x: edit = k;`): a `ptr` local holding the address
   /// of what it names, whose object (for a field) a hidden local keeps.
   Val emitInoutLocal(ast::VarDecl *node);
-  /// The address of the storage an `inout` result names: @p place, part of
-  /// `self` or of an `inout` parameter, or a conditional of two such.
+  /// The address of the storage an `edit` result names: @p place, part of
+  /// `self` or of an `edit` parameter, or a conditional of two such.
   Val emitPlaceAddress(ast::Expr *place);
-  /// The address a call returning an `inout` result returns.
+  /// The address a call returning an `edit` result returns.
   Val emitCallAddress(ast::Expr *call);
-  /// A call's `inout` result @p addr read as a value of type @p astTy (a
+  /// A call's `edit` result @p addr read as a value of type @p astTy (a
   /// box is retained, as a call's result is owned).
   Val loadInoutResult(const Val &addr, ast::Type *astTy);
-  /// The `inout` result @p addr of @p call, in storage that the boxes
+  /// The `edit` result @p addr of @p call, in storage that the boxes
   /// @p keep and @p recv and MemTemps past @p mark hold, or in an object
-  /// held where one of @p places is (the storage of the call's `inout`
+  /// held where one of @p places is (the storage of the call's `edit`
   /// arguments, and of a struct receiver): used where it is (@p wantAddress,
   /// or a value held in memory), they go to MemTemps for its user to
   /// release, with what @p places hold (holdObjectsIn); read, they are
@@ -2143,26 +2143,26 @@ private:
   /// the current scope: a field's object stays alive as long as the borrow
   /// can be used.
   void holdObjects(const std::string &name, std::vector<Val> keep, size_t mark);
-  /// An `inout` local @p name, of type @p astTy, for the variable or field
+  /// An `edit` local @p name, of type @p astTy, for the variable or field
   /// @p place.
   void emitInoutBinding(const std::string &name, ast::Expr *place,
                         ast::Type *astTy);
-  /// Whether an arm of @p node binds `n: inout T`.
+  /// Whether an arm of @p node binds `n: edit T`.
   static bool hasInoutArm(const ast::MatchStmt *node);
   /// The storage of @p subject, the subject of a `match` with an
-  /// `n: inout T` arm: a local holding its address, found once, before any
+  /// `n: edit T` arm: a local holding its address, found once, before any
   /// arm runs, so that a call on the way to it runs once and n goes back
   /// where the matched value was read.  The objects it is in are held by
   /// hidden locals of the current scope, the match's, until the match ends.
   /// None when it could not be found (an internal error, reported).
   std::optional<pir::LocalId> emitMatchPlace(ast::Expr *subject);
   /// The subject of @p node, a value held in memory, copied to @p dst, its
-  /// references retained; with an `n: inout T` arm, read from its storage,
+  /// references retained; with an `n: edit T` arm, read from its storage,
   /// which @p place then holds the address of (emitMatchPlace).  False when
   /// that could not be found.
   bool emitMemMatchSubject(ast::MatchStmt *node, const Val &dst,
                            std::optional<pir::LocalId> &place);
-  /// @p arm's `n: inout T`, n already bound to its own copy of the matched
+  /// @p arm's `n: edit T`, n already bound to its own copy of the matched
   /// value (the local @p binding, of type @p bindTy; the part at @p offset
   /// after @p header of a value held in memory): n goes back to the
   /// subject's storage, of type @p placeTy, whose address @p place holds
@@ -2173,12 +2173,12 @@ private:
                     pir::LocalId place, bool reached, ast::Type *placeTy,
                     ast::Type *bindTy, int64_t offset = 0,
                     const Val &header = Val());
-  /// The body of @p arm, in the arm's scope: an `inout` binding bound by
+  /// The body of @p arm, in the arm's scope: an `edit` binding bound by
   /// bindInoutArm is written back after the statement of its last use
   /// (MatchArm::bindingUses), so what the arm does to the subject after
   /// that stays.
   void emitArmBody(const ast::MatchArm *arm);
-  /// Assign an `inout` arm's binding back to its subject (Scope::WriteBack).
+  /// Assign an `edit` arm's binding back to its subject (Scope::WriteBack).
   void emitWriteBack(const Scope::WriteBack &wb);
   /// Release the boxes emitInoutArg kept for a call that has returned.
   void releaseAfterCall(const std::vector<Val> &keep);

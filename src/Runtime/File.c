@@ -195,7 +195,7 @@ static void file_leave(const PaykanFile *f) {
 // bound to these functions take.  Each reports a failure as C's errno,
 // which ::error turns into a Status: a write returns it (0 when it
 // succeeded), a read returns NULL with it in `*err` (an int64_t, the
-// native's `inout int`), 0 there meaning the end of the file.
+// native's `edit int`), 0 there meaning the end of the file.
 
 /// The file an io::File's handle @p file names.  Only ::io makes a handle
 /// (File's initializer and its field are the module's), so one that is

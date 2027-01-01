@@ -11,8 +11,8 @@
 // lending pass lent, how many copies it kept because something between the
 // read and the call may let the object go (the window), and some how many
 // parameters it lent and how many their bodies own from their entry.  The
-// watched nodes are `shared` (`shared mutable` where an `inout` parameter
-// replaces one), since a `weak` reference names only a `shared` object.
+// watched nodes are `shared view` (`shared` where an `edit` parameter
+// replaces one), since a `weak` reference names only a `shared view` object.
 
 #include "CodeGenTestUtils.h"
 
@@ -34,7 +34,7 @@ class Node {
 }
 
 class Watcher {
-  target: weak Node?;
+  target: weak view Node?;
 }
 
 fn report(w: view Watcher, tag: view Str) {
@@ -45,45 +45,45 @@ fn report(w: view Watcher, tag: view Str) {
 }
 
 // Reads its parameter only.
-fn inner(n: shared Node) {
+fn inner(n: shared view Node) {
   io::println("inner reads " + n.name);
 }
 
 // Hands its parameter on at its last use, then does more work.
-fn outer(n: shared Node, w: view Watcher) {
+fn outer(n: shared view Node, w: view Watcher) {
   inner(move n);
   report(w, "in outer, after inner");
 }
 
 // Reassigns its parameter.
-fn rebind(n: shared Node, w: view Watcher) {
+fn rebind(n: shared view Node, w: view Watcher) {
   n = Node("other");
   report(w, "in rebind, after the assignment");
 }
 
 class Holder {
-  n: shared Node?;
+  n: shared view Node?;
 }
 
 // Keeps its parameter in a field, then lets the field go.
-fn stash(h: inout Holder, n: shared Node, w: view Watcher) {
+fn stash(h: edit Holder, n: shared view Node, w: view Watcher) {
   h.n = move n;
   h.n = None;
   report(w, "in stash, after the field let go");
 }
 
 fn main() -> int {
-  a: shared = Node("a");
+  a: shared view = Node("a");
   wa = Watcher(a);
   outer(move a, wa);         // a's last use: a transfer
   report(wa, "in main, after outer");
 
-  b: shared = Node("b");
+  b: shared view = Node("b");
   wb = Watcher(b);
   rebind(move b, wb);
   report(wb, "in main, after rebind");
 
-  c: shared = Node("c");
+  c: shared view = Node("c");
   wc = Watcher(c);
   h = Holder(None);
   stash(h, move c, wc);
@@ -128,16 +128,16 @@ TEST(BorrowedParams, AFieldReadBesideItsRootsLastUseKeepsItsCopy) {
   auto r = compilePassesAndRun(R"pkn(import ::io;
 
 class Node {
-  name: shared Str;
+  name: shared view Str;
 }
 
 class Holder {
   n: Node?;
-  s: shared Str;
+  s: shared view Str;
 }
 
 class Watcher {
-  target: weak Node?;
+  target: weak view Node?;
 }
 
 fn report(w: view Watcher, tag: view Str) {
@@ -149,24 +149,24 @@ fn report(w: view Watcher, tag: view Str) {
 
 // The callee replaces the field its argument was read from, then reads
 // the argument: the caller must keep the argument alive (a hold).
-fn clearThenRead(s: shared Str, h: shared mutable Holder) {
+fn clearThenRead(s: shared view Str, h: shared Holder) {
   h.s = "replaced";
   io::println("still have " + s);
 }
 
 // Given a node's name and the node at its last use: the node may die
 // inside, the name must not.
-fn nameAndNode(s: shared Str, n: shared Node, w: view Watcher) {
+fn nameAndNode(s: shared view Str, n: shared view Node, w: view Watcher) {
   n = Node("other");
   report(w, "in nameAndNode, after the assignment");
   io::println("name " + s);
 }
 
 fn main() -> int {
-  h: shared mutable = Holder(None, "original " + "string");
+  h: shared = Holder(None, "original " + "string");
   clearThenRead(h.s, h);
 
-  x: shared = Node("x" + "name");
+  x: shared view = Node("x" + "name");
   wx = Watcher(x);
   nameAndNode(x.name, x, wx);   // x's last use
   report(wx, "in main, after nameAndNode");
@@ -194,11 +194,11 @@ TEST(BorrowedParams, AMoveInsideAnAndKeepsTheCopyOfAFieldRead) {
   auto r = compilePassesAndRun(R"pkn(import ::io;
 
 class Node {
-  name: shared Str;
+  name: shared view Str;
 }
 
 class Watch {
-  target: weak Node?;
+  target: weak view Node?;
 }
 
 fn state(w: view Watch) -> Str {
@@ -208,14 +208,14 @@ fn state(w: view Watch) -> Str {
   }
 }
 
-fn g(n: shared Node) -> bool { return True; }
+fn g(n: shared view Node) -> bool { return True; }
 
-fn f(s: shared Str, b: bool, w: view Watch) {
+fn f(s: shared view Str, b: bool, w: view Watch) {
   io::println("in f, x is " + state(w) + "; s = " + s);
 }
 
 fn main() -> int {
-  x: shared = Node("x" + "name");
+  x: shared view = Node("x" + "name");
   wx = Watch(x);
   c = wx.target != None;
   f(x.name, c and g(x), wx);
@@ -246,7 +246,7 @@ class Node {
 }
 
 class Watch {
-  target: weak Node?;
+  target: weak view Node?;
 }
 
 fn state(w: view Watch) -> Str {
@@ -256,14 +256,14 @@ fn state(w: view Watch) -> Str {
   }
 }
 
-fn g(n: shared Node) -> bool { return True; }
+fn g(n: shared view Node) -> bool { return True; }
 
-fn f(n: shared Node, b: bool, w: view Watch) {
+fn f(n: shared view Node, b: bool, w: view Watch) {
   io::println("in f, x is " + state(w) + "; n.name = " + n.name);
 }
 
 fn main() -> int {
-  x: shared = Node("x" + "name");
+  x: shared view = Node("x" + "name");
   wx = Watch(x);
   c = wx.target != None;
   f(x, c and g(x), wx);
@@ -290,11 +290,11 @@ TEST(BorrowedParams, AMoveIntoASiblingArgumentKeepsTheCopy) {
   auto r = compilePassesAndRun(R"pkn(import ::io;
 
 class Node {
-  name: shared Str;
+  name: shared view Str;
 }
 
 class Watch {
-  target: weak Node?;
+  target: weak view Node?;
 }
 
 fn state(w: view Watch) -> Str {
@@ -304,12 +304,12 @@ fn state(w: view Watch) -> Str {
   }
 }
 
-fn g(n: shared Node) -> int { return 1; }
+fn g(n: shared view Node) -> int { return 1; }
 
-fn f(s: shared Str, k: int) -> int { return s.len() + k; }
+fn f(s: shared view Str, k: int) -> int { return s.len() + k; }
 
 fn main() -> int {
-  x: shared = Node("x" + "name");
+  x: shared view = Node("x" + "name");
   wx = Watch(x);
   r = f(x.name, g(x));
   io::println("after f: x is " + state(wx) + " (" + Str(r) + ")");
@@ -327,7 +327,7 @@ fn main() -> int {
   g.expectNoLeaks("c3_alias_sibling");
 }
 
-// `f(x.name, x, wx)` with x an `inout` argument (plan/q1_inout_root): f
+// `f(x.name, x, wx)` with x an `edit` argument (plan/q1_inout_root): f
 // replaces x, then reads s; x.name is no read to lend.
 TEST(BorrowedParams, AReadOfAnInoutArgumentsVariableIsOwned) {
   LeakGuard g;
@@ -335,11 +335,11 @@ TEST(BorrowedParams, AReadOfAnInoutArgumentsVariableIsOwned) {
   auto r = compilePassesAndRun(R"pkn(import ::io;
 
 class Node {
-  name: shared Str;
+  name: shared view Str;
 }
 
 class Watch {
-  target: weak mutable Node?;
+  target: weak Node?;
 }
 
 fn state(w: view Watch) -> Str {
@@ -349,13 +349,13 @@ fn state(w: view Watch) -> Str {
   }
 }
 
-fn f(s: shared Str, n: inout Node, w: view Watch) {
+fn f(s: shared view Str, n: edit Node, w: view Watch) {
   n = Node("other");
   io::println("in f, old x is " + state(w) + "; s = " + s);
 }
 
 fn main() -> int {
-  x: shared mutable = Node("x" + "name");
+  x: shared = Node("x" + "name");
   wx = Watch(x);
   f(x.name, x, wx);
   io::println("after f: " + x.name);
@@ -381,11 +381,11 @@ TEST(BorrowedParams, AReadOfAMutatedStructIsOwned) {
   auto r = compilePassesAndRun(R"pkn(import ::io;
 
 class Node {
-  name: shared Str;
+  name: shared view Str;
 }
 
 class Watch {
-  target: weak Node?;
+  target: weak view Node?;
 }
 
 fn state(w: view Watch) -> Str {
@@ -396,12 +396,12 @@ fn state(w: view Watch) -> Str {
 }
 
 struct S {
-  n: shared Node;
+  n: shared view Node;
   w: Watch;
 }
 
 impl S {
-  fn set(s: shared Str, v: shared Node) {
+  fn set(s: shared view Str, v: shared view Node) {
     self.n = Node("z");
     io::println("in set, old node is " + state(self.w) + "; s = " + s + ", v = " + v.name);
   }
@@ -433,15 +433,15 @@ TEST(BorrowedParams, AParameterHandedOnBesideItsFieldKeepsTheField) {
   auto r = compilePassesAndRun(R"pkn(import ::io;
 
 class Node {
-  name: shared Str;
+  name: shared view Str;
 }
 
 class Holder {
-  n: shared Node;
+  n: shared view Node;
 }
 
 class Watch {
-  target: weak Node?;
+  target: weak view Node?;
 }
 
 fn state(w: view Watch) -> Str {
@@ -451,7 +451,7 @@ fn state(w: view Watch) -> Str {
   }
 }
 
-fn sink(s: shared Str, h: Holder, w: view Watch) {
+fn sink(s: shared view Str, h: Holder, w: view Watch) {
   h.n = Node("replaced");
   io::println("in sink, old node is " + state(w) + "; s = " + s);
 }
@@ -495,33 +495,33 @@ class Node {
 }
 
 class Holder {
-  n: shared Node;
+  n: shared view Node;
 }
 
-fn direct(m: shared Node, h: shared mutable Holder) {
+fn direct(m: shared view Node, h: shared Holder) {
   h.n = Node("z");
   io::println("direct: " + m.name);
 }
 
 class Base {
-  view fn take(m: shared Node, h: shared mutable Holder) {
+  view fn take(m: shared view Node, h: shared Holder) {
     io::println("base");
   }
 }
 
 class Derived extn Base {
-  view fn take(m: shared Node, h: shared mutable Holder) {
+  view fn take(m: shared view Node, h: shared Holder) {
     h.n = Node("z");
     io::println("vcall: " + m.name);
   }
 }
 
 class Keeper {
-  m: shared Node;
+  m: shared view Node;
 }
 
 impl Keeper {
-  fn __init__(m: shared Node, h: shared mutable Holder) {
+  fn __init__(m: shared view Node, h: shared Holder) {
     h.n = Node("z");
     self.m = m;
     io::println("ctor: " + m.name);
@@ -529,11 +529,11 @@ impl Keeper {
 }
 
 class Parent {
-  m: shared Node;
+  m: shared view Node;
 }
 
 impl Parent {
-  fn __init__(m: shared Node, h: shared mutable Holder) {
+  fn __init__(m: shared view Node, h: shared Holder) {
     h.n = Node("z");
     self.m = m;
     io::println("super: " + m.name);
@@ -543,7 +543,7 @@ impl Parent {
 class Child extn Parent;
 
 impl Child {
-  fn __init__(h: shared mutable Holder) {
+  fn __init__(h: shared Holder) {
     __super__(h.n, h);
   }
 }
@@ -553,19 +553,19 @@ struct S {
 }
 
 impl S {
-  view fn meth(m: shared Node, h: shared mutable Holder) {
+  view fn meth(m: shared view Node, h: shared Holder) {
     h.n = Node("z");
     io::println("struct method: " + m.name);
   }
 }
 
-fn gen<T>(m: view T, h: shared mutable Holder) -> view T {
+fn gen<T>(m: view T, h: shared Holder) -> view T {
   h.n = Node("z");
   return m;
 }
 
 fn main() -> int {
-  h: shared mutable = Holder(Node("a" + "1"));
+  h: shared = Holder(Node("a" + "1"));
   direct(h.n, h);
   h.n = Node("a" + "2");
   b: Base = Derived();
@@ -576,7 +576,7 @@ fn main() -> int {
   s = S(1);
   s.meth(h.n, h);
   h.n = Node("a" + "5");
-  f = fn(m: shared Node) -> Str { h.n = Node("z"); return m.name.clone(); };
+  f = fn(m: shared view Node) -> Str { h.n = Node("z"); return m.name.clone(); };
   io::println("icall: " + f(h.n));
   h.n = Node("a" + "6");
   io::println("generic: " + gen(h.n, h).name);
@@ -605,18 +605,18 @@ fn main() -> int {
 // Every way a callee can write its box parameter (plan/w1_written), each
 // called with a copy, which is lent (the caller's node stays alive), and at
 // the argument's last use (a move: the old node dies inside, as before).
-// The nodes are `shared mutable`, so the caller can keep a copy.
+// The nodes are `shared`, so the caller can keep a copy.
 TEST(BorrowedParams, EveryWayACalleeWritesItsParameter) {
   LeakGuard g;
   pir::Statistics stats;
   auto r = compilePassesAndRun(R"pkn(import ::io;
 
 class Node {
-  name: shared Str;
+  name: shared view Str;
 }
 
 class Watch {
-  target: weak mutable Node?;
+  target: weak Node?;
 }
 
 fn state(w: view Watch) -> Str {
@@ -626,28 +626,28 @@ fn state(w: view Watch) -> Str {
   }
 }
 
-fn assign(n: shared mutable Node, w: view Watch) {
+fn assign(n: shared Node, w: view Watch) {
   n = Node("b");
   io::println("  assign: old is " + state(w) + ", n = " + n.name);
 }
 
-fn compound(s: shared Str) {
+fn compound(s: shared view Str) {
   s += "!";
   io::println("  compound: s = " + s);
 }
 
-fn bump(n: inout Node) {
+fn bump(n: edit Node) {
   n = Node("c");
 }
 
-fn viaInout(n: shared mutable Node, w: view Watch) {
+fn viaInout(n: shared Node, w: view Watch) {
   bump(n);
   io::println("  viaInout: old is " + state(w) + ", n = " + n.name);
 }
 
 fn pair(a: Node) -> (Node, int) { return (move a, 1); }
 
-fn destructure(n: shared mutable Node, w: view Watch) {
+fn destructure(n: shared Node, w: view Watch) {
   n, k = pair(Node("m"));
   io::println("  destructure: old is " + state(w) + ", n = " + n.name);
 }
@@ -656,26 +656,26 @@ class Sub extn Node {
   extra: int;
 }
 
-fn armInout(n: shared mutable Node, w: view Watch) {
+fn armInout(n: shared Node, w: view Watch) {
   match n {
-    s: inout Node { s = Node("arm"); }
+    s: edit Node { s = Node("arm"); }
   }
   io::println("  armInout: old is " + state(w) + ", n = " + n.name);
 }
 
-fn inoutLocal(n: shared mutable Node, w: view Watch) {
-  r: inout = n;
+fn inoutLocal(n: shared Node, w: view Watch) {
+  r: edit = n;
   r = Node("loc");
   io::println("  inoutLocal: old is " + state(w) + ", n = " + n.name);
 }
 
-fn toNone(n: shared mutable Node?, w: view Watch) {
+fn toNone(n: shared Node?, w: view Watch) {
   n = None;
   io::println("  toNone: old is " + state(w));
 }
 
 fn main() -> int {
-  a: shared mutable = Node("a");
+  a: shared = Node("a");
   wa = Watch(a);
   io::println("copies:");
   assign(a, wa);
@@ -687,22 +687,22 @@ fn main() -> int {
   inoutLocal(a, wa);
   io::println("after copies: a is " + state(wa) + ", a = " + a.name);
   io::println("moves:");
-  b: shared mutable = Node("b0");
+  b: shared = Node("b0");
   wb = Watch(b);
   assign(b, wb);
-  c: shared mutable = Node("c0");
+  c: shared = Node("c0");
   wc = Watch(c);
   viaInout(c, wc);
-  d: shared mutable = Node("d0");
+  d: shared = Node("d0");
   wd = Watch(d);
   toNone(d, wd);
-  e: shared mutable = Node("e0");
+  e: shared = Node("e0");
   we = Watch(e);
   destructure(e, we);
-  f: shared mutable = Node("f0");
+  f: shared = Node("f0");
   wf = Watch(f);
   armInout(f, wf);
-  g: shared mutable = Node("g0");
+  g: shared = Node("g0");
   wg = Watch(g);
   inoutLocal(g, wg);
   io::println("after moves: " + state(wb) + " " + state(wc) + " " + state(wd) + " " + state(we) + " " + state(wf) + " " + state(wg));
@@ -747,7 +747,7 @@ TEST(BorrowedParams, BoxParametersPastTheSixtyFourthAreHandedOver) {
   std::string params;
   std::string args;
   for (int i = 0; i < 66; ++i) {
-    params += (i ? ", s" : "s") + std::to_string(i) + ": shared Str";
+    params += (i ? ", s" : "s") + std::to_string(i) + ": shared view Str";
     args += i ? ", a" : "a";
   }
   auto r = compilePassesAndRun("import ::io;\n"
@@ -757,7 +757,7 @@ TEST(BorrowedParams, BoxParametersPastTheSixtyFourthAreHandedOver) {
                                    "  return s0 + s63 + s64 + s65;\n"
                                    "}\n"
                                    "fn main() -> int {\n"
-                                   "  a: shared Str = \"a\" + \"1\";\n"
+                                   "  a: shared view Str = \"a\" + \"1\";\n"
                                    "  io::println(wide(" +
                                    args +
                                    ") + a);\n"

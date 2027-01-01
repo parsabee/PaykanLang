@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// Sema tests: arrays, `[T; n]`, and slices, `view [T]` / `inout [T]`
+// Sema tests: arrays, `[T; n]`, and slices, `view [T]` / `edit [T]`
 // (docs/language/09-arrays.md).  An array is a value wherever one may be, of
 // scalars, enums, references, values and other arrays; a slice is a `view` or
-// `inout` parameter's type only.
+// `edit` parameter's type only.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -51,7 +51,7 @@ TEST(FixedArray, LocalsOfScalarsAndEnums) {
       "  grid[0] = row;\n"
       "  v: view = xs;\n"
       "  first = v[0];\n"
-      "  r: inout = xs;\n"
+      "  r: edit = xs;\n"
       "  r[1] = first;");
 }
 
@@ -123,7 +123,7 @@ TEST(FixedArray, ParametersAndResults) {
       xs[0] = xs[0] * 2;
       return xs;
     }
-    fn zero(xs: inout [int; 3]) { xs = [0, 0, 0]; }
+    fn zero(xs: edit [int; 3]) { xs = [0, 0, 0]; }
     fn unit() -> [[float; 2]; 2] { return [[1, 0], [0, 1]]; }
     class C { n: int; }
     impl C {
@@ -149,7 +149,7 @@ TEST(FixedArray, ParametersAndResults) {
   expectError("fn f() -> view [int; 2] { return [1, 2]; }\n"
               "fn main() -> int { return 0; }",
               "a 'view' result must be part of 'self' or of a 'view' or "
-              "'inout' parameter");
+              "'edit' parameter");
   expectError("native fn f(xs: [int; 2]) = \"pk_f\";\n"
               "fn main() -> int { return 0; }",
               "'[int; 2]' cannot cross into C");
@@ -192,21 +192,21 @@ TEST(FixedArray, Fields) {
 }
 
 // A borrowed result of an array is one of any other type (#524): part of
-// `self` or of a `view` or `inout` parameter, read through a `view` local or
-// written through an `inout` one, for a function, a method and a trait's
+// `self` or of a `view` or `edit` parameter, read through a `view` local or
+// written through an `edit` one, for a function, a method and a trait's
 // requirement.
 TEST(FixedArray, BorrowedResults) {
   auto r = semaCheck(R"(
     fn row(m: view [[int; 3]; 2], i: int) -> view [int; 3] { return m[i]; }
-    fn rowMut(m: inout [[int; 3]; 2], i: int) -> inout [int; 3] { return m[i]; }
-    trait Rows { view fn r() -> view [int; 3]; fn w() -> inout [int; 3]; }
+    fn rowMut(m: edit [[int; 3]; 2], i: int) -> edit [int; 3] { return m[i]; }
+    trait Rows { view fn r() -> view [int; 3]; fn w() -> edit [int; 3]; }
     class G is Rows {
       cells: [int; 3];
       view fn r() -> view [int; 3] { return self.cells; }
-      fn w() -> inout [int; 3] { return self.cells; }
+      fn w() -> edit [int; 3] { return self.cells; }
     }
-    fn through<T is Rows>(t: inout T) -> int {
-      x: inout = t.w();
+    fn through<T is Rows>(t: edit T) -> int {
+      x: edit = t.w();
       x[0] = 1;
       return t.r()[0];
     }
@@ -214,7 +214,7 @@ TEST(FixedArray, BorrowedResults) {
       m = [[1, 2, 3], [4, 5, 6]];
       v: view = row(m, 1);
       n = v[0];
-      w: inout = rowMut(m, 0);
+      w: edit = rowMut(m, 0);
       w[1] = n;
       g = G([7, 8, 9]);
       return through(g) + g.r()[2];
@@ -224,11 +224,11 @@ TEST(FixedArray, BorrowedResults) {
   expectError("fn f(xs: [int; 2]) -> view [int; 2] { return xs; }\n"
               "fn main() -> int { return 0; }",
               "'xs' is a copy: a 'view' result must be part of 'self' or of "
-              "a 'view' or 'inout' parameter");
-  expectError("fn f(xs: view [int; 2]) -> inout [int; 2] { return xs; }\n"
+              "a 'view' or 'edit' parameter");
+  expectError("fn f(xs: view [int; 2]) -> edit [int; 2] { return xs; }\n"
               "fn main() -> int { return 0; }",
-              "'xs' is a 'view' parameter; it cannot be returned 'inout'");
-  expectError("fn f(xs: inout [int; 2]) -> view [int; 2] { return xs; }\n"
+              "'xs' is a 'view' parameter; it cannot be returned 'edit'");
+  expectError("fn f(xs: edit [int; 2]) -> view [int; 2] { return xs; }\n"
               "fn main() -> int {\n  a = [1, 2];\n  v: view = f(a);\n"
               "  a[0] = 5;\n  return v[0];\n}\n",
               "'a' is viewed by 'view' local 'v' until 'v' is last used; "
@@ -286,17 +286,17 @@ TEST(FixedArray, ARequirementTakesAndReturnsArrays) {
       view fn f(xs: view [int]) -> int;
       view fn g(a: [int; 3]) -> int;
       view fn h() -> [int; 3];
-      fn put(xs: inout [int]);
+      fn put(xs: edit [int]);
     }
     trait Of<Q> { view fn of(xs: view [Q]) -> [Q; 2]; }
     class C is S & Of<int> {
       view fn f(xs: view [int]) -> int => xs[0];
       view fn g(a: [int; 3]) -> int => a[1];
       view fn h() -> [int; 3] => [1, 2, 3];
-      fn put(xs: inout [int]) { xs[0] = 4; }
+      fn put(xs: edit [int]) { xs[0] = 4; }
       view fn of(xs: view [int]) -> [int; 2] => [xs[0], xs[1]];
     }
-    fn use<T is S>(t: inout T) -> int {
+    fn use<T is S>(t: edit T) -> int {
       a = t.h();
       t.put(a);
       return t.f(a) + t.g(t.h());
@@ -310,12 +310,12 @@ TEST(FixedArray, ARequirementTakesAndReturnsArrays) {
   expectError("trait S { view fn f(xs: [int]) -> int; }\n"
               "fn main() -> int { return 0; }",
               "parameter 'xs' of method 'f' of trait 'S' has type '[int]': a "
-              "slice can only be a 'view' or 'inout' parameter, and an array "
+              "slice can only be a 'view' or 'edit' parameter, and an array "
               "has a length ('[int; 3]')");
   expectError("trait S<Q> { view fn f(xs: [Q]) -> int; }\n"
               "fn main() -> int { return 0; }",
               "parameter 'xs' of method 'f' of trait 'S' has type '[Q]': a "
-              "slice can only be a 'view' or 'inout' parameter, and an array "
+              "slice can only be a 'view' or 'edit' parameter, and an array "
               "has a length ('[Q; 3]')");
   // A class's method is compared with it: a slice is not an array.
   expectError("trait S { view fn f(xs: view [int]) -> int; }\n"
@@ -329,7 +329,7 @@ TEST(FixedArray, ARequirementTakesAndReturnsArrays) {
 // ('[int; 3]'), wherever it is written.
 TEST(FixedArray, ASliceTypeSuggestsALength) {
   const std::string length = "has type '[int]': a slice can only be a 'view' "
-                             "or 'inout' parameter, and an array has a length "
+                             "or 'edit' parameter, and an array has a length "
                              "('[int; 3]')";
   expectError("struct P { a: [int]; }\nfn main() -> int { return 0; }",
               "field 'a' in struct 'P' " + length);
@@ -358,7 +358,7 @@ TEST(FixedArray, ASliceTypeSuggestsALength) {
 TEST(FixedArray, ASliceIsNoValue) {
   const std::string noValue = "a slice ('[int]') can only be indexed, "
                               "measured with 'len()' or passed to a 'view' "
-                              "or 'inout' array parameter";
+                              "or 'edit' array parameter";
   const auto inF = [](const std::string &body) {
     return "fn id<T>(x: T) -> T { return x; }\n"
            "fn f(xs: view [int], ys: view [int]) {\n" +
@@ -374,7 +374,7 @@ TEST(FixedArray, ASliceIsNoValue) {
 
 // An element is a reference like any other: a view of the array is a view
 // of its elements, a `let` array fixes which objects its elements name and
-// not what those objects hold, and an element is not an `inout` place yet.
+// not what those objects hold, and an element is not an `edit` place yet.
 TEST(FixedArray, ElementsOfReferenceTypes) {
   auto r = semaCheck(R"(
     class P { x: int; }
@@ -411,32 +411,32 @@ TEST(FixedArray, ElementsOfReferenceTypes) {
   expectError("fn f(ss: view [Str; 2]) -> Str { return ss[0]; }\n"
               "fn main() -> int { return 0; }",
               "'ss' is a 'view' parameter; it cannot be returned");
-  expectBodyError("  let xs: [int; 2] = [1, 2];\n  r: inout = xs[1];",
+  expectBodyError("  let xs: [int; 2] = [1, 2];\n  r: edit = xs[1];",
                   "'xs' is declared with 'let' and cannot be named by "
-                  "'inout' local 'r'");
+                  "'edit' local 'r'");
   // A slice's element is in the array its caller lent: a place where the
-  // slice is an `inout` one (#523), and refused as a `view` one is.
-  EXPECT_TRUE(semaCheck("fn f(xs: inout [int]) { r: inout = xs[0]; r = 2; }\n"
+  // slice is an `edit` one (#523), and refused as a `view` one is.
+  EXPECT_TRUE(semaCheck("fn f(xs: edit [int]) { r: edit = xs[0]; r = 2; }\n"
                         "fn main() -> int { return 0; }")
                   .Ok);
-  expectError("fn f(xs: view [int]) { r: inout = xs[0]; }\n"
+  expectError("fn f(xs: view [int]) { r: edit = xs[0]; }\n"
               "fn main() -> int { return 0; }",
-              "'xs' is a 'view' parameter; it cannot be named by 'inout' "
+              "'xs' is a 'view' parameter; it cannot be named by 'edit' "
               "local 'r'");
 }
 
 // A fixed-size array's element is in the array's bytes, as a struct's field
-// is in the struct's: an `inout` place where the array is one (a variable,
-// a field, another element, an `inout` result), and so is a field of it.
+// is in the struct's: an `edit` place where the array is one (a variable,
+// a field, another element, an `edit` result), and so is a field of it.
 // Elements at different literal indexes are different places; at any other
 // index, an element may be any of them.  A temporary's die with the
 // statement.
 TEST(FixedArray, AnElementIsAnInoutPlace) {
   auto ok = semaCheck(R"(import ::memory as mem;
 struct P { s: Str; n: int; }
-class Bag { items: [Str; 2]; fn at(i: int) -> inout Str { return self.items[i]; } }
+class Bag { items: [Str; 2]; fn at(i: int) -> edit Str { return self.items[i]; } }
 impl Bag { fn __init__() { self.items = ["a", "b"]; } }
-fn bump(n: inout int) { n = n + 1; }
+fn bump(n: edit int) { n = n + 1; }
 fn main() -> int {
   xs: [Node?; 2] = [None, None];
   let a = mem::take(xs[1]);
@@ -447,13 +447,13 @@ fn main() -> int {
   mem::swap(ps[0].s, ps[1].s);
   ss: [Str; 2] = ["p", "q"];
   mem::swap(ss[0], ss[1]);
-  e: inout Str = ss[1];
+  e: edit Str = ss[1];
   e = "r";
   b = Bag();
   mem::swap(b.items[0], b.items[1]);
-  r: inout = b.at(0);
+  r: edit = b.at(0);
   r = "c";
-  match xs[0] { n: inout Node { n = Node(1); } None { } }
+  match xs[0] { n: edit Node { n = Node(1); } None { } }
   return ns[1][0];
 }
 class Node { v: int; }
@@ -461,9 +461,9 @@ class Node { v: int; }
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
   auto bad = semaCheck(R"(import ::memory as mem;
 struct P { s: Str; n: int; }
-fn bump(n: inout int) { n = n + 1; }
+fn bump(n: edit int) { n = n + 1; }
 fn arr() -> [int; 2] { return [1, 2]; }
-fn whole(a: inout [int; 2], b: inout int) {}
+fn whole(a: edit [int; 2], b: edit int) {}
 fn main() -> int {
   ss: [Str; 2] = ["a", "b"];
   i = 0; j = 1;
@@ -479,26 +479,26 @@ fn main() -> int {
 )");
   EXPECT_FALSE(bad.Ok);
   for (const char *d :
-       {":9:20: error: 'ss[0]' is passed to two 'inout' parameters ('a' and "
+       {":9:20: error: 'ss[0]' is passed to two 'edit' parameters ('a' and "
         "'b')",
-        ":10:20: error: 'ss' is passed to two 'inout' parameters ('a' and "
+        ":10:20: error: 'ss' is passed to two 'edit' parameters ('a' and "
         "'b')",
-        ":12:13: error: 'ns[1]' is part of 'ns', passed to 'inout' parameter "
-        "'a'; it cannot also be passed to 'inout' parameter 'b'",
-        ":14:22: error: 'ps[1].s' is part of 'ps', passed to 'inout' "
-        "parameter 'a'; it cannot also be passed to 'inout' parameter 'b'",
+        ":12:13: error: 'ns[1]' is part of 'ns', passed to 'edit' parameter "
+        "'a'; it cannot also be passed to 'edit' parameter 'b'",
+        ":14:22: error: 'ps[1].s' is part of 'ps', passed to 'edit' "
+        "parameter 'a'; it cannot also be passed to 'edit' parameter 'b'",
         ":15:8: error: an element of an array that is not a variable or a "
         "field (a temporary, which dies with the statement) cannot be passed "
-        "to 'inout' parameter 'n'"})
+        "to 'edit' parameter 'n'"})
     EXPECT_NE(bad.Diagnostics.find(d), std::string::npos) << d << "\n"
                                                           << bad.Diagnostics;
   EXPECT_EQ(bad.ErrorCount, 5u) << bad.Diagnostics;
 }
 
 // A slice's element is in the array its caller lent for the call, as a
-// fixed-size array's is in the array's bytes (#523): an `inout` place where
-// the slice is an `inout` parameter, for an argument, an `inout` local, an
-// `inout` arm and an `inout` result, and so is a field of it.  The same
+// fixed-size array's is in the array's bytes (#523): an `edit` place where
+// the slice is an `edit` parameter, for an argument, an `edit` local, an
+// `edit` arm and an `edit` result, and so is a field of it.  The same
 // literal-index rule tells two elements apart.  A `view` slice's element is
 // refused as the `view` parameter is, and a `shared` element as it is in a
 // fixed-size array.
@@ -506,52 +506,52 @@ TEST(FixedArray, ASlicesElementIsAnInoutPlace) {
   auto ok = semaCheck(R"(import ::memory as mem;
 struct P { s: Str; n: int; }
 class Node { v: int; }
-fn bump(n: inout int) { n = n + 1; }
-fn ints(xs: inout [int]) { bump(xs[0]); r: inout = xs[1]; r = 2; }
-fn first(xs: inout [int]) -> inout int { return xs[0]; }
-fn nodes(xs: inout [Node]) { mem::swap(xs[0], xs[1]); }
-fn take(xs: inout [Node?]) -> Node? { return mem::take(xs[0]); }
-fn arm(xs: inout [Node?]) {
-  match xs[0] { n: inout Node { n = Node(n.v + 1); } None { } }
+fn bump(n: edit int) { n = n + 1; }
+fn ints(xs: edit [int]) { bump(xs[0]); r: edit = xs[1]; r = 2; }
+fn first(xs: edit [int]) -> edit int { return xs[0]; }
+fn nodes(xs: edit [Node]) { mem::swap(xs[0], xs[1]); }
+fn take(xs: edit [Node?]) -> Node? { return mem::take(xs[0]); }
+fn arm(xs: edit [Node?]) {
+  match xs[0] { n: edit Node { n = Node(n.v + 1); } None { } }
 }
-fn parts(ps: inout [P]) {
+fn parts(ps: edit [P]) {
   bump(ps[0].n);
   mem::swap(ps[0].s, ps[1].s);
 }
-fn rows(m: inout [[int; 3]]) { bump(m[1][2]); }
-fn two(xs: inout [Str], ys: inout [Str]) { mem::swap(xs[0], ys[0]); }
-fn mutables(xs: inout [shared mutable Node]) { mem::swap(xs[0], xs[1]); }
+fn rows(m: edit [[int; 3]]) { bump(m[1][2]); }
+fn two(xs: edit [Str], ys: edit [Str]) { mem::swap(xs[0], ys[0]); }
+fn mutables(xs: edit [shared Node]) { mem::swap(xs[0], xs[1]); }
 fn main() -> int { return 0; }
 )");
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
   auto bad = semaCheck(R"(import ::memory as mem;
 class Node { v: int; }
-fn bump(n: inout int) { n = n + 1; }
+fn bump(n: edit int) { n = n + 1; }
 fn a(xs: view [int]) { bump(xs[0]); }
-fn b(xs: view [int]) { r: inout = xs[0]; }
-fn c(xs: view [int]) -> inout int { return xs[0]; }
-fn d(xs: view [Node?]) { match xs[0] { n: inout Node { } None { } } }
-fn e(xs: inout [Str], i: int) { mem::swap(xs[i], xs[0]); }
-fn f(xs: inout [Str]) { mem::swap(xs[1], xs[1]); }
-fn g(xs: inout [shared Node]) { mem::swap(xs[0], xs[1]); }
+fn b(xs: view [int]) { r: edit = xs[0]; }
+fn c(xs: view [int]) -> edit int { return xs[0]; }
+fn d(xs: view [Node?]) { match xs[0] { n: edit Node { } None { } } }
+fn e(xs: edit [Str], i: int) { mem::swap(xs[i], xs[0]); }
+fn f(xs: edit [Str]) { mem::swap(xs[1], xs[1]); }
+fn g(xs: edit [shared view Node]) { mem::swap(xs[0], xs[1]); }
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(bad.Ok);
   for (const char *d :
        {":4:29: error: 'xs' is a 'view' parameter; it cannot be passed to "
-        "'inout' parameter 'n'",
-        ":5:35: error: 'xs' is a 'view' parameter; it cannot be named by "
-        "'inout' local 'r'",
-        ":6:44: error: 'xs' is a 'view' parameter; it cannot be returned "
-        "'inout'",
+        "'edit' parameter 'n'",
+        ":5:34: error: 'xs' is a 'view' parameter; it cannot be named by "
+        "'edit' local 'r'",
+        ":6:43: error: 'xs' is a 'view' parameter; it cannot be returned "
+        "'edit'",
         ":7:32: error: 'xs' is a 'view' parameter; it cannot be bound by "
-        "'inout' arm 'n'",
-        ":8:50: error: 'xs[0]' is part of 'xs', passed to 'inout' parameter "
-        "'a'; it cannot also be passed to 'inout' parameter 'b'",
-        ":9:42: error: 'xs[1]' is passed to two 'inout' parameters ('a' and "
+        "'edit' arm 'n'",
+        ":8:49: error: 'xs[0]' is part of 'xs', passed to 'edit' parameter "
+        "'a'; it cannot also be passed to 'edit' parameter 'b'",
+        ":9:41: error: 'xs[1]' is passed to two 'edit' parameters ('a' and "
         "'b')",
-        ":10:43: error: element 'xs[0]' is a 'shared Node', which nothing "
-        "changes, so it cannot be passed to 'inout' parameter 'a'"})
+        ":10:47: error: element 'xs[0]' is a 'shared view Node', which nothing "
+        "changes, so it cannot be passed to 'edit' parameter 'a'"})
     EXPECT_NE(bad.Diagnostics.find(d), std::string::npos) << d << "\n"
                                                           << bad.Diagnostics;
   EXPECT_EQ(bad.Diagnostics.find("yet"), std::string::npos) << bad.Diagnostics;
@@ -584,13 +584,13 @@ TEST(FixedArray, ElementsAndSize) {
               "which is too big");
 }
 
-// A `view [T]` or `inout [T]` parameter is a slice: it takes a fixed-size
+// A `view [T]` or `edit [T]` parameter is a slice: it takes a fixed-size
 // array of any length (a literal becomes one) or another slice, and is
 // indexed, measured with `len()` and passed on, nothing else.
 TEST(FixedArray, SliceParameters) {
   auto r = semaCheck(R"(
     fn sum(xs: view [int]) -> int { return xs[0] + xs.len(); }
-    fn bump(xs: inout [int]) { xs[0] = sum(xs); }
+    fn bump(xs: edit [int]) { xs[0] = sum(xs); }
     fn count<T>(xs: view [T]) -> int { return xs.len(); }
     class C { n: int; }
     impl C { fn __init__(xs: view [Str]) { self.n = xs[0].len(); } }
@@ -604,7 +604,7 @@ TEST(FixedArray, SliceParameters) {
   )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   const std::string slice = "a slice ('[int]') can only be indexed, measured "
-                            "with 'len()' or passed to a 'view' or 'inout' "
+                            "with 'len()' or passed to a 'view' or 'edit' "
                             "array parameter";
   expectError("fn f(xs: view [int]) {}\n"
               "fn main() -> int { s = \"ab\"; f(s); return 0; }",
@@ -617,20 +617,20 @@ TEST(FixedArray, SliceParameters) {
               "fn main() -> int { g = [[1, 2], [3, 4]]; f(g); return 0; }",
               "argument 1 of 'f' has type '[[int; 2]; 2]', expected '[int]' (a "
               "slice takes a fixed-size array of exactly its element type)");
-  expectError("fn f(xs: inout [int]) { xs.first(); }\n"
+  expectError("fn f(xs: edit [int]) { xs.first(); }\n"
               "fn main() -> int { return 0; }",
               "'[int]' has no method 'first' with these arguments (a slice "
               "has 'len()')");
-  expectError("fn f(xs: inout [int]) { xs = [1]; }\n"
+  expectError("fn f(xs: edit [int]) { xs = [1]; }\n"
               "fn main() -> int { return 0; }",
               "'xs' is a slice; assign its elements ('xs[i] = ...')");
-  expectError("fn f(xs: inout [int]) { ys = xs; }\n"
+  expectError("fn f(xs: edit [int]) { ys = xs; }\n"
               "fn main() -> int { return 0; }",
               "variable 'ys': " + slice);
-  expectError("fn f(xs: inout [int]) { t = (xs, 1); }\n"
+  expectError("fn f(xs: edit [int]) { t = (xs, 1); }\n"
               "fn main() -> int { return 0; }",
               "tuple element 0: " + slice);
-  expectError("fn f(xs: inout [int]) { ys = [xs, xs]; }\n"
+  expectError("fn f(xs: edit [int]) { ys = [xs, xs]; }\n"
               "fn main() -> int { return 0; }",
               "an array element: " + slice);
   expectError("fn id<T>(x: T) -> int { return 0; }\n"
@@ -640,9 +640,9 @@ TEST(FixedArray, SliceParameters) {
   expectError("fn f(xs: view [int]) { xs[0] = 1; }\n"
               "fn main() -> int { return 0; }",
               "'xs' is a 'view' parameter; cannot assign to its elements");
-  expectError("fn f(xs: inout [int]) {}\n"
+  expectError("fn f(xs: edit [int]) {}\n"
               "fn main() -> int { let a: [int; 1] = [1]; f(a); return 0; }",
-              "'a' is declared with 'let' and cannot be passed to 'inout' "
+              "'a' is declared with 'let' and cannot be passed to 'edit' "
               "parameter 'xs'");
 }
 
@@ -751,11 +751,11 @@ TEST(FixedArray, RepeatLiterals) {
                   "'[v; n]' evaluates its value for each of its 2 elements, "
                   "and 's' (a 'Str') is not Copyable: write a value made for "
                   "each, such as '[s.clone(); 2]'");
-  // A `shared` variable copies, and the array holds its form (#368): `[k;
-  // 3]` is a `[shared mutable Node; 3]`, evaluated once and copied, so it
+  // A `shared view` variable copies, and the array holds its form (#368): `[k;
+  // 3]` is a `[shared Node; 3]`, evaluated once and copied, so it
   // copies in turn; a unique element would need `move`.
   auto shared = semaCheck("class Node { v: int; }\n"
-                          "fn main() -> int { k: shared mutable = Node(2); "
+                          "fn main() -> int { k: shared = Node(2); "
                           "ks = [k; 3]; c = ks; c[1].v = 3; "
                           "u: [Node; 2] = [Node(1); 2]; d = move u; "
                           "return ks[0].v; }");

@@ -20,22 +20,22 @@ impl A {
 }
 
 class Holder {
-  a: shared A;
+  a: shared view A;
 }
 
 impl Holder {
-  fn __init__(a0: shared A) { self.a = a0; }
+  fn __init__(a0: shared view A) { self.a = a0; }
 }
 
-fn probe(a: shared A) {
+fn probe(a: shared view A) {
   io::println(Str(a.x));
 }
 
 fn main() -> int {
-  let o: shared Obj = A();
+  let o: shared view Obj = A();
   let h = Holder(A());
   match o {
-    b: shared A {
+    b: shared view A {
       probe(b);      // consumed argument: retains the subject's box
       let c = b;     // new owner: shares the same box
       h.a = b;       // field slot: releases old box, retains subject's

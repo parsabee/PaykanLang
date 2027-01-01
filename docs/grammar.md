@@ -57,8 +57,8 @@ Keywords (reserved; never identifiers):
 
 ```
 import  as  class  struct  enum  match  fn  native  return  if  then  else
-elif  while  for  break  continue  True  False  None  _  view  inout  let  weak
-static  trait  move  async  await  parallel  atomic  shared  mutex  lock  mutable
+elif  while  for  break  continue  True  False  None  _  view  edit  let  weak
+static  trait  move  async  await  parallel  atomic  shared  mutex  lock
 future  final  raise  try  and  or  not
 ```
 
@@ -214,7 +214,7 @@ classDecl   ::= "final"? "class" IDENT typeParams? ( "extn" modulePath ( "<" typ
                                               -- `final`: no class extends it
 classMember ::= fieldDecl ";" | funcDecl      -- funcDecl without typeParams
               | "async"? "shared"? "view"? "fn" IDENT "(" paramList? ")"
-                ( "->" ( "view" | "inout" )? typeAnnotation )? ";"   -- pure virtual
+                ( "->" ( "view" | "edit" )? typeAnnotation )? ";"   -- pure virtual
 typeParams  ::= "<" typeParam ( "," typeParam )* ">"
 typeParam   ::= IDENT ( "is" typeAnnotation ( "&" typeAnnotation )* )?   -- its bounds
 
@@ -229,35 +229,35 @@ variant     ::= IDENT ( "(" varDecl ( "," varDecl )* ")" )?   -- its fields
 traitDecl   ::= "trait" IDENT ( "<" IDENT ( "," IDENT )* ">" )?
                 ( "{" traitMember+ "}" | ";" )      -- ";": a marker
 traitMember ::= "async"? "shared"? "view"? "fn" IDENT "(" paramList? ")"
-                ( "->" ( "view" | "inout" )? typeAnnotation )? ";"
+                ( "->" ( "view" | "edit" )? typeAnnotation )? ";"
 
 implDecl    ::= "impl" ( "!"? typeAnnotation "for" )? modulePath
                 typeParams? ( "{" implMember+ "}" | ";" )   -- ";": a trait's block only
 implMember  ::= funcDecl                          -- typeParams: a generic method
               | "static" "async"? "fn" IDENT typeParams? "(" paramList? ")"
-                ( "->" ( "view" | "inout" )? typeAnnotation )?
+                ( "->" ( "view" | "edit" )? typeAnnotation )?
                 ( block | "=>" expression ";" )
 
 funcDecl    ::= "async"? "shared"? "view"? "fn" IDENT typeParams? "(" paramList? ")"   -- "shared" and "view": a method's
-                ( "->" ( "view" | "inout" )? typeAnnotation )?
+                ( "->" ( "view" | "edit" )? typeAnnotation )?
                 ( block | "=>" expression ";" )
 nativeFuncDecl ::= "native" "fn" IDENT typeParams? "(" paramList? ")"
-                   ( "->" ( "view" | "inout" )? typeAnnotation )? "=" stringLiteral ";"   -- the C symbol
+                   ( "->" ( "view" | "edit" )? typeAnnotation )? "=" stringLiteral ";"   -- the C symbol
 paramList   ::= param ( "," param )*
-param       ::= ( IDENT | "_" ) ":" ( "view" | "inout" )? typeAnnotation
+param       ::= ( IDENT | "_" ) ":" ( "view" | "edit" )? typeAnnotation
               | IDENT                                   -- a free function's, an impl block's method's, a static fn's
 
 varDecl     ::= IDENT ":" typeAnnotation
 fieldDecl   ::= varDecl | IDENT ":" weakType   -- a class's field
-weakType    ::= "weak" "mutable"? typeAnnotation   -- a weak reference
+weakType    ::= "weak" "view"? typeAnnotation   -- a weak reference
 ```
 
 `weak` qualifies the type of a class field or a local (§6): `parent: weak
-Node?` is a weak reference to a `shared` object, `prev: weak mutable Node?` to
-a `shared mutable` one ([language/16-memory.md](language/16-memory.md#weak-references)).
+Node?` is a weak reference to a `shared` object, `up: weak view Node?` to
+a `shared view` one ([language/16-memory.md](language/16-memory.md#weak-references)).
 The parser gives the `VarDecl` its weak mark and its type the `shared`
-(`shared mutable`) form, a `QualifiedType` around the written type.  Only `mutable`
-follows `weak` (`'weak' takes 'mutable' or nothing: ...`), and a struct's field
+(`shared view`) form, a `QualifiedType` around the written type.  Only `view`
+follows `weak` (`'weak' takes 'view' or nothing: ...`), and a struct's field
 is never weak (`a struct field cannot be 'weak': ...`).  The spelling
 before the qualifier, `weak parent: Node?;` (and `weak w = x;` for a
 local), is a syntax error that writes the declaration as it is spelled now
@@ -415,13 +415,13 @@ there (`unexpected 'shared'; expected a field ('name: Type;') or a method
 `unexpected 'async'; expected 'static async fn': 'static' comes first`, and
 `native async fn` is `unexpected 'async'; expected 'fn' after 'native'`.
 
-A parameter's type may start with its mode, `view` or `inout`
+A parameter's type may start with its mode, `view` or `edit`
 ([language/03-functions.md](language/03-functions.md)):
-`fn bump(n: inout int)`, `fn __init__(start: view int)`.  The keywords are
+`fn bump(n: edit int)`, `fn __init__(start: view int)`.  The keywords are
 reserved: besides a parameter's type, they only start a result's type
 (`-> view T`), a function type's parameter (`paramType`, below), a local
 borrow's type or a `match` binding's type (`borrowDecl` and `matchArm`,
-below), the mode of a `lock` statement's binding (`lock c as v: inout {`,
+below), the mode of a `lock` statement's binding (`lock c as v: edit {`,
 `lockStmt`, below), and `view` a `view fn`.  In any other
 position (a
 statement, a field's type, before the parameter's name) they are a syntax
@@ -429,11 +429,11 @@ error; before the name, the error shows the parameter rewritten.
 The AST records the mode on the parameter (`Param::Mode`); whether it is
 allowed there (the parameter's type, an override) is Sema's job.  A mode
 is followed by a `typeAnnotation` (§5), a qualified one included: `n: view
-atomic N`, `-> view shared N` and `x: inout shared mutable N = e;` parse, and Sema
+atomic N`, `-> view shared view N` and `x: edit shared N = e;` parse, and Sema
 rejects the qualifier on every borrow (`parameter 'n' is 'view atomic': a
 borrow carries no qualifier; a 'view' takes every form of the object
-(read-only through it) and an 'inout' a unique or a 'shared mutable' one; write it without 'atomic'`; `the result of 'f' is 'view shared':
-...`, `local 'x' is 'inout shared mutable': ...`).
+(read-only through it) and an 'edit' a unique or a 'shared' one; write it without 'atomic'`; `the result of 'f' is 'view shared view':
+...`, `local 'x' is 'edit shared': ...`).
 
 ## 5. Types
 
@@ -444,7 +444,7 @@ typeAnnotation  ::= plainAnnotation ( "!" errorSet )?
 plainAnnotation ::= qualifier plainType
                   | qualifier                    -- alone: the type is inferred (§6)
                   | plainType
-qualifier       ::= "shared" "mutable"? | "atomic" | "mutex"
+qualifier       ::= "shared" "view"? | "atomic" | "mutex"
 plainType       ::= primaryType ( "[" "]" | "[" ( INT | "_" ) "]" | "?" )*
 primaryType     ::= IDENT
                   | modulePath "::" IDENT
@@ -458,7 +458,7 @@ errorSet        ::= errorType ( "|" errorType )*
 errorType       ::= IDENT | modulePath "::" IDENT
                   | IDENT "<" typeArgList ">" | modulePath "::" IDENT "<" typeArgList ">"
 functionType    ::= "(" ( paramType ( "," paramType )* )? ")" "->" typeAnnotation
-paramType       ::= ( "view" | "inout" )? typeAnnotation
+paramType       ::= ( "view" | "edit" )? typeAnnotation
 typeArgList     ::= typeAnnotation ( "," typeAnnotation )*
 ```
 
@@ -488,7 +488,7 @@ as are the types a qualifier covers.
 - A result whose value is a result is written with parentheses: `(int ! A)
   ! B`, never flattened into `int ! A | B`.  Without them the second `!` is
   a syntax error.
-- A qualifier covers the plain annotation, inside the `!`: `shared C ! E`
+- A qualifier covers the plain annotation, inside the `!`: `shared view C ! E`
   is a `FallibleType` over a `QualifiedType`.  The set describes the
   function's exit, not the value's storage.  `atomic int ! E` is a result
   whose value is the cell, and `-> view T ! E` parses (the mode is read
@@ -523,14 +523,14 @@ The syntax errors of a result, each at the offending token:
 | `int ! A ! B` | `a type has one error set: write 'int ! A \| B', or '(int ! A) ! B' for a result whose value is a result` |
 | `int ! E?` | `an error set takes no suffix: write '(int ! E)?' for an optional result, or 'int? ! E' for a result whose value is optional` |
 | `int ! [E; 3]`, `int ! [E]` | `an error set takes no suffix: write '[int ! E; 3]' for an array of results` (the suffix as written) |
-| `int ! shared E`, `int ! (A, B)`, `int ! void` | `an error set's member is the name of an error type, not 'shared E'` (what was written, up to the next `\|` or the end of the type) |
+| `int ! shared view E`, `int ! (A, B)`, `int ! void` | `an error set's member is the name of an error type, not 'shared view E'` (what was written, up to the next `\|` or the end of the type) |
 | `void ! E` | `a result without a value is written '! E', not 'void ! E'` |
-| `x: shared ! E = e` | `unexpected '!'; expected a type` (a qualifier alone infers the whole type) |
+| `x: shared view ! E = e` | `unexpected '!'; expected a type` (a qualifier alone infers the whole type) |
 
 - `(int, view Str) -> bool` is a function type (docs/language/14-function-types.md):
   the `->` after the `)` tells it from a tuple type, so a tuple type's elements have
   no mode (`a tuple element has no mode`).  `() -> int` takes no parameter; the result
-  may be `void`, never `view` or `inout`.  `->` is right-associative, and a function
+  may be `void`, never `view` or `edit`.  `->` is right-associative, and a function
   type takes the `?` suffix only in parentheses: `((int) -> int)?` is an optional
   function.  Brackets need none: `[(int) -> int; 3]` is three functions, and
   `(int) -> [int]` returns an `[int]`.  `(T)` with any other
@@ -546,10 +546,10 @@ The syntax errors of a result, each at the offending token:
   `j < 3`.  A length of `_` (`[int; _]`) is the initializer's; Sema allows it
   only in a variable declaration with one.
 - `[T]` parses wherever a type does, but it is only the spelling of a
-  `view` or `inout` parameter's slice
+  `view` or `edit` parameter's slice
   ([language/09-arrays.md](language/09-arrays.md#slices)): Sema rejects it
   anywhere else (`variable 'x' has type '[int]': a slice can only be a 'view'
-  or 'inout' parameter, and an array has a length ('[int; 3]')`).
+  or 'edit' parameter, and an array has a length ('[int; 3]')`).
 - `T?` is rejected at parse time when `T` is `void` (`optional type 'void?'
   is not supported`) or already optional (`nested optional type 'Str??' is
   not supported`). The other builtin value types have optional forms
@@ -570,37 +570,31 @@ The syntax errors of a result, each at the offending token:
 - A qualifier ([design/concurrency.md](design/concurrency.md), the
   concurrency prototype) says how the place of that type holds its object,
   and whether it writes it.  The bare type is the cheapest form, one owner
-  that writes through it, and each word buys one thing: `shared T` and
-  `shared mutable T` (aliases on one
+  that writes through it, and each word buys one thing: `shared view T` and
+  `shared T` (aliases on one
   thread, writing or not), `atomic T` (a cell holding a number,
   or an object every thread holds, whose ordinary fields are read and whose
-  `atomic` fields are its cells) and `mutex T` (a cell written in `lock` blocks, §6, mutable
-  already).  It is a `QualifiedType` node (the `Qualifier`, its form and whether it writes, and
-  the inner type) around the whole annotation, suffixes included: `shared
+  `atomic` fields are its cells) and `mutex T` (a cell written in `lock` blocks, §6).  It is a `QualifiedType` node (the `Qualifier`, its form and whether it writes, and
+  the inner type) around the whole annotation, suffixes included: `shared view
   N?` and `atomic Str?` are a `QualifiedType` over an
   `OptionalType`.  Inside brackets the qualifier is the element's, as a
-  tuple's element's is (`[shared N; 3]` is three shared references,
-  `[shared N?; 2]` two optional ones, `[atomic int; 4]` four cells).  An
-  array is a value, so a qualifier before one is an error (`'shared' cannot
+  tuple's element's is (`[shared view N; 3]` is three shared references,
+  `[shared view N?; 2]` two optional ones, `[atomic int; 4]` four cells).  An
+  array is a value, so a qualifier before one is an error (`'shared view' cannot
   qualify an array, which is a value ('[int; 3]'): write 'shared
   mem::Box<[int; 3]>' to share it`), and Sema rejects a qualifier on any
-  other value type too (`'shared mutable' qualifies a reference; 'int' is a
-  value`).  `mutable` is what `shared` takes to buy the writes,
-  never a form of its own: `mutable N` alone is `'mutable' is what 'shared'
-  takes to buy the writes ('shared mutable T'): a reference with one owner is
-  written through it`.  The writes come after the form: `mutable shared N` is
-  `'mutable shared' is spelled 'shared mutable': the form first, then the
-  writes`.  A mutex is written
-  under its lock, so it takes no `mutable`: `mutex mutable N` is `'mutex
-  mutable' is spelled 'mutex': a mutex is mutable already`, and `mutable mutex
-  N` the same with `'mutable mutex'`.  An `atomic` writes its own cells, over
-  an object or a cell alike, so it takes none either.  A type
+  other value type too (`'shared' qualifies a reference; 'int' is a
+  value`).  `view` follows `shared` only: a mutex is read or written
+  under its lock (`'view' follows only 'shared' or 'weak': a 'mutex'
+  object is read in a 'lock' block ('lock m as v: view { }')`), and an
+  `atomic` writes its own cells, over an object or a cell alike (`'view'
+  follows only 'shared' or 'weak': an 'atomic' object is read-only
+  already, but for its 'atomic' fields`).  A type
   takes one qualifier: a second one
   after it is a syntax error at the second (`a type takes one qualifier:
-  'shared mutable shared' is two`, `... 'shared atomic' is two`, `... 'mutex
+  'shared shared' is two`, `... 'shared atomic' is two`, `... 'mutex
   atomic' is two` for `mutex atomic C`, `... 'atomic shared' is two`, `...
-  'atomic atomic' is two`, `... 'atomic
-  mutable' is two` for `atomic mutable N` and `atomic mutable int`).  A qualifier
+  'atomic atomic' is two`).  A qualifier
   parses wherever a type does, a parameter's, a field's, a result's, a
   type argument, a tuple's element, a function type's parameter and result
   and a `match` binding's included; which places take which is Sema's (a
@@ -619,15 +613,15 @@ The syntax errors of a result, each at the offending token:
   Any other value takes no `atomic` (`'atomic' qualifies a reference; 'int?'
   is a value`, `'atomic' qualifies a reference; 'P' is a value: box it
   ('mem::Box<P>') to share what it holds`).
-- A qualifier alone (`x: shared = e;`, `let c: atomic = e;`, §6) is a
+- A qualifier alone (`x: shared view = e;`, `let c: atomic = e;`, §6) is a
   `QualifiedType` with no inner type: the type is the initializer's, which
   Sema infers.  The recursive-descent frontend reads the bare qualifier
   wherever `=`, `;`, `,` or `)` directly follows it, so a parameter `x:
-  shared`, a field `f: shared;`, a destructuring target and a `weak` or
+  shared view`, a field `f: shared view;`, a destructuring target and a `weak` or
   borrow declaration's type parse too, and Sema allows it in a variable
-  declaration only (`'shared' needs a type here ('shared T'); only a variable
+  declaration only (`'shared' needs a type here ('shared view T'); only a variable
   declaration infers it`).  Where anything else follows, the qualifier
-  needs a type (`fn f() -> shared {`: `unexpected '{'; expected a type`).
+  needs a type (`fn f() -> shared view {`: `unexpected '{'; expected a type`).
   `atomic` alone infers like the rest (`x: atomic = 0;` is a cell, `let c:
   atomic = Cache(0);` an object whose cells change).
 - `future T` ([language/19-concurrency.md](language/19-concurrency.md#futures-future-t))
@@ -637,9 +631,9 @@ The syntax errors of a result, each at the offending token:
   with no inner type, which Sema takes from the initializer in a variable
   declaration only (`'future' needs a type here ('future T'); only a variable
   declaration infers it`).  A future takes no qualifier: one before it is a
-  syntax error (`a future takes no qualifier: 'shared future' is not a form,
+  syntax error (`a future takes no qualifier: 'shared view future' is not a form,
   as a future has one owner, which awaits it`), and one inside it is Sema's
-  (`future shared N`, `future mutex N` and `future atomic int` are errors).
+  (`future shared view N`, `future mutex N` and `future atomic int` are errors).
   Sema allows it on a local, a parameter and a result only, by value; a
   field, a tuple's element, an array's and a type argument are errors.
 
@@ -673,19 +667,19 @@ assignOp  ::= "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<="
             | ">" ">="                   -- the two adjacent: ">>="
 letDecl   ::= "let" IDENT ( ":" typeAnnotation )? "=" expression ";"
 discardStmt ::= "let"? "_" "=" expression ";"
-weakDecl  ::= IDENT ":" "weak" "mutable"? typeAnnotation? ( "=" expression )? ";"
-borrowDecl ::= IDENT ":" ( "view" | "inout" ) typeAnnotation? "=" expression ";"
+weakDecl  ::= IDENT ":" "weak" "view"? typeAnnotation? ( "=" expression )? ";"
+borrowDecl ::= IDENT ":" ( "view" | "edit" ) typeAnnotation? "=" expression ";"
 
 ifStmt    ::= "if" expression block elseTail?
 elseTail  ::= "elif" expression block elseTail? | "else" block
 whileStmt ::= "while" expression block
 forStmt   ::= "parallel"? "for" ( IDENT | "_" ) ( ":" typeAnnotation )? "in"
               expression ( ".." | "..=" ) expression ( "step" expression )? block
-lockStmt  ::= "lock" expression "as" IDENT ":" ( "view" | "inout" ) block
+lockStmt  ::= "lock" expression "as" IDENT ":" ( "view" | "edit" ) block
 
 destructureTargets ::= destructureTarget ( "," destructureTarget )+
 destructureTarget  ::= IDENT | IDENT ":" typeAnnotation
-                     | IDENT ":" "weak" "mutable"? typeAnnotation? | "_"
+                     | IDENT ":" "weak" "view"? typeAnnotation? | "_"
 
 matchStmt ::= "match" expression ( "{" matchArm+ "}" | "as" matchArm )
 matchArm  ::= "!"? typeArm                     -- "!": an error arm
@@ -694,7 +688,7 @@ matchArm  ::= "!"? typeArm                     -- "!": an error arm
             | "-" ( INT | FLOAT ) block          -- a negative number
             | "_" block
 typeArm   ::= typeAnnotation block
-            | IDENT ":" ( "view" | "inout" )? typeAnnotation block
+            | IDENT ":" ( "view" | "edit" )? typeAnnotation block
 literal   ::= INT | FLOAT | BOOL | CHAR | stringLiteral | NONE
 stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
 ```
@@ -766,7 +760,7 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   subscript`, and `f(x >>= 1)` is `unexpected '>>='; expected ')' to close
   the argument list`.
 - `varDecl "=" expression` is a declaration with an initializer; a bare
-  `x: int;` is not a statement.  Only a `weakDecl` (`w: weak Node?;`) may
+  `x: int;` is not a statement.  Only a `weakDecl` (`w: weak view Node?;`) may
   leave out its
   initializer, and Sema rejects a `DeclStmt` of any other `VarDecl` without
   one, whichever frontend built it (`variable 'x' needs an initial value
@@ -789,22 +783,22 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   error.  A discard is a statement, not an expression: `_ = a = b;` is
   `expected ';' after the discard`, and a `=>` body cannot be one.
 - `weakDecl` declares one local holding a weak reference
-  (`VarDecl::isWeak`, its type the `shared` or, with `mutable`, the `shared mutable`
-  form): `w: weak = x;`, `w: weak mutable Node? = x;`.  Its type, when not
+  (`VarDecl::isWeak`, its type the `shared` or, with `view`, the `shared view`
+  form): `w: weak view = x;`, `w: weak Node? = x;`.  Its type, when not
   written, is its initializer's, and without an initializer it starts as
   `None`.  It needs a type or an initializer (`a 'weak' declaration needs a
   type or an initial value`), and is neither `let` (`a 'weak' local cannot
   be 'let'`) nor a borrow.  A destructuring target declares one the same
   way (`DestructureStmt::Target::Weak`), its type, when not written, the
-  element's: `w: weak Node?, k = (a, 1);`, `w: weak, k = (a, 1);`.
+  element's: `w: weak view Node?, k = (a, 1);`, `w: weak view, k = (a, 1);`.
 - `borrowDecl` declares a local borrow (`VarDecl::getMode`); its type, when
   not written, is its initializer's.  It needs an initializer, is never
   `let` (`let x: view = e;`) and is not a destructuring target.  With the
   mode before the name (`view x = e;`) the syntax error shows the fix.
-- `x: shared = e;` and `let c: atomic = e;` declare a local with a
+- `x: shared view = e;` and `let c: atomic = e;` declare a local with a
   qualifier and no type (a `QualifiedType` with no inner type, §5): the
   type is the initializer's, which Sema infers, as for a borrow.  Every
-  qualifier has the form (`y: shared mutable = e;`, `z: atomic = e;`,
+  qualifier has the form (`y: shared = e;`, `z: atomic = e;`,
   `w: mutex = e;`).
 - A condition is not parenthesised (`if x > 0 {`, `while i < n {`); it ends
   at the block's `{`, which no expression consumes outside brackets except a
@@ -837,12 +831,12 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
 - A `lockStmt` (`LockStmt`) locks a `mutex` cell (§5) for its block and
   names the cell's contents: the cell is an expression, which ends at the
   keyword `as`; the binding is a local borrow of the contents (`view`
-  reads them, `inout` changes them), a `VarDecl` with the mode and no type
+  reads them, `edit` changes them), a `VarDecl` with the mode and no type
   that spans the name (Sema writes the contents' type); the statement
   spans `lock` to the block.  Each missing piece is a syntax error at the
   token found: `expected 'as' after the 'lock' statement's cell`,
   `expected a name for the cell's contents after 'as'`, `expected ':'
-  after the name`, `expected 'view' or 'inout': how the block reaches the
+  after the name`, `expected 'view' or 'edit': how the block reaches the
   cell's contents` and `expected '{' to open the 'lock' block`.  Sema takes
   only a `mutex` place as the cell (`'n' is not a 'mutex': a 'lock' block
   takes a 'mutex' variable, field or parameter`) and holds the block to
@@ -859,12 +853,12 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   Anything else after the `-` is a syntax error (`unexpected '-'; expected
   a type`).  Sema rejects a pattern that is not a literal, whichever
   frontend built it (`a value-match arm's pattern must be a literal ...`).
-  A binding may borrow the subject, `n: view T` or `n: inout T`
+  A binding may borrow the subject, `n: view T` or `n: edit T`
   (`MatchArm::getMode`); with
   the mode before the name (`view n: T`) the syntax error shows the fix.
   `e: _` is the wildcard arm with a binding: it binds what the arms above
   leave ([Errors](language/20-errors.md)).  It takes a mode as a named
-  type's arm does (`e: view _`, `e: inout _`),
+  type's arm does (`e: view _`, `e: edit _`),
   and an arm without a binding names its type alone (`_: NotFound`
   is `an arm without a binding names its type alone: write the arm as
   'NotFound'`, at the `_`).  The success arm of a `! E` is `void { }`, a
@@ -938,7 +932,7 @@ argumentList ::= expression ( "," expression )*
 A lambda is a function without a name, in expression position
 (docs/language/14-function-types.md): `fn(x: int) -> int { return x + 1; }`.
 Its parameters are written like a function's, modes included, its result type
-is written or `void`, never `view` or `inout`, and its body is a block.  With
+is written or `void`, never `view` or `edit`, and its body is a block.  With
 `=>` its body is an expression instead, which the parser makes a block of one
 `return` spanning the expression: `fn(x: int) -> int => x + 1` is
 `fn(x: int) -> int { return x + 1; }`.  Without a result type, `fn(x: int) =>
@@ -1279,18 +1273,16 @@ specification does not. Every frontend must reject them (the
 - Shifts in the forms of other languages (§7, §9): a `>>` or `>>=` with a
   space or a newline between its two tokens (`a > > b`, `x > >= 1;`), a
   `>>>` (`a >>> b`), and a chain of shifts (`a << b << c`).
-- A run of qualifiers on one type (§5): `shared mutable
+- A run of qualifiers on one type (§5): `shared
   shared N`, `shared atomic int`, `mutex atomic C`, `atomic shared N`,
-  `atomic atomic int`, `atomic mutable N`;
-  `mutable` alone, `mutable N`, and before a form, `mutable shared N` and
-  `mutable atomic N`;
-  `mutable` on a mutex, `mutex mutable N` and `mutable mutex N`; and
+  `atomic atomic int`; `view` after `atomic` or `mutex`, `atomic view N` and
+  `mutex view N`; and
   `const` anywhere in a type: `const N`, `shared const N`, `atomic const N`.
 - Error sets in the forms of other languages, and the forms an `!` and a
   `|` in a type admit by accident (§5, §6): `||` or `|=` between members
   (`int ! A || B`), a trailing `|` (`int ! A |`), a second `!` (`int ! A !
   B`; a result whose value is a result is `(int ! A) ! B`), a suffix after
   the set (`int ! E?`, `int ! [E; 3]`), `void ! E`, a member that is not a
-  name (`int ! shared E`, `int ! (A, B)`, `int ! void`), a bare `A | B` as
+  name (`int ! shared view E`, `int ! (A, B)`, `int ! void`), a bare `A | B` as
   a type, `raise` without an error or as an expression, and the arm forms
   `_: T { }` and `e: view _ { }`.

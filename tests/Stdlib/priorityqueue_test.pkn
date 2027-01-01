@@ -21,18 +21,15 @@ impl Owner {
 }
 
 class Job {
-  owner: weak mutable Owner?;
+  owner: weak Owner?;
   n: int;
 }
 impl Job {
-  fn __init__(owner: shared mutable Owner, n: int) {
-    self.owner = owner;
-    self.n = n;
-  }
+  fn __init__(owner: shared Owner, n: int) { self.owner = owner; self.n = n; }
   fn __deinit__() {
     if self.n == 1 {
       match self.owner {
-        o: shared mutable Owner {
+        o: shared Owner {
           o.pq.push(Job(o, 2), 100);
           o.pq.push(Job(o, 4), 200);
         }
@@ -112,7 +109,7 @@ fn main() -> int {
   io::println(Str(q.isEmpty()));
 
   // Jobs pushed by a `__deinit__` while `clear` drops the queue's.
-  o: shared mutable = Owner();
+  o: shared = Owner();
   o.pq.push(Job(o, 5), 8);
   o.pq.push(Job(o, 1), 7);
   o.pq.clear();

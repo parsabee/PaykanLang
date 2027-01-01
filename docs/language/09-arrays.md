@@ -3,7 +3,7 @@
 An array `[T; n]` holds exactly `n` values of one type `T`. Its length is part of its type,
 and it is a **value**: it is stored inline, in its variable, its field or the array that
 holds it, and assigning it copies its elements. A function takes an array of any length
-through a slice parameter, `view [T]` or `inout [T]`. This chapter shows how to create,
+through a slice parameter, `view [T]` or `edit [T]`. This chapter shows how to create,
 read and change arrays, how to collect a varying number of values in one, and gives the
 `tasks` project a `TaskList` that holds all its tasks; then it gives the precise rules.
 
@@ -100,14 +100,14 @@ An array is stored in its variable, like an `int`, and assigning it copies every
 A plain parameter, such as `xs: [int; 3]`, gets a copy too.
 
 To let a function work on an array of any length, give it a **slice** parameter, written
-`view [T]` or `inout [T]`. A slice takes an array of any length with elements of type `T`,
-and `len()` tells how long it is. A `view` slice reads the caller's array; an `inout` one
+`view [T]` or `edit [T]`. A slice takes an array of any length with elements of type `T`,
+and `len()` tells how long it is. A `view` slice reads the caller's array; an `edit` one
 changes its elements in place:
 
 ```pkn
 import ::io;
 
-fn doubleAll(xs: inout [int]) {
+fn doubleAll(xs: edit [int]) {
   i = 0;
   while i < xs.len() {
     xs[i] = xs[i] * 2;
@@ -360,7 +360,7 @@ for each slot, since a task is not Copyable ([Repeated values](#repeated-values)
 same reason `clearDone` cannot write `self.tasks[kept] = self.tasks[i]`, which would copy a
 task (`cannot copy 'self.tasks[i]'`): it moves a kept task down by
 [`mem::replace`](../stdlib/memory.md#moving-values-out-of-places-swap-replace-and-take),
-which takes the task out of its slot, an `inout` place, and leaves a blank one there.
+which takes the task out of its slot, an `edit` place, and leaves a blank one there.
 `list` is written through its owner,
 since `add`, `complete` and `clearDone` change the list; `show` and `pending` only read it
 and are `view fn`s ([Classes](05-classes.md#methods-that-only-read-view-fn)).
@@ -382,7 +382,7 @@ and are `view fn`s ([Classes](05-classes.md#methods-that-only-read-view-fn)).
   `Obj`.
 - Its one method is `.len()`. `xs[i]` reads an element and `xs[i] = v` assigns one; every
   index is bounds-checked.
-- A `view [T]` or `inout [T]` parameter is a **slice**: it takes an array of any length.
+- A `view [T]` or `edit [T]` parameter is a **slice**: it takes an array of any length.
 - An array holds at most 16384 elements.
 
 ---
@@ -655,7 +655,7 @@ Error:
 'xs' is declared with 'let'; its elements are part of its value and cannot be assigned
 ```
 
-An `inout` local names the array itself (`r: inout = xs;`).
+An `edit` local names the array itself (`r: edit = xs;`).
 
 ### Arrays of references
 
@@ -765,9 +765,9 @@ elements`).
 
 A class's field can be an array: it is held inside its object, and `__init__` assigns it like
 any other field (a struct's field cannot be one yet). Its elements change only where the
-object can: through the reference its owner holds, as `b` is below, or a `shared mutable`
-one, and not in a `view fn` (`self.cells[0][1] = 5;`) or through a `shared` reference
-(`'b' is immutable (a 'shared Board'; write 'shared mutable Board' to change it); cannot
+object can: through the reference its owner holds, as `b` is below, or a `shared`
+one, and not in a `view fn` (`self.cells[0][1] = 5;`) or through a `shared view` reference
+(`'b' is immutable (a 'shared view Board'; write 'shared Board' to change it); cannot
 assign to its elements`).
 
 ```pkn
@@ -793,11 +793,11 @@ x 3
 
 ## Parameters and Results
 
-A parameter can be an array in every mode (see [Parameter modes](03-functions.md#parameter-modes-view-and-inout)).
+A parameter can be an array in every mode (see [Parameter modes](03-functions.md#parameter-modes-view-and-edit)).
 A plain one is the function's own copy, a `view` one reads the caller's array, and an
-`inout` one changes it. A result is returned as a copy (`-> [int; 3]`), or borrowed as any
-type's may be (`-> view [int; 3]`, `-> inout [int; 3]`): an array that is part of `self` or of
-a `view` or `inout` parameter, such as a row `m[i]` of an `inout [[int; 3]; 2]`.
+`edit` one changes it. A result is returned as a copy (`-> [int; 3]`), or borrowed as any
+type's may be (`-> view [int; 3]`, `-> edit [int; 3]`): an array that is part of `self` or of
+a `view` or `edit` parameter, such as a row `m[i]` of an `edit [[int; 3]; 2]`.
 
 ```pkn
 import ::io;
@@ -807,7 +807,7 @@ fn bumped(xs: [int; 3]) -> [int; 3] {
   return xs;
 }
 
-fn clear(xs: inout [int; 3]) {
+fn clear(xs: edit [int; 3]) {
   xs = [0; 3];             // the caller's array
 }
 
@@ -828,9 +828,9 @@ Output:
 
 ### Slices
 
-A `view [T]` or `inout [T]` parameter is a **slice**. It takes an array of any length with
+A `view [T]` or `edit [T]` parameter is a **slice**. It takes an array of any length with
 element type `T`, and reaches the caller's elements in place; `xs.len()` is that array's
-length. A `view` slice only reads. An `inout` one assigns elements (`xs[i] = v;`), but not
+length. A `view` slice only reads. An `edit` one assigns elements (`xs[i] = v;`), but not
 the whole slice (`'xs' is a slice; assign its elements ('xs[i] = ...')`).
 
 ```pkn
@@ -846,7 +846,7 @@ fn sum(xs: view [int]) -> int {
   return t;
 }
 
-fn scale(xs: inout [int], by: int) {
+fn scale(xs: edit [int], by: int) {
   i = 0;
   while i < xs.len() {
     xs[i] = xs[i] * by;
@@ -875,10 +875,10 @@ Output:
 - `[[int; 3]]` is a slice of `[int; 3]`s: it takes an `[[int; 3]; n]` of any `n`.
 - A slice can only be indexed, measured with `len()` and passed on. It cannot be stored,
   copied, returned or printed (`a slice ('[int]') can only be indexed, measured with 'len()'
-  or passed to a 'view' or 'inout' array parameter`).
+  or passed to a 'view' or 'edit' array parameter`).
 - `[T]` is a slice only there: a variable, a field, a result or any other type written
   `[int]` is an error (`variable 'x' has type '[int]': a slice can only be a 'view' or
-  'inout' parameter, and an array has a length ('[int; 3]')`).
+  'edit' parameter, and an array has a length ('[int; 3]')`).
 - A generic `xs: view [T]` takes `T` from the array's elements.
 
 The program's entry point takes its command-line arguments as a slice,

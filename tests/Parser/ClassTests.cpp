@@ -269,7 +269,7 @@ TEST(Class, PureVirtualMethodsInTheClassBody) {
       name: Str;
       fn area() -> float;
       view fn label() -> view Str;
-      view fn scaled(by: float, n: inout int) -> float;
+      view fn scaled(by: float, n: edit int) -> float;
       fn reset();
       view fn describe() -> Str { return self.name; }
     }

@@ -52,7 +52,7 @@ enum class Tok : uint8_t {
   KwFalse,
   KwNone,
   KwView, // parameter modes
-  KwInout,
+  KwEdit,
   KwLet,
   KwWeak,
   // The concurrency prototype (docs/design/concurrency.md).
@@ -65,7 +65,6 @@ enum class Tok : uint8_t {
   KwShared,
   KwMutex,
   KwFuture,
-  KwMutable,
   KwLock,
   // Error results (docs/language/20-errors.md).
   KwRaise,

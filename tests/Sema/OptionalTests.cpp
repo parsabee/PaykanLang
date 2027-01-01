@@ -601,7 +601,7 @@ TEST(OptionalNone, ArrayLiteralTakesTheOthersOptional) {
 // `None` is its absent value, and a match on it dispatches on the class.
 TEST(OptionalNone, ObjOptionalIsAnOrdinaryOptional) {
   expectOk(std::string(kNodeClass) + R"(
-    class Box { any: Obj?; w: weak Obj?; }
+    class Box { any: Obj?; w: weak view Obj?; }
     impl Box { fn __init__() { self.any = None; } }
     fn pick(c: bool) -> Obj? { return if c then None else Node(1); }
     fn what(o: view Obj?) -> int {
@@ -660,7 +660,7 @@ TEST(OptionalNone, ObjOptionalIsAnOrdinaryOptional) {
 // into, as a None is.
 TEST(OptionalNone, ConditionalOfNonesTakesTheSlotsType) {
   expectOk(std::string(kNodeClass) + R"(
-    class Kid { key: int; parent: weak Kid?; up: weak mutable Kid?; }
+    class Kid { key: int; parent: weak view Kid?; up: weak Kid?; }
     fn take(n: Node?) -> bool { return n == None; }
     fn give(c: bool) -> Node? { return if c then None else None; }
     fn main() -> int {

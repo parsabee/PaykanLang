@@ -324,7 +324,7 @@ struct Sema::ParSafety {
   /// the code that made it or in what that code hands it to, so the ones a
   /// function may destroy are the ones it makes (makes), and what it can
   /// write that was made anywhere (drops): the contents of a `mutex`
-  /// cell it has `inout`, and what a `parallel for` body writes of the
+  /// cell it has `edit`, and what a `parallel for` body writes of the
   /// enclosing function.
   ///
   /// The `__deinit__` @p md of the class or struct named @p owner, where
@@ -892,7 +892,7 @@ void Sema::ParSafety::stmt(ast::Stmt *s) {
     stmt(x->getBody());
   } else if (auto *x = ast::dyn_cast<ast::LockStmt>(s)) {
     expr(x->getCell());
-    // What a cell holds was made anywhere: a body that has it `inout` may
+    // What a cell holds was made anywhere: a body that has it `edit` may
     // destroy it (an assignment over a part, `mem::swap`), whatever it is.
     if (x->getBinding() && x->getBinding()->getMode() == ast::ParamMode::Inout)
       drops(x->getBinding()->getType(), x->getLocation());
@@ -921,7 +921,7 @@ void Sema::ParSafety::stmt(ast::Stmt *s) {
     expr(x->getStep());
     // What a body writes of the enclosing function, an element at the
     // loop's variable, was made anywhere: an assignment over it, or what it
-    // is handed to `inout`, may destroy it, whatever it is.
+    // is handed to `edit`, may destroy it, whatever it is.
     auto written = [&] {
       if (auto it = S.ParallelOuterWrites.find(x);
           it != S.ParallelOuterWrites.end())

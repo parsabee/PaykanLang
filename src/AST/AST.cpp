@@ -63,7 +63,7 @@ const char *paramModeName(ParamMode m) {
   case ParamMode::View:
     return "view";
   case ParamMode::Inout:
-    return "inout";
+    return "edit";
   case ParamMode::Value:
     break;
   }
@@ -110,8 +110,8 @@ const char *Qualifier::spelling() const {
   case QualForm::Unique: // the bare type: nothing is written for it
     return "";
   case QualForm::Shared:
-    return Mutable ? "shared mutable" : "shared";
-  case QualForm::Atomic: // takes no `mutable`: its cells are what it writes
+    return Mutable ? "shared" : "shared view";
+  case QualForm::Atomic: // read-only: its cells are what it writes
     return "atomic";
   case QualForm::Mutex:
     return "mutex";

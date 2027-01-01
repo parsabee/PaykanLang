@@ -125,7 +125,7 @@ fn main() -> int { let b = Bx<LateP>(LateP(Plain(1))); io::println(Str(b.w)); re
 impl Bx<T is Sendable> { fn __init__(v: T) { self.v = move v; self.w = 1; } }
 class Holder { a: Bx<Job>?; }
 class Node { key: int; }
-class Job { n: shared Node; }
+class Job { n: shared view Node; }
 fn main() -> int { let b = Bx<Job>(Job(Node(1))); return b.w - 1; }
 )pkn",
      "6:28: error: function 'Bx<Job>' expects 2 argument(s), got 1 (it has "
@@ -846,15 +846,15 @@ fn main() -> int { return show(G(3)); }
   // The result's form is the expression's: a `shared` field gives a
   // `shared` result.
   auto shared = semaCheck(R"pkn(class Node { n: int; }
-struct S { p: shared Node; }
+struct S { p: shared view Node; }
 impl S { fn share() => self.p; }
 fn take(n: Node) -> int { return n.n; }
-fn main() -> int { let a: shared Node = Node(1); s = S(a); return take(s.share()) - 1; }
+fn main() -> int { let a: shared view Node = Node(1); s = S(a); return take(s.share()) - 1; }
 )pkn");
   EXPECT_EQ(errorsOf(shared.Diagnostics),
-            "5:72: error: cannot store a 'shared Node' in parameter 1 of "
-            "'take', a unique reference: a 'shared' reference is stored only "
-            "as 'shared'\n")
+            "5:77: error: cannot store a 'shared view Node' in parameter 1 of "
+            "'take', a unique reference: a 'shared view' reference is stored "
+            "only as 'shared view'\n")
       << shared.Diagnostics;
 }
 

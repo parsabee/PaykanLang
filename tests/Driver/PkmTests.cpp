@@ -1210,34 +1210,31 @@ TEST(Pkm, ACopiedSliceIsWarnedAboutWhereItsModuleIsCompiled) {
   const fs::path dir =
       fs::temp_directory_path() / ("pkm_slicecopy_" + std::to_string(getpid()));
   fs::remove_all(dir);
-  writeFile(
-      dir / "lib/slices.pkn",
-      "class C { a: [int; 3]; }\n"
-      "fn reset(c: shared mutable C) -> int { c.a = [9, 9, 9]; return 0; }\n"
-      "fn total(xs: view [int], x: int) -> int => xs[0];\n"
-      "fn plain(xs: view [int], c: shared mutable C) -> int => total(xs, "
-      "reset(c));\n"
-      "fn first<T>(xs: view [T], x: int) -> int => xs.len() + x;\n"
-      "fn generic<T>(xs: view [T], c: shared mutable C) -> int => first(xs, "
-      "reset(c));\n");
-  writeFile(dir / "lib/other.pkn",
-            "import lib::slices;\n"
-            "fn more(c: shared mutable slices::C) -> int => "
-            "slices::generic(c.a, c);\n");
+  writeFile(dir / "lib/slices.pkn",
+            "class C { a: [int; 3]; }\n"
+            "fn reset(c: shared C) -> int { c.a = [9, 9, 9]; return 0; }\n"
+            "fn total(xs: view [int], x: int) -> int => xs[0];\n"
+            "fn plain(xs: view [int], c: shared C) -> int => total(xs, "
+            "reset(c));\n"
+            "fn first<T>(xs: view [T], x: int) -> int => xs.len() + x;\n"
+            "fn generic<T>(xs: view [T], c: shared C) -> int => first(xs, "
+            "reset(c));\n");
+  writeFile(dir / "lib/other.pkn", "import lib::slices;\n"
+                                   "fn more(c: shared slices::C) -> int => "
+                                   "slices::generic(c.a, c);\n");
   writeFile(dir / "main.pkn",
             "import ::io;\nimport lib::slices;\nimport lib::other;\n"
             "fn main() -> int {\n"
-            "  let c: shared mutable = slices::C([1, 2, 3]);\n"
+            "  let c: shared = slices::C([1, 2, 3]);\n"
             "  let n = slices::plain(c.a, c);\n"
             "  io::println(Str(n) + \" \" + Str(slices::generic(c.a, c) + "
             "other::more(c)));\n"
             "  return 0;\n}\n");
-  writeFile(dir / "plain.pkn",
-            "import ::io;\nimport lib::slices;\n"
-            "fn main() -> int {\n"
-            "  let c: shared mutable = slices::C([1, 2, 3]);\n"
-            "  io::println(Str(slices::plain(c.a, c)));\n"
-            "  return 0;\n}\n");
+  writeFile(dir / "plain.pkn", "import ::io;\nimport lib::slices;\n"
+                               "fn main() -> int {\n"
+                               "  let c: shared = slices::C([1, 2, 3]);\n"
+                               "  io::println(Str(slices::plain(c.a, c)));\n"
+                               "  return 0;\n}\n");
   auto in = [&](const std::string &args) {
     return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
   };
@@ -1245,21 +1242,21 @@ TEST(Pkm, ACopiedSliceIsWarnedAboutWhereItsModuleIsCompiled) {
                              "slice 'xs': they are copied to the heap before "
                              "the call to ";
   const std::string plain =
-      "lib/slices.pkn:4:63: warning: 'reset'" + copied +
+      "lib/slices.pkn:4:55: warning: 'reset'" + copied +
       "'total'\n"
       "  3 | fn total(xs: view [int], x: int) -> int => xs[0];\n"
-      "  4 | fn plain(xs: view [int], c: shared mutable C) -> int => total(xs, "
+      "  4 | fn plain(xs: view [int], c: shared C) -> int => total(xs, "
       "reset(c));\n"
-      "    |                                                               ^~\n"
+      "    |                                                       ^~\n"
       "  5 | fn first<T>(xs: view [T], x: int) -> int => xs.len() + x;\n";
   const std::string generic =
-      "lib/slices.pkn:6:66: warning: 'reset'" + copied + "'first<int>'\n";
+      "lib/slices.pkn:6:58: warning: 'reset'" + copied + "'first<int>'\n";
   const std::string genericLines =
       "  5 | fn first<T>(xs: view [T], x: int) -> int => xs.len() + x;\n"
-      "  6 | fn generic<T>(xs: view [T], c: shared mutable C) -> int => "
+      "  6 | fn generic<T>(xs: view [T], c: shared C) -> int => "
       "first(xs, "
       "reset(c));\n"
-      "    |                                                                  "
+      "    |                                                          "
       "^~\n";
   // Built from source: both; from the cache entries, the instantiation
   // `main` makes, whose template comes from the entry.
@@ -1303,25 +1300,23 @@ TEST(Pkm, ACopiedSliceInAnInstantiationNamesAnotherModulesFunctionsInFull) {
   const fs::path dir = fs::temp_directory_path() /
                        ("pkm_slicenames_" + std::to_string(getpid()));
   fs::remove_all(dir);
-  writeFile(
-      dir / "lib/sl/inner.pkn",
-      "class C { a: [int; 3]; }\n"
-      "fn wipe(c: shared mutable C) -> int { c.a = [0, 0, 0]; return 0; }\n"
-      "fn total(xs: view [int], x: int) -> int => xs[0] + x;\n");
-  writeFile(
-      dir / "lib/sl.pkn",
-      "import lib::sl::inner as q;\n"
-      "fn own(xs: view [int], x: int) -> int => xs[0] + x;\n"
-      "fn plain(xs: view [int], c: shared mutable q::C) -> int => "
-      "q::total(xs, q::wipe(c));\n"
-      "fn gen<T>(xs: view [int], c: shared mutable q::C, t: T) -> int => "
-      "q::total(xs, q::wipe(c));\n"
-      "fn mine<T>(xs: view [int], c: shared mutable q::C, t: T) -> int => "
-      "own(xs, q::wipe(c));\n");
+  writeFile(dir / "lib/sl/inner.pkn",
+            "class C { a: [int; 3]; }\n"
+            "fn wipe(c: shared C) -> int { c.a = [0, 0, 0]; return 0; }\n"
+            "fn total(xs: view [int], x: int) -> int => xs[0] + x;\n");
+  writeFile(dir / "lib/sl.pkn",
+            "import lib::sl::inner as q;\n"
+            "fn own(xs: view [int], x: int) -> int => xs[0] + x;\n"
+            "fn plain(xs: view [int], c: shared q::C) -> int => "
+            "q::total(xs, q::wipe(c));\n"
+            "fn gen<T>(xs: view [int], c: shared q::C, t: T) -> int => "
+            "q::total(xs, q::wipe(c));\n"
+            "fn mine<T>(xs: view [int], c: shared q::C, t: T) -> int => "
+            "own(xs, q::wipe(c));\n");
   writeFile(dir / "main.pkn",
             "import ::io;\nimport lib::sl;\nimport lib::sl::inner;\n"
             "fn main() -> int {\n"
-            "  let c: shared mutable = inner::C([1, 2, 3]);\n"
+            "  let c: shared = inner::C([1, 2, 3]);\n"
             "  let a = sl::plain(c.a, c);\n"
             "  c.a = [1, 2, 3];\n"
             "  let b = sl::gen(c.a, c, 1);\n"
@@ -1336,26 +1331,26 @@ TEST(Pkm, ACopiedSliceInAnInstantiationNamesAnotherModulesFunctionsInFull) {
                              "slice 'xs': they are copied to the heap before "
                              "the call to ";
   const std::string line3 =
-      "fn plain(xs: view [int], c: shared mutable q::C) -> int => "
+      "fn plain(xs: view [int], c: shared q::C) -> int => "
       "q::total(xs, q::wipe(c));\n";
   const std::string line4 =
-      "fn gen<T>(xs: view [int], c: shared mutable q::C, t: T) -> int "
+      "fn gen<T>(xs: view [int], c: shared q::C, t: T) -> int "
       "=> q::total(xs, q::wipe(c));\n";
   const std::string line5 =
-      "fn mine<T>(xs: view [int], c: shared mutable q::C, t: T) -> int "
+      "fn mine<T>(xs: view [int], c: shared q::C, t: T) -> int "
       "=> own(xs, q::wipe(c));\n";
   const std::string plain =
-      "lib/sl.pkn:3:69: warning: 'q::wipe'" + copied + "'q::total'\n" +
+      "lib/sl.pkn:3:61: warning: 'q::wipe'" + copied + "'q::total'\n" +
       "  2 | fn own(xs: view [int], x: int) -> int => xs[0] + x;\n" + "  3 | " +
-      line3 + "    | " + std::string(68, ' ') + "^~\n" + "  4 | " + line4;
-  const std::string gen = "lib/sl.pkn:4:76: warning: 'lib::sl::inner::wipe'" +
+      line3 + "    | " + std::string(60, ' ') + "^~\n" + "  4 | " + line4;
+  const std::string gen = "lib/sl.pkn:4:68: warning: 'lib::sl::inner::wipe'" +
                           copied + "'lib::sl::inner::total'\n";
   const std::string genLines = "  3 | " + line3 + "  4 | " + line4 + "    | " +
-                               std::string(75, ' ') + "^~\n" + "  5 | " + line5;
+                               std::string(67, ' ') + "^~\n" + "  5 | " + line5;
   const std::string mine =
-      "lib/sl.pkn:5:72: warning: 'lib::sl::inner::wipe'" + copied + "'own'\n";
+      "lib/sl.pkn:5:64: warning: 'lib::sl::inner::wipe'" + copied + "'own'\n";
   const std::string mineLines = "  4 | " + line4 + "  5 | " + line5 + "    | " +
-                                std::string(71, ' ') + "^~\n";
+                                std::string(63, ' ') + "^~\n";
   auto r = in("main.pkn");
   EXPECT_EQ(r.exitCode, 0) << r.out;
   EXPECT_EQ(r.out, plain + gen + genLines + mine + mineLines + "1 1 1\n");
@@ -1375,11 +1370,12 @@ TEST(Pkm, ACopiedSliceInAnInstantiationNamesAnotherModulesFunctionsInFull) {
 TEST(Pkm, ACacheEntryIsMovedCode) {
   REQUIRE_BACKEND();
   Project p("moves");
-  writeFile(p.Dir / "base.pkn",
-            "class Cell { v: int; }\n"
-            "fn pass(x: shared Cell) -> shared Cell { y = x; return y; }\n"
-            "fn pick(c: shared Cell) -> int { return c.v; }\n"
-            "fn give(c: shared Cell) -> int { return pick(pass(c)); }\n");
+  writeFile(
+      p.Dir / "base.pkn",
+      "class Cell { v: int; }\n"
+      "fn pass(x: shared view Cell) -> shared view Cell { y = x; return y; }\n"
+      "fn pick(c: shared view Cell) -> int { return c.v; }\n"
+      "fn give(c: shared view Cell) -> int { return pick(pass(c)); }\n");
   writeFile(p.Dir / "main.pkn",
             "import base;\n"
             "fn main() -> int { return base::give(base::Cell(7)); }\n");
@@ -2117,7 +2113,7 @@ TEST(Pkm, AnInterfaceThatDisagreesIsNotUsed) {
   unknown("mutable int", "mutable int");
   const std::string questions = "int" + std::string(60000, '?');
   unknown(questions, questions);
-  // A qualified type is held as its type: `shared Str` is no i64.
+  // A qualified type is held as its type: `shared view Str` is no i64.
   expectNotUsed("qualified", iface([](Interface &i) {
                   named(i.Functions, "absval").ParamTypeNames[0] = "shared Str";
                 }),
@@ -2237,10 +2233,10 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
             "impl Oops { view fn message() -> Str { return \"oops\"; } }\n"
             "impl Raisable for Oops;\n"
             "fn p8() -> (int, int) ! Oops { return (1, 2); }\n"
-            "fn q0(a: shared Node, b: shared mutable Node, c: atomic Node,\n"
+            "fn q0(a: shared view Node, b: shared Node, c: atomic Node,\n"
             "      d: mutex Node, n: atomic int) -> int { return 0; }\n"
-            "fn q1(t: (shared Node, int), s: view [shared Node],\n"
-            "      f: (shared Node) -> shared mutable Node) -> int {\n"
+            "fn q1(t: (shared view Node, int), s: view [shared view Node],\n"
+            "      f: (shared view Node) -> shared Node) -> int {\n"
             "  return 0;\n"
             "}\n"
             "async fn q2(a: atomic Node) -> int { return 1; }\n"
@@ -2264,15 +2260,15 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
   };
   const std::string value = "' qualifies a reference; 'int' is a value";
   const Case cases[] = {
+      {"p4", "shared view i16",
+       "'shared view' qualifies a reference; 'i16' is a value"},
       {"p4", "shared i16", "'shared' qualifies a reference; 'i16' is a value"},
-      {"p4", "shared mutable i16",
-       "'shared mutable' qualifies a reference; 'i16' is a value"},
       {"p4", "mutex i16",
        "'mutex' holds an object, not 'i16': share it as 'atomic i16'"},
       {"p0", "(shared int, int)", "'shared" + value},
       {"p0", "(shared int, int)?", "'shared" + value},
       {"p1", "(shared int) -> int", "'shared" + value},
-      {"p1", "(int) -> shared mutable int", "'shared mutable" + value},
+      {"p1", "(int) -> shared int", "'shared" + value},
       {"p2", "[shared int]", "'shared" + value},
       {"p3", "shared int?",
        "'shared' qualifies a reference; 'int?' is a value"},
@@ -2313,8 +2309,8 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
   writeFile(dir / "pre" / "hq.pkm", pristine);
   rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
     std::string &name = named(i.Functions, "q0").ParamTypeNames[0];
-    ASSERT_TRUE(name.starts_with("shared ")) << name;
-    name = "@mutex " + name.substr(7);
+    ASSERT_TRUE(name.starts_with("shared view ")) << name;
+    name = "@mutex " + name.substr(12);
   });
   expectRefused("has a bad IFACE section: parameter 1 of function 'q0' is "
                 "'@mutex hq::Node': 'mutex' cannot qualify a type argument "
@@ -2326,8 +2322,8 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
   writeFile(dir / "pre" / "hq.pkm", pristine);
   rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
     std::string &name = named(i.Functions, "q1").ParamTypeNames[0];
-    ASSERT_TRUE(name.starts_with("(shared $hq::Node")) << name;
-    name = "(mutex int" + name.substr(17);
+    ASSERT_TRUE(name.starts_with("(shared view $hq::Node")) << name;
+    name = "(mutex int" + name.substr(22);
   });
   expectRefused("has a bad IFACE section: parameter 1 of function 'q1' is "
                 "'(mutex int, int)': 'mutex' holds an object, not 'int': "
@@ -2335,11 +2331,11 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
   writeFile(dir / "pre" / "hq.pkm", pristine);
   rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
     std::string &name = named(i.Functions, "q1").ParamTypeNames[2];
-    ASSERT_TRUE(name.starts_with("(shared $hq::Node")) << name;
-    name = "(mutex int" + name.substr(17);
+    ASSERT_TRUE(name.starts_with("(shared view $hq::Node")) << name;
+    name = "(mutex int" + name.substr(22);
   });
   expectRefused("has a bad IFACE section: parameter 3 of function 'q1' is "
-                "'(mutex int) -> shared mutable hq::Node': 'mutex' holds an "
+                "'(mutex int) -> shared hq::Node': 'mutex' holds an "
                 "object, not 'int': share it as 'atomic int'");
   // A result, a task's value, a result's value and a field are read so
   // too.
@@ -2352,19 +2348,20 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
                 value);
   writeFile(dir / "pre" / "hq.pkm", pristine);
   rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
-    named(i.Functions, "p7").ReturnTypeName = "future shared int";
+    named(i.Functions, "p7").ReturnTypeName = "future shared view int";
   });
   expectRefused("has a bad IFACE section: return type of function 'p7' is "
-                "'future shared int': 'shared" +
+                "'future shared view int': 'shared view" +
                 value);
   writeFile(dir / "pre" / "hq.pkm", pristine);
   rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
-    named(i.Functions, "p7").ReturnTypeName = "shared future int";
+    named(i.Functions, "p7").ReturnTypeName = "shared view future int";
   });
-  expectRefused("has a bad IFACE section: return type of function 'p7' is "
-                "'shared future int': a future takes no qualifier: 'shared "
-                "future' is not a form, as a future has one owner, which "
-                "awaits it");
+  expectRefused(
+      "has a bad IFACE section: return type of function 'p7' is "
+      "'shared view future int': a future takes no qualifier: 'shared view "
+      "future' is not a form, as a future has one owner, which "
+      "awaits it");
   writeFile(dir / "pre" / "hq.pkm", pristine);
   rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
     std::string &name = named(i.Functions, "p8").ReturnTypeName;
@@ -2376,10 +2373,10 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
                 value);
   writeFile(dir / "pre" / "hq.pkm", pristine);
   rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
-    i.Classes[0].Fields[0].TypeName = "shared mutable int";
+    i.Classes[0].Fields[0].TypeName = "shared int";
   });
   expectRefused("has a bad IFACE section: field 'x' of class 'hq::Node' is "
-                "'shared mutable int': 'shared mutable" +
+                "'shared int': 'shared" +
                 value);
   fs::remove_all(dir);
 }
@@ -2877,7 +2874,7 @@ TEST(Pkm, CodeAProgramCannotUseIsNotUsed) {
 
 namespace {
 
-/// `view` and `inout` parameters in `base`, used and overridden by `main`:
+/// `view` and `edit` parameters in `base`, used and overridden by `main`:
 /// a function, a constructor, a method of an imported class called on it
 /// directly and through an override.
 struct ModesProject {
@@ -2890,21 +2887,21 @@ struct ModesProject {
               "class Counter { n: int;\n"
               "  fn add(k: view int) -> int { self.n = self.n + k;\n"
               "    return self.n; }\n"
-              "  view fn take(to: inout int) { to = to + self.n; } }\n"
+              "  view fn take(to: edit int) { to = to + self.n; } }\n"
               "impl Counter {\n"
               "  fn __init__(start: view int) { self.n = start; } }\n"
               "class Cell { v: int; }\n"
               "impl Cell {\n"
-              "  fn __init__(v: inout int) { self.v = v; v = 0; } }\n"
+              "  fn __init__(v: edit int) { self.v = v; v = 0; } }\n"
               "fn twice(n: view int) -> int { return n * 2; }\n"
-              "fn bump(n: inout int) { n = n + 1; }\n");
+              "fn bump(n: edit int) { n = n + 1; }\n");
     writeFile(
         Dir / "main.pkn",
         "import ::io; import base;\n"
         "class Fast extn base::Counter {\n"
         "  fn add(k: view int) -> int { self.n = self.n + 10 * k;\n"
         "    return self.n; }\n"
-        "  view fn take(to: inout int) { to = to * 100; } }\n"
+        "  view fn take(to: edit int) { to = to * 100; } }\n"
         "impl Fast {\n"
         "  fn __init__(s: view int) { __super__(s); } }\n"
         "fn main() -> int {\n"
@@ -2937,7 +2934,7 @@ const char *kModesExpected = "21 6 0 300 8\n";
 } // namespace
 
 // The modes survive the source import, the cache entry and a prebuilt file:
-// calls and overrides are checked against them, and an `inout` argument is
+// calls and overrides are checked against them, and an `edit` argument is
 // passed by address into the other module (also to a method of one of its
 // classes, which an importer that dropped the mode would call with a value).
 TEST(Pkm, ParamModesAcrossModules) {
@@ -2974,11 +2971,11 @@ TEST(Pkm, ParamModesAcrossModules) {
 
   auto dump = p.paykan("pkm dump --section=iface base.pkm");
   for (const char *sig :
-       {"func twice(view int) -> int", "func bump(inout int) -> void",
+       {"func twice(view int) -> int", "func bump(edit int) -> void",
         "func Counter(view int) -> $base::Counter",
-        "func Cell(inout int) -> $base::Cell",
+        "func Cell(edit int) -> $base::Cell",
         "method add(view int) -> int flags 0x0",
-        "method take(inout int) -> void flags 0x2",
+        "method take(edit int) -> void flags 0x2",
         "method __init__(view int) -> void flags 0x0"})
     EXPECT_TRUE(contains(dump.out, sig)) << sig << "\n" << dump.out;
   auto manifest = p.paykan("pkm dump --section=manifest base.pkm");
@@ -4066,16 +4063,15 @@ TEST(Pkm, AGenericMethodsStoresAreItsModulesToCount) {
       "  let n = f();\n"
       "  return s + \" \" + Str(n);\n"
       "}\n");
-  writeFile(
-      dir / "main.pkn",
-      "import ::io;\n"
-      "import c;\n"
-      "fn main() -> int {\n"
-      "  let o: shared mutable c::C = c::C(\"the first string, long enough "
-      "for the heap\");\n"
-      "  let out = o.show(fn() -> int { o.swap(12345); return 1; });\n"
-      "  io::println(out);\n"
-      "  return 0;\n}\n");
+  writeFile(dir / "main.pkn",
+            "import ::io;\n"
+            "import c;\n"
+            "fn main() -> int {\n"
+            "  let o: shared c::C = c::C(\"the first string, long enough "
+            "for the heap\");\n"
+            "  let out = o.show(fn() -> int { o.swap(12345); return 1; });\n"
+            "  io::println(out);\n"
+            "  return 0;\n}\n");
   auto paykan = [&](const std::string &args) {
     return run("cd " + dir.string() + " && " + paykanCmd() + " " + args +
                " 2>&1");
@@ -4274,7 +4270,7 @@ TEST(Pkm, TheCOfEmitCLinksNoCompiledTasks) {
 // A module's interface names the classes whose objects its code sends to
 // another thread: an importer's class derived from one crosses with it, so
 // the importer's send check is of that class, as it would be in the module
-// itself.  (A task then read a `shared mutable` object on a worker while the
+// itself.  (A task then read a `shared` object on a worker while the
 // program wrote it.)
 TEST(Pkm, AnImportersSubclassOfAClassAModuleSends) {
   REQUIRE_BACKEND();
@@ -4292,28 +4288,27 @@ TEST(Pkm, AnImportersSubclassOfAClassAModuleSends) {
             "fn during(s: Shape) -> int {\n"
             "  let t = run(move s);\n"
             "  return await t;\n}\n");
-  writeFile(
-      dir / "main.pkn",
-      "import lib;\n"
-      "class Cache { name: Str; }\n"
-      "class Doubled extn lib::Shape {\n"
-      "  cache: shared mutable Cache;\n"
-      "}\n"
-      "impl Doubled {\n"
-      "  fn __init__(c: shared mutable Cache) { __super__(1); self.cache = c; "
-      "}\n}\n"
-      "class Local extn lib::Kept { cache: shared mutable Cache; }\n"
-      "class Plain extn lib::Shape { extra: int; }\n"
-      "fn main() -> int {\n"
-      "  let c: shared mutable = Cache(\"c\");\n"
-      "  return lib::during(Doubled(c));\n}\n");
+  writeFile(dir / "main.pkn",
+            "import lib;\n"
+            "class Cache { name: Str; }\n"
+            "class Doubled extn lib::Shape {\n"
+            "  cache: shared Cache;\n"
+            "}\n"
+            "impl Doubled {\n"
+            "  fn __init__(c: shared Cache) { __super__(1); self.cache = c; "
+            "}\n}\n"
+            "class Local extn lib::Kept { cache: shared Cache; }\n"
+            "class Plain extn lib::Shape { extra: int; }\n"
+            "fn main() -> int {\n"
+            "  let c: shared = Cache(\"c\");\n"
+            "  return lib::during(Doubled(c));\n}\n");
   auto paykan = [&](const std::string &args) {
     return run("cd " + dir.string() + " && " + paykanCmd() + " " + args +
                " 2>&1");
   };
   const std::string want =
       "main.pkn:3:1: error: class 'Doubled' extends 'Shape', which is sent to "
-      "another thread: field 'cache' is 'shared mutable Cache': a 'shared' "
+      "another thread: field 'cache' is 'shared Cache': a 'shared' "
       "reference is aliased on its own thread";
   // From the source, from the cache entry and from the module file.
   for (const char *flags : {"--no-module-cache", "--rebuild-modules", ""}) {
@@ -4597,7 +4592,7 @@ TEST(Pkm, StructsAcrossModules) {
 
 // A borrowed result keeps its mode in a prebuilt module: the dump shows it,
 // an importer sees a `view` result as a `view` and writes through an
-// `inout` one.
+// `edit` one.
 TEST(Pkm, BorrowedResultsAcrossModules) {
   REQUIRE_BACKEND();
   auto dir =
@@ -4610,14 +4605,14 @@ TEST(Pkm, BorrowedResultsAcrossModules) {
             "impl Counter { fn __init__() { self.n = 5; } }\n"
             "class Box { c: Counter; k: int;\n"
             "  view fn peek() -> view Counter { return self.c; }\n"
-            "  fn count() -> inout int { return self.k; } }\n"
+            "  fn count() -> edit int { return self.k; } }\n"
             "impl Box { fn __init__() { self.c = Counter(); self.k = 0; } }\n"
             "fn longer(a: view Str, b: view Str) -> view Str {\n"
             "  return if a.len() > b.len() then a else b; }\n");
   writeFile(dir / "main.pkn", "import ::io; import base;\n"
                               "fn main() -> int {\n"
                               "  b = base::Box();\n"
-                              "  n: inout = b.count();\n"
+                              "  n: edit = b.count();\n"
                               "  n = n + 2;\n"
                               "  k = b.count();\n"
                               "  v: view = b.peek();\n"
@@ -4642,14 +4637,14 @@ TEST(Pkm, BorrowedResultsAcrossModules) {
   EXPECT_TRUE(contains(bad.out, "bad.pkn:4:3: error: the result of 'peek' is "
                                 "a 'view'; 'tick' is not a 'view fn'"))
       << bad.out;
-  // Where an `inout` result may point is checked as its module is compiled:
+  // Where an `edit` result may point is checked as its module is compiled:
   // one in an object reached through a field makes no module file.
   writeFile(dir / "far.pkn", "class C { k: Str; }\n"
                              "class H { c: C;\n"
-                             "  fn e() -> inout Str { return self.c.k; } }\n");
+                             "  fn e() -> edit Str { return self.c.k; } }\n");
   auto far = paykan("--emit-pkm far.pkn");
   EXPECT_NE(far.exitCode, 0);
-  EXPECT_TRUE(contains(far.out, "far.pkn:3:32: error: 'e' returns an 'inout' "
+  EXPECT_TRUE(contains(far.out, "far.pkn:3:31: error: 'e' returns an 'edit' "
                                 "reference into 'self.c', a separate object"))
       << far.out;
   EXPECT_FALSE(fs::exists(dir / "far.pkm"));
@@ -4659,11 +4654,11 @@ TEST(Pkm, BorrowedResultsAcrossModules) {
   writeFile(dir / "gen.pkn", "class D { x: int; }\n"
                              "struct P { x: int; }\n"
                              "class Wrap<T> { v: T;\n"
-                             "  fn x() -> inout int { return self.v.x; } }\n");
+                             "  fn x() -> edit int { return self.v.x; } }\n");
   writeFile(dir / "usegen.pkn", "import ::io; import gen;\n"
                                 "fn main() -> int {\n"
                                 "  w = gen::Wrap<gen::P>(gen::P(1));\n"
-                                "  x: inout = w.x();\n"
+                                "  x: edit = w.x();\n"
                                 "  x = x + 4;\n"
                                 "  io::println(Str(w.v.x));\n"
                                 "  return 0;\n}\n");
@@ -4678,8 +4673,8 @@ TEST(Pkm, BorrowedResultsAcrossModules) {
   EXPECT_TRUE(contains(usegen.out, "5\n")) << usegen.out;
   auto badgen = paykan("--check-only badgen.pkn");
   EXPECT_NE(badgen.exitCode, 0);
-  EXPECT_TRUE(contains(badgen.out, "gen.pkn:4:32: error: 'x' returns an "
-                                   "'inout' reference into 'self.v', a "
+  EXPECT_TRUE(contains(badgen.out, "gen.pkn:4:31: error: 'x' returns an "
+                                   "'edit' reference into 'self.v', a "
                                    "separate object"))
       << badgen.out;
   EXPECT_TRUE(contains(badgen.out, "badgen.pkn:3:7: note: in instantiation "
@@ -4690,24 +4685,24 @@ TEST(Pkm, BorrowedResultsAcrossModules) {
   // finds in its own object, so `s.get()` can point past `s`; a `C` holds
   // no `int`, so `s.num()` is in its storage.
   writeFile(dir / "slots.pkn",
-            "class C { fn slot() -> inout Str; }\n"
+            "class C { fn slot() -> edit Str; }\n"
             "class D extn C { k: Str;\n"
-            "  fn slot() -> inout Str { return self.k; } }\n"
+            "  fn slot() -> edit Str { return self.k; } }\n"
             "struct S { c: C; n: int; }\n"
-            "impl S { fn get() -> inout Str { return self.c.slot(); }\n"
-            "  fn num() -> inout int { return self.n; } }\n");
+            "impl S { fn get() -> edit Str { return self.c.slot(); }\n"
+            "  fn num() -> edit int { return self.n; } }\n");
   writeFile(dir / "useslots.pkn",
             "import slots;\n"
             "class H { s: slots::S;\n"
-            "  fn e() -> inout Str { return self.s.get(); }\n"
-            "  fn f() -> inout int { return self.s.num(); } }\n"
+            "  fn e() -> edit Str { return self.s.get(); }\n"
+            "  fn f() -> edit int { return self.s.num(); } }\n"
             "fn main() -> int { return 0; }\n");
   ASSERT_EQ(paykan("--emit-pkm slots.pkn").exitCode, 0);
   fs::remove(dir / "slots.pkn");
   auto useslots = paykan("--check-only useslots.pkn");
   EXPECT_NE(useslots.exitCode, 0);
   EXPECT_TRUE(contains(useslots.out,
-                       "useslots.pkn:3:32: error: 'e' returns the 'inout' "
+                       "useslots.pkn:3:31: error: 'e' returns the 'edit' "
                        "result of 'get', which can point into an object "
                        "'self.s' holds"))
       << useslots.out;
@@ -4716,7 +4711,7 @@ TEST(Pkm, BorrowedResultsAcrossModules) {
   EXPECT_TRUE(
       contains(dump.out, "method peek() -> view $base::Counter flags 0x2"))
       << dump.out;
-  EXPECT_TRUE(contains(dump.out, "method count() -> inout int flags 0x0"))
+  EXPECT_TRUE(contains(dump.out, "method count() -> edit int flags 0x0"))
       << dump.out;
   EXPECT_TRUE(contains(dump.out, "func longer(view Str, view Str) -> view Str"))
       << dump.out;
@@ -4942,8 +4937,8 @@ TEST(Pkm, ModuleCodeKeepsNoLendMark) {
   writeFile(dir / "lib.pkn",
             "class Pair<T> {\n"
             "  a: T;\n"
-            "  view fn first(x: shared T) -> int { return 1; }\n"
-            "  view fn both(x: shared T) -> int {\n"
+            "  view fn first(x: shared view T) -> int { return 1; }\n"
+            "  view fn both(x: shared view T) -> int {\n"
             "    return self.first(x) + self.first(x);\n"
             "  }\n"
             "}\n"
@@ -4983,19 +4978,20 @@ TEST(Pkm, ModuleCodeKeepsNoLendMark) {
 // nothing they were lent and retain what they keep.  The program frees
 // everything and prints what it did.  (The test keeps to lib's own
 // functions: when it was written a standard library container held no
-// `shared` element, as a `List<shared Node>` does since #368, and a unique
+// `shared` element, as a `List<shared view Node>` does since #368, and a unique
 // value the program keeps is a clone or a move, not a copy.)
 TEST(Pkm, ACompiledCalleeIsLentWhatItsImporterKeeps) {
   REQUIRE_BACKEND();
   fs::path dir =
       fs::temp_directory_path() / ("pkm_lent_" + std::to_string(getpid()));
   fs::remove_all(dir);
-  writeFile(dir / "lib.pkn",
-            "native fn width(s: view Str) -> int = \"pk_lent_width\";\n"
-            "class Node { name: shared Str; }\n"
-            "class Holder { n: shared Node?; }\n"
-            "fn stash(h: Holder, n: shared Node) { h.n = n; }\n"
-            "fn named(n: shared Node) -> shared Str { return n.name; }\n");
+  writeFile(
+      dir / "lib.pkn",
+      "native fn width(s: view Str) -> int = \"pk_lent_width\";\n"
+      "class Node { name: shared view Str; }\n"
+      "class Holder { n: shared view Node?; }\n"
+      "fn stash(h: Holder, n: shared view Node) { h.n = n; }\n"
+      "fn named(n: shared view Node) -> shared view Str { return n.name; }\n");
   writeFile(dir / "lib.c", "#include <stdint.h>\n"
                            "int64_t pk_lent_width(void *s) { return s ? 7 : 0; "
                            "}\n");
@@ -5003,8 +4999,8 @@ TEST(Pkm, ACompiledCalleeIsLentWhatItsImporterKeeps) {
             "import ::io;\n"
             "import lib;\n"
             "fn main() -> int {\n"
-            "  s: shared = \"abc\" + \"def\";\n"
-            "  n: shared = lib::Node(s);\n"
+            "  s: shared view = \"abc\" + \"def\";\n"
+            "  n: shared view = lib::Node(s);\n"
             "  h = lib::Holder(None);\n"
             "  lib::stash(move h, n);\n"
             "  io::println(Str<int>(lib::width(s)) + \" \" + lib::named(n) + "
@@ -5110,10 +5106,10 @@ TEST(Pkm, ImportedInstantiationsAreReadFromTheirTemplates) {
       "import cells;\n"
       "class Holder { slot: cells::Slot<Str>; }\n"
       "fn reads(c: view cells::Cell<Str>) -> Str => c.v + Str(c.size());\n"
-      "fn replaces(c: inout cells::Cell<Str>) -> Str =>\n"
+      "fn replaces(c: edit cells::Cell<Str>) -> Str =>\n"
       "  c.v + Str(c.put(\"new\" + \"!\"));\n"
       "fn readsSlot(h: view Holder) -> Str => h.slot.v + Str(h.slot.size());\n"
-      "fn setsSlot(h: inout Holder) -> Str =>\n"
+      "fn setsSlot(h: edit Holder) -> Str =>\n"
       "  h.slot.v + Str(h.slot.set(\"other\" + \"?\"));\n"
       "fn main() -> int {\n"
       "  c = cells::cellOf(\"old\" + \"?\");\n"
@@ -5761,7 +5757,7 @@ TEST(Pkm, FunctionTypesAcrossModules) {
       "fn square(x: int) -> int { return x * x; }\n"
       "fn twice(f: (int) -> int) -> (int) -> int {\n"
       "  return fn(x: int) -> int { return f(f(x)); }; }\n"
-      "fn each(xs: view [int], f: (view int, inout int) -> void) -> int "
+      "fn each(xs: view [int], f: (view int, edit int) -> void) -> int "
       "{\n"
       "  t = 0; i = 0;\n"
       "  while i < xs.len() { f(xs[i], t); i = i + 1; }\n"
@@ -5775,7 +5771,7 @@ TEST(Pkm, FunctionTypesAcrossModules) {
             "  t = ops::twice(ops::square);\n"
             "  b = ops::Button(\"b\", fn(l: Str) -> Str { return l + "
             "\"!\"; });\n"
-            "  n = ops::each([1, 2, 3], fn(x: view int, acc: inout int) { acc "
+            "  n = ops::each([1, 2, 3], fn(x: view int, acc: edit int) { acc "
             "= acc + x; });\n"
             "  io::println(Str(t(3)) + \" \" + b.click() + \" \" + Str(n));\n"
             "  return 0;\n}\n");
@@ -5796,7 +5792,7 @@ TEST(Pkm, FunctionTypesAcrossModules) {
   auto dump = paykan("pkm dump --section=iface ops.pkm");
   for (const char *line :
        {"func twice((int) -> int) -> (int) -> int",
-        "func each(view [int], (view int, inout int) -> void) -> int",
+        "func each(view [int], (view int, edit int) -> void) -> int",
         "    field onClick: (Str) -> Str",
         "func Button(Str, (Str) -> Str) -> $ops::Button"})
     EXPECT_TRUE(contains(dump.out, line)) << line << "\n" << dump.out;
@@ -5983,8 +5979,8 @@ TEST(Pkm, StructAndClassInstantiationsOfOneNameAreTwoTypes) {
 // A `weak` field crosses modules and prebuilt `.pkm` files: the importer
 // stores and reads it as a weak reference (the interface records the flag),
 // so a tree built from another module's class is freed with its root.  The
-// nodes are `shared mutable`: the tree and `main` both hold `a`, and the back
-// link is `weak mutable`, which `add`, a `shared fn`, stores `self` in.
+// nodes are `shared`: the tree and `main` both hold `a`, and the back
+// link is `weak`, which `add`, a `shared fn`, stores `self` in.
 TEST(Pkm, WeakFieldsAcrossModules) {
   REQUIRE_BACKEND();
   auto dir =
@@ -5993,10 +5989,10 @@ TEST(Pkm, WeakFieldsAcrossModules) {
   writeFile(dir / "tree.pkn",
             "class Node {\n"
             "  name: Str;\n"
-            "  parent: weak mutable Node?;\n"
-            "  first: shared mutable Node?;\n"
-            "  next: shared mutable Node?;\n"
-            "  shared fn add(child: shared mutable Node) {\n"
+            "  parent: weak Node?;\n"
+            "  first: shared Node?;\n"
+            "  next: shared Node?;\n"
+            "  shared fn add(child: shared Node) {\n"
             "    child.parent = self; child.next = self.first; self.first = "
             "child; }\n"
             "  view fn path() -> Str {\n"
@@ -6008,15 +6004,15 @@ TEST(Pkm, WeakFieldsAcrossModules) {
   writeFile(dir / "main.pkn",
             "import ::io; import tree;\n"
             "fn main() -> int {\n"
-            "  root: shared mutable = tree::Node(\"root\");\n"
-            "  a: shared mutable = tree::Node(\"a\");\n"
+            "  root: shared = tree::Node(\"root\");\n"
+            "  a: shared = tree::Node(\"a\");\n"
             "  root.add(a);\n"
             "  a.parent = root;\n"
-            "  w: weak mutable = root;\n"
+            "  w: weak = root;\n"
             "  io::print(a.path() + \" \");\n"
             "  root = tree::Node(\"other\");\n"
             "  io::print(a.path() + \" \");\n"
-            "  match w { n: shared mutable tree::Node { io::println(n.name); "
+            "  match w { n: shared tree::Node { io::println(n.name); "
             "} None { io::println(\"gone\"); } }\n"
             "  return 0;\n}\n");
   auto paykan = [&](const std::string &args) {
@@ -6034,9 +6030,9 @@ TEST(Pkm, WeakFieldsAcrossModules) {
   EXPECT_TRUE(contains(pkm.out, expected)) << pkm.out;
   EXPECT_TRUE(contains(pkm.out, "live blocks       : 0")) << pkm.out;
   auto dump = paykan("pkm dump --section=iface tree.pkm");
-  for (const char *line : {"    field name: Str",
-                           "    weak field parent: shared mutable $tree::Node?",
-                           "    field first: shared mutable $tree::Node?"})
+  for (const char *line :
+       {"    field name: Str", "    weak field parent: shared $tree::Node?",
+        "    field first: shared $tree::Node?"})
     EXPECT_TRUE(contains(dump.out, line)) << line << "\n" << dump.out;
   fs::remove_all(dir);
 }
@@ -7269,8 +7265,8 @@ async fn show(x: w::Widget) -> int { return x.id; }
 async fn main() -> int {
   let a = w::Widget(1);
   let t = show(move a);
-  let h: shared = Handler(1);
-  let b = w::Button<shared Handler>(2, h);
+  let h: shared view = Handler(1);
+  let b = w::Button<shared view Handler>(2, h);
   return await t;
 }
 )");
@@ -7291,10 +7287,12 @@ async fn main() -> int {
   p.Mixed = "widgets";
   p.Rejected = {
       {"main.pkn",
-       "lib/widgets.pkn:2:1: error: class 'Button<shared Handler>' extends "
+       "lib/widgets.pkn:2:1: error: class 'Button<shared view Handler>' "
+       "extends "
        "'Widget', which is sent to another thread: field 'onClick' is 'shared "
+       "view "
        "Handler': a 'shared' reference is aliased on its own thread\n"
-       "main.pkn:8:11: note: in instantiation of 'Button<shared Handler>' "
+       "main.pkn:8:11: note: in instantiation of 'Button<shared view Handler>' "
        "requested here\n"}};
   p.Ok = "ok.pkn";
   p.OkOutput = "3\n";
@@ -7318,15 +7316,15 @@ TEST(Pkm, WhatALockBlockMayCallOnEveryPath) {
 final class Meter { n: int; view fn read() -> int { return self.n; } }
 struct Gate { c: mutex Counts; }
 impl Gate {
-  view fn pass() -> int { lock self.c as v: inout { v.total += 1; } return 1; }
+  view fn pass() -> int { lock self.c as v: edit { v.total += 1; } return 1; }
   view fn peek() -> int { return 2; }
 }
-fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+fn bump(c: mutex Counts) { lock c as v: edit { v.total += 1; } }
 fn relay(c: mutex Counts) { bump(c); }
 fn twice(n: int) -> int { return n * 2; }
 fn guarded<T>(c: mutex Counts, x: view T) -> int {
   r = 0;
-  lock c as v: inout { r = twice(v.total); bump(c); }
+  lock c as v: edit { r = twice(v.total); bump(c); }
   return r;
 }
 )");
@@ -7336,7 +7334,7 @@ fn main() -> int {
   counts: mutex g::Counts = g::Counts(0);
   let gate = g::Gate(g::Counts(1));
   r = 0;
-  lock counts as c: inout {
+  lock counts as c: edit {
     r = g::twice(2);
     g::relay(counts);
     r = gate.pass();
@@ -7352,7 +7350,7 @@ fn main() -> int {
   let gate = g::Gate(g::Counts(1));
   let m = g::Meter(2);
   r = 0;
-  lock counts as c: inout {
+  lock counts as c: edit {
     c.total = g::twice(2) + gate.peek() + m.read();
     r = c.total;
   }
@@ -7371,7 +7369,7 @@ fn main() -> int {
        "it\n"
        "main.pkn:9:9: error: 'Gate.pass' may wait; a 'lock' block cannot "
        "call it\n"
-       "lib/gates.pkn:13:44: error: 'lib::gates::bump' may wait; a 'lock' "
+       "lib/gates.pkn:13:43: error: 'lib::gates::bump' may wait; a 'lock' "
        "block cannot call it\n"
        "main.pkn:11:14: note: in instantiation of 'lib::gates::guarded<int>' "
        "requested here\n"}};
@@ -7684,7 +7682,7 @@ fn main() -> int {
 // slice of optional handles (`[T?; 2]` and `[T?]` with a cell for `T`, which
 // are `[atomic int?; 2]` and `[atomic int?]` in the interface: a suffix after
 // the `?` is the optional's), and a cell behind the qualifier a template
-// writes before its argument (`atomic T`, and `Slot<shared T>`, whose
+// writes before its argument (`atomic T`, and `Slot<shared view T>`, whose
 // argument's own has an `@`).  A module's interface describes
 // every instance the module makes, in a function's body too.  (The first
 // two were unknown types to an importer.  The others read as arrays held in
@@ -7712,7 +7710,7 @@ fn frozen() -> int {
   return f.v + f.n;
 }
 class Slot<T> { v: T; }
-class H<T> { s: Slot<shared T>?; n: int; }
+class H<T> { s: Slot<shared view T>?; n: int; }
 fn held() -> H<atomic int> { return H<atomic int>(None, 7); }
 )");
   writeFile(p.Dir / "ok.pkn",
@@ -7754,7 +7752,7 @@ TEST(Pkm, AGenericNativesInstancesAreEachModulesOwnOnEveryPath) {
   fs::remove_all(p.Dir);
   writeFile(p.Dir / "lib" / "natives.pkn",
             R"(native fn copyOf<T>(x: view T) -> T = "PaykanType_copy";
-native fn exchange<T>(a: inout T, b: inout T) = "Paykan_mem_swap";
+native fn exchange<T>(a: edit T, b: edit T) = "Paykan_mem_swap";
 struct Cell<T> { v: T; }
 impl Cell<T> { view fn copied() -> T { return copyOf(self.v); } }
 class Holder<T> {
@@ -7841,7 +7839,7 @@ TEST(Pkm, AGenericNativesInstancesOfSeveralErrorsAreEachModulesOwn) {
   fs::remove_all(p.Dir);
   writeFile(p.Dir / "lib" / "natives.pkn",
             R"(native fn copyOf<T>(x: view T) -> T = "PaykanType_copy";
-native fn exchange<T>(a: inout T, b: inout T) = "Paykan_mem_swap";
+native fn exchange<T>(a: edit T, b: edit T) = "Paykan_mem_swap";
 class A is Raisable { n: int; }
 impl A { fn __init__(n: int) { self.n = n; } }
 impl Raisable for A { view fn message() -> Str { return "A" + Str(self.n); } }
@@ -8172,7 +8170,7 @@ fn inside() -> Str {
 class Box<T> { __data: mem::Buffer<T>; }
 impl Box<T> {
   /// The buffer, one element shorter at each call.
-  fn get() -> inout mem::Buffer<T> {
+  fn get() -> edit mem::Buffer<T> {
     let e = self.__data.shrink(1);
     return self.__data;
   }
@@ -8931,14 +8929,14 @@ TEST(Pkm, AGenericErrorSetReachesAnImporter) {
   fs::remove_all(dir);
 }
 
-// A module's `-> shared Node ! err::Status` reaches an importer as that,
-// from source, the cache and a prebuilt file: its arm is a `shared Node`,
-// which no `mutable` variable takes (so no task writes the object the
-// caller holds `shared`), and which the importer may keep as `shared` and
-// write through a `shared mutable` one.  The same holds for a `shared
-// mutable` and a `shared Node?` result, a tuple's element, a function
+// A module's `-> shared view Node ! err::Status` reaches an importer as that,
+// from source, the cache and a prebuilt file: its arm is a `shared view Node`,
+// which no unique variable takes (so no task writes the object the
+// caller holds `shared view`), and which the importer may keep as `shared view`
+// and write through a `shared` one.  The same holds for a `shared` and a
+// `shared view Node?` result, a tuple's element, a function
 // type's result, a field, a result with several errors and the importer's
-// generic function given one (`id<T>` with T = `shared Node ! E`).  Each
+// generic function given one (`id<T>` with T = `shared view Node ! E`).  Each
 // route checks the refusals before it runs the passing program, which is
 // what writes the cache.
 TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
@@ -8946,38 +8944,40 @@ TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
   const fs::path dir = fs::temp_directory_path() /
                        ("pkm_result_qualifier_" + std::to_string(getpid()));
   fs::remove_all(dir);
-  writeFile(dir / "lib/m.pkn",
-            "import ::error as err;\n"
-            "class Node {\n  id: int;\n}\n"
-            "class Gone is Raisable;\n"
-            "impl Gone {\n"
-            "  view fn message() -> Str { return \"gone\"; }\n}\n"
-            "class Holder {\n  f: shared Node ! err::Status;\n}\n"
-            "fn same(s: shared Node) -> shared Node ! err::Status {\n"
-            "  return s;\n}\n"
-            "fn both(s: shared mutable Node) -> shared mutable Node ! "
-            "err::Status {\n  return s;\n}\n"
-            "fn maybe(s: shared Node) -> shared Node? ! err::Status {\n"
-            "  return s;\n}\n"
-            "fn pair(s: shared Node) -> (int, shared Node ! err::Status) {\n"
-            "  return (1, same(s));\n}\n"
-            "fn fun() -> (shared Node) -> shared Node ! err::Status {\n"
-            "  return same;\n}\n"
-            "fn several(s: shared mutable Node) -> shared mutable Node ! "
-            "err::Status | Gone {\n  return s;\n}\n");
+  writeFile(
+      dir / "lib/m.pkn",
+      "import ::error as err;\n"
+      "class Node {\n  id: int;\n}\n"
+      "class Gone is Raisable;\n"
+      "impl Gone {\n"
+      "  view fn message() -> Str { return \"gone\"; }\n}\n"
+      "class Holder {\n  f: shared view Node ! err::Status;\n}\n"
+      "fn same(s: shared view Node) -> shared view Node ! err::Status {\n"
+      "  return s;\n}\n"
+      "fn both(s: shared Node) -> shared Node ! "
+      "err::Status {\n  return s;\n}\n"
+      "fn maybe(s: shared view Node) -> shared view Node? ! err::Status {\n"
+      "  return s;\n}\n"
+      "fn pair(s: shared view Node) -> (int, shared view Node ! err::Status) "
+      "{\n"
+      "  return (1, same(s));\n}\n"
+      "fn fun() -> (shared view Node) -> shared view Node ! err::Status {\n"
+      "  return same;\n}\n"
+      "fn several(s: shared Node) -> shared Node ! "
+      "err::Status | Gone {\n  return s;\n}\n");
   writeFile(dir / "uses.pkn", "import ::io;\n"
                               "import ::error as err;\n"
                               "import lib::m;\n"
                               "fn main() -> int {\n"
-                              "  let s: shared m::Node = m::Node(1);\n"
+                              "  let s: shared view m::Node = m::Node(1);\n"
                               "  match m::same(s) {\n"
                               "    v: m::Node {\n"
-                              "      let t: shared m::Node = v;\n"
+                              "      let t: shared view m::Node = v;\n"
                               "      io::println(Str(t.id + v.id));\n"
                               "    }\n"
                               "    ! e: err::Status { }\n"
                               "  }\n"
-                              "  let w: shared mutable m::Node = m::Node(2);\n"
+                              "  let w: shared m::Node = m::Node(2);\n"
                               "  match m::both(w) {\n"
                               "    v: m::Node { v.id = 40; }\n"
                               "    ! e: err::Status { }\n"
@@ -9001,12 +9001,12 @@ TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
                               "import ::error as err;\n"
                               "import lib::m;\n"
                               "async fn bump(g: mutex m::Node) -> int {\n"
-                              "  lock g as n: inout {\n"
+                              "  lock g as n: edit {\n"
                               "    n.id += 100;\n"
                               "  }\n"
                               "  return 0;\n}\n"
                               "fn main() -> int {\n"
-                              "  let s: shared m::Node = m::Node(1);\n"
+                              "  let s: shared view m::Node = m::Node(1);\n"
                               "  match m::same(s) {\n"
                               "    v: m::Node {\n"
                               "      w: m::Node = move v;\n"
@@ -9022,8 +9022,8 @@ TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
             "import ::error as err;\n"
             "import lib::m;\n"
             "fn main() -> int {\n"
-            "  let s: shared m::Node = m::Node(1);\n"
-            "  let w: shared mutable m::Node = m::Node(2);\n"
+            "  let s: shared view m::Node = m::Node(1);\n"
+            "  let w: shared m::Node = m::Node(2);\n"
             "  match m::both(w) {\n"
             "    v: m::Node { let u: m::Node = move v; }\n"
             "    ! e: err::Status { }\n"
@@ -9044,7 +9044,7 @@ TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
             "  }\n"
             "  let o = m::Holder(m::same(s));\n"
             "  match o.f {\n"
-            "    v: shared m::Node { let u: m::Node = v; }\n"
+            "    v: shared view m::Node { let u: m::Node = v; }\n"
             "    ! e: view err::Status { }\n"
             "  }\n"
             "  match m::several(w) {\n"
@@ -9059,25 +9059,24 @@ TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
             "  return 0;\n}\n"
             "fn id<T>(x: T) -> T { return x; }\n");
   const std::string shared = "a 'shared' reference is stored only as 'shared'";
+  const std::string sharedView =
+      "a 'shared view' reference is stored only as 'shared view'";
   const std::string toUnique = "in variable 'u', a unique reference: ";
   const std::vector<std::string> shapeErrors = {
-      "shapes.pkn:7:18: error: cannot store a 'shared mutable Node' " +
-          toUnique +
-          "a 'shared mutable' reference is stored only as 'shared mutable'",
-      "shapes.pkn:11:19: error: cannot store a 'shared Node?' " + toUnique +
+      "shapes.pkn:7:18: error: cannot store a 'shared Node' " + toUnique +
           shared,
-      "shapes.pkn:16:18: error: cannot store a 'shared Node' " + toUnique +
+      "shapes.pkn:11:19: error: cannot store a 'shared view Node?' " +
+          toUnique + sharedView,
+      "shapes.pkn:16:18: error: cannot store a 'shared view Node' " + toUnique +
+          sharedView,
+      "shapes.pkn:21:18: error: cannot store a 'shared view Node' " + toUnique +
+          sharedView,
+      "shapes.pkn:26:30: error: cannot store a 'shared view Node' " + toUnique +
+          sharedView,
+      "shapes.pkn:31:18: error: cannot store a 'shared Node' " + toUnique +
           shared,
-      "shapes.pkn:21:18: error: cannot store a 'shared Node' " + toUnique +
-          shared,
-      "shapes.pkn:26:25: error: cannot store a 'shared Node' in variable 'u', "
-      "a unique reference: " +
-          shared,
-      "shapes.pkn:31:18: error: cannot store a 'shared mutable Node' " +
-          toUnique +
-          "a 'shared mutable' reference is stored only as 'shared mutable'",
-      "shapes.pkn:35:18: error: cannot store a 'shared Node' " + toUnique +
-          shared,
+      "shapes.pkn:35:18: error: cannot store a 'shared view Node' " + toUnique +
+          sharedView,
   };
   auto paykan = [&](const std::string &args) {
     return run("cd " + dir.string() + " && " + paykanCmd() + " " + args +
@@ -9088,10 +9087,10 @@ TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
   auto refuse = [&](const std::string &flags, const std::string &how) {
     auto r = paykan(flags + " --verbose --check-only main.pkn");
     EXPECT_NE(r.exitCode, 0) << how;
-    EXPECT_TRUE(
-        contains(r.out, "main.pkn:14:7: error: cannot store a 'shared Node' in "
-                        "variable 'w', a unique reference: " +
-                            shared))
+    EXPECT_TRUE(contains(
+        r.out, "main.pkn:14:7: error: cannot store a 'shared view Node' in "
+               "variable 'w', a unique reference: " +
+                   sharedView))
         << how << ": " << r.out;
     auto s = paykan(flags + " --check-only shapes.pkn");
     EXPECT_NE(s.exitCode, 0) << how;
@@ -9118,11 +9117,12 @@ TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
   fs::create_directories(dir / "pre/lib");
   ASSERT_EQ(paykan("--emit-pkm lib/m.pkn -o pre/lib/m.pkm").exitCode, 0);
   auto dump = paykan("pkm dump pre/lib/m.pkm --section=iface");
-  EXPECT_TRUE(contains(dump.out, "func same(shared $lib::m::Node) -> shared "
-                                 "$lib::m::Node ! $::error::Status"))
+  EXPECT_TRUE(contains(dump.out,
+                       "func same(shared view $lib::m::Node) -> "
+                       "shared view $lib::m::Node ! $::error::Status"))
       << dump.out;
-  EXPECT_TRUE(contains(dump.out, "func several(shared mutable $lib::m::Node) "
-                                 "-> shared mutable $lib::m::Node ! "
+  EXPECT_TRUE(contains(dump.out, "func several(shared $lib::m::Node) "
+                                 "-> shared $lib::m::Node ! "
                                  "$::error::Status | $lib::m::Gone"))
       << dump.out;
   fs::remove_all(dir / "lib");

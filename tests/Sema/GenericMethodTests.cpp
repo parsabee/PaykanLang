@@ -705,7 +705,7 @@ impl V {
   }
 }
 fn main() -> int {
-  c: shared mutable = Counter(0);
+  c: shared = Counter(0);
   io::println(c.each([1, 2, 3], fn(n: view int) => n * 2));
   io::println(c.peek(1));
   let v = V(1);

@@ -33,8 +33,8 @@ TEST(Let, CannotBeReassigned) {
 // A `let` local is otherwise an ordinary variable: it takes its
 // initializer's type (or its annotation), an inner block may declare its own
 // variable of the same name, and the object a `let` reference holds can
-// still be changed through it when the reference is `mutable` (an object an
-// array holds follows the array's `let`: see the Qualifier tests).
+// still be changed through it when the reference is unique or `shared` (an
+// object an array holds follows the array's `let`: see the Qualifier tests).
 TEST(Let, IsAnOrdinaryLocalOtherwise) {
   auto ok = semaCheck(R"(
     class Point { x: int; }

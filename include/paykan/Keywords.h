@@ -26,14 +26,14 @@ inline constexpr std::string_view kKeywords[] = {
     names::kKwReturn, names::kKwIf, names::kKwThen, names::kKwElse,
     names::kKwElif, names::kKwWhile, names::kKwFor, names::kKwBreak,
     names::kKwContinue, names::kKwTrue, names::kKwFalse, names::kKwNone,
-    names::kKwUnderscore, names::kKwView, names::kKwInout, names::kKwLet,
+    names::kKwUnderscore, names::kKwView, names::kKwEdit, names::kKwLet,
     names::kKwWeak, names::kKwStatic, names::kKwTrait, names::kKwFinal,
     // Logical operators (docs/grammar.md section 3).
     names::kKwAnd, names::kKwOr, names::kKwNot,
     // Concurrency (docs/language/19-concurrency.md).
     names::kKwMove, names::kKwAsync, names::kKwAwait, names::kKwParallel,
     names::kKwAtomic, names::kKwShared, names::kKwMutex, names::kKwLock,
-    names::kKwMutable, names::kKwFuture,
+    names::kKwFuture,
     // Error results (docs/language/20-errors.md).
     names::kKwRaise, names::kKwTry};
 

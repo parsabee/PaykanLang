@@ -290,9 +290,9 @@ TEST(Scaling, TheLendingPassRemovesABlocksRetainsInOnePass) {
   const std::string src =
       "struct P { x: int; y: int; }\nclass C { p: P; }\n"
       "fn first(a: P, b: int) -> int => a.x + b;\n"
-      "fn bump(p: inout P) -> int { p.x = p.x + 1; return 0; }\n"
-      "fn reset(c: shared mutable C) -> int { c.p = P(9, 9); return 0; }\n"
-      "fn main() -> int {\n  p = P(1, 2);\n  c: shared mutable = C(P(1, 2));\n"
+      "fn bump(p: edit P) -> int { p.x = p.x + 1; return 0; }\n"
+      "fn reset(c: shared C) -> int { c.p = P(9, 9); return 0; }\n"
+      "fn main() -> int {\n  p = P(1, 2);\n  c: shared = C(P(1, 2));\n"
       "  r = 0;\n" +
       repeated("  r += first(p, bump(p)) + first(c.p, reset(c));\n", 3000) +
       "  return r % 256;\n}\n";

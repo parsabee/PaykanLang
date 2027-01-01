@@ -65,8 +65,8 @@ fn must(r: ! err::Status) {
 }
 
 // What swapping slot `i` with itself gives: "set", or the error's name.
-// swap() is not a `view fn`, so the buffer is passed `inout`.
-fn probe<T>(b: inout memory::Buffer<T>, i: int) -> Str {
+// swap() is not a `view fn`, so the buffer is passed `edit`.
+fn probe<T>(b: edit memory::Buffer<T>, i: int) -> Str {
   match b.swap(unsigned(i), unsigned(i)) {
     void { return "set"; }
     e: _ { return err::name(e.code); }
@@ -84,7 +84,7 @@ fn main() -> int {
   io::println("Shape: " + code(shapes.swap(0, 1)) + " "
       + shapes.at(0).toString() + " " + shapes.at(1).toString());
 
-  let s: shared = "abc";
+  let s: shared view = "abc";
   fns = memory::Buffer<() -> int>();
   must(fns.grow(2));
   must(fns.set(1, fn() => s.len()));

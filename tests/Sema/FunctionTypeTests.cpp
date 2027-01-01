@@ -60,10 +60,10 @@ struct Op { name: Str; run: (int, int) -> int; }
 class Box<T> { v: T; view fn get() -> view T { return self.v; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 impl Op { static fn plus() -> (int, int) -> int { return fn(a: int, b: int) -> int { return a + b; }; } }
-fn bump(n: inout int) { n = n + 1; }
+fn bump(n: edit int) { n = n + 1; }
 fn main() -> int {
   n = 10;
-  s: shared = "s";                       // a capture is a copy
+  s: shared view = "s";                       // a capture is a copy
   add = fn(x: int) -> int { return x + n; };
   g = square;
   h = twice(add);                        // a function value is Copyable
@@ -73,7 +73,7 @@ fn main() -> int {
   b.onClick("clicked ");
   o = Op("add", fn(a: int, b: int) -> int { return a + b; });
   p = Op("plus", Op::plus());
-  v = fn(x: view Str, c: inout int) -> bool { c = c + x.len(); return c > 3; };
+  v = fn(x: view Str, c: edit int) -> bool { c = c + x.len(); return c > 3; };
   m = 0;
   ok = v("abc", m);
   t: ((int) -> int, Str) = (square, "t");
@@ -176,7 +176,7 @@ fn main() -> int {
 TEST(FunctionType, CallsAreChecked) {
   auto r = semaCheck(R"(
 fn square(x: int) -> int { return x * x; }
-fn bump(n: inout int) { n = n + 1; }
+fn bump(n: edit int) { n = n + 1; }
 class C { cb: (int) -> int; n: int; }
 fn main() -> int {
   n = 1;
@@ -184,7 +184,7 @@ fn main() -> int {
   s = square;
   s(1, 2);
   s("a");
-  v = fn(x: view Str, c: inout int) {};
+  v = fn(x: view Str, c: edit int) {};
   k = 0;
   v("a", 1);
   let m = 0;
@@ -206,8 +206,8 @@ fn main() -> int {
                 "'s' has type '(int) -> int': it takes 1 argument(s), got 2",
                 "argument 1 of 's' has type 'Str', expected 'int'",
                 "argument 2 of 'v' must be a variable or a field: parameter "
-                "'2' is 'inout'",
-                "'m' is declared with 'let' and cannot be passed to 'inout' "
+                "'2' is 'edit'",
+                "'m' is declared with 'let' and cannot be passed to 'edit' "
                 "parameter '2'",
                 "no method 'n' on type 'C' (its field 'n' has type 'int', "
                 "which is not a function type)",
@@ -226,12 +226,12 @@ TEST(FunctionType, CapturesAreReadOnlyCopies) {
   auto r = semaCheck(R"(
 struct P { x: int; }
 class Node { n: int; }
-struct W { node: shared mutable Node; x: int; }
-fn bump(n: inout int) { n = n + 1; }
+struct W { node: shared Node; x: int; }
+fn bump(n: edit int) { n = n + 1; }
 fn main() -> int {
   n = 1;
   p = P(1);
-  node: shared mutable = Node(1);
+  node: shared = Node(1);
   xs: [int; 2] = [1, 2];
   w = fn() { n = 2; };
   u = fn() { bump(n); };
@@ -240,7 +240,7 @@ fn main() -> int {
   w = W(Node(1), 0);
   ok = fn() -> int {
     node.n = 2;
-    w.node.n = w.node.n + 7;           // the object the copy holds: shared mutable
+    w.node.n = w.node.n + 7;           // the object the copy holds: shared
     return n + p.x + xs[1] + node.n + w.node.n;
   };
   return ok();
@@ -251,7 +251,7 @@ fn main() -> int {
                 "the copy is read-only (assign it before the function is "
                 "made, or keep it in an object)",
                 "'n' is captured by copy by the function, and the copy is "
-                "read-only; it cannot be passed to 'inout' parameter 'n'",
+                "read-only; it cannot be passed to 'edit' parameter 'n'",
                 "'p' is captured by copy by the function; cannot assign to "
                 "its field 'x'",
                 "'xs' is captured by copy by the function; cannot assign to "
@@ -269,7 +269,7 @@ class C {
   fn change() -> () -> void { return fn() { self.x = self.x + 1; }; }
 }
 impl P { fn m() -> () -> int { return fn() -> int { return self.x; }; } }
-fn f(v: view Str, k: inout int, xs: view [int]) -> () -> int {
+fn f(v: view Str, k: edit int, xs: view [int]) -> () -> int {
   loc: view = v;
   g = fn() -> int { return v.len(); };
   h = fn() -> int { return k; };
@@ -286,7 +286,7 @@ fn main() -> int { return 0; }
                 "a function cannot capture it (copy it into a variable first)",
                 "'v' is a 'view' parameter; a function cannot capture a "
                 "borrow (it may outlive the call that holds it)",
-                "'k' is an 'inout' parameter or local; a function cannot "
+                "'k' is an 'edit' parameter or local; a function cannot "
                 "capture a borrow",
                 "'xs' is a 'view' parameter; a function cannot capture a "
                 "borrow",
@@ -360,7 +360,7 @@ TEST(FunctionType, NestedLambdasCaptureThroughTheOuterOne) {
   auto r = semaCheck(R"(
 fn main() -> int {
   n = 1;
-  s: shared = "s";
+  s: shared view = "s";
   outer = fn(k: int) -> () -> int {
     inner = fn() -> int { return n + k + s.len(); };
     return inner;
@@ -540,14 +540,15 @@ fn main() -> int {
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
   auto bad = semaCheck(R"(
 fn main() -> int {
-  let s: shared (int) -> int = fn(x: int) -> int => x;
+  let s: shared view (int) -> int = fn(x: int) -> int => x;
   let m: atomic (int) -> int = fn(x: int) -> int => x;
   return 0;
 }
 )");
   EXPECT_FALSE(bad.Ok);
   for (const char *d :
-       {":3:3: error: a function value takes no qualifier ('shared (int) -> "
+       {":3:3: error: a function value takes no qualifier ('shared view (int) "
+        "-> "
         "int'): it is Copyable, and its copies share its closure",
         ":4:3: error: a function value takes no qualifier ('atomic (int) -> "
         "int')"})

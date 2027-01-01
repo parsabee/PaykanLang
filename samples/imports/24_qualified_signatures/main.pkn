@@ -2,23 +2,23 @@
 // (docs/language/19-concurrency.md: the qualifier is part of the type of a
 // parameter, a field or a result).  A result `-> Cell` is written through by
 // the importer as by the module itself, a `shared fn` stays one (called on
-// the `shared mutable` receiver `a`, its `shared mutable Cell?` result
-// written through in the arm), and a `shared mutable` field keeps its
+// the `shared` receiver `a`, its `shared Cell?` result
+// written through in the arm), and a `shared` field keeps its
 // writes.
 // expect-stdout: 2 6 8
 import ::io;
 import cells;
 
 fn main() -> int {
-  let s: shared mutable cells::Cell = cells::make(7);
-  let a: shared mutable = cells::link(cells::Cell(1, None), s);
+  let s: shared cells::Cell = cells::make(7);
+  let a: shared = cells::link(cells::Cell(1, None), s);
   match a.me() {
     m: cells::Cell { m.bump(); }
   }
   let b = cells::make(5);
   b.bump();
   match a.next {
-    n: shared mutable cells::Cell { n.bump(); }
+    n: shared cells::Cell { n.bump(); }
   }
   io::println(Str(a.n) + " " + Str(b.n) + " " + Str(s.n));
   return 0;

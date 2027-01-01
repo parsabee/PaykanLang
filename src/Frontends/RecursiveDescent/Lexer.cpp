@@ -98,7 +98,7 @@ constexpr Keyword kKeywords[] = {
     {names::kKwNone, Tok::KwNone},
     {names::kKwUnderscore, Tok::Underscore},
     {names::kKwView, Tok::KwView},
-    {names::kKwInout, Tok::KwInout},
+    {names::kKwEdit, Tok::KwEdit},
     {names::kKwLet, Tok::KwLet},
     {names::kKwWeak, Tok::KwWeak},
     {names::kKwTrait, Tok::KwTrait},
@@ -115,7 +115,6 @@ constexpr Keyword kKeywords[] = {
     {names::kKwShared, Tok::KwShared},
     {names::kKwMutex, Tok::KwMutex},
     {names::kKwLock, Tok::KwLock},
-    {names::kKwMutable, Tok::KwMutable},
     {names::kKwRaise, Tok::KwRaise},
     {names::kKwTry, Tok::KwTry},
     {names::kKwFuture, Tok::KwFuture},
@@ -187,8 +186,8 @@ const char *describe(Tok k) {
     return "'None'";
   case Tok::KwView:
     return "'view'";
-  case Tok::KwInout:
-    return "'inout'";
+  case Tok::KwEdit:
+    return "'edit'";
   case Tok::KwLet:
     return "'let'";
   case Tok::KwWeak:
@@ -213,8 +212,6 @@ const char *describe(Tok k) {
     return "'future'";
   case Tok::KwLock:
     return "'lock'";
-  case Tok::KwMutable:
-    return "'mutable'";
   case Tok::KwRaise:
     return "'raise'";
   case Tok::KwTry:
@@ -377,8 +374,8 @@ const char *tokenKindName(Tok k) {
     return "KW_NONE";
   case Tok::KwView:
     return "KW_VIEW";
-  case Tok::KwInout:
-    return "KW_INOUT";
+  case Tok::KwEdit:
+    return "KW_EDIT";
   case Tok::KwLet:
     return "KW_LET";
   case Tok::KwWeak:
@@ -403,8 +400,6 @@ const char *tokenKindName(Tok k) {
     return "KW_FUTURE";
   case Tok::KwLock:
     return "KW_LOCK";
-  case Tok::KwMutable:
-    return "KW_MUTABLE";
   case Tok::KwRaise:
     return "KW_RAISE";
   case Tok::KwTry:

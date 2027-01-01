@@ -8,17 +8,17 @@ class H {
   n: Node;
 }
 
-fn exchange(a: inout Node, b: inout Node) {
+fn exchange(a: edit Node, b: edit Node) {
   mem::swap(a, b);
 }
 
-fn g(h: shared mutable H, n: view Node) -> int {
+fn g(h: shared H, n: view Node) -> int {
   x: Node = Node(2);
   exchange(h.n, x);
   return x.v + n.v;
 }
 
 fn main() -> int {
-  h: shared mutable H = H(Node(1));
+  h: shared H = H(Node(1));
   return g(h, h.n);
 }

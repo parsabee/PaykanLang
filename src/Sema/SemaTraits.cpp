@@ -467,7 +467,7 @@ Sema::resolveTraitRef(ast::Type *ref, const Subst &subst,
     return tr;
   ast::ASTCloner cloner(Ctx, subst);
   // A trait's type argument keeps its form (#368), as a template's does:
-  // `Src<shared Node>` is not `Src<Node>`.
+  // `Src<shared view Node>` is not `Src<Node>`.
   for (size_t i = 0; i < gt->getNumArgs(); ++i) {
     TypeContext what("type argument " + std::to_string(i + 1) + " of trait '" +
                      gt->getName() + "'");
@@ -617,8 +617,8 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
       return checkPartQualifier(q, kind, loc);
     case BoundShape::Param:
       // A parameter's own form joins it: into the one written, or into no
-      // form at all (joinQualifiers), but for `mutable`, which a `shared
-      // mutable` argument's takes.  One no part of this kind takes is wrong
+      // form at all (joinQualifiers), but for the writes, which a `shared`
+      // argument's takes.  One no part of this kind takes is wrong
       // whatever the argument is (`Conv<mutex A>`).  `atomic A` is not one
       // of those: over a number it is the cell, which every part holds, and
       // over a reference the frozen object, which each use is judged on.
@@ -1170,8 +1170,8 @@ const ast::Type *Sema::traitImplOwner(ast::Type *ty, const TraitRef &tr) {
     return nullptr;
   }
   // A qualified type argument (#368): Copyable and Cloneable by its form
-  // (a `shared Node` copies), never a ValueType, and any other trait as its
-  // type has it.
+  // (a `shared view Node` copies), never a ValueType, and any other trait as
+  // its type has it.
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(ty)) {
     if (isBuiltinTrait(names::kTraitCopyable))
       return isCopyable(ty) ? ty : nullptr;
@@ -2394,7 +2394,7 @@ std::string Sema::refusedBlockReason(const ast::Type *ty,
 
 bool Sema::archetypeMeets(const ast::Type *arg, const TraitRef &tr) const {
   if (const auto *qt = arg ? ast::dyn_cast<ast::QualifiedType>(arg) : nullptr)
-    arg = qt->getInnerType(); // `shared T`: the bound is T's
+    arg = qt->getInnerType(); // `shared view T`: the bound is T's
   // A value archetype meets every bound.
   if (Archetypes && Archetypes->Values.count(arg))
     return true;
@@ -2583,8 +2583,8 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
   for (size_t i = 0; i < bounds.size() && i < args.size(); ++i) {
     // A trait written twice (`G is Hashable & Hashable`) is one bound: an
     // argument meets it or not once.  So is a bound written twice that does
-    // not resolve for the argument (`B is Conv<shared A> & Conv<shared A>`
-    // with A = int): resolved once, it is reported once.
+    // not resolve for the argument (`B is Conv<shared view A> & Conv<shared
+    // view A>` with A = int): resolved once, it is reported once.
     std::vector<TraitRef> asked;
     std::vector<std::string> written;
     for (ast::Type *b : bounds[i]) {

@@ -486,7 +486,7 @@ PaykanShared *link(PaykanShared *unique, PaykanShared *shared) {
   return PaykanShared_new(reinterpret_cast<PaykanObject *>(l));
 }
 
-// `(Node, shared Node)`: the second word has the bit for a reference that
+// `(Node, shared view Node)`: the second word has the bit for a reference that
 // is no unique one.
 struct TwoRefs {
   PaykanType head;

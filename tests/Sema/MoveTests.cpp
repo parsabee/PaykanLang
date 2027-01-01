@@ -29,7 +29,7 @@ void expectErrors(const SemaResult &r,
 } // namespace
 
 // `move x` ends x: every later use is an error naming the move, at the use
-// (a read, a field write and an `inout` argument of a `mutable` variable, a
+// (a read, a field write and an `edit` argument of a variable, a
 // `view` of it, a second move, a read after `y = move x`).  A `let` local
 // and a by-value parameter move like a plain variable; `return move j` and
 // a move into a call's argument are fine.
@@ -38,7 +38,7 @@ TEST(Move, UseAfterMove) {
   name: Str;
 }
 fn keep(j: Job) -> int { return j.name.len(); }
-fn grab(j: inout Job) -> int { j = Job("g"); return 0; }
+fn grab(j: edit Job) -> int { j = Job("g"); return 0; }
 fn pass(j: Job) -> Job { return move j; }
 fn param(j: Job) -> int { n = keep(move j); return n + keep(j); }
 fn main() -> int {
@@ -396,7 +396,7 @@ fn main() -> int {
         << r.Diagnostics;
 }
 
-// `move` takes an owned variable: not `self`, a `view` or `inout`
+// `move` takes an owned variable: not `self`, a `view` or `edit`
 // parameter, a `weak` variable, a variable a function captures by copy (a
 // `shared` one: a unique one cannot be captured at all), a variable a `view`
 // local reads (a move is a write), an array element or a tuple's member.  A
@@ -411,11 +411,11 @@ TEST(Move, WhatMoveRefuses) {
 fn keep(j: Job) -> int { return j.name.len(); }
 fn keepN(n: int) -> int { return n; }
 fn viewed(j: view Job) -> int { return keep(move j); }
-fn lent(j: inout Job) -> int { return keep(move j); }
+fn lent(j: edit Job) -> int { return keep(move j); }
 fn main() -> int {
   n = 0;
-  a: shared = Job("a");
-  w: weak Job? = a;
+  a: shared view = Job("a");
+  w: weak view Job? = a;
   n = n + keep(move w);
   f = fn() -> int { n2 = a.name.len(); return n2 + keep(move a); };
   n = n + f();
@@ -438,7 +438,7 @@ fn keep2() -> Job { return Job("k"); })");
       r, {":3:32: error: cannot move 'self': a method borrows its receiver",
           ":7:45: error: cannot move 'j': it is a 'view' borrow, and what it "
           "names stays with its owner",
-          ":8:44: error: cannot move 'j': it is an 'inout' borrow, and what it "
+          ":8:43: error: cannot move 'j': it is an 'edit' borrow, and what it "
           "names stays with its owner",
           ":13:16: error: cannot move 'w': a 'weak' variable holds no strong "
           "reference",
@@ -459,7 +459,7 @@ fn keep2() -> Job { return Job("k"); })");
 // A move is a write for exclusivity: in one call it cannot share storage
 // with what the call borrows, a `view` argument before it (the variable, or
 // a field of it), the receiver of a method (a `view fn`'s too; the receiver
-// of a plain method is a `mutable` variable, as the call needs), or an `inout`
+// of a plain method is a writable variable, as the call needs), or an `edit`
 // argument, which the prototype's message counts the move as.  A move
 // before a `view` of the same variable is a use after the move.  Another
 // variable beside it is fine.
@@ -475,7 +475,7 @@ class Holder {
 fn keep(j: Job) -> int { return j.name.len(); }
 fn look(j: view Job, k: Job) -> int { return j.name.len() + k.name.len(); }
 fn look2(k: Job, j: view Job) -> int { return j.name.len() + k.name.len(); }
-fn grab(a: inout Job, b: Job) -> int { a = Job("g"); return b.name.len(); }
+fn grab(a: edit Job, b: Job) -> int { a = Job("g"); return b.name.len(); }
 fn lookH(h: view Holder, k: Holder) -> int { return 0; }
 fn lookJ(j: view Job, k: Holder) -> int { return 0; }
 fn main() -> int {
@@ -514,7 +514,7 @@ fn main() -> int {
           "cannot also be moved into parameter",
           ":26:18: error: 'e' is the receiver of 'view fn peek'; it cannot "
           "also be moved into parameter",
-          ":28:19: error: 'f' is passed to two 'inout' parameters ('a' and "
+          ":28:19: error: 'f' is passed to two 'edit' parameters ('a' and "
           "'b')",
           ":30:25: error: 'g' was moved at 30:17; it cannot be used after the "
           "move"});
@@ -722,7 +722,7 @@ fn main() -> int {
 // What `move x.f` refuses: the variable is used after it (the field left,
 // the holder ended); a `shared`, frozen (`atomic`) or `weak` field
 // is not a unique part of the variable (anywhere on the chain), and a field
-// of `self`, of a `view` or `inout` parameter, of a captured (`shared`) or
+// of `self`, of a `view` or `edit` parameter, of a captured (`shared`) or
 // `weak` variable, or of a temporary is not a field of an owned variable, with
 // the `mem::replace` hint where a variable roots it.  A `view` local reading
 // the variable blocks the move as it blocks any write.  A value field (an `int`
@@ -733,13 +733,13 @@ TEST(Move, PartialMovesRefused) {
 }
 class Inner {
   job: Job;
-  other: shared Job;
+  other: shared view Job;
 }
 class Holder {
   job: Job;
-  other: shared Job;
+  other: shared view Job;
   fixed: atomic Job;
-  back: weak Job?;
+  back: weak view Job?;
   n: int;
   inner: Inner;
   fn take() -> int { return keep(move self.job); }
@@ -752,7 +752,7 @@ fn keep(j: Job) -> int { return j.name.len(); }
 fn keepO(j: Job?) -> int { return 0; }
 fn make() -> Holder { return Holder(Job("j"), Job("o"), Job("f"), None, 1, Inner(Job("i"), Job("io"))); }
 fn fromView(h: view Holder) -> int { return keep(move h.job); }
-fn fromInout(h: inout Holder) -> int { return keep(move h.job); }
+fn fromInout(h: edit Holder) -> int { return keep(move h.job); }
 fn main() -> int {
   n = 0;
   let a = make();
@@ -774,10 +774,10 @@ fn main() -> int {
   v: view Holder = g;
   n = n + keep(move g.job);
   n = n + v.n;
-  h: shared = make();
+  h: shared view = make();
   k = fn() -> int { n2 = h.n; return n2 + keep(move h.job); };
   n = n + k();
-  w: weak Holder? = h;
+  w: weak view Holder? = h;
   n = n + keep(move w.job);
   return n + keep(move make().job);
 })");
@@ -786,23 +786,23 @@ fn main() -> int {
        {std::string(":15:34: error: cannot move 'self.job': 'move' takes a "
                     "variable, or a field of one it owns; write "
                     "'mem::replace(self.job, v)'"),
-        // What the root is decides the advice: only an 'inout' borrow is
+        // What the root is decides the advice: only an 'edit' borrow is
         // changed through.
         std::string(":24:50: error: cannot move 'h.job': 'h' is a 'view' "
                     "borrow, which changes nothing\n"),
-        std::string(":25:52: error: cannot move 'h.job': 'h' is an 'inout' "
+        std::string(":25:51: error: cannot move 'h.job': 'h' is an 'edit' "
                     "borrow, and what it names stays whole; write "
                     "'mem::replace(h.job, v)'"),
         std::string(":30:11: error: 'a' was moved at 29:16; it cannot be used "
                     "after the move"),
-        std::string(":32:16: error: cannot move 'b.other': it is 'shared "
+        std::string(":32:16: error: cannot move 'b.other': it is 'shared view "
                     "Job', not a unique part of 'b'"),
         std::string(":34:16: error: cannot move 'c.fixed': it is 'atomic"
                     " Job', not a unique part of 'c'"),
         std::string(":36:17: error: cannot move 'd.back': it is a 'weak' "
                     "field, which owns nothing"),
         std::string(":40:16: error: cannot move 'f.inner.other': it is "
-                    "'shared Job', not a unique part of 'f'"),
+                    "'shared view Job', not a unique part of 'f'"),
         std::string(":45:16: error: 'g' is viewed by 'view' local 'v' until "
                     "'v' is last used; it cannot be moved out of"),
         std::string(":48:48: error: cannot move 'h.job': 'h' is not an "
@@ -895,18 +895,18 @@ fn main() -> int {
 TEST(Move, TheAdviceOfARefusedPartialMoveCompiles) {
   auto r = semaCheck(R"(class Node { key: int; }
 class Inner { n: Node; }
-class Holder { f: Node; sh: shared Inner; t: (Node, int); }
+class Holder { f: Node; sh: shared view Inner; t: (Node, int); }
 impl Holder {
   fn take() -> int { return keep(move self.f); }
   view fn peek() -> int { return keep(move self.f); }
   fn deep() -> int { return keep(move self.sh.n); }
 }
 fn keep(n: Node) -> int { return n.key; }
-fn a(h: inout Holder) -> int { return keep(move h.f); }
-fn b(h: inout Holder) -> int { return keep(move h.sh.n); }
-fn c(h: shared mutable Holder) -> int { return keep(move h.f); }
-fn d(h: shared mutable Holder) -> int { return keep(move h.sh.n); }
-fn e(h: inout Holder) -> int { return keep(move h.t.0); }
+fn a(h: edit Holder) -> int { return keep(move h.f); }
+fn b(h: edit Holder) -> int { return keep(move h.sh.n); }
+fn c(h: shared Holder) -> int { return keep(move h.f); }
+fn d(h: shared Holder) -> int { return keep(move h.sh.n); }
+fn e(h: edit Holder) -> int { return keep(move h.t.0); }
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
@@ -918,18 +918,17 @@ fn main() -> int { return 0; }
         ":6:39" + self + "\n",
         std::string(":7:34: error: cannot move 'self.sh.n': 'move' takes a "
                     "variable, or a field of one it owns\n"),
-        std::string(":10:44: error: cannot move 'h.f': 'h' is an 'inout' "
+        std::string(":10:43: error: cannot move 'h.f': 'h' is an 'edit' "
                     "borrow, and what it names stays whole; write "
                     "'mem::replace(h.f, v)'\n"),
-        std::string(":11:44: error: cannot move 'h.sh.n': 'h' is an 'inout' "
+        std::string(":11:43: error: cannot move 'h.sh.n': 'h' is an 'edit' "
                     "borrow, and what it names stays whole\n"),
-        std::string(
-            ":12:53: error: cannot move 'h.f': 'h' is a 'shared mutable "
-            "Holder', which other references reach; write "
-            "'mem::replace(h.f, v)'\n"),
-        std::string(":13:53: error: cannot move 'h.sh.n': 'h' is a 'shared "
-                    "mutable Holder', which other references reach\n"),
-        std::string(":14:44: error: cannot move 'h.t.0': an element leaves "
+        std::string(":12:45: error: cannot move 'h.f': 'h' is a 'shared "
+                    "Holder', which other references reach; write "
+                    "'mem::replace(h.f, v)'\n"),
+        std::string(":13:45: error: cannot move 'h.sh.n': 'h' is a 'shared "
+                    "Holder', which other references reach\n"),
+        std::string(":14:43: error: cannot move 'h.t.0': an element leaves "
                     "its tuple only with the others; destructure it ('a, b = "
                     "move h.t;')\n")})
     EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
@@ -942,8 +941,8 @@ impl Holder {
   fn take() -> int { return keep(mem::replace(self.f, Node(0))); }
 }
 fn keep(n: Node) -> int { return n.key; }
-fn a(h: inout Holder) -> int { return keep(mem::replace(h.f, Node(0))); }
-fn c(h: shared mutable Holder) -> int { return keep(mem::replace(h.f, Node(0))); }
+fn a(h: edit Holder) -> int { return keep(mem::replace(h.f, Node(0))); }
+fn c(h: shared Holder) -> int { return keep(mem::replace(h.f, Node(0))); }
 fn main() -> int {
   t = (Node(1), 2);
   n, k = move t;
@@ -968,24 +967,24 @@ TEST(Move, ALambdaCapturesNothingMovedWhereItIsWritten) {
 struct P {
   n: int;
 }
-fn keep(j: shared Job) -> int { return j.n; }
+fn keep(j: shared view Job) -> int { return j.n; }
 fn takeP(p: P) -> int { return p.n; }
 fn apply(f: () -> int) -> int { return f(); }
 fn tupN(n: int) -> (int, int) { return (n, 1); }
 fn main() -> int {
-  s: shared Job = Job(7);
+  s: shared view Job = Job(7);
   n = keep(move s);
   f = fn() -> int { return s.n; };
-  s1: shared Job = Job(7);
+  s1: shared view Job = Job(7);
   c = 1 > 0;
   if c { keep(move s1); }
   f1 = fn() -> int { return s1.n; };
   p = P(1);
   n2 = takeP(move p);
   m2 = apply(fn() -> int { return p.n; });
-  s3: shared Job = Job(7);
+  s3: shared view Job = Job(7);
   x3 = (keep(move s3), 1) == tupN(apply(fn() -> int { return s3.n; }));
-  s4: shared Job = Job(7);
+  s4: shared view Job = Job(7);
   y4 = keep(move s4) + apply(fn() -> int { return s4.n; });
   return n + n2 + m2 + y4;
 }
@@ -1008,15 +1007,15 @@ fn main() -> int {
   auto fine = semaCheck(R"(class Job {
   n: int;
 }
-fn keep(j: shared Job) -> int { return j.n; }
+fn keep(j: shared view Job) -> int { return j.n; }
 fn main() -> int {
-  s: shared Job = Job(7);
+  s: shared view Job = Job(7);
   f = fn() -> int { return s.n; };
   n = keep(move s);
-  t: shared Job = Job(3);
+  t: shared view Job = Job(3);
   m = keep(move t);
   g = fn(t: int) -> int { return t + 1; };
-  h = fn() -> int { u: shared Job = Job(5); return keep(move u); };
+  h = fn() -> int { u: shared view Job = Job(5); return keep(move u); };
   return n + f() + m + g(1) + h();
 }
 )");

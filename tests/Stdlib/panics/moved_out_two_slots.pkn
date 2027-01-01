@@ -8,17 +8,17 @@ class H {
   n: Node;
 }
 
-fn f(a: inout Node, b: inout Node) -> Node {
+fn f(a: edit Node, b: edit Node) -> Node {
   return mem::replace(b, Node(5));
 }
 
-fn g(h: shared mutable H, k: shared mutable H, n: view Node) -> int {
+fn g(h: shared H, k: shared H, n: view Node) -> int {
   let o = f(h.n, k.n);
   return o.v + n.v;
 }
 
 fn main() -> int {
-  h: shared mutable H = H(Node(1));
-  k: shared mutable H = H(Node(2));
+  h: shared H = H(Node(1));
+  k: shared H = H(Node(2));
   return g(h, k, k.n);
 }

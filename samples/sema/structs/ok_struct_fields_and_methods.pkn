@@ -14,7 +14,7 @@ impl Point {
   view fn sum() -> int           { return self.x + self.y; }
   fn shift(d: int)               { self.x = self.x + d; self.y = self.y + d; }
   view fn moved(d: int) -> Point { q = self; q.shift(d); return q; }
-  fn xSlot() -> inout int        { return self.x; }
+  fn xSlot() -> edit int         { return self.x; }
 }
 
 impl Hashable for Point {
@@ -39,7 +39,7 @@ class Shape {
   at: Point;
 }
 
-fn bump(n: inout int) {
+fn bump(n: edit int) {
   n = n + 1;
 }
 fn show<T is Showable>(x: view T) -> Str {

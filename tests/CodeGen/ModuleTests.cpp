@@ -270,8 +270,8 @@ fn main() -> int { b = Box(); return b.total(); }
 // Another module's method may run the program's code: `sum()` compares the
 // Point's peer with itself, and the `Watcher`'s `equals`, through the
 // closure it calls (its argument is lent, a `view`), replaces the
-// `Box.origin` that `total()` runs `sum()` on, through a `weak mutable`
-// reference to the `shared mutable` Box.  The field is stored outside
+// `Box.origin` that `total()` runs `sum()` on, through a `weak`
+// reference to the `shared` Box.  The field is stored outside
 // construction, so its read keeps a reference of its own across the call
 // (docs/pir.md §7), and `sum()` reads the Point it was called on, which dies
 // when it returns.
@@ -309,11 +309,11 @@ class Watcher {
   }
 }
 fn main() -> int {
-  b: shared mutable = Box(point::Point(15, 27, None));
-  box: weak mutable = b;
+  b: shared = Box(point::Point(15, 27, None));
+  box: weak = b;
   b.origin.peer = Watcher(fn() {
     match box {
-      x: shared mutable Box { x.origin = point::Point(100, 200, None); }
+      x: shared Box { x.origin = point::Point(100, 200, None); }
       None { }
     }
   });
@@ -650,7 +650,7 @@ TEST(Module, FixedArraysAcrossModules) {
 fn transpose(g: view [[int; 3]; 2]) -> [[int; 2]; 3] {
   return [[g[0][0], g[1][0]], [g[0][1], g[1][1]], [g[0][2], g[1][2]]];
 }
-fn scale(v: inout [int; 2], by: int) {
+fn scale(v: edit [int; 2], by: int) {
   v[0] = v[0] * by;
   v[1] = v[1] * by;
 }
@@ -898,9 +898,9 @@ fn main() -> int {
   std::filesystem::remove_all(tmpDir);
 }
 
-// Another module's `shared` and `shared mutable` results, used as the
-// language lets their arms be: the `shared Node` kept in a `shared`
-// variable, the `shared mutable Node` written through.  The program prints
+// Another module's `shared view` and `shared` results, used as the
+// language lets their arms be: the `shared view Node` kept in a `shared view`
+// variable, the `shared Node` written through.  The program prints
 // what it prints with the module in the same file.
 TEST(Module, AnImportedResultKeepsItsValuesQualifier) {
   auto tmpDir = paykan::test::tempDir() / "pkn_cg_result_qualifier";
@@ -911,11 +911,11 @@ class Node {
   id: int;
 }
 
-fn same(s: shared Node) -> shared Node ! err::Status {
+fn same(s: shared view Node) -> shared view Node ! err::Status {
   return s;
 }
 
-fn both(s: shared mutable Node) -> shared mutable Node ! err::Status {
+fn both(s: shared Node) -> shared Node ! err::Status {
   return s;
 }
 )");
@@ -924,15 +924,15 @@ import ::error as err;
 import lib::m;
 
 fn main() -> int {
-  let s: shared m::Node = m::Node(1);
+  let s: shared view m::Node = m::Node(1);
   match m::same(s) {
     v: m::Node {
-      let t: shared m::Node = v;
+      let t: shared view m::Node = v;
       io::println(Str(t.id + v.id));
     }
     ! e: err::Status { }
   }
-  let w: shared mutable m::Node = m::Node(2);
+  let w: shared m::Node = m::Node(2);
   match m::both(w) {
     v: m::Node { v.id = 40; }
     ! e: err::Status { }
@@ -969,12 +969,12 @@ impl Gone {
   view fn message() -> Str { return "gone"; }
 }
 
-fn same(s: shared Node, fail: bool) -> shared Node ! err::Status | Gone {
+fn same(s: shared view Node, fail: bool) -> shared view Node ! err::Status | Gone {
   if fail { raise Gone(); }
   return s;
 }
 
-fn both(s: shared mutable Node) -> shared mutable Node ! Gone | err::Status {
+fn both(s: shared Node) -> shared Node ! Gone | err::Status {
   return s;
 }
 )");
@@ -987,17 +987,17 @@ impl Far {
   view fn message() -> Str { return "far"; }
 }
 
-fn wide(s: shared m::Node, fail: bool)
-    -> shared m::Node ! err::Status | m::Gone | Far {
-  let t: shared m::Node = try m::same(s, fail);
+fn wide(s: shared view m::Node, fail: bool)
+    -> shared view m::Node ! err::Status | m::Gone | Far {
+  let t: shared view m::Node = try m::same(s, fail);
   return t;
 }
 
 fn main() -> int {
-  let s: shared m::Node = m::Node(1);
+  let s: shared view m::Node = m::Node(1);
   match m::same(s, False) {
     v: m::Node {
-      let t: shared m::Node = v;
+      let t: shared view m::Node = v;
       io::println(Str(t.id + v.id));
     }
     e: _ { io::println(e.message()); }
@@ -1009,12 +1009,12 @@ fn main() -> int {
   }
   match wide(s, False) {
     v: m::Node {
-      let t: shared m::Node = v;
+      let t: shared view m::Node = v;
       io::println(Str(t.id));
     }
     e: _ { }
   }
-  let w: shared mutable m::Node = m::Node(2);
+  let w: shared m::Node = m::Node(2);
   match m::both(w) {
     ! e: m::Gone { }
     v: m::Node { v.id = 40; }
@@ -1073,7 +1073,7 @@ import lib::m;
 
 async fn bump(c: mutex m::Node ! m::D) -> int {
   match c {
-    v: mutex m::Node { lock v as n: inout { n.id += 1; } }
+    v: mutex m::Node { lock v as n: edit { n.id += 1; } }
     ! e: m::D { }
   }
   return 0;
@@ -1153,7 +1153,7 @@ import lib::m;
 async fn bump(x: mutex m::Node ! m::D | m::E) -> int {
   r = 0;
   match x {
-    n: mutex m::Node { lock n as v: inout { v.id += 1; r = v.id; } }
+    n: mutex m::Node { lock n as v: edit { v.id += 1; r = v.id; } }
     e: view _ { }
   }
   return r;

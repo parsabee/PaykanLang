@@ -233,7 +233,7 @@ class Store {
 impl Store {
   fn __init__(){ self.saved = ""; }
 }
-fn stash(st: inout Store) {
+fn stash(st: edit Store) {
   nm: Named = Named("hello");
   st.keep(move nm.name);   // member access as class arg; nm dies at return
 }

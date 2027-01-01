@@ -4,8 +4,8 @@
 // The AST interchange format (paykan/ast/Interchange.h) for the nodes of
 // the concurrency prototype (docs/design/concurrency.md,
 // samples/concurrency/README.md): an `async fn`, a `parallel for`, a `lock`
-// block, the qualifiers on a place's type (`shared`, `shared mutable`,
-// `atomic`, `mutex`, and `x: shared = e` with the type
+// block, the qualifiers on a place's type (`shared view`, `shared`,
+// `atomic`, `mutex`, and `x: shared view = e` with the type
 // inferred), `atomic T`, and the `move` and `await` operators.  As
 // InterchangeTests.cpp does for the rest of the language:
 //   - each round-trips: the recursive-descent frontend's AST, written and
@@ -270,16 +270,16 @@ TEST(ConcurrencyInterchange, ParallelFor) {
     expectRejected(fnOf(c.For), c.Error);
 }
 
-// A `lock cell as v: inout { }` is `(lock LOC EXPR VAR BLOCK)`: the cell,
+// A `lock cell as v: edit { }` is `(lock LOC EXPR VAR BLOCK)`: the cell,
 // the binding as a `var` with no type, no initialiser and its mode, `(qual
-// inout)` or `(qual view)`, then the body.
+// edit)` or `(qual view)`, then the body.
 TEST(ConcurrencyInterchange, LockBlocks) {
   parser::ParserDriver driver("recursive-descent");
   ast::TranslationUnit *tu =
       parseProgram(driver,
                    "fn f(c: mutex Counts) -> int {\n"
                    "  n = 0;\n"
-                   "  lock c as v: inout { v.total = 1; }\n"
+                   "  lock c as v: edit { v.total = 1; }\n"
                    "  lock c as u: view { n = u.total; }\n"
                    "  return n;\n"
                    "}\n",
@@ -288,9 +288,9 @@ TEST(ConcurrencyInterchange, LockBlocks) {
   const std::string text = write(*tu);
   const std::string one = flat(text);
   for (const char *form :
-       {"(lock @3:3-3:38 (ident @3:8-3:9 \"c\") (var @3:13-3:38 \"v\" _ _ "
-        "(qual inout)) (block @3:23-3:23 (member-assign @3:24-3:36 (ident "
-        "@3:24-3:25 \"v\") \"total\" (int @3:34-3:35 1))))",
+       {"(lock @3:3-3:37 (ident @3:8-3:9 \"c\") (var @3:13-3:37 \"v\" _ _ "
+        "(qual edit)) (block @3:22-3:22 (member-assign @3:23-3:35 (ident "
+        "@3:23-3:24 \"v\") \"total\" (int @3:33-3:34 1))))",
         "(lock @4:3-4:37 (ident @4:8-4:9 \"c\") (var @4:13-4:37 \"u\" _ _ "
         "(qual view)) (block @4:22-4:22 (assign @4:23-4:35 (ident @4:23-4:24 "
         "\"n\") (member @4:27-4:34 (ident @4:27-4:28 \"u\") \"total\"))))"})
@@ -312,7 +312,7 @@ TEST(ConcurrencyInterchange, LockBlocks) {
   EXPECT_EQ(view->getBinding()->getName(), "u");
   EXPECT_EQ(view->getBinding()->getMode(), ast::ParamMode::View);
   const std::string d = dump(back);
-  EXPECT_NE(d.find("LockStmt <3:3-3:38> 'v' inout\n"), std::string::npos) << d;
+  EXPECT_NE(d.find("LockStmt <3:3-3:37> 'v' edit\n"), std::string::npos) << d;
   EXPECT_NE(d.find("LockStmt <4:3-4:37> 'u' view\n"), std::string::npos) << d;
   EXPECT_EQ(d, dump(tu));
   EXPECT_EQ(write(*back), text);
@@ -326,13 +326,13 @@ TEST(ConcurrencyInterchange, LockBlocks) {
 
   // The binding is a borrow with no initialiser, and nothing else.
   const char *const kBinding =
-      "a lock block's binding is a view or an inout with no initialiser";
+      "a lock block's binding is a view or an edit with no initialiser";
   struct Case {
     const char *Var;
     const char *Error;
   };
   for (const Case &c :
-       {Case{"(var \"v\" _ (ident \"c\") (qual inout))", kBinding},
+       {Case{"(var \"v\" _ (ident \"c\") (qual edit))", kBinding},
         Case{"(var \"v\" (named-type \"Counts\") (ident \"c\") (qual view))",
              kBinding},
         Case{"(var \"v\" _ _)", kBinding},
@@ -340,7 +340,7 @@ TEST(ConcurrencyInterchange, LockBlocks) {
         Case{"(var \"v\" _ _ (qual view) (weak))",
              "a weak declaration is neither let nor a borrow"},
         Case{"(var \"v\" _ _ (qual mutable))",
-             "expected (qual view) or (qual inout)"},
+             "expected (qual view) or (qual edit)"},
         Case{"(var \"\" _ _ (qual view))", "empty name: the variable's name"}})
     expectRejected(
         fnOf("(lock (ident \"c\") " + std::string(c.Var) + " (block))"),
@@ -358,58 +358,58 @@ TEST(ConcurrencyInterchange, LockBlocks) {
 }
 
 // A qualified type is `(qualified-type LOC "spelling" TYPE)`, the
-// qualifier spelled as written (`shared`, `shared mutable`, `atomic`,
+// qualifier spelled as written (`shared view`, `shared`, `atomic`,
 // `mutex`) and the type it qualifies: on a parameter, a field, a local and a
 // result alike.  It is a type, not a `(qual ...)` mode; the bare type, whose
 // one owner writes through it, is written as itself, with no qualifier.
 TEST(ConcurrencyInterchange, QualifiedTypes) {
   parser::ParserDriver driver("recursive-descent");
-  ast::TranslationUnit *tu = parseProgram(
-      driver,
-      "class Pair {\n"
-      "  left: Node;\n"
-      "  right: shared Node;\n"
-      "  cfg: atomic Node;\n"
-      "  cell: mutex Node;\n"
-      "}\n"
-      "fn f(a: Node, b: shared Node, c: shared mutable Node, "
-      "d: atomic Node, g: mutex Node) -> mutex Node {\n"
-      "  let x: Node = a;\n"
-      "  let y: shared mutable Node = c;\n"
-      "  return g;\n"
-      "}\n"
-      "fn h(n: shared Node) -> shared mutable Node { return n; }\n",
-      "qualified");
+  ast::TranslationUnit *tu =
+      parseProgram(driver,
+                   "class Pair {\n"
+                   "  left: Node;\n"
+                   "  right: shared view Node;\n"
+                   "  cfg: atomic Node;\n"
+                   "  cell: mutex Node;\n"
+                   "}\n"
+                   "fn f(a: Node, b: shared view Node, c: shared Node, "
+                   "d: atomic Node, g: mutex Node) -> mutex Node {\n"
+                   "  let x: Node = a;\n"
+                   "  let y: shared Node = c;\n"
+                   "  return g;\n"
+                   "}\n"
+                   "fn h(n: shared view Node) -> shared Node { return n; }\n",
+                   "qualified");
   ASSERT_NE(tu, nullptr);
   const std::string text = write(*tu);
   const std::string one = flat(text);
   for (const char *form :
        {// the bare type, written as itself
         "(var @2:3-2:13 \"left\" (named-type @2:9-2:13 \"Node\") _)",
-        "(var @3:3-3:21 \"right\" (qualified-type @3:10-3:21 \"shared\" "
-        "(named-type @3:17-3:21 \"Node\")) _)",
+        "(var @3:3-3:26 \"right\" (qualified-type @3:10-3:26 \"shared "
+        "view\" (named-type @3:22-3:26 \"Node\")) _)",
         "(var @4:3-4:19 \"cfg\" (qualified-type @4:8-4:19 \"atomic\" "
         "(named-type @4:15-4:19 \"Node\")) _)",
         "(var @5:3-5:19 \"cell\" (qualified-type @5:9-5:19 \"mutex\" "
         "(named-type @5:15-5:19 \"Node\")) _)",
         "(param @7:6-7:13 \"a\" (named-type @7:9-7:13 \"Node\"))",
-        "(param @7:15-7:29 \"b\" (qualified-type @7:18-7:29 \"shared\" "
-        "(named-type @7:25-7:29 \"Node\")))",
-        "(param @7:31-7:53 \"c\" (qualified-type @7:34-7:53 \"shared mutable\" "
-        "(named-type @7:49-7:53 \"Node\")))",
-        "(param @7:55-7:69 \"d\" (qualified-type @7:58-7:69 \"atomic\" "
-        "(named-type @7:65-7:69 \"Node\")))",
+        "(param @7:15-7:34 \"b\" (qualified-type @7:18-7:34 \"shared "
+        "view\" (named-type @7:30-7:34 \"Node\")))",
+        "(param @7:36-7:50 \"c\" (qualified-type @7:39-7:50 \"shared\" "
+        "(named-type @7:46-7:50 \"Node\")))",
+        "(param @7:52-7:66 \"d\" (qualified-type @7:55-7:66 \"atomic\" "
+        "(named-type @7:62-7:66 \"Node\")))",
         // The result's, where the return type goes.
-        "(param @7:71-7:84 \"g\" (qualified-type @7:74-7:84 \"mutex\" "
-        "(named-type @7:80-7:84 \"Node\")))) (qualified-type @7:89-7:99 "
-        "\"mutex\" (named-type @7:95-7:99 \"Node\")) (block "
-        "@7:101-7:101",
+        "(param @7:68-7:81 \"g\" (qualified-type @7:71-7:81 \"mutex\" "
+        "(named-type @7:77-7:81 \"Node\")))) (qualified-type @7:86-7:96 "
+        "\"mutex\" (named-type @7:92-7:96 \"Node\")) (block "
+        "@7:98-7:98",
         "(var @8:3-8:18 \"x\" (named-type @8:10-8:14 \"Node\") "
         "(ident @8:17-8:18 \"a\") (let))",
-        "(var @9:3-9:33 \"y\" (qualified-type @9:10-9:29 \"shared mutable\" "
-        "(named-type @9:25-9:29 \"Node\")) (ident @9:32-9:33 \"c\") (let))",
-        "(qualified-type @12:25-12:44 \"shared mutable\" (named-type "
-        "@12:40-12:44 \"Node\")) (block @12:46-12:46"})
+        "(var @9:3-9:25 \"y\" (qualified-type @9:10-9:21 \"shared\" "
+        "(named-type @9:17-9:21 \"Node\")) (ident @9:24-9:25 \"c\") (let))",
+        "(qualified-type @12:30-12:41 \"shared\" (named-type "
+        "@12:37-12:41 \"Node\")) (block @12:43-12:43"})
     EXPECT_NE(one.find(form), std::string::npos) << form << "\n" << text;
   ast::ASTContext ctx;
   std::string error;
@@ -421,8 +421,8 @@ TEST(ConcurrencyInterchange, QualifiedTypes) {
     bool Mutable;
     const char *Spelling;
   };
-  const Expected params[] = {{ast::QualForm::Shared, false, "shared"},
-                             {ast::QualForm::Shared, true, "shared mutable"},
+  const Expected params[] = {{ast::QualForm::Shared, false, "shared view"},
+                             {ast::QualForm::Shared, true, "shared"},
                              {ast::QualForm::Atomic, false, "atomic"},
                              {ast::QualForm::Mutex, true, "mutex"}};
   auto *f = back->getFuncDecls()[0];
@@ -449,13 +449,13 @@ TEST(ConcurrencyInterchange, QualifiedTypes) {
                    .spelling(),
                "atomic");
   const std::string d = dump(back);
-  EXPECT_NE(d.find("QualifiedType <7:89-7:99> 'mutex'\n"), std::string::npos)
+  EXPECT_NE(d.find("QualifiedType <7:86-7:96> 'mutex'\n"), std::string::npos)
       << d;
   EXPECT_EQ(d, dump(tu));
   EXPECT_EQ(write(*back), text);
 
   // Without locations, each spelling reads.
-  for (const char *spelling : {"shared", "shared mutable", "atomic", "mutex"}) {
+  for (const char *spelling : {"shared view", "shared", "atomic", "mutex"}) {
     ast::TranslationUnit *hand =
         read(paramOf("(qualified-type \"" + std::string(spelling) +
                      "\" (named-type \"Node\"))"),
@@ -470,32 +470,33 @@ TEST(ConcurrencyInterchange, QualifiedTypes) {
     const char *Type;
     const char *Error;
   };
-  const char *const kForms = "(shared, shared mutable, atomic, mutex)";
+  const char *const kForms = "(shared, shared view, atomic, mutex)";
   for (const Case &c :
        {Case{"(qualified-type \"mut\" (named-type \"Node\"))",
              "unknown qualifier \"mut\" "},
         // The bare type is written as itself, so it has no spelling here;
-        // nor has `mutable`, which is what `shared` takes for its writes.
+        // nor has `view` alone, which only makes a `shared` one read-only.
         Case{"(qualified-type \"\" (named-type \"Node\"))",
              "unknown qualifier \"\" "},
+        Case{"(qualified-type \"view\" (named-type \"Node\"))",
+             "unknown qualifier \"view\" "},
+        // As written: the form first, one space, in lower case.
+        Case{"(qualified-type \"view shared\" (named-type \"Node\"))",
+             "unknown qualifier \"view shared\" "},
+        Case{"(qualified-type \"shared  view\" (named-type \"Node\"))",
+             "unknown qualifier \"shared  view\" "},
+        // Only `shared` takes `view`: an `atomic` object is read-only
+        // already, and a `mutex` is written under its lock.
+        Case{"(qualified-type \"atomic view\" (named-type \"Node\"))",
+             "unknown qualifier \"atomic view\" "},
+        Case{"(qualified-type \"mutex view\" (named-type \"Node\"))",
+             "unknown qualifier \"mutex view\" "},
         Case{"(qualified-type \"mutable\" (named-type \"Node\"))",
              "unknown qualifier \"mutable\" "},
-        // As written: the form first, one space, in lower case.
-        Case{"(qualified-type \"mutable shared\" (named-type \"Node\"))",
-             "unknown qualifier \"mutable shared\" "},
-        Case{"(qualified-type \"mutable mutex\" (named-type \"Node\"))",
-             "unknown qualifier \"mutable mutex\" "},
-        // `atomic` writes its own cells, and takes no `mutable`.
-        Case{"(qualified-type \"atomic mutable\" (named-type \"Node\"))",
-             "unknown qualifier \"atomic mutable\" "},
-        Case{"(qualified-type \"mutex mutable\" (named-type \"Node\"))",
-             "unknown qualifier \"mutex mutable\" "},
-        Case{"(qualified-type \"shared  mutable\" (named-type \"Node\"))",
-             "unknown qualifier \"shared  mutable\" "},
         Case{"(qualified-type \"Shared\" (named-type \"Node\"))",
              "unknown qualifier \"Shared\" "},
-        Case{"(qualified-type \"Mutable\" (named-type \"Node\"))",
-             "unknown qualifier \"Mutable\" "},
+        Case{"(qualified-type \"shared View\" (named-type \"Node\"))",
+             "unknown qualifier \"shared View\" "},
         Case{"(qualified-type shared (named-type \"Node\"))",
              "expected a string: the qualifier"},
         Case{"(qualified-type)",
@@ -519,41 +520,40 @@ TEST(ConcurrencyInterchange, QualifiedTypes) {
              "type"},
         // A qualifier is not a parameter's mode.
         Case{"(named-type \"Node\") (qual shared)",
-             "expected (qual view) or (qual inout)"},
+             "expected (qual view) or (qual edit)"},
         Case{"(named-type \"Node\") (qual mutable)",
-             "expected (qual view) or (qual inout)"}})
+             "expected (qual view) or (qual edit)"}})
     expectRejected(paramOf(c.Type), c.Error);
-  for (const char *spelling :
-       {"mut", "mutable", "mutex mutable", "mutable mutex", "",
-        "mutable shared", "mutable atomic"})
+  for (const char *spelling : {"mut", "mutable", "view", "view shared", "",
+                               "shared  view", "atomic view"})
     expectRejected(paramOf("(qualified-type \"" + std::string(spelling) +
                            "\" (named-type \"Node\"))"),
                    kForms);
 }
 
-// `x: shared = e`, with the type inferred, is a `(qualified-type LOC
-// "shared")` with no inner type.
+// `x: shared view = e`, with the type inferred, is a `(qualified-type LOC
+// "shared view")` with no inner type.
 TEST(ConcurrencyInterchange, InferredQualifiedLocals) {
   parser::ParserDriver driver("recursive-descent");
   ast::TranslationUnit *tu = parseProgram(driver,
-                                          "fn f(b: shared Node) {\n"
-                                          "  y: shared = b;\n"
-                                          "  z: shared mutable = b;\n"
+                                          "fn f(b: shared view Node) {\n"
+                                          "  y: shared view = b;\n"
+                                          "  z: shared = b;\n"
                                           "  v: atomic = b;\n"
                                           "  t: mutex = b;\n"
                                           "}\n",
                                           "inferred");
   ASSERT_NE(tu, nullptr);
   const std::string text = write(*tu);
-  EXPECT_NE(text.find("(qualified-type @2:6-2:12 \"shared\")\n"),
+  EXPECT_NE(text.find("(qualified-type @2:6-2:17 \"shared view\")\n"),
             std::string::npos)
       << text;
   const std::string one = flat(text);
   for (const char *form :
-       {"(var @2:3-2:16 \"y\" (qualified-type @2:6-2:12 \"shared\") (ident "
-        "@2:15-2:16 \"b\"))",
-        "(var @3:3-3:24 \"z\" (qualified-type @3:6-3:20 \"shared mutable\") "
-        "(ident @3:23-3:24 \"b\"))",
+       {"(var @2:3-2:21 \"y\" (qualified-type @2:6-2:17 \"shared view\") "
+        "(ident @2:20-2:21 \"b\"))",
+        "(var @3:3-3:16 \"z\" (qualified-type @3:6-3:12 \"shared\") "
+        "(ident @3:15-3:16 \"b\"))",
         "(var @4:3-4:16 \"v\" (qualified-type @4:6-4:12 \"atomic\") "
         "(ident @4:15-4:16 \"b\"))",
         "(var @5:3-5:15 \"t\" (qualified-type @5:6-5:11 \"mutex\") "
@@ -573,8 +573,9 @@ TEST(ConcurrencyInterchange, InferredQualifiedLocals) {
     EXPECT_NE(var->getInitExpr(), nullptr) << i;
   }
   const std::string d = dump(back);
-  EXPECT_NE(d.find("VarDecl <2:3-2:16> 'y' type\n"), std::string::npos) << d;
-  EXPECT_NE(d.find("QualifiedType <2:6-2:12> 'shared'\n"), std::string::npos)
+  EXPECT_NE(d.find("VarDecl <2:3-2:21> 'y' type\n"), std::string::npos) << d;
+  EXPECT_NE(d.find("QualifiedType <2:6-2:17> 'shared view'\n"),
+            std::string::npos)
       << d;
   EXPECT_NE(d.find("QualifiedType <5:6-5:11> 'mutex'\n"), std::string::npos)
       << d;

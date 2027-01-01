@@ -382,7 +382,7 @@ typedef struct PaykanFile {
 // reported as C's errno (Runtime.h, "Errors"): a write returns it, 0 when it
 // succeeded; a read returns a fresh Str, or NULL with the errno in `*err`, 0
 // there meaning the end of the file.  `err` is an int64_t, the native's
-// `inout int`, passed as the address the native ABI gives it.  Reads and
+// `edit int`, passed as the address the native ABI gives it.  Reads and
 // writes mix in any order (PaykanFileOp): a read after a write first writes
 // out what the write left in C's buffer, and fails with the errno when that
 // fails.
@@ -590,10 +590,10 @@ static inline PaykanObject *PaykanShared_get_inline(PaykanShared *shared) {
 // -> view T = "..."`, docs/language/03-functions.md) receives a
 // PaykanType for each type argument, in order, ahead of its arguments.  A
 // parameter typed by a type parameter crosses by address: a `view T` as a
-// `const void *` C borrows for the call, an `inout T` as a `void *` C may
+// `const void *` C borrows for the call, an `edit T` as a `void *` C may
 // change in place.  A `-> T` result is written to a `void *out` passed after
 // the PaykanTypes, a `-> view T` result is returned as a `const void *` into
-// a `view` or `inout` argument.  Every other parameter and result crosses as
+// a `view` or `edit` argument.  Every other parameter and result crosses as
 // it does for a non-generic native function.
 //
 // A PaykanType describes a value of the type as it is stored: its size and
@@ -843,7 +843,7 @@ void PaykanMutex_unlock(PaykanObject *cell);
 // of a PaykanType `type`, `cap` of them allocated, reached through generic
 // native functions (above).  A function is passed the buffer as its object
 // (a `view Obj`), or one that changes it as the address of its box (an
-// `inout Obj`).  They are declared with the C types the backends give a
+// `edit Obj`).  They are declared with the C types the backends give a
 // native function's parameters: `void *` for a PaykanType and any other
 // address.  An index or a count is the program's `unsigned` in an int64_t,
 // so one of 2^63 or more is negative here.  A new value is all zero bytes:

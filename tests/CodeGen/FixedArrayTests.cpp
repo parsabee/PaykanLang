@@ -106,12 +106,12 @@ TEST(FixedArray, ArraysOfArrays) {
                "2 3\n40 5 6 \n4 5 60 \n40 6\n");
 }
 
-// An `inout` local names the array itself; a `view` local holds a copy that
+// An `edit` local names the array itself; a `view` local holds a copy that
 // cannot change while it is in use.
 TEST(FixedArray, LocalBorrows) {
   expectOutput(R"(
     xs: [int; 3] = [1, 2, 3];
-    r: inout = xs;
+    r: edit = xs;
     r[0] = 100;
     r = [7, 8, 9];
     v: view = xs;
@@ -123,7 +123,7 @@ TEST(FixedArray, LocalBorrows) {
 }
 
 // A by-value parameter is the callee's own copy, a `view` one reads the
-// caller's array and an `inout` one changes it; a result is a value like any
+// caller's array and an `edit` one changes it; a result is a value like any
 // other, also from a method and as an element or a receiver.
 TEST(FixedArray, ParametersAndResults) {
   LeakGuard g;
@@ -133,7 +133,7 @@ TEST(FixedArray, ParametersAndResults) {
       xs[0] = xs[0] + 100;
       return xs;
     }
-    fn swap(a: inout [int; 3], b: inout [int; 3]) {
+    fn swap(a: edit [int; 3], b: edit [int; 3]) {
       tmp = a;
       a = b;
       b = tmp;
@@ -167,9 +167,9 @@ TEST(FixedArray, ParametersAndResults) {
   g.expectNoLeaks("ParametersAndResults");
 }
 
-// An element is an `inout` place: passed to a parameter (`mem::take`,
-// `mem::replace`, `mem::swap` among them), named by an `inout` local or arm,
-// returned `inout`; in an array local, in an array of arrays, in a struct
+// An element is an `edit` place: passed to a parameter (`mem::take`,
+// `mem::replace`, `mem::swap` among them), named by an `edit` local or arm,
+// returned `edit`; in an array local, in an array of arrays, in a struct
 // element's field and in an object's array field.  What an element held
 // leaves with what took it, and the array still owns the rest.
 TEST(FixedArray, AnElementIsAnInoutPlace) {
@@ -181,10 +181,10 @@ TEST(FixedArray, AnElementIsAnInoutPlace) {
     class Bag { items: [Str; 3]; }
     impl Bag {
       fn __init__() { self.items = ["a", "b", "c"]; }
-      fn at(i: int) -> inout Str { return self.items[i]; }
+      fn at(i: int) -> edit Str { return self.items[i]; }
     }
-    fn bump(n: inout int) { n = n + 1; }
-    fn grow(s: inout Str) { s = s + "!"; }
+    fn bump(n: edit int) { n = n + 1; }
+    fn grow(s: edit Str) { s = s + "!"; }
     fn main() -> int {
       xs: [Node?; 3] = [None, Node(1), None];
       let a = mem::take(xs[1]);
@@ -201,12 +201,12 @@ TEST(FixedArray, AnElementIsAnInoutPlace) {
       io::println(Str(ns[0]) + Str(ns[1]) + " " + ps[1].s + Str(ps[0].n) + " " +
                   Str(grid[1][0]));
       ss: [Str; 2] = ["p", "q"];
-      e: inout Str = ss[1];
+      e: edit Str = ss[1];
       e = e + "q";
       let old = mem::replace(ss[0], "r");
       mem::swap(ss[0], ss[1]);
       ys: [Node?; 2] = [Node(5), None];
-      match ys[0] { n: inout Node { n = Node(n.v + 10); } None { } }
+      match ys[0] { n: edit Node { n = Node(n.v + 10); } None { } }
       match ys[0] { n: view Node { io::print(Str(n.v) + " "); } None { } }
       b = Bag();
       grow(b.items[0]);
@@ -268,7 +268,7 @@ TEST(FixedArray, ElementsOfReferenceTypes) {
     big: [Str; 6] = ["1", "2", "3", "4", "5", "6"];
     b2 = big.clone();
     b2[5] = "x";
-    r: inout = big;
+    r: edit = big;
     r[0] = "R";
     io::println(big[0] + big[5] + b2[0] + b2[5]);
   )",
@@ -304,7 +304,7 @@ TEST(FixedArray, TemporariesAndScopesLetGoOfTheirElements) {
       xs[1] = xs[1] + "!";
       return xs;
     }
-    fn rename(xs: inout [Str; 2]) { xs[0] = "q"; }
+    fn rename(xs: edit [Str; 2]) { xs[0] = "q"; }
     fn find(xs: [Str; 5], s: Str) -> int {
       i = 0;
       while i < xs.len() {
@@ -358,7 +358,7 @@ TEST(FixedArray, TemporariesAndScopesLetGoOfTheirElements) {
 
 // A field is held in its object, which releases its references when it
 // dies; it is read and written in place, also through a call's result
-// (`mk().cells[1][1]`), passed by address and named by an `inout` local.
+// (`mk().cells[1][1]`), passed by address and named by an `edit` local.
 TEST(FixedArray, Fields) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
@@ -383,7 +383,7 @@ TEST(FixedArray, Fields) {
     class Box<T> { xs: [T; 2]; }
     fn mk() -> Grid { return Grid([[1, 2, 3], [4, 5, 6]], ["p", "q"]); }
     fn total(xs: view [int; 3]) -> int { return xs[0] + xs[1] + xs[2]; }
-    fn clear(ts: inout [Str; 2]) { ts = ["", ts[0].clone()]; }
+    fn clear(ts: edit [Str; 2]) { ts = ["", ts[0].clone()]; }
     fn main() -> int {
       g = Grid([[1, 2, 3], [4, 5, 6]], ["p", "q"]);
       g.set(1, 2, 60);
@@ -403,7 +403,7 @@ TEST(FixedArray, Fields) {
       mk().tags[0] = "lost";
       m = More();
       clear(g.tags);
-      inner: inout = g.tags;
+      inner: edit = g.tags;
       inner[0] = "in";
       b = Box<Str>(["box", t[0].clone()]);
       io::println(t[0] + m.names[5] + m.extra[0] + " " + g.tags[0] + g.tags[1] +
@@ -439,7 +439,7 @@ TEST(FixedArray, SliceParameters) {
       }
       return t;
     }
-    fn double(xs: inout [int]) {
+    fn double(xs: edit [int]) {
       i = 0;
       while i < xs.len() {
         xs[i] = xs[i] * 2;
@@ -447,7 +447,7 @@ TEST(FixedArray, SliceParameters) {
       }
     }
     fn first(ss: view [Str]) -> int { return ss[0].len() + ss.len(); }
-    fn rename(ss: inout [Str], s: Str) { ss[ss.len() - 1] = move s; }
+    fn rename(ss: edit [Str], s: Str) { ss[ss.len() - 1] = move s; }
     fn count<T>(xs: view [T]) -> int { return xs.len(); }
     fn pass(xs: view [int]) -> int { return sum(xs) + count(xs); }
     fn main() -> int {
@@ -622,7 +622,7 @@ TEST(FixedArray, RepeatLiteralsOfReferences) {
     import ::memory as mem;
     class Node { v: int; }
     impl Node { fn __init__(v: int) { self.v = v; } }
-    struct Ref { n: shared mutable Node; }
+    struct Ref { n: shared Node; }
     class Counter {
       n: int;
       fn next() -> int {
@@ -643,7 +643,7 @@ TEST(FixedArray, RepeatLiteralsOfReferences) {
       nodes = [Node(1); 3];
       nodes[0].v = 42;
       io::println(Str(nodes[0].v) + " " + Str(nodes[1].v) + " " + Str(nodes[2].v));
-      k: shared mutable = Node(2);
+      k: shared = Node(2);
       refs = [Ref(k); 3];
       refs[0].n.v = 43;
       io::println(Str(refs[1].n.v) + " " + Str(refs[2].n.v) + " " + Str(k.v));
@@ -706,7 +706,7 @@ TEST(FixedArray, RepeatLiteralsOfReferences) {
 
 // A struct's or a variant's field may be a fixed-size array (#521), held in
 // place: copied, cloned and moved with its struct, its elements places
-// (an `inout` argument, an `inout` arm's writes), released with it.
+// (an `edit` argument, an `edit` arm's writes), released with it.
 TEST(FixedArray, StructAndVariantFields) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
@@ -715,8 +715,8 @@ TEST(FixedArray, StructAndVariantFields) {
     struct P { a: [int; 3]; names: [Str; 2]; }
     struct R { nodes: [Node; 2]; n: int; }
     enum Sh { Tri(sides: [int; 3], tags: [Str; 2]), Dot }
-    fn bump(n: inout int) { n = n + 1; }
-    fn grow(p: inout P) { p.a[2] = p.a[2] * 10; }
+    fn bump(n: edit int) { n = n + 1; }
+    fn grow(p: edit P) { p.a[2] = p.a[2] * 10; }
     fn main() -> int {
       p = P([1, 2, 3], ["ab", "c"]);
       q = p.clone();
@@ -736,7 +736,7 @@ TEST(FixedArray, StructAndVariantFields) {
       m = move k;
       io::println(Str(m.nodes[0].v + m.nodes[1].v + m.n));
       s = Sh::Tri([3, 4, 5], ["x", "y"]);
-      match s { t: inout Tri { t.sides[0] = 30; t.tags[1] = "yy"; } Dot { } }
+      match s { t: edit Tri { t.sides[0] = 30; t.tags[1] = "yy"; } Dot { } }
       match s { t: view Tri { io::println(Str(t.sides[0] + t.sides[2]) + " " + t.tags[1]); } Dot { io::println("dot"); } }
       u = Sh::Dot;
       match u { t: view Tri { io::println(t.tags[0]); } Dot { io::println("dot"); } }
@@ -939,7 +939,7 @@ TEST(FixedArray, AConditionalTakesTheJoinAsItsArmsWould) {
   g.expectNoLeaks("AConditionalTakesTheJoinAsItsArmsWould");
 }
 
-// A `view` or `inout` result of an array (#524): part of a `view` or `inout`
+// A `view` or `edit` result of an array (#524): part of a `view` or `edit`
 // parameter (a struct's field, a row) or of `self`, read and written
 // through it, and passed on to a slice.
 TEST(FixedArray, BorrowedResults) {
@@ -947,31 +947,31 @@ TEST(FixedArray, BorrowedResults) {
   auto r = compileAndRun(R"(import ::io;
     struct Pair { names: [Str; 2]; n: int; }
     fn names(p: view Pair) -> view [Str; 2] { return p.names; }
-    fn namesMut(p: inout Pair) -> inout [Str; 2] { return p.names; }
+    fn namesMut(p: edit Pair) -> edit [Str; 2] { return p.names; }
     fn row(m: view [[int; 3]; 2], i: int) -> view [int; 3] { return m[i]; }
-    fn rowMut(m: inout [[int; 3]; 2], i: int) -> inout [int; 3] { return m[i]; }
+    fn rowMut(m: edit [[int; 3]; 2], i: int) -> edit [int; 3] { return m[i]; }
     fn total(xs: view [int; 3]) -> int { return xs[0] + xs[1] + xs[2]; }
-    fn fill(xs: inout [int]) { xs[0] = 100; }
+    fn fill(xs: edit [int]) { xs[0] = 100; }
     class Grid {
       cells: [int; 3];
       view fn r() -> view [int; 3] { return self.cells; }
-      fn w() -> inout [int; 3] { return self.cells; }
+      fn w() -> edit [int; 3] { return self.cells; }
     }
     fn main() -> int {
       p = Pair(["ab", "c"], 1);
       n: view = names(p);
       io::println(n[0] + names(p)[1]);
-      w: inout = namesMut(p);
+      w: edit = namesMut(p);
       w[1] = "zz";
       io::println(p.names[1]);
       m = [[1, 2, 3], [4, 5, 6]];
       io::println(Str(total(row(m, 1))) + " " + Str(row(m, 0)[2]));
-      q: inout = rowMut(m, 0);
+      q: edit = rowMut(m, 0);
       q[1] = 50;
       fill(rowMut(m, 1));
       io::println(Str(m[0][1]) + " " + Str(m[1][0]));
       g = Grid([7, 8, 9]);
-      x: inout = g.w();
+      x: edit = g.w();
       x[0] = 70;
       io::println(Str(g.r()[0]) + " " + Str(total(g.r())));
       return 0;
@@ -992,9 +992,9 @@ TEST(FixedArray, TraitRequirements) {
       view fn sum(xs: view [int]) -> int;
       view fn second(a: [int; 3]) -> int;
       view fn made() -> [int; 3];
-      fn put(xs: inout [int]);
+      fn put(xs: edit [int]);
       view fn r() -> view [int; 3];
-      fn w() -> inout [int; 3];
+      fn w() -> edit [int; 3];
     }
     class C is Rows {
       cells: [int; 3];
@@ -1005,14 +1005,14 @@ TEST(FixedArray, TraitRequirements) {
       }
       view fn second(a: [int; 3]) -> int => a[1];
       view fn made() -> [int; 3] => [1, 2, 3];
-      fn put(xs: inout [int]) { xs[0] = 42; }
+      fn put(xs: edit [int]) { xs[0] = 42; }
       view fn r() -> view [int; 3] { return self.cells; }
-      fn w() -> inout [int; 3] { return self.cells; }
+      fn w() -> edit [int; 3] { return self.cells; }
     }
-    fn through<T is Rows>(t: inout T) -> int {
+    fn through<T is Rows>(t: edit T) -> int {
       a = t.made();
       t.put(a);
-      x: inout = t.w();
+      x: edit = t.w();
       x[2] = 5;
       return t.sum(a) + t.second(t.made()) + t.r()[2];
     }
@@ -1029,9 +1029,9 @@ TEST(FixedArray, TraitRequirements) {
   g.expectNoLeaks("TraitRequirements");
 }
 
-// A slice's element is an `inout` place (#523): its address in the array the
-// caller lent, after the bounds check, for an argument, an `inout` local, an
-// `inout` arm and an `inout` result, and a field of one; unique elements
+// A slice's element is an `edit` place (#523): its address in the array the
+// caller lent, after the bounds check, for an argument, an `edit` local, an
+// `edit` arm and an `edit` result, and a field of one; unique elements
 // move between slots by `mem::swap`, `mem::replace` and `mem::take`.
 TEST(FixedArray, ASlicesElementIsAnInoutPlace) {
   LeakGuard g;
@@ -1042,33 +1042,33 @@ TEST(FixedArray, ASlicesElementIsAnInoutPlace) {
     impl P {
       fn grow() { self.x = self.x + 1; self.name = self.name + "!"; }
     }
-    fn bump(n: inout int) { n = n + 1; }
-    fn twice(xs: inout [int]) {
+    fn bump(n: edit int) { n = n + 1; }
+    fn twice(xs: edit [int]) {
       xs[0] = xs[0] * 2;
       bump(xs[0]);
       bump(xs[xs.len() - 1]);
     }
-    fn first(xs: inout [int]) -> inout int { return xs[0]; }
-    fn viaLocal(xs: inout [int]) {
-      r: inout = xs[1];
+    fn first(xs: edit [int]) -> edit int { return xs[0]; }
+    fn viaLocal(xs: edit [int]) {
+      r: edit = xs[1];
       r = r + 100;
     }
-    fn swapEnds(xs: inout [Node]) { mem::swap(xs[0], xs[2]); }
-    fn takeFirst(xs: inout [Node?]) -> Node? { return mem::take(xs[0]); }
-    fn bumpFirst(xs: inout [Node?]) {
+    fn swapEnds(xs: edit [Node]) { mem::swap(xs[0], xs[2]); }
+    fn takeFirst(xs: edit [Node?]) -> Node? { return mem::take(xs[0]); }
+    fn bumpFirst(xs: edit [Node?]) {
       match xs[0] {
-        n: inout Node { n = Node(n.n + 1); }
+        n: edit Node { n = Node(n.n + 1); }
         _ { }
       }
     }
-    fn ps(xs: inout [P]) {
+    fn ps(xs: edit [P]) {
       xs[0].grow();
       bump(xs[1].x);
       old = mem::replace(xs[1].name, "new");
       xs[0].name = xs[0].name + old;
     }
-    fn fill(xs: inout [int]) { xs[0] = 9; }
-    fn rows(m: inout [[int; 3]]) {
+    fn fill(xs: edit [int]) { xs[0] = 9; }
+    fn rows(m: edit [[int; 3]]) {
       fill(m[1]);
       bump(m[0][2]);
     }

@@ -366,12 +366,12 @@ bool cellOnly(std::string_view type, const DescribedTypes &types) {
 /// Whether the IFACE type @p type is a cell and nothing more (cellOnly),
 /// behind the qualifiers a template writes before its type argument, if it
 /// has any (`atomic atomic int`, an `atomic T`; `@shared atomic int`, the
-/// argument of a `Slot<shared T>`).  A suffix after a cell is no part of
+/// argument of a `Slot<shared view T>`).  A suffix after a cell is no part of
 /// it: `atomic int?` is an optional handle, and `[atomic int; 2]` an array
 /// of cells.
 bool isCell(std::string_view type, const DescribedTypes &types) {
-  static constexpr std::string_view kQualifiers[] = {
-      "atomic ", "shared mutable ", "mutex ", "shared "};
+  static constexpr std::string_view kQualifiers[] = {"atomic ", "shared view ",
+                                                     "mutex ", "shared "};
   for (bool qualified = true; qualified;) {
     qualified = false;
     // The `@` of a type argument's own qualifier.
@@ -405,7 +405,7 @@ std::optional<Held> heldAs(std::string_view type, const DescribedTypes &types) {
   using pir::Type;
   if (isCell(type, types))
     return Held{Held::Value, Type::Box};
-  // A qualified type is held as its type is (`shared Node` as `Node`, a
+  // A qualified type is held as its type is (`shared view Node` as `Node`, a
   // `box`): the qualifier says who may write
   // it, not how it is held.
   for (bool qualified = true; qualified;) {
@@ -415,7 +415,7 @@ std::optional<Held> heldAs(std::string_view type, const DescribedTypes &types) {
     if (namesCell(type, types))
       break; // the cell's own `atomic`, a suffix after it (`atomic int?`)
     for (std::string_view q :
-         {std::string_view("atomic "), std::string_view("shared mutable "),
+         {std::string_view("atomic "), std::string_view("shared view "),
           std::string_view("mutex "), std::string_view("shared ")})
       if (type.starts_with(q)) {
         type.remove_prefix(q.size());
@@ -486,8 +486,8 @@ std::optional<pir::Type> fieldType(const std::string &type, bool weak,
 /// The signature the lowering gives a function of the parameters @p params,
 /// passed as @p modes says, and of the result @p ret, or a method of them
 /// whose receiver is passed as @p self (functionSignature, methodSignature):
-/// a slice parameter is its address and its length, an `inout` one or one
-/// held in memory its address, an `inout` result its storage's address, a
+/// a slice parameter is its address and its length, an `edit` one or one
+/// held in memory its address, an `edit` result its storage's address, a
 /// result held in memory written where a last parameter points, and every
 /// other parameter and the result the PIR type it is held in (heldAs).
 /// Nothing when one of those types is one heldAs does not know, a `void`

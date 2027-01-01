@@ -23,7 +23,7 @@ fn code(r: ! err::Status) -> Str {
   }
 }
 
-fn fill(b: inout memory::Buffer<Str>) -> ! err::Status {
+fn fill(b: edit memory::Buffer<Str>) -> ! err::Status {
   try b.push("a");
   try b.push("b");
   try b.grow(1);                      // slot 2: unset
@@ -111,7 +111,7 @@ fn code(r: ! err::Status) -> Str {
   }
 }
 
-fn shuffle(shapes: inout memory::Buffer<Shape>) -> ! err::Status {
+fn shuffle(shapes: edit memory::Buffer<Shape>) -> ! err::Status {
   try shapes.grow(2);                 // two unset slots
   try shapes.set(1, Shape::Empty);
   io::println(code(shapes.swap(0, 1)));
@@ -272,19 +272,19 @@ class Box<T is ValueType> { ... }
 [`ValueType`](../language/06-traits.md#valuetype) (`int`, `float`, `bool`, `char`, a sized
 number, an enum, a tuple, a struct or a function value) in an object, so the value can be
 shared: `Box` is a class, so a `shared` box is held by several names, and a change through
-a `shared mutable` one shows through every other. A box with no qualifier has one owner, as
+it shows through every other. A box with no qualifier has one owner, as
 every object does, and moves. A `Str` or a class is not a `ValueType` (`'Str' does not implement
 trait 'ValueType', which 'memory::Box' requires of 'T'`): it is shared by reference already.
 
 | Method | Does |
 |--------|------|
 | `Box<T>(v: T)` | A box holding `v` |
-| `fn get() -> inout T` | The value's storage |
+| `fn get() -> edit T` | The value's storage |
 | `view fn value() -> view T` | The value, read only: the read of any box, a plain, `view` or frozen (`atomic`) one |
 
-`get()` returns `inout T`, the value's storage: read it (`pair.get().1`), pass it to an
-`inout` parameter, assign to one of its fields (`pt.get().x = 5` for a struct), or assign
-through an `inout` local, which borrows the box until its last use. The call itself is not
+`get()` returns `edit T`, the value's storage: read it (`pair.get().1`), pass it to an
+`edit` parameter, assign to one of its fields (`pt.get().x = 5` for a struct), or assign
+through an `edit` local, which borrows the box until its last use. The call itself is not
 a place to assign to (`b.get() = 5` is `left-hand side of '=' must be an identifier, field
 access, or subscript`). `get` is not a `view fn`, so a `shared` box does not have it: a `shared` one is
 not read through it (`'b' is immutable (a 'Box<int>'; write 'mutable Box<int>' to change it);
@@ -300,16 +300,16 @@ import ::io;
 
 import ::memory;
 
-fn bump(n: inout int) { n = n + 1; }
+fn bump(n: edit int) { n = n + 1; }
 
 fn main() -> int {
-  let hits: shared mutable memory::Box<int> = memory::Box(0);
+  let hits: shared memory::Box<int> = memory::Box(0);
   let alias = hits;                     // the same box, read through value()
   bump(hits.get());
-  n: inout int = hits.get();
+  n: edit int = hits.get();
   n = n * 10;
   let pair = memory::Box((1, "one"));
-  p: inout (int, Str) = pair.get();
+  p: edit (int, Str) = pair.get();
   p = (2, "two");
   io::println(Str(alias.value()) + " " + pair.get().1);
   return 0;
@@ -327,9 +327,9 @@ Output:
 ## Moving values out of places: `swap`, `replace` and `take`
 
 ```pkn
-native fn swap<T>(a: inout T, b: inout T)
-fn replace<T>(slot: inout T, v: T) -> T
-fn take<T>(slot: inout T?) -> T?
+native fn swap<T>(a: edit T, b: edit T)
+fn replace<T>(slot: edit T, v: T) -> T
+fn take<T>(slot: edit T?) -> T?
 ```
 
 `move x` takes a variable. A move-only value in a field (a unique object, a `Str`, a value
@@ -378,13 +378,13 @@ a c True yx
 b
 ```
 
-Their places are `inout` parameters, so each is a place an `inout` argument can be: a
+Their places are `edit` parameters, so each is a place an `edit` argument can be: a
 variable that is not `let`, or a field of a
 `mutable` object (`'s' is immutable (a 'Shelf'; write 'mutable Shelf' to change it); it cannot be
-passed to 'inout' parameter 'slot'`), or an element of a fixed-size array that is one
+passed to 'edit' parameter 'slot'`), or an element of a fixed-size array that is one
 (`mem::take(xs[i])`), and two arguments of one call share no storage: `mem::swap(xs[0],
 xs[1])` swaps two elements, but two at indexes that are not literals may be one element
-(`'xs' is passed to two 'inout' parameters ('a' and 'b')`), so one moves to another by
+(`'xs' is passed to two 'edit' parameters ('a' and 'b')`), so one moves to another by
 `xs[j] = mem::replace(xs[i], v)`. A slice's element is not a place yet (`an element of a
-slice cannot be passed to 'inout' parameter 'slot' yet`). `replace` and `take` are written with `swap`, which the runtime does with no
+slice cannot be passed to 'edit' parameter 'slot' yet`). `replace` and `take` are written with `swap`, which the runtime does with no
 count: the two values trade their bytes.

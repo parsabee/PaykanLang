@@ -46,12 +46,12 @@ class Tag {
 }
 
 class Seen {
-  back: weak mutable Node?;
+  back: weak Node?;
 }
 
 class Node {
   id: int;
-  seen: shared mutable Seen;
+  seen: shared Seen;
 
   fn __deinit__() {
     io::println("gone " + Str(self.id) + " " + Str(self.seen.back == None));
@@ -77,9 +77,9 @@ fn main() -> int {
   let c = Cell<int>(1);
   io::println("swap");
   t = Tag("second");
-  let seen: shared mutable = Seen(None);
+  let seen: shared = Seen(None);
   {
-    let n: shared mutable = Node(7, seen);
+    let n: shared = Node(7, seen);
     seen.back = n;
   }
   io::println("end");

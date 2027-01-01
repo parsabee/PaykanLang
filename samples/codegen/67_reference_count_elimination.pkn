@@ -15,7 +15,7 @@
 //            and `continue`, and a return from inside a match.  The `weak`
 //            references show when each object dies: where it does without
 //            the pass, when what last held it lets it go.
-// The nodes, the list, the shelf and the bag are `shared` (`shared mutable` where
+// The nodes, the list, the shelf and the bag are `shared view` (`shared` where
 // a function changes them): a unique reference has one holder, which nothing
 // else can clear while a match reads it, so the hazards are those of shared
 // ones (the bag's own elements are unique, in a shared bag; the shelf's
@@ -35,15 +35,15 @@ import ::io;
 class Node {
   name: Str;
   v: int;
-  next: shared Node?;
+  next: shared view Node?;
 }
 
 class List {
-  head: shared Node?;
+  head: shared view Node?;
 }
 
 class Watch {
-  target: weak Node?;
+  target: weak view Node?;
 }
 
 /// What @p w refers to: "alive" or "gone".
@@ -56,7 +56,7 @@ fn state(w: view Watch) -> Str {
 
 /// The values of the first two nodes: nothing in the arms can let go of a
 /// reference, so the field keeps what the matches read.
-fn firstTwo(n: shared Node) -> int {
+fn firstTwo(n: shared view Node) -> int {
   match n.next {
     m: view Node { return n.v + m.v; }
     None { return n.v; }
@@ -64,16 +64,16 @@ fn firstTwo(n: shared Node) -> int {
 }
 
 /// Lets the whole list go: what the caller's match read loses its holder.
-fn clear(l: shared mutable List) -> int {
+fn clear(l: shared List) -> int {
   l.head = None;
   return 0;
 }
 
 /// A match on l.head whose arm clears l: the node lives on in the match,
 /// which alone holds it until the match ends.
-fn cleared(l: shared mutable List) -> Str {
+fn cleared(l: shared List) -> Str {
   match l.head {
-    n: shared Node {
+    n: shared view Node {
       let k = clear(l);
       return n.name + Str(k);
     }
@@ -83,9 +83,9 @@ fn cleared(l: shared mutable List) -> Str {
 
 /// x.next = x.next.next while a match holds x.next: the node unlinked
 /// lives on in the match.
-fn unlink(x: shared mutable Node) -> Str {
+fn unlink(x: shared Node) -> Str {
   match x.next {
-    n: shared Node {
+    n: shared view Node {
       x.next = n.next;
       return n.name.clone();
     }
@@ -102,10 +102,10 @@ fn names(x: view Node) -> Str {
 }
 
 /// An element that holds a `shared` node, which a `Watch` can name (an
-/// element's own type can be `shared Node?` since #368; the sample keeps the
+/// element's own type can be `shared view Node?` since #368; the sample keeps the
 /// struct).
 struct Slot {
-  node: shared Node?;
+  node: shared view Node?;
 }
 
 class Shelf {
@@ -113,16 +113,16 @@ class Shelf {
 }
 
 /// Replaces the shelf's first element.
-fn swapIn(s: shared mutable Shelf) -> int {
+fn swapIn(s: shared Shelf) -> int {
   s.items[0] = Slot(Node("new", 7, None));
   return 0;
 }
 
 /// A match on an element's node whose arm replaces the element: the old
 /// node lives on in the match.
-fn element(s: shared mutable Shelf) -> Str {
+fn element(s: shared Shelf) -> Str {
   match s.items[0].node {
-    n: shared Node {
+    n: shared view Node {
       let k = swapIn(s);
       return n.name + Str(k);
     }
@@ -131,9 +131,9 @@ fn element(s: shared mutable Shelf) -> Str {
 }
 
 /// The name of the shelf's first node.
-fn firstName(s: shared mutable Shelf) -> Str {
+fn firstName(s: shared Shelf) -> Str {
   match s.items[0].node {
-    n: shared Node { return n.name.clone(); }
+    n: shared view Node { return n.name.clone(); }
     None { return "none"; }
   }
 }
@@ -143,7 +143,7 @@ class Bag {
 }
 
 /// Empties the bag: each element loses its holder.
-fn empty(b: shared mutable Bag) -> int {
+fn empty(b: shared Bag) -> int {
   b.items[0] = None;
   b.items[1] = None;
   return 10;
@@ -152,7 +152,7 @@ fn empty(b: shared mutable Bag) -> int {
 /// Iterates over the bag while `empty` empties it: the node the match read
 /// lives on in the match (no weak reference keeps its memory: it is freed
 /// when it dies).
-fn iterate(b: shared mutable Bag) -> int {
+fn iterate(b: shared Bag) -> int {
   total = 0;
   for i in 0..2 {
     match b.items[i] {
@@ -173,14 +173,14 @@ fn weakName(w: view Watch) -> Str {
 }
 
 /// Sums the values along a list until one is 3, skipping the 2s.
-fn walk(a: shared Node) -> Str {
+fn walk(a: shared view Node) -> Str {
   s = 0;
   terms = "";
   cur = a;
   last = 0;
   for _ in 0..10 {
     match cur.next {
-      n: shared Node {
+      n: shared view Node {
         last = n.v;
         if n.v == 3 { break; }
         cur = n;
@@ -195,9 +195,9 @@ fn walk(a: shared Node) -> Str {
 }
 
 /// The second node's value when it is positive, else 0.
-fn early(a: shared Node) -> int {
+fn early(a: shared view Node) -> int {
   match a.next {
-    n: shared Node {
+    n: shared view Node {
       if n.v > 0 { return n.v; }
     }
     None { }
@@ -206,47 +206,47 @@ fn early(a: shared Node) -> int {
 }
 
 fn main() -> int {
-  let b: shared = Node("b", 2, None);
+  let b: shared view = Node("b", 2, None);
   let wb = Watch(b);
-  let a: shared = Node("a", 1, b);
+  let a: shared view = Node("a", 1, b);
   io::println("no call: " + Str(firstTwo(a)) + " | " + a.name + "'s next "
       + state(wb));
 
-  let c: shared = Node("c", 3, None);
+  let c: shared view = Node("c", 3, None);
   let wc = Watch(c);
-  let a1: shared = Node("a", 1, Node("b", 2, c));
+  let a1: shared view = Node("a", 1, Node("b", 2, c));
   let wa = Watch(a1);
   io::println("cleared: " + cleared(List(a1)) + " | a " + state(wa) + ", c "
       + state(wc));
 
-  let y: shared = Node("y", 2, Node("z", 3, None));
+  let y: shared view = Node("y", 2, Node("z", 3, None));
   let wy = Watch(y);
-  let x: shared mutable = Node("x", 1, y);
+  let x: shared = Node("x", 1, y);
   io::println("unlinked: " + unlink(x) + " | list: " + names(x) + " | y "
       + state(wy));
 
   // The shelf's elements hold the node, which moves in.
-  let old: shared = Node("old", 0, None);
+  let old: shared view = Node("old", 0, None);
   let wo = Watch(old);
-  let shelf: shared mutable = Shelf([Slot(move old), Slot(None)]);
+  let shelf: shared = Shelf([Slot(move old), Slot(None)]);
   io::println("element: " + element(shelf) + " | old " + state(wo) + ", "
       + firstName(shelf));
 
   io::println("iterated: "
       + Str(iterate(Bag([Node("p", 7, None), Node("q", 9, None)]))));
 
-  n: shared Node = Node("w", 1, None);
+  n: shared view Node = Node("w", 1, None);
   let wn = Watch(n);
   io::print("weak: " + weakName(wn) + " of " + n.name);
   n = Node("other", 0, None);
   io::println(" | gone: " + weakName(wn) + ", " + n.name);
 
-  let list: shared = Node("h", 0, Node("i", 1,
+  let list: shared view = Node("h", 0, Node("i", 1,
       Node("j", 2, Node("k", 4, Node("l", 3, Node("m", 5, None))))));
   io::println("walk: " + walk(list));
 
-  let e: shared = Node("e", 0, Node("f", 2, None));
-  let g: shared = Node("g", 0, Node("h", -1, None));
+  let e: shared view = Node("e", 0, Node("f", 2, None));
+  let g: shared view = Node("g", 0, Node("h", -1, None));
   let we = Watch(e);
   io::println("early: " + Str(early(e)) + " | " + Str(early(g)) + " | " + e.name
       + " " + state(we));

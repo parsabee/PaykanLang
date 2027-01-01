@@ -39,7 +39,7 @@ fn main() -> int {
   let b = Button("ok", fn(l: Str) { io::println(l); });
   b.onClick("clicked");
   let o = Op("add", fn(a: int, b: int) -> int { return a + b; });
-  let v = fn(s: view Str, c: inout int) -> bool {
+  let v = fn(s: view Str, c: edit int) -> bool {
     c = c + s.len();
     return c > 3;
   };

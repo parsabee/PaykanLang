@@ -100,7 +100,7 @@ inline constexpr uint16_t kMethodKnownFlags =
 
 /// The modes of a signature's parameters (ast::ParamModes): one per
 /// parameter with its name, or none when every parameter is by value, and
-/// how the result is returned (a copy, or a `view` / `inout` borrow).
+/// how the result is returned (a copy, or a `view` / `edit` borrow).
 /// They are appended to the FUNC and CLASS records.
 struct ModeRecs {
   std::vector<uint8_t> Modes;
@@ -112,7 +112,7 @@ struct ModeRecs {
 /// A FUNC record's flags byte, after its result mode (§3.5): bit 0 for a
 /// `native fn`, whose body is C (docs/language/03-functions.md, "Native
 /// Functions"): it keeps nothing it is lent and changes only what its
-/// `inout` arguments name.
+/// `edit` arguments name.
 inline constexpr uint8_t kFuncNative = 1 << 0;
 /// Bit 1: a `parallel for` body may call it (FunctionSig::ParSafe).
 inline constexpr uint8_t kFuncParSafe = 1 << 1;

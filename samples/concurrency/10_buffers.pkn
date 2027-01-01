@@ -12,7 +12,7 @@ import ::error as err;
 import ::memory as mem;
 
 // Grows @p xs to @p n elements, each its index, and @p ys to @p n.
-fn fill(xs: inout mem::Buffer<float>, ys: inout mem::Buffer<float>, n: int)
+fn fill(xs: edit mem::Buffer<float>, ys: edit mem::Buffer<float>, n: int)
         -> ! err::Status {
   try xs.grow(unsigned(n));
   for i in 0..n { try xs.set(unsigned(i), float(i)); }
