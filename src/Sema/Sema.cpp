@@ -349,6 +349,69 @@ ast::Type *Sema::promotedOperandType(const ast::Type *lhs,
   return nullptr;
 }
 
+namespace {
+
+/// Whether an element borrowed as @p src goes where one is @p dst
+/// (docs/language/09-arrays.md, "Borrowed elements"): as it is, viewed (an
+/// owned element into a `view` one, `[Str; 2]` into `[view Str; 2]`), or
+/// copied out of a `view` or an `edit` one (which checkAssignable asks be
+/// Copyable), or an `edit` one's place viewed.  An `edit` element names a
+/// place, and only one does.
+bool elementModeConverts(ast::ParamMode dst, ast::ParamMode src) {
+  using M = ast::ParamMode;
+  return dst == src || (dst == M::View && src == M::Value) ||
+         (dst == M::Value && src == M::View) ||
+         (src == M::Inout && dst != M::Inout);
+}
+
+/// Whether a value of type @p src, assignable to @p dst, has an `edit`
+/// element where @p dst holds a value (or a `view` of one).
+bool readsAnEdit(const ast::Type *dst, const ast::Type *src) {
+  if (dst == src)
+    return false;
+  if (const auto *sf = ast::dyn_cast<ast::FixedArrayType>(src)) {
+    const auto *df = ast::dyn_cast<ast::FixedArrayType>(dst);
+    return df && ((sf->getElemMode() == ast::ParamMode::Inout &&
+                   df->getElemMode() != ast::ParamMode::Inout) ||
+                  readsAnEdit(df->getElementType(), sf->getElementType()));
+  }
+  if (const auto *ss = ast::dyn_cast<ast::SliceType>(src)) {
+    const auto *ds = ast::dyn_cast<ast::SliceType>(dst);
+    return ds && ((ss->getElemMode() == ast::ParamMode::Inout &&
+                   ds->getElemMode() != ast::ParamMode::Inout) ||
+                  readsAnEdit(ds->getElementType(), ss->getElementType()));
+  }
+  const auto *st = ast::dyn_cast<ast::TupleType>(src);
+  const auto *dt = ast::dyn_cast<ast::TupleType>(dst);
+  if (!st || !dt || st->getArity() != dt->getArity())
+    return false;
+  for (size_t i = 0; i < st->getArity(); ++i)
+    if ((st->getElemMode(i) == ast::ParamMode::Inout &&
+         dt->getElemMode(i) != ast::ParamMode::Inout) ||
+        readsAnEdit(dt->getElementType(i), st->getElementType(i)))
+      return true;
+  return false;
+}
+
+/// What a slot of type @p dst takes of a value of type @p src that reads an
+/// `edit` element out of its place (ast::Expr::getEditsReadInto): the slot's
+/// value, the present value of an optional one, or the array a slice views;
+/// nullptr for none.
+ast::Type *editsReadInto(ast::ASTContext &ctx, ast::Type *dst, ast::Type *src) {
+  if (!dst || !src || !ast::holdsEditElement(src))
+    return nullptr;
+  if (auto *ot = ast::dyn_cast<ast::OptionalType>(dst);
+      ot && !ast::isa<ast::OptionalType>(src))
+    dst = ot->getInnerType();
+  if (auto *ds = ast::dyn_cast<ast::SliceType>(dst))
+    if (auto *sf = ast::dyn_cast<ast::FixedArrayType>(src))
+      dst = ctx.getFixedArrayType(ds->getElementType(), sf->getLength(),
+                                  ds->getElemQual(), ds->getElemMode());
+  return readsAnEdit(dst, src) ? dst : nullptr;
+}
+
+} // namespace
+
 bool Sema::isAssignable(ast::Type *dst, ast::Type *src) const {
   if (dst == src)
     return true;
@@ -362,21 +425,31 @@ bool Sema::isAssignable(ast::Type *dst, ast::Type *src) const {
     return false;
 
   // A slice takes a fixed-size array of exactly its element type, of any
-  // length (and another slice, the same type).
+  // length (and another slice, the same type).  Its elements may be viewed
+  // (`[Str; 3]` into `view [view Str]`), or seen as the owned ones they
+  // view, which it only reads (`[view Str; 2]` into `view [Str]`; an
+  // `edit` slice takes its elements as they are, checkInoutArgs).
   if (auto *dstST = ast::dyn_cast<ast::SliceType>(dst)) {
+    if (auto *srcST = ast::dyn_cast<ast::SliceType>(src))
+      return srcST->getElementType() == dstST->getElementType() &&
+             srcST->getElemQual() == dstST->getElemQual() &&
+             elementModeConverts(dstST->getElemMode(), srcST->getElemMode());
     auto *srcFT = ast::dyn_cast<ast::FixedArrayType>(src);
     // Its elements' form as they are, or a unique one into a `shared` one
     // (#368: a fresh array only, checkAssignable).
     const ast::Qualifier dq = dstST->getElemQual();
     const ast::Qualifier sq = srcFT ? srcFT->getElemQual() : ast::Qualifier{};
     if (!srcFT ||
-        !(sq == dq || (sq.isUnique() && dq.Form == ast::QualForm::Shared)))
+        !(sq == dq || (sq.isUnique() && dq.Form == ast::QualForm::Shared)) ||
+        !elementModeConverts(dstST->getElemMode(), srcFT->getElemMode()))
       return false;
     ast::Type *d = dstST->getElementType();
     ast::Type *s = srcFT->getElementType();
     return d == s ||
            (ast::isa<ast::TupleType>(d) && ast::isa<ast::TupleType>(s) &&
-            !ast::isa<ast::StructType>(d) && isAssignable(d, s));
+            !ast::isa<ast::StructType>(d) &&
+            dstST->getElemMode() != ast::ParamMode::Inout &&
+            isAssignable(d, s));
   }
 
   // int -> float promotion.
@@ -443,8 +516,16 @@ bool Sema::isAssignable(ast::Type *dst, ast::Type *src) const {
       const ast::Qualifier sq = srcTT->getElemQual(i);
       if (!(dq == sq) && !(sq.isUnique() && dq.Form == ast::QualForm::Shared))
         return false;
+      // A borrowed element's mode (docs/language/09-arrays.md): an `edit`
+      // one names storage of exactly its type.
+      const ast::ParamMode dm = dstTT->getElemMode(i);
+      const ast::ParamMode sm = srcTT->getElemMode(i);
+      if (!elementModeConverts(dm, sm))
+        return false;
       if (d == s)
         continue;
+      if (dm == ast::ParamMode::Inout)
+        return false;
       const bool sameShape =
           (ast::isRefType(d) && ast::isRefType(s)) ||
           (ast::isa<ast::TupleType>(d) && ast::isa<ast::TupleType>(s));
@@ -463,8 +544,12 @@ bool Sema::isAssignable(ast::Type *dst, ast::Type *src) const {
       const ast::Qualifier sq = srcFT->getElemQual();
       if (!(dq == sq) && !(sq.isUnique() && dq.Form == ast::QualForm::Shared))
         return false;
+      if (!elementModeConverts(dstFT->getElemMode(), srcFT->getElemMode()))
+        return false;
       ast::Type *d = dstFT->getElementType();
       ast::Type *s = srcFT->getElementType();
+      if (dstFT->getElemMode() == ast::ParamMode::Inout)
+        return d == s;
       return d == s ||
              (((ast::isa<ast::FixedArrayType>(d) &&
                 ast::isa<ast::FixedArrayType>(s)) ||
@@ -568,6 +653,10 @@ bool Sema::checkAssignable(ast::Type *dst, ast::Type *srcTy, ast::Expr *src) {
   if (src &&
       (ast::wrapsInOptional(dst, srcTy) || ast::dyn_cast<ast::SliceType>(dst)))
     src->setCoercedType(dst);
+  // An `edit` element into a slot that holds a value: its place's value,
+  // read out at this use.
+  if (src)
+    src->setEditsReadInto(editsReadInto(Ctx, dst, srcTy));
   // A result widened, an error into a set value, a set value into a larger
   // one: the lowering rebuilds the destination's carrier from the value.
   if (src)
@@ -772,7 +861,8 @@ ast::Type *Sema::adoptLiteralElements(ast::Type *dst, ast::Type *srcTy,
     }
     if (!changed)
       return srcTy;
-    auto *retyped = Ctx.getTupleType(std::move(elems), std::move(quals));
+    auto *retyped = Ctx.getTupleType(std::move(elems), std::move(quals),
+                                     litTT->getElemModes());
     lit->setResolvedType(retyped);
     return retyped;
   }
@@ -789,8 +879,8 @@ ast::Type *Sema::adoptLiteralElements(ast::Type *dst, ast::Type *srcTy,
     for (ast::Expr *e : lit->getElements())
       if (ast::Type *t = adoptOperand(d, e); !t || !isAssignable(d, t))
         return srcTy;
-    auto *retyped =
-        Ctx.getFixedArrayType(d, litFT->getLength(), litFT->getElemQual());
+    auto *retyped = Ctx.getFixedArrayType(
+        d, litFT->getLength(), litFT->getElemQual(), litFT->getElemMode());
     lit->setResolvedType(retyped);
     return retyped;
   }
@@ -969,16 +1059,21 @@ void Sema::errorNoToString(ast::SourceLocation loc, ast::Type *ty,
 
 /// The alignment of a value of @p ty held in memory: a scalar's or a box's
 /// is its size, an optional value's its payload's, an array's its element's,
-/// a tuple's its most aligned element's.
+/// a tuple's its most aligned element's.  An `edit` element is its place's
+/// address (8 bytes).
 static int64_t elementAlign(const ast::Type *ty) {
   if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     int64_t align = 1;
-    for (const ast::Type *e : tt->getElementTypes())
-      align = std::max(align, elementAlign(e));
+    for (size_t i = 0; i < tt->getArity(); ++i)
+      align = std::max(align, tt->getElemMode(i) == ast::ParamMode::Inout
+                                  ? int64_t(8)
+                                  : elementAlign(tt->getElementType(i)));
     return align;
   }
   if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty))
-    return elementAlign(ft->getElementType());
+    return ft->getElemMode() == ast::ParamMode::Inout
+               ? 8
+               : elementAlign(ft->getElementType());
   if (ast::isValueOptional(ty) || ast::isMemOptional(ty))
     return elementAlign(ast::cast<ast::OptionalType>(ty)->getInnerType());
   if (const auto *bt = ast::dyn_cast<ast::BuiltinType>(ty))
@@ -1040,26 +1135,34 @@ int64_t Sema::fixedElementBytes(const ast::Type *ty) {
     return 2 *
            fixedElementBytes(ast::cast<ast::OptionalType>(ty)->getInnerType());
   if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty)) {
-    // Its elements, counted across its rows.
+    // Its elements, counted across its rows (an `edit` element is its
+    // place's address, 8 bytes, whatever the place holds).
+    const auto edits = [](const ast::FixedArrayType *f) {
+      return f->getElemMode() == ast::ParamMode::Inout;
+    };
     int64_t count = 1;
     for (const auto *f = ft; f;
-         f = ast::dyn_cast<ast::FixedArrayType>(f->getElementType())) {
+         f = edits(f)
+                 ? nullptr
+                 : ast::dyn_cast<ast::FixedArrayType>(f->getElementType())) {
       if (f->getLength() > kMaxFixedArrayElements / count)
         return -1;
       count *= f->getLength();
     }
-    int64_t elem = fixedElementBytes(ft->getElementType());
+    int64_t elem = edits(ft) ? 8 : fixedElementBytes(ft->getElementType());
     return elem < 0 ? -1 : elem * ft->getLength();
   }
   // A tuple: its elements at their alignments, like a C struct's fields.
   if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     auto alignUp = [](int64_t n, int64_t a) { return (n + a - 1) / a * a; };
     int64_t size = 0;
-    for (const ast::Type *e : tt->getElementTypes()) {
-      int64_t bytes = fixedElementBytes(e);
+    for (size_t i = 0; i < tt->getArity(); ++i) {
+      const ast::Type *e = tt->getElementType(i);
+      const bool edit = tt->getElemMode(i) == ast::ParamMode::Inout;
+      int64_t bytes = edit ? 8 : fixedElementBytes(e);
       if (bytes < 0)
         return -1;
-      size = alignUp(size, elementAlign(e)) + bytes;
+      size = alignUp(size, edit ? 8 : elementAlign(e)) + bytes;
     }
     return alignUp(size, elementAlign(tt));
   }
@@ -1094,7 +1197,7 @@ ast::Type *Sema::fillLengths(ast::Type *ty, ast::Type *from) {
     return nullptr;
   return Ctx.getFixedArrayType(
       elem, ft->isInferred() ? fromFT->getLength() : ft->getLength(),
-      ft->getElemQual());
+      ft->getElemQual(), ft->getElemMode());
 }
 
 void Sema::errorNoLengths(ast::SourceLocation loc, ast::Type *ty,
@@ -1138,13 +1241,43 @@ bool Sema::checkTypeArg(const std::string &name, size_t i, ast::Type *arg,
                       "a parameter or a result");
     return false;
   }
+  // A type parameter stands for a type a value of owns: one with borrowed
+  // elements is held only by a parameter or a local.
+  if (ast::holdsBorrow(arg)) {
+    error(loc, what + " cannot be '" + typeName(arg) +
+                   "': its borrowed elements are held only by a parameter "
+                   "or a local");
+    return false;
+  }
   return true;
+}
+
+bool Sema::isEditElement(const ast::TupleIndexExpr *ti) {
+  const ast::Type *ty = ti ? ti->getTuple()->getResolvedType() : nullptr;
+  const auto *tt = ty ? ast::dyn_cast<ast::TupleType>(ty) : nullptr;
+  return tt && ti->getIndex() < tt->getArity() &&
+         tt->getElemMode(ti->getIndex()) == ast::ParamMode::Inout;
+}
+
+const ast::Expr *Sema::editElementHolder(const ast::Expr *place) {
+  if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(place))
+    return isEditElement(ti) ? ti->getTuple() : nullptr;
+  const auto *se = ast::dyn_cast<ast::SubscriptExpr>(place);
+  const ast::Type *arrTy = se ? se->getArray()->getResolvedType() : nullptr;
+  if (const auto *ft =
+          arrTy ? ast::dyn_cast<ast::FixedArrayType>(arrTy) : nullptr)
+    return ft->getElemMode() == ast::ParamMode::Inout ? se->getArray()
+                                                      : nullptr;
+  if (const auto *st = arrTy ? ast::dyn_cast<ast::SliceType>(arrTy) : nullptr)
+    return st->getElemMode() == ast::ParamMode::Inout ? se->getArray()
+                                                      : nullptr;
+  return nullptr;
 }
 
 const ast::TupleIndexExpr *Sema::tupleElementHolding(const ast::Expr *e) {
   for (;;) {
     if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(e))
-      return ti;
+      return isEditElement(ti) ? nullptr : ti;
     const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(e);
     if (!ma || !ast::isa<ast::StructType>(ma->getReceiver()->getResolvedType()))
       return nullptr;
@@ -1206,7 +1339,8 @@ ast::Type *Sema::resolveType(ast::Type *ty, ast::SourceLocation loc,
   const TypeFlags flags{std::exchange(InferredLengthAllowed, false),
                         std::exchange(SliceAllowed, false),
                         std::exchange(FutureAllowed, false),
-                        std::exchange(FutureMode, ast::ParamMode::Value)};
+                        std::exchange(FutureMode, ast::ParamMode::Value),
+                        std::exchange(BorrowsAllowed, false)};
   // Where this annotation's qualifier goes: a whole place's to its
   // declaration (resolveSlot), a part's to the composite holding it
   // (resolvePart).  Cleared first, so a qualifier no declaration took (an
@@ -1261,7 +1395,7 @@ ast::Type *Sema::resolveType(ast::Type *ty, ast::SourceLocation loc,
     return resolveFunctionAnnotation(fnt, loc, context);
 
   if (auto *tt = ast::dyn_cast<ast::TupleType>(ty))
-    return resolveTupleAnnotation(tt, loc, context);
+    return resolveTupleAnnotation(tt, loc, context, flags);
 
   error(loc, context.str() + " has unknown type");
   return nullptr;
@@ -1291,6 +1425,7 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
   SliceAllowed = flags.Slice;
   FutureAllowed = flags.Future;
   FutureMode = flags.FutureMode;
+  BorrowsAllowed = flags.Borrows;
   ast::Type *inner = resolveType(qt->getInnerType(), loc, context);
   if (!inner)
     return nullptr;
@@ -1738,6 +1873,7 @@ ast::Type *Sema::resolveSliceAnnotation(ast::ArrayType *at,
   }
   const TypeContext element(context, {" element"});
   ast::Qualifier elemQual;
+  BorrowsAllowed = flags.Borrows; // nested: `view [[view Str; 2]]`
   auto *elemTy = resolvePart(at->getElementType(), loc, element,
                              PartKind::ArrayElement, elemQual);
   if (!elemTy)
@@ -1747,14 +1883,17 @@ ast::Type *Sema::resolveSliceAnnotation(ast::ArrayType *at,
                                "cannot have type 'void'");
     return nullptr;
   }
+  ast::SliceType *slice = Ctx.getSliceType(elemTy, elemQual, at->getElemMode());
+  if (!checkElementMode(at->getElemMode(), elemTy, at->getElementType(),
+                        elemQual, flags, element.str(), slice, context, loc))
+    return nullptr;
   if (fixedElementBytes(elemTy) < 0) {
-    error(loc, context.str() + " has type '" +
-                   typeName(Ctx.getSliceType(elemTy, elemQual)) +
+    error(loc, context.str() + " has type '" + typeName(slice) +
                    "': a slice of '" + typeName(elemTy) +
                    "' is not supported yet");
     return nullptr;
   }
-  return Ctx.getSliceType(elemTy, elemQual);
+  return slice;
 }
 
 ast::Type *Sema::resolveFixedArrayAnnotation(ast::FixedArrayType *ft,
@@ -1762,26 +1901,38 @@ ast::Type *Sema::resolveFixedArrayAnnotation(ast::FixedArrayType *ft,
                                              const TypeContext &context,
                                              const TypeFlags &flags) {
   // An array of arrays is one type, checked as a whole; the innermost
-  // array holds its elements' qualifier (a resolved one's is kept).
+  // array holds its elements' qualifier (a resolved one's is kept).  A
+  // level whose elements are borrowed (`[view [Str; 2]; 3]`) is the
+  // innermost: what it borrows is resolved as a part of its own.
   std::vector<int64_t> lengths;
+  std::vector<ast::ParamMode> modes;
   ast::Type *elem = ft;
   ast::Qualifier held;
   while (auto *f = ast::dyn_cast<ast::FixedArrayType>(elem)) {
     lengths.push_back(f->getLength());
+    modes.push_back(f->getElemMode());
     held = f->getElemQual();
     elem = f->getElementType();
+    if (f->getElemMode() != ast::ParamMode::Value)
+      break;
   }
+  const ast::Type *writtenElem = elem;
   elem = Ctx.getQualifiedType(held, elem);
   const TypeContext element(context, {" element"});
   ast::Qualifier elemQual;
+  BorrowsAllowed = flags.Borrows; // nested: `[(view Str, int); 2]`
   auto *base =
       resolvePart(elem, loc, element, PartKind::ArrayElement, elemQual);
   if (!base)
     return nullptr;
   ast::Type *fixed = base;
-  for (auto it = lengths.rbegin(); it != lengths.rend(); ++it)
+  for (size_t k = lengths.size(); k-- > 0;)
     fixed = Ctx.getFixedArrayType(
-        fixed, *it, it == lengths.rbegin() ? elemQual : ast::Qualifier{});
+        fixed, lengths[k],
+        k + 1 == lengths.size() ? elemQual : ast::Qualifier{}, modes[k]);
+  if (!checkElementMode(modes.back(), base, writtenElem, elemQual, flags,
+                        element.str(), fixed, context, loc))
+    return nullptr;
   if (base == Ctx.getVoidTy()) { // it has no value (resolveValueType)
     error(loc, context.str() + " has type '" + typeName(fixed) +
                    "': an array element cannot have type 'void'");
@@ -1896,6 +2047,7 @@ ast::Type *Sema::resolveFunctionAnnotation(ast::FunctionType *fnt,
     const std::string n = std::to_string(i + 1);
     const TypeContext what(context, {" parameter ", n});
     SliceAllowed = fnt->getMode(i) != ast::ParamMode::Value;
+    BorrowsAllowed = true;
     allowFuture(fnt->getMode(i));
     ast::Qualifier q;
     auto *pty = resolvePart(
@@ -1932,7 +2084,8 @@ ast::Type *Sema::resolveFunctionAnnotation(ast::FunctionType *fnt,
 
 ast::Type *Sema::resolveTupleAnnotation(ast::TupleType *tt,
                                         ast::SourceLocation loc,
-                                        const TypeContext &context) {
+                                        const TypeContext &context,
+                                        const TypeFlags &flags) {
   std::vector<ast::Type *> elems;
   std::vector<ast::Qualifier> quals;
   elems.reserve(tt->getArity());
@@ -1941,6 +2094,7 @@ ast::Type *Sema::resolveTupleAnnotation(ast::TupleType *tt,
     const std::string n = std::to_string(i);
     const TypeContext element(context, {" element ", n});
     ast::Qualifier q;
+    BorrowsAllowed = flags.Borrows; // nested: `([view Str; 2], int)`
     auto *elemTy = resolvePart(
         Ctx.getQualifiedType(tt->getElemQual(i), tt->getElementType(i)), loc,
         element, PartKind::TupleElement, q);
@@ -1954,8 +2108,46 @@ ast::Type *Sema::resolveTupleAnnotation(ast::TupleType *tt,
     quals.push_back(q);
   }
   // Same canonicalisation as arrays: the interned per-element-list node,
-  // its elements' qualifiers part of it (#368).
-  return checkedType(Ctx.getTupleType(std::move(elems), std::move(quals)));
+  // its elements' qualifiers and modes part of it (#368).
+  ast::TupleType *tuple =
+      Ctx.getTupleType(std::move(elems), std::move(quals), tt->getElemModes());
+  for (size_t i = 0; i < tt->getArity(); ++i)
+    if (!checkElementMode(
+            tt->getElemMode(i), tuple->getElementType(i), tt->getElementType(i),
+            tuple->getElemQual(i), flags,
+            TypeContext(context, {" element ", std::to_string(i)}).str(), tuple,
+            context, loc))
+      return nullptr;
+  return checkedType(tuple);
+}
+
+bool Sema::checkElementMode(ast::ParamMode mode, ast::Type *ty,
+                            const ast::Type *written, ast::Qualifier q,
+                            const TypeFlags &flags, const std::string &what,
+                            ast::Type *whole, const TypeContext &context,
+                            ast::SourceLocation loc) {
+  if (mode == ast::ParamMode::Value)
+    return true;
+  // A borrow lasts no longer than the call or the block that takes it, so
+  // only a parameter and a local hold one (docs/language/09-arrays.md,
+  // "Borrowed elements").
+  if (!flags.Borrows) {
+    error(loc, context.str() + " has type '" + typeName(whole) + "': its '" +
+                   ast::paramModeName(mode) +
+                   "' element is a borrow, which only a parameter or a local "
+                   "can hold");
+    return false;
+  }
+  // As a borrowed parameter is written: with no qualifier, of no cell.
+  if (!checkBorrowQualifier(q, written, mode, what, loc))
+    return false;
+  if (ast::isa<ast::AtomicType>(ast::stripOptional(ty))) {
+    error(loc, what + " is '" + ast::paramModeName(mode) +
+                   "' of an 'atomic' cell: an element borrows no cell; "
+                   "borrow the cell with a 'view' parameter or local");
+    return false;
+  }
+  return true;
 }
 
 bool Sema::checkNotVoidValue(ast::Type *ty, const std::string &name,
@@ -2092,10 +2284,21 @@ bool Sema::repeatsAPlace(const ast::ArrayLiteralExpr *node, ast::Type *elemTy) {
 }
 
 bool Sema::checkRepeatValue(ast::ArrayLiteralExpr *node, ast::Type *elemTy,
-                            const MovedMap &before) {
+                            const MovedMap &before, ast::ParamMode elemMode) {
   if (!node->isRepeat() || node->getLength() <= 1)
     return true;
   ast::Expr *v = node->getElements().front();
+  // Borrowed elements name the value where it is: a `view` may be viewed
+  // again, an `edit` place is named once.
+  if (elemMode == ast::ParamMode::Inout) {
+    error(v->getLocation(),
+          "an 'edit' element names its place once: '[" + placeText(v) + "; " +
+              std::to_string(node->getLength()) + "]' would name it " +
+              std::to_string(node->getLength()) + " times");
+    return false;
+  }
+  if (elemMode == ast::ParamMode::View || ast::holdsBorrow(elemTy))
+    return true;
   // A number into cells (`[v; 4]` into `[atomic int; 4]`): read once, and a
   // new cell holding it for each element.
   if (ast::isa<ast::AtomicType>(elemTy) && v->getResolvedType() &&
@@ -3920,9 +4123,16 @@ ast::Type *Sema::ExprChecker::visitCallExpr(ast::CallExpr *node) {
                      (!S.isConversionTarget(node->getCalleeName()) &&
                       Sema::isPlaceChain(node->getArguments()[i]))))
       S.WantAtomicHandle = true;
+    // A literal for a generic parameter with borrowed elements takes their
+    // modes from it (its types are the inference's).
+    if (inferred && i >= expectedArgs.size() &&
+        (ast::isa<ast::ArrayLiteralExpr>(node->getArguments()[i]) ||
+         ast::isa<ast::TupleLiteralExpr>(node->getArguments()[i])))
+      S.LiteralModes = S.templateParamModes(node->getCalleeName(), i);
     auto *ty =
         visitExpecting(node->getArguments()[i],
                        i < expectedArgs.size() ? expectedArgs[i] : nullptr);
+    S.LiteralModes = nullptr;
     S.WantAtomicHandle = false;
     // `Str(x)` of a mutex is its contents' text.
     if (node->getCalleeName() == S.Ctx.getStrTy()->getName() &&
@@ -4226,7 +4436,11 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
       // A by-value parameter owns what it is given: the copy rule (#369).
       for (size_t i = 0; i < argTypes.size(); ++i)
         if (argTypes[i] &&
-            superInit->getParamModes().mode(i) == ast::ParamMode::Value)
+            superInit->getParamModes().mode(i) == ast::ParamMode::Value &&
+            ast::holdsBorrow(expectedParams[i]))
+          S.checkPassedOn(node->getArguments()[i]);
+        else if (argTypes[i] &&
+                 superInit->getParamModes().mode(i) == ast::ParamMode::Value)
           S.checkQualifiedFlow(superInit->getParamQual(i),
                                node->getArguments()[i],
                                "parameter " + std::to_string(i + 1) + " of '" +
@@ -4414,14 +4628,17 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
   if (owns)
     for (size_t i = 0; i < argTypes.size() && i < sig->ParamTypes.size(); ++i)
       if (argTypes[i] && sig->Modes.mode(i) == ast::ParamMode::Value &&
-          !S.checkQualifiedFlow(i < sig->ParamQuals.size() ? sig->ParamQuals[i]
-                                                           : ast::Qualifier{},
-                                node->getArguments()[i],
-                                "parameter " + std::to_string(i + 1) + " of '" +
-                                    callee + "'",
-                                node->getArguments()[i]->getLocation(),
-                                /*implicitMove=*/false, /*materialize=*/true,
-                                /*stored=*/sig->Native))
+          (ast::holdsBorrow(sig->ParamTypes[i])
+               ? !S.checkPassedOn(node->getArguments()[i])
+               : !S.checkQualifiedFlow(
+                     i < sig->ParamQuals.size() ? sig->ParamQuals[i]
+                                                : ast::Qualifier{},
+                     node->getArguments()[i],
+                     "parameter " + std::to_string(i + 1) + " of '" + callee +
+                         "'",
+                     node->getArguments()[i]->getLocation(),
+                     /*implicitMove=*/false, /*materialize=*/true,
+                     /*stored=*/sig->Native)))
         return nullptr;
   // A borrow takes the qualifier its parameter says (the prototype).
   if (owns && !S.checkBorrowQualifiers(sig->Modes, sig->ParamQuals,
@@ -4958,10 +5175,13 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
     if (!(equals && method->getParamQual(i).Form == ast::QualForm::Unique) &&
         node->getArguments()[i]->getResolvedType() &&
         method->getParamModes().mode(i) == ast::ParamMode::Value &&
-        !S.checkQualifiedFlow(method->getParamQual(i), node->getArguments()[i],
-                              "parameter " + std::to_string(i + 1) + " of '" +
-                                  node->getMethodName() + "'",
-                              node->getArguments()[i]->getLocation()))
+        (ast::holdsBorrow(paramTys[i])
+             ? !S.checkPassedOn(node->getArguments()[i])
+             : !S.checkQualifiedFlow(method->getParamQual(i),
+                                     node->getArguments()[i],
+                                     "parameter " + std::to_string(i + 1) +
+                                         " of '" + node->getMethodName() + "'",
+                                     node->getArguments()[i]->getLocation())))
       return nullptr;
   // A borrow takes the qualifier its parameter says (the prototype).
   if (!S.checkBorrowQualifiers(method->getParamModes(), method->getParamQuals(),
@@ -5084,11 +5304,62 @@ Sema::ExprChecker::visitMemberAccessExpr(ast::MemberAccessExpr *node) {
   return nullptr;
 }
 
+const ast::Type *Sema::templateParamModes(const std::string &callee,
+                                          size_t i) const {
+  const std::vector<ast::Param> *params = nullptr;
+  if (auto it = FuncTemplates.find(callee); it != FuncTemplates.end())
+    params = &it->second->getParams();
+  else if (auto ct = ClassTemplates.find(callee); ct != ClassTemplates.end())
+    if (const ast::FuncDecl *init = templateInit(ct->second).first)
+      params = &init->getParams();
+  if (!params || i >= params->size())
+    return nullptr;
+  const ast::Type *ty = (*params)[i].ParamType;
+  return ty && ast::holdsBorrow(ty) ? ty : nullptr;
+}
+
+ast::ParamMode Sema::literalElementMode(const ast::Type *modes, size_t i) {
+  if (!modes)
+    return ast::ParamMode::Value;
+  if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(modes))
+    return ft->getElemMode();
+  if (const auto *st = ast::dyn_cast<ast::SliceType>(modes))
+    return st->getElemMode();
+  if (const auto *at = ast::dyn_cast<ast::ArrayType>(modes))
+    return at->getElemMode();
+  if (const auto *tt = ast::dyn_cast<ast::TupleType>(modes);
+      tt && !ast::isa<ast::StructType>(modes) && i < tt->getArity())
+    return tt->getElemMode(i);
+  return ast::ParamMode::Value;
+}
+
+const ast::Type *Sema::literalElementModes(const ast::Type *modes, size_t i) {
+  const ast::Type *elem = nullptr;
+  if (!modes)
+    return nullptr;
+  if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(modes))
+    elem = ft->getElementType();
+  else if (const auto *st = ast::dyn_cast<ast::SliceType>(modes))
+    elem = st->getElementType();
+  else if (const auto *at = ast::dyn_cast<ast::ArrayType>(modes))
+    elem = at->getElementType();
+  else if (const auto *tt = ast::dyn_cast<ast::TupleType>(modes);
+           tt && !ast::isa<ast::StructType>(modes) && i < tt->getArity())
+    elem = tt->getElementType(i);
+  return elem && ast::holdsBorrow(elem) ? elem : nullptr;
+}
+
 ast::Type *
 Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
   // The slot this literal flows into, if known (see visitExpecting).
   ast::Type *expected = std::exchange(S.LiteralExpectation, nullptr);
   const bool soft = std::exchange(S.SoftExpectation, false);
+  // With no slot, a generic parameter's borrowed elements, as written.
+  const ast::Type *modes = std::exchange(S.LiteralModes, nullptr);
+  const ast::ParamMode hinted =
+      expected ? ast::ParamMode::Value : Sema::literalElementMode(modes);
+  const ast::Type *elemModes =
+      expected ? nullptr : Sema::literalElementModes(modes);
   // Into an array, or the optional of one, whose present value it is.
   if (auto *fixed = expected ? ast::dyn_cast<ast::FixedArrayType>(
                                    ast::stripOptional(expected))
@@ -5103,8 +5374,9 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
   // Into a slice: a fixed-size array of the literal's own length.
   if (auto *slice = ast::dyn_cast<ast::SliceType>(expected))
     return checkFixedArrayLiteral(
-        node, S.Ctx.getFixedArrayType(slice->getElementType(), n,
-                                      slice->getElemQual()));
+        node,
+        S.Ctx.getFixedArrayType(slice->getElementType(), n,
+                                slice->getElemQual(), slice->getElemMode()));
 
   // Anywhere else, an array of its own length of its elements' common type.
   const size_t count = node->getNumElements();
@@ -5117,7 +5389,9 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
     // initializer (givesCell): `[move c, move d]` is an array of the two
     // cells, and `[c, d]` no quiet snapshot of the numbers they hold.
     S.WantAtomicHandle = Sema::givesCell(nullptr, elem);
+    S.LiteralModes = want ? nullptr : elemModes;
     auto *ty = want ? visitInto(elem, want) : visit(elem);
+    S.LiteralModes = nullptr;
     S.WantAtomicHandle = false;
     if (!ty)
       return false;
@@ -5303,7 +5577,13 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
       }
       elemQual = q;
     }
-  auto *fixed = S.Ctx.getFixedArrayType(elemTy, n, elemQual);
+  // Borrowed elements name their values where they are (no cell, no
+  // qualifier: a borrow is of the value).
+  const ast::ParamMode elemMode =
+      elemQual.isUnique() && !ast::isa<ast::AtomicType>(elemTy)
+          ? hinted
+          : ast::ParamMode::Value;
+  auto *fixed = S.Ctx.getFixedArrayType(elemTy, n, elemQual, elemMode);
   if (fixedElementBytes(fixed) < 0) {
     S.error(node->getLocation(),
             "array literal of type '" + typeName(fixed) +
@@ -5326,6 +5606,19 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
                   "' of '" + typeName(fixed) + "'");
       return nullptr;
     }
+    // One with borrowed elements of its own is passed on as it is, as a
+    // local of it is; a borrowed element moves or copies nothing in, and an
+    // `edit` one names a place.
+    if (elemMode == ast::ParamMode::Inout) {
+      S.checkEditElement(e, elemTy, i, fixed);
+      continue;
+    }
+    if (elemMode != ast::ParamMode::Value)
+      continue;
+    if (ast::holdsBorrow(elemTys[i])) {
+      S.checkPassedOn(e);
+      continue;
+    }
     S.checkViewNotStored(node->getElements()[i], elemTys[i]);
     // The array owns its elements: a move-only one moves in (#369), and
     // each converts into the elements' form (#368).  A `[v; n]` of a place
@@ -5337,7 +5630,7 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
                            /*implicitMove=*/false, /*materialize=*/true,
                            /*stored=*/true);
   }
-  if (!S.checkRepeatValue(node, elemTy, movedBefore))
+  if (!S.checkRepeatValue(node, elemTy, movedBefore, elemMode))
     return nullptr;
   node->setResolvedType(fixed);
   return fixed;
@@ -5355,10 +5648,15 @@ ast::Type *Sema::ExprChecker::checkFixedArrayLiteral(
       return nullptr;
     }
     fixed = S.Ctx.getFixedArrayType(fixed->getElementType(), node->getLength(),
-                                    fixed->getElemQual());
+                                    fixed->getElemQual(), fixed->getElemMode());
   }
   ast::Type *elemTy = fixed->getElementType();
   const ast::Qualifier elemQual = fixed->getElemQual();
+  // Borrowed elements (docs/language/09-arrays.md, "Borrowed elements") name
+  // their values where they are: nothing moves in or is copied, and a
+  // `view` may be viewed again.
+  const ast::ParamMode elemMode = fixed->getElemMode();
+  const bool borrowed = elemMode != ast::ParamMode::Value;
   if (node->getLength() != fixed->getLength()) {
     S.error(node->getLocation(),
             "array literal has " + std::to_string(node->getLength()) +
@@ -5381,7 +5679,9 @@ ast::Type *Sema::ExprChecker::checkFixedArrayLiteral(
   };
   // The elements converted so far, with their own types.
   std::vector<std::pair<ast::Expr *, ast::Type *>> typed;
+  size_t index = 0;
   for (ast::Expr *elem : node->getElements()) {
+    const size_t i = index++;
     auto *ty = visitExpecting(elem, elemTy, soft);
     if (!ty) {
       ok = false;
@@ -5393,7 +5693,8 @@ ast::Type *Sema::ExprChecker::checkFixedArrayLiteral(
     if (soft && !S.isAssignable(elemTy, ty))
       if (ast::Type *joined = S.joinPartForms(elemTy, ty, /*values=*/true)) {
         elemTy = joined;
-        fixed = S.Ctx.getFixedArrayType(elemTy, fixed->getLength(), elemQual);
+        fixed = S.Ctx.getFixedArrayType(elemTy, fixed->getLength(), elemQual,
+                                        elemMode);
         for (auto &[before, beforeTy] : typed)
           if (!S.checkAssignable(elemTy, beforeTy, before)) {
             errorElement(before, beforeTy);
@@ -5402,8 +5703,12 @@ ast::Type *Sema::ExprChecker::checkFixedArrayLiteral(
       }
     // The array owns its elements: a move-only one moves in (#369), and
     // each converts into the elements' form (#368).  A `[v; n]` of a place
-    // that is not Copyable is checkRepeatValue's.
-    if (!S.repeatsAPlace(node, elemTy) &&
+    // that is not Copyable is checkRepeatValue's.  One with borrowed
+    // elements of its own is passed on as it is, as a local of it is.
+    const bool passed = borrowed || ast::holdsBorrow(ty);
+    if (passed && !borrowed && !S.checkPassedOn(elem))
+      ok = false;
+    if (!passed && !S.repeatsAPlace(node, elemTy) &&
         !S.checkQualifiedFlow(elemQual, elem, "an element of the array",
                               elem->getLocation(), /*implicitMove=*/false,
                               /*materialize=*/true, /*stored=*/true))
@@ -5415,12 +5720,15 @@ ast::Type *Sema::ExprChecker::checkFixedArrayLiteral(
         return nullptr;
       }
       elemTy = filled;
-      fixed = S.Ctx.getFixedArrayType(elemTy, fixed->getLength(), elemQual);
+      fixed = S.Ctx.getFixedArrayType(elemTy, fixed->getLength(), elemQual,
+                                      elemMode);
     }
     if (!S.checkAssignable(elemTy, ty, elem)) {
       errorElement(elem, ty);
       ok = false;
-    } else if (!S.checkViewNotStored(elem, ty)) {
+    } else if ((!passed && !S.checkViewNotStored(elem, ty)) ||
+               (elemMode == ast::ParamMode::Inout &&
+                !S.checkEditElement(elem, elemTy, i, fixed))) {
       ok = false;
     } else {
       typed.emplace_back(elem, ty);
@@ -5429,7 +5737,7 @@ ast::Type *Sema::ExprChecker::checkFixedArrayLiteral(
   if (!ok)
     return nullptr;
   // `[v; n]`, after the value's own errors.
-  if (!S.checkRepeatValue(node, elemTy, movedBefore))
+  if (!S.checkRepeatValue(node, elemTy, movedBefore, elemMode))
     return nullptr;
   node->setResolvedType(fixed);
   return fixed;
@@ -5643,20 +5951,34 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
   if (expectedTT && (ast::isa<ast::StructType>(expectedTT) ||
                      expectedTT->getArity() != node->getNumElements()))
     expectedTT = nullptr;
+  // With no slot, a generic parameter's borrowed elements, as written.
+  const ast::Type *modes = std::exchange(S.LiteralModes, nullptr);
+  if (expected)
+    modes = nullptr;
   std::vector<ast::Type *> elemTys;
   std::vector<ast::Qualifier> elemQuals;
+  // A slot's borrowed elements are the literal's (docs/language/09-arrays.md,
+  // "Borrowed elements"): `(a, 1)` into a `(view Str, int)` views `a`.
+  std::vector<ast::ParamMode> elemModes;
   elemTys.reserve(node->getNumElements());
   elemQuals.reserve(node->getNumElements());
   bool ok = true;
   for (size_t i = 0; i < node->getNumElements(); ++i) {
     ast::Expr *elem = node->getElements()[i];
     ast::Type *want = expectedTT ? expectedTT->getElementType(i) : nullptr;
+    ast::ParamMode mode = expectedTT ? expectedTT->getElemMode(i)
+                                     : Sema::literalElementMode(modes, i);
     // A place's cell is the element as it is a variable's initializer
     // (givesCell): `(move c, 1)` holds `c`'s cell, and `(c, 1)` would copy
     // it.
     S.WantAtomicHandle = Sema::givesCell(want, elem);
+    S.LiteralModes = Sema::literalElementModes(modes, i);
     auto *ty = visitExpecting(elem, want, soft);
+    S.LiteralModes = nullptr;
     S.WantAtomicHandle = false;
+    // (A borrow is of the value: a cell's is a parameter's or a local's.)
+    if (!expectedTT && ty && ast::isa<ast::AtomicType>(ty))
+      mode = ast::ParamMode::Value;
     if (!ty) {
       ok = false;
       continue;
@@ -5690,7 +6012,15 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
       q = expectedTT->getElemQual(i);
     else
       q = own;
-    if (!S.checkQualifiedFlow(q, elem, "an element of the tuple",
+    // A borrowed element names its value where it is: nothing moves in or
+    // is copied, and a `view` may be viewed again.  One with borrowed
+    // elements of its own is passed on as it is, as a local of it is.
+    const bool borrowed = mode != ast::ParamMode::Value;
+    const bool passed = borrowed || ast::holdsBorrow(ty);
+    if (passed && !borrowed && !S.checkPassedOn(elem))
+      ok = false;
+    if (!passed &&
+        !S.checkQualifiedFlow(q, elem, "an element of the tuple",
                               elem->getLocation(), /*implicitMove=*/false,
                               /*materialize=*/true, /*stored=*/true))
       ok = false;
@@ -5701,14 +6031,21 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
       continue;
     }
     // The tuple holds it: a `view` that shares what it holds is not one.
-    if (!S.checkViewNotStored(elem, ty))
+    if (!passed && !S.checkViewNotStored(elem, ty))
       ok = false;
-    elemTys.push_back(ty);
+    if (mode == ast::ParamMode::Inout &&
+        !S.checkEditElement(elem, want ? want : ty, i, expectedTT))
+      ok = false;
+    // A borrowed element's type is the slot's, which its value converts
+    // into (checkAssignable, on the whole tuple).
+    elemTys.push_back(borrowed && S.isAssignable(want, ty) ? want : ty);
     elemQuals.push_back(q);
+    elemModes.push_back(mode);
   }
   if (!ok)
     return nullptr;
-  auto *tt = S.Ctx.getTupleType(std::move(elemTys), std::move(elemQuals));
+  auto *tt = S.Ctx.getTupleType(std::move(elemTys), std::move(elemQuals),
+                                std::move(elemModes));
   node->setResolvedType(tt);
   return tt;
 }
@@ -5789,6 +6126,7 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
     TypeContext what("destructuring target '" + target.getName() + "'");
     what.setFunction(enclosingFunction());
     ResolvingWeakDecl = target.Weak;
+    BorrowsAllowed = true; // a local's
     const SlotType decl = resolveSlot(target.DeclType, target.Loc, what);
     ResolvingWeakDecl = false;
     return decl;
@@ -5874,11 +6212,56 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
   node->getValue()->setResolvedType(tt);
 
   // Each element is stored in its target: a move-only one moves (#369).
+  // A tuple with borrowed elements (docs/language/10-tuples.md, "Borrowed
+  // elements") gives up nothing: each target is checked on its own
+  // (borrowedTarget).
+  const bool borrows = ast::holdsBorrow(tt);
   bool ok = true;
-  for (size_t i = 0; i < tt->getArity() && ok; ++i)
+  for (size_t i = 0; i < tt->getArity() && ok && !borrows; ++i)
     ok = checkViewNotStored(node->getValue(), tt->getElementType(i));
-  if (ok && !checkCopyRule(node->getValue(), node->getValue()->getLocation()))
+  if (ok && !borrows &&
+      !checkCopyRule(node->getValue(), node->getValue()->getLocation()))
     return bindTargetsAfterError();
+  // Element @p i of a tuple with borrowed elements into target @p name, a
+  // new bare name (@p fresh) or any other: a new name takes a borrowed
+  // element as a borrow of its mode, and one with borrowed elements of its
+  // own as it is; anything else is copied out, so it is Copyable.
+  auto borrowedTarget = [&](size_t i, const std::string &name, bool fresh,
+                            ast::SourceLocation loc) {
+    const ast::ParamMode mode = tt->getElemMode(i);
+    ast::Type *elemTy = tt->getElementType(i);
+    if (fresh && mode != ast::ParamMode::Value)
+      return true;
+    if (fresh && ast::holdsBorrow(elemTy)) {
+      const std::string own = movesWithBorrows(elemTy);
+      if (own.empty())
+        return true;
+      error(loc, "cannot pass on element " + std::to_string(i) + " of '" +
+                     typeName(tt) + "' to '" + name + "': '" +
+                     typeName(elemTy) + "' holds " + own +
+                     " of its own, which is not Copyable; an array or a "
+                     "tuple with borrowed elements is copied when passed on, "
+                     "and never moves");
+      return false;
+    }
+    std::string part;
+    if (isCopyable(elemTy, &part))
+      return true;
+    const std::string what =
+        "element " + std::to_string(i) + " of '" + typeName(tt) + "'";
+    if (mode != ast::ParamMode::Value)
+      error(loc, "cannot copy " + what + " into '" + name + "': it is an '" +
+                     ast::paramModeName(mode) + "' element, and '" +
+                     typeName(elemTy) +
+                     "' is not Copyable; a new name borrows it ('" + name +
+                     ", ... = ...;' with '" + name + "' not declared)");
+    else
+      error(loc, "cannot copy " + what + " into '" + name + "': '" +
+                     typeName(elemTy) +
+                     "' is not Copyable, and a tuple with "
+                     "borrowed elements gives up nothing (it never moves)");
+    return false;
+  };
   // Element @p i's form (#368) into a target held as @p want: as it is,
   // or a unique reference into a `shared` one (the tuple is a temporary or
   // moved, under the copy rule); else the error, and false.  A result whose
@@ -6005,6 +6388,8 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
         continue;
       }
       if (target.Weak) {
+        if (borrows && !borrowedTarget(i, name, /*fresh=*/false, target.Loc))
+          ok = false;
         if (!declareWeakTarget(i, target))
           ok = false;
         continue;
@@ -6033,6 +6418,11 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
         continue;
       }
       CurrentScope->declare(name, declTy, declQual);
+      // One with borrowed elements is a new local of them; any other
+      // target copies its element out.
+      if (borrows &&
+          !borrowedTarget(i, name, ast::holdsBorrow(declTy), target.Loc))
+        ok = false;
       if (!elementFlows(i, declQual, name, target.Loc))
         ok = false;
       continue;
@@ -6047,8 +6437,20 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
         q = {};
       else
         q.FromArgument = isArgumentForm(q, elemTy); // a type argument's
+      if (borrows && !borrowedTarget(i, name, /*fresh=*/true, target.Loc))
+        ok = false;
       CurrentScope->set(name, elemTy, q);
+      // A borrowed element's new name is a local borrow of its mode, of
+      // what the element names (visitStatements starts it).
+      if (borrows && tt->getElemMode(i) == ast::ParamMode::View)
+        CurrentScope->Kinds[name] = VarKind::ViewLocal;
+      else if (borrows && tt->getElemMode(i) == ast::ParamMode::Inout)
+        CurrentScope->Kinds[name] = VarKind::Inout;
       noteDestructured(name, node->getValue(), i);
+      continue;
+    }
+    if (borrows && !borrowedTarget(i, name, /*fresh=*/false, target.Loc)) {
+      ok = false;
       continue;
     }
     if (!checkReassignable(name, target.Loc)) {
@@ -7005,6 +7407,14 @@ bool Sema::checkReassignable(const std::string &name, ast::SourceLocation loc) {
                    "[i] = ...')");
     return false;
   }
+  // Its borrowed elements name what its initializer gave, for as long as it
+  // lives (docs/language/09-arrays.md, "Borrowed elements").
+  if (ast::Type *t = CurrentScope->lookup(name); t && ast::holdsBorrow(t)) {
+    error(loc, "cannot assign to '" + name + "': it has type '" + typeName(t) +
+                   "', whose borrowed elements name what its initializer "
+                   "gave, for as long as it lives");
+    return false;
+  }
   switch (varKind(name)) {
   case VarKind::Let:
     error(loc,
@@ -7133,8 +7543,11 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
   // The variable is still declared after this error.  A `weak` local may
   // take a `view`: it owns nothing (a `weak` local of a `view` reads as
   // `view`s; a cursor walking a borrowed chain is the usual one).
+  // One with borrowed elements is passed on as it is (a reassignment is
+  // refused below).
   const bool viewOk = varKind(varName) == VarKind::WeakView ||
                       varKind(varName) == VarKind::Weak ||
+                      ast::holdsBorrow(valTy) ||
                       checkViewNotStored(node->getValue(), valTy);
 
   // Look up the variable in all enclosing scopes.
@@ -7166,6 +7579,10 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
     CurrentScope->set(varName, valTy, q);
     noteWritten(varName, nullptr, node->getValue());
     DeclLoopDepth[varKey(CurrentScope, varName)] = LoopDepth;
+    // One with borrowed elements moves or copies nothing in: it borrows
+    // what its value names (visitStatements), as a declared one does.
+    if (ast::holdsBorrow(valTy))
+      return checkPassedOn(node->getValue()) && viewOk;
     if (!checkQualifiedFlow(q, node->getValue(), "variable '" + varName + "'",
                             node->getLocation(), /*implicitMove=*/false,
                             /*materialize=*/true, /*stored=*/true))
@@ -7904,6 +8321,7 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
       return false;
     }
     SliceAllowed = p.Mode != ast::ParamMode::Value; // or a slice
+    BorrowsAllowed = true;
     allowFuture(p.Mode);
     TypeContext what("parameter '" + p.getName() + "'");
     what.setFunction(node);
@@ -8172,6 +8590,7 @@ bool Sema::visitFuncDecl(ast::FuncDecl *node) {
 
   std::vector<ast::Type *> paramTypes;
   for (auto &p : node->getParams()) {
+    BorrowsAllowed = true; // as declareFunctionSignature resolved it
     paramTypes.push_back(resolveType(p.ParamType, node->getLocation(),
                                      "parameter '" + p.getName() + "'"));
   }
@@ -8584,6 +9003,7 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     // and a length may be `_` where an initializer gives it
     InferredLengthAllowed = node->getInitExpr() != nullptr;
     allowFuture(node->getMode());
+    BorrowsAllowed = true; // a local's (visitVarDecl checks which)
     ResolvingWeakDecl = node->isWeak();
     TypeContext what("variable '" + node->getName() + "'");
     what.setFunction(enclosingFunction());
@@ -8703,7 +9123,10 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     // no reference of its own (a weak reference is not a copy of the
     // view).  What it reads is the view's object, so its reads are `view`s
     // too (VarKind::WeakView).
-    if (node->getMode() == ast::ParamMode::Value && !node->isWeak())
+    // One with borrowed elements stores no view: it borrows what the view
+    // names too (checkPassedOn, below).
+    if (node->getMode() == ast::ParamMode::Value && !node->isWeak() &&
+        !ast::holdsBorrow(declTy ? declTy : initTy))
       viewOk = checkViewNotStored(node->getInitExpr(), initTy);
     else if (node->isWeak())
       weakOfView =
@@ -8751,6 +9174,21 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     error(node->getLocation(),
           "variable '" + node->getName() +
               "' has no type annotation and no initializer");
+    declarePoisoned(CurrentScope, node->getName());
+    return false;
+  }
+
+  // An array or a tuple with borrowed elements (docs/language/09-arrays.md,
+  // "Borrowed elements") borrows what its initializer names, as a local
+  // borrow does: it is never `let`, and moves or copies nothing in
+  // (checkQualifiedFlow is not asked).  (Its initializer is always there: a
+  // local without one is a `weak` one, of a class.)
+  const bool holdsBorrows = ast::holdsBorrow(declTy);
+  if (holdsBorrows && node->isLet()) {
+    error(node->getLocation(),
+          "variable '" + node->getName() + "' has type '" + typeName(declTy) +
+              "', whose borrowed elements name what its initializer gives: "
+              "it cannot be 'let' (nothing assigns it anyway)");
     declarePoisoned(CurrentScope, node->getName());
     return false;
   }
@@ -8818,8 +9256,10 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     declarePoisoned(CurrentScope, node->getName());
     return false;
   }
+  if (holdsBorrows && !checkPassedOn(node->getInitExpr()))
+    viewOk = false;
   if (node->getInitExpr() && node->getMode() == ast::ParamMode::Value &&
-      !node->isWeak() &&
+      !node->isWeak() && !holdsBorrows &&
       !checkQualifiedFlow(qual, node->getInitExpr(),
                           "variable '" + node->getName() + "'",
                           node->getLocation(), /*implicitMove=*/false,
@@ -9018,7 +9458,10 @@ bool Sema::visitMemberAssignStmt(ast::MemberAssignStmt *node) {
     const size_t index = std::stoul(node->getFieldName());
     ast::Type *elemTy =
         index < tt->getArity() ? tt->getElementType(index) : nullptr;
-    if (!elemTy || !ast::isa<ast::AtomicType>(elemTy)) {
+    // So is an `edit` element: it names a place, which the assignment
+    // writes (docs/language/09-arrays.md, "Borrowed elements").
+    if (!elemTy || (!ast::isa<ast::AtomicType>(elemTy) &&
+                    tt->getElemMode(index) != ast::ParamMode::Inout)) {
       error(node->getLocation(),
             "cannot assign to element '." + node->getFieldName() +
                 "' of type '" + typeName(recvTy) +
@@ -9058,7 +9501,14 @@ bool Sema::visitMemberAssignStmt(ast::MemberAssignStmt *node) {
   // (an immutable or a frozen object's cells are usable).
   if (auto *at = ast::dyn_cast<ast::AtomicType>(fieldTy))
     return checkAtomicMemberAssign(node, at);
-  if (ast::isa<ast::StructType>(recvTy)
+  // (A tuple's `edit` element writes its place, as a struct's field is
+  // written: by the iterations of a `parallel for` at their own only.)
+  const auto *recvTT = ast::dyn_cast<ast::TupleType>(recvTy);
+  const bool editElement =
+      recvTT && !ast::isa<ast::StructType>(recvTy) &&
+      recvTT->getElemMode(std::stoul(node->getFieldName())) ==
+          ast::ParamMode::Inout;
+  if (ast::isa<ast::StructType>(recvTy) || editElement
           ? !checkParallelWrite(node->getReceiver(), nullptr, "written",
                                 node->getLocation(), &node->getFieldName(),
                                 fieldTy)
@@ -9073,7 +9523,9 @@ bool Sema::visitMemberAssignStmt(ast::MemberAssignStmt *node) {
           node->getReceiver(),
           path ? "cannot assign to '" + placeText(node->getReceiver()) + "." +
                      node->getFieldName() + "'"
-               : "cannot assign to its field '" + node->getFieldName() + "'",
+          : editElement
+              ? "cannot assign to its element '." + node->getFieldName() + "'"
+              : "cannot assign to its field '" + node->getFieldName() + "'",
           node->getLocation(),
           placeText(node->getReceiver()) + "." + node->getFieldName()))
     return false;
@@ -9163,6 +9615,15 @@ bool Sema::visitSubscriptAssignStmt(ast::SubscriptAssignStmt *node) {
   if (!checkChangeable(node->getArray(), "cannot assign to its elements",
                        node->getLocation()))
     return false;
+  // A `view` element only reads what it names (docs/language/09-arrays.md,
+  // "Borrowed elements").
+  if ((fixed ? fixed->getElemMode() : slice->getElemMode()) ==
+      ast::ParamMode::View) {
+    error(node->getLocation(), "'" + placeText(node->getArray()) +
+                                   "' has 'view' elements; cannot assign to "
+                                   "them");
+    return false;
+  }
   ast::Type *elemTy = fixed ? fixed->getElementType() : slice->getElementType();
   // As for a field: the copy of the target is not checked again.
   if (ast::Expr *operand = compoundOperand(node); operand && targetFailed) {

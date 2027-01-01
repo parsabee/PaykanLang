@@ -34,6 +34,7 @@ add_executable(parser_tests
     Parser/TupleTests.cpp
     Parser/GrammarEdgeTests.cpp
     Parser/ParamModeTests.cpp
+    Parser/BorrowElementTests.cpp
     Parser/LetTests.cpp
     Parser/WeakTests.cpp
     Parser/ImplTests.cpp
@@ -99,6 +100,7 @@ add_executable(sema_tests
     Sema/PoisonTests.cpp
     Sema/InterfaceConversionTests.cpp
     Sema/ParamModeTests.cpp
+    Sema/BorrowElementTests.cpp
     Sema/LetTests.cpp
     Sema/WeakTests.cpp
     Sema/ViewFnTests.cpp
@@ -193,6 +195,7 @@ add_executable(codegen_tests
     CodeGen/RuntimeNameTests.cpp
     CodeGen/HarnessTests.cpp
     CodeGen/ParamModeTests.cpp
+    CodeGen/BorrowElementTests.cpp
     CodeGen/LetTests.cpp
     CodeGen/WeakTests.cpp
     CodeGen/QualifiedPartTests.cpp

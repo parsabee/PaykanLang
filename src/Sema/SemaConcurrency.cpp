@@ -1301,6 +1301,14 @@ bool Sema::isCloneableWalk(ast::Type *ty, std::string *why) {
       *why = no;
     return false;
   }
+  // A clone of an array or a tuple with borrowed elements would be one too,
+  // which nothing returns: its elements are copied out instead.
+  if (ty && ast::holdsBorrow(ty)) {
+    if (why && why->empty())
+      *why = "an array or a tuple with borrowed elements is not Cloneable: "
+             "copy its elements out";
+    return false;
+  }
   // Every Copyable type is Cloneable: its clone is the copy (one already
   // reported, with no type, too).
   if (!ty || isCopyable(ty) || ty == Ctx.getStrTy())
@@ -1878,6 +1886,12 @@ bool Sema::checkAsyncModes(const ast::FuncDecl *fn) {
       error(p.Loc, "parameter '" + p.getName() + "' of 'async fn' '" + name +
                        "' cannot be '" + ast::paramModeName(p.Mode) +
                        "': a task outlives the call that starts it");
+      return false;
+    } else if (p.ParamType && ast::holdsBorrow(p.ParamType)) {
+      error(p.Loc, "parameter '" + p.getName() + "' of 'async fn' '" + name +
+                       "' has type '" + typeName(p.ParamType) +
+                       "', whose borrowed elements name what its caller "
+                       "holds: a task outlives the call that starts it");
       return false;
     }
   return true;
@@ -2947,6 +2961,24 @@ ast::Type *Sema::checkMove(ast::UnaryExpr *node) {
     return nullptr;
   if (!id) {
     ast::Expr *operand = node->getOperand();
+    // A borrowed element names what another owns (docs/language/09-arrays.md,
+    // "Borrowed elements"); its array's or tuple's type says so.
+    const ast::Identifier *root = placeRoot(operand);
+    ast::Type *rootTy =
+        root && CurrentScope ? CurrentScope->lookup(root->getName()) : nullptr;
+    if (rootTy && ast::holdsBorrow(rootTy) &&
+        (ast::isa<ast::SubscriptExpr>(operand) ||
+         ast::isa<ast::TupleIndexExpr>(operand)) &&
+        resolveExprType(operand))
+      if (const ast::Expr *el = borrowedElementOf(operand)) {
+        error(node->getLocation(),
+              "cannot move '" + placeText(operand) + "': '" + placeText(el) +
+                  "' is " +
+                  (elementModeOf(el) == ast::ParamMode::View ? "a 'view'"
+                                                             : "an 'edit'") +
+                  " element, and what it names stays with its owner");
+        return nullptr;
+      }
     if (ast::isa<ast::SubscriptExpr>(operand)) {
       error(node->getLocation(),
             "cannot move '" + placeText(operand) +
@@ -2999,6 +3031,15 @@ ast::Type *Sema::checkMove(ast::UnaryExpr *node) {
   ast::Type *ty = resolveExprType(id); // live, not moved, not lent edit
   if (!ty)
     return nullptr;
+  // Its borrowed elements name what others own: they go where it goes,
+  // passed on or copied, never moved.
+  if (ast::holdsBorrow(ty)) {
+    error(node->getLocation(),
+          "cannot move '" + name + "': it has type '" + typeName(ty) +
+              "', whose borrowed elements name what others own; pass it on "
+              "as it is");
+    return nullptr;
+  }
   // A move is a write: not while a `view` local reads the variable.
   if (std::string why = viewedBy(name); !why.empty()) {
     error(node->getLocation(), why + "; it cannot be moved");
@@ -3649,7 +3690,9 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
         CurrentScope->findOwner(id->getName()))
       MovedVars[varKey(id->getName())] =
           MovedState{src->getLocation(), false, "its use as a value"};
-  if (!ty || !sharesStorage(ty) || ast::isa<ast::PoisonType>(ty))
+  // (What an `edit` element names is copied under the copy rule.)
+  if (!ty || (!sharesStorage(ty) && !ast::holdsEditElement(ty)) ||
+      ast::isa<ast::PoisonType>(ty))
     return true; // a value is copied
   if (ast::isa<ast::NoneLiteral>(src))
     return true;
@@ -3797,6 +3840,55 @@ bool Sema::isCopyPlace(const ast::Expr *e) {
   }
 }
 
+std::string Sema::movesWithBorrows(ast::Type *ty) {
+  if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty)) {
+    if (ft->getElemMode() != ast::ParamMode::Value)
+      return "";
+    ast::Type *elem = ft->getElementType();
+    if (ast::holdsBorrow(elem))
+      return movesWithBorrows(elem);
+    return isCopyablePart(elem, ft->getElemQual())
+               ? ""
+               : "elements ('" + typeName(elem) + "')";
+  }
+  if (auto *tt = ast::dyn_cast<ast::TupleType>(ty);
+      tt && !ast::isa<ast::StructType>(ty))
+    for (size_t i = 0; i < tt->getArity(); ++i) {
+      if (tt->getElemMode(i) != ast::ParamMode::Value)
+        continue;
+      ast::Type *elem = tt->getElementType(i);
+      if (ast::holdsBorrow(elem)) {
+        if (std::string own = movesWithBorrows(elem); !own.empty())
+          return own;
+      } else if (!isCopyablePart(elem, tt->getElemQual(i))) {
+        return "element '." + std::to_string(i) + "' ('" + typeName(elem) +
+               "')";
+      }
+    }
+  return "";
+}
+
+bool Sema::checkPassedOn(ast::Expr *src) {
+  if (auto *te = src ? ast::dyn_cast<ast::TernaryExpr>(src) : nullptr) {
+    bool ok = true;
+    for (ast::Expr *b : conditionalBranches(te))
+      ok = checkPassedOn(b) && ok;
+    return ok;
+  }
+  ast::Type *ty = src ? src->getResolvedType() : nullptr;
+  if (!ty || !ast::holdsBorrow(ty) || !isCopyPlace(src))
+    return true;
+  const std::string own = movesWithBorrows(ty);
+  if (own.empty())
+    return true;
+  error(src->getLocation(),
+        "cannot pass on '" + placeText(src) + "': '" + typeName(ty) +
+            "' holds " + own +
+            " of its own, which is not Copyable; an array or a tuple with "
+            "borrowed elements is copied when passed on, and never moves");
+  return false;
+}
+
 bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
                          bool implicitMove) {
   if (auto *te = src ? ast::dyn_cast<ast::TernaryExpr>(src) : nullptr) {
@@ -3807,8 +3899,10 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
     return ok;
   }
   ast::Type *ty = src ? src->getResolvedType() : nullptr;
-  if (!ty || !sharesStorage(ty) || ast::isa<ast::PoisonType>(ty) ||
-      ast::isa<ast::NoneLiteral>(src))
+  // (An `edit` element holds its place's address, which a copy of the
+  // value reads: what it copies is the place's value.)
+  if (!ty || (!sharesStorage(ty) && !ast::holdsEditElement(ty)) ||
+      ast::isa<ast::PoisonType>(ty) || ast::isa<ast::NoneLiteral>(src))
     return true;
   const ast::Expr *inner = src;
   bool moved = implicitMove && isOwnedBinder(src);
@@ -3861,7 +3955,14 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
   // Copyable.  A borrow, or a part reached through one, is the borrow
   // check's (checkViewNotStored, the parameter checks): it says where a
   // `view` may go, before this rule would.
-  if (const ast::Identifier *root = placeRoot(inner)) {
+  // A `view` element is one too (docs/language/09-arrays.md).  An array or
+  // a tuple with borrowed elements reaches here only on its way into a slot
+  // that owns its elements (one that holds borrows takes it as it is): it
+  // copies out when Copyable, whatever it is read through.
+  if (borrowedElementOf(inner, ast::ParamMode::View))
+    return true;
+  if (const ast::Identifier *root = placeRoot(inner);
+      root && !ast::holdsBorrow(ty)) {
     const VarKind rk = varKind(root->getName());
     if (rk == VarKind::View || rk == VarKind::ViewLocal ||
         rk == VarKind::ViewBinding || rk == VarKind::WeakView)
@@ -3917,6 +4018,13 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
       ast::isRefType(ty) && !cell
           ? qualifiedName(ast::Qualifier{ast::QualForm::Shared, true}, ty)
           : std::string();
+  if (ast::holdsBorrow(ty)) {
+    // What borrowed elements name stays with its owner: it is copied out
+    // when Copyable, never moved.
+    error(loc, msg + "; an array or a tuple with borrowed elements copies out "
+                     "only when they are Copyable, and never moves");
+    return false;
+  }
   if (id && id->getName() == names::kSelf)
     // (Only an object has a `shared fn`.)
     msg += "; a method borrows its receiver" +

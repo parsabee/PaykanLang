@@ -40,11 +40,53 @@ const ast::Identifier *Sema::placeRoot(const ast::Expr *e) {
   return ast::dyn_cast<ast::Identifier>(placeBase(e));
 }
 
+ast::ParamMode Sema::elementModeOf(const ast::Expr *e) {
+  if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(e)) {
+    const ast::Type *t =
+        const_cast<ast::Expr *>(se->getArray())->getResolvedType();
+    if (const auto *ft = t ? ast::dyn_cast<ast::FixedArrayType>(t) : nullptr)
+      return ft->getElemMode();
+    if (const auto *st = t ? ast::dyn_cast<ast::SliceType>(t) : nullptr)
+      return st->getElemMode();
+  } else if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(e)) {
+    const ast::Type *t =
+        const_cast<ast::Expr *>(ti->getTuple())->getResolvedType();
+    if (const auto *tt = t ? ast::dyn_cast<ast::TupleType>(t) : nullptr;
+        tt && !ast::isa<ast::StructType>(tt) && ti->getIndex() < tt->getArity())
+      return tt->getElemMode(ti->getIndex());
+  }
+  return ast::ParamMode::Value;
+}
+
+const ast::Expr *Sema::borrowedElementOf(const ast::Expr *e,
+                                         ast::ParamMode mode) {
+  const ast::Expr *found = nullptr;
+  for (const ast::Expr *p = e;;) {
+    const ast::ParamMode m = elementModeOf(p);
+    if (m != ast::ParamMode::Value &&
+        (mode == ast::ParamMode::Value || m == mode))
+      found = p; // the one nearest the root wins
+    if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(p))
+      p = ma->getReceiver();
+    else if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(p))
+      p = se->getArray();
+    else if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(p))
+      p = ti->getTuple();
+    else
+      return found;
+  }
+}
+
 std::string Sema::frozenPlace(const ast::Expr *e, bool borrows, bool copy,
                               std::string_view written) {
   if (const BorrowResult *r = borrowResultOf(e))
     if (r->Mode == ast::ParamMode::View)
       return "the result of '" + r->Callee + "' is a 'view'";
+  // A `view` element, or a part of one (docs/language/09-arrays.md,
+  // "Borrowed elements"): read-only, and never stored, as a `view`
+  // parameter is.
+  if (const ast::Expr *el = borrowedElementOf(e, ast::ParamMode::View))
+    return "'" + placeText(el) + "' is a 'view' element";
   // A field or element of a conditional's object is one of its branches'
   // (`(if c then a else b).n`): it cannot change where either branch's
   // could not.  Past an object on the way to the conditional, what changes
@@ -348,6 +390,10 @@ bool Sema::checkViewArgs(const ast::ParamModes &modes,
     // it was read from, as assigning it copies it.  The place is still
     // looked at: part of `self` passed on counts as a possible change of
     // `self` for the 'never changes self' warning, as before.
+    // One with borrowed elements is passed on as it is, or copied out into
+    // a parameter that owns its elements (the copy rule's).
+    if (ast::holdsBorrow(args[i]->getResolvedType()))
+      continue;
     const bool shares = sharesStorage(args[i]->getResolvedType());
     std::string msg = viewOf(args[i], shares);
     if (msg.empty() || !shares ||
@@ -394,7 +440,8 @@ bool Sema::copiesArgumentForm(const ast::Expr *e, ast::Type *ty) {
 }
 
 bool Sema::onOwnedPath(const ast::Expr *e) {
-  if (e->isInoutResult() || borrowResultOf(e))
+  // A borrowed element names what another owns.
+  if (e->isInoutResult() || borrowResultOf(e) || borrowedElementOf(e))
     return false;
   for (const ast::Expr *p = e;;) {
     // A conditional's path is each of its branches'.
@@ -440,7 +487,7 @@ bool Sema::slotIsCallers(const ast::Expr *slot) {
   if (!LambdaStack.empty())
     return false;
   const ast::Identifier *root = placeRoot(slot);
-  if (!root)
+  if (!root || borrowedElementOf(slot))
     return false;
   // Past a handle, what the caller named is the handle's owner, not this
   // value: its own path may be owned while other handles reach this.

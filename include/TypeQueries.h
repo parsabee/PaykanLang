@@ -44,7 +44,8 @@ using TypeAnswers = std::unordered_map<const Type *, TypeAnswer>;
 /// a result's success and errors, a set value's members, the payloads of an
 /// enum's variants (those made so far), and what a qualified type qualifies.
 /// False, adding none, for a type that holds nothing in place (an object is
-/// held by reference, a cell by its handle).
+/// held by reference, a cell by its handle).  An `edit` element holds its
+/// place's address, not the place's value: it adds nothing.
 bool partsHeld(const Type *ty, std::vector<const Type *> &parts);
 
 /// Whether @p root, or any part of it, is what @p decide looks for.

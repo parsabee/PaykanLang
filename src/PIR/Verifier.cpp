@@ -52,6 +52,10 @@ bool isAddressable(Type t) {
 /// The slots local.addr and field.addr take the address of: the addressable
 /// ones and `mem`.
 bool hasAddress(Type t) { return isAddressable(t) || t == Type::Mem; }
+/// The values ptr.load and ptr.store move through an address: the
+/// addressable ones, and an address held in memory (an `edit` element of
+/// an array or a tuple, docs/language/09-arrays.md).
+bool isMemValue(Type t) { return isAddressable(t) || t == Type::Ptr; }
 bool isPointerLike(Type t) {
   return t == Type::Box || t == Type::Obj || t == Type::Ptr;
 }
@@ -1032,9 +1036,9 @@ private:
         if (!arity(in, 1))
           break;
         expect(in.Args[0], Type::Ptr, "address of ptr.load");
-        if (!isAddressable(in.Result.Ty))
+        if (!isMemValue(in.Result.Ty))
           error("ptr.load of " + std::string(typeName(in.Result.Ty)) +
-                " (only i64, f64, bool, char, an optional and box)");
+                " (only i64, f64, bool, char, an optional, box and ptr)");
         result(in, in.Result.Ty);
         break;
       case Opcode::PtrStore: {
@@ -1042,9 +1046,9 @@ private:
           break;
         expect(in.Args[0], Type::Ptr, "address of ptr.store");
         Type t = typeOf(in.Args[1]);
-        if (t != Type::Void && !isAddressable(t))
+        if (t != Type::Void && !isMemValue(t))
           error("ptr.store of " + std::string(typeName(t)) +
-                " (only i64, f64, bool, char, an optional and box)");
+                " (only i64, f64, bool, char, an optional, box and ptr)");
         result(in, Type::Void);
         break;
       }

@@ -1174,6 +1174,7 @@ ast::MethodDecl *Sema::resolveMethodDecl(ast::FuncDecl *method,
                          "a parameter name"))
       return nullptr;
     SliceAllowed = p.Mode != ast::ParamMode::Value; // or a slice
+    BorrowsAllowed = true;
     allowFuture(p.Mode);
     TypeContext what({"parameter '", p.getName(), "' of method '",
                       method->getName(), "' in '", className, "'"});
@@ -2565,6 +2566,7 @@ bool Sema::checkMethodBody(ast::FuncDecl *method, ast::Type *owner) {
     // (The parameter's form is recorded on it, p.Qual.)  Poisoned if it
     // does not resolve: a type with an erroneous signature has its bodies
     // skipped.
+    BorrowsAllowed = true; // as declareMethod resolved it
     auto *pty = resolveSlot(p.ParamType, method->getLocation(),
                             "parameter '" + p.getName() + "'")
                     .Ty;
@@ -4914,14 +4916,16 @@ ast::Type *Sema::joinPartForms(ast::Type *a, ast::Type *b, bool values) {
       ast::Type *elem =
           joinPartForms(fa->getElementType(), fb->getElementType(), values);
       ast::Qualifier q;
-      if (!elem || !join(fa->getElemQual(), fb->getElemQual(), q))
+      if (!elem || fa->getElemMode() != fb->getElemMode() ||
+          !join(fa->getElemQual(), fb->getElemQual(), q))
         return nullptr;
-      return Ctx.getFixedArrayType(elem, fa->getLength(), q);
+      return Ctx.getFixedArrayType(elem, fa->getLength(), q, fa->getElemMode());
     }
   auto *ta = ast::dyn_cast<ast::TupleType>(a);
   auto *tb = ast::dyn_cast<ast::TupleType>(b);
   if (!ta || !tb || ast::isa<ast::StructType>(ta) ||
-      ast::isa<ast::StructType>(tb) || ta->getArity() != tb->getArity())
+      ast::isa<ast::StructType>(tb) || ta->getArity() != tb->getArity() ||
+      ta->getElemModes() != tb->getElemModes())
     return nullptr;
   std::vector<ast::Type *> elems;
   std::vector<ast::Qualifier> quals;
@@ -4934,7 +4938,8 @@ ast::Type *Sema::joinPartForms(ast::Type *a, ast::Type *b, bool values) {
     elems.push_back(e);
     quals.push_back(q);
   }
-  return Ctx.getTupleType(std::move(elems), std::move(quals));
+  return Ctx.getTupleType(std::move(elems), std::move(quals),
+                          ta->getElemModes());
 }
 
 bool Sema::isLiteralOfNumbers(const ast::Expr *e) {
@@ -5023,8 +5028,8 @@ ast::Type *Sema::literalPartsRetyped(ast::Expr *e) {
     }
     if (!changed)
       return ft;
-    ast::FixedArrayType *retyped =
-        Ctx.getFixedArrayType(common, ft->getLength(), ft->getElemQual());
+    ast::FixedArrayType *retyped = Ctx.getFixedArrayType(
+        common, ft->getLength(), ft->getElemQual(), ft->getElemMode());
     e->setResolvedType(retyped);
     return retyped;
   }
@@ -5041,8 +5046,8 @@ ast::Type *Sema::literalPartsRetyped(ast::Expr *e) {
         elems[j] = t;
   if (elems == tt->getElementTypes())
     return tt;
-  ast::TupleType *retyped =
-      Ctx.getTupleType(std::move(elems), tt->getElemQuals());
+  ast::TupleType *retyped = Ctx.getTupleType(
+      std::move(elems), tt->getElemQuals(), tt->getElemModes());
   e->setResolvedType(retyped);
   return retyped;
 }

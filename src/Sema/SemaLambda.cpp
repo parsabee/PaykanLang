@@ -126,6 +126,9 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
     case VarKind::Weak:
       break;
     }
+    if (why.empty() && ty && ast::holdsBorrow(ty))
+      why = "'" + name + "' has type '" + typeName(ty) +
+            "', whose elements are borrows";
     if (!why.empty()) {
       error(loc, why + "; a function cannot capture a borrow (it may "
                        "outlive the call that holds it)");
@@ -138,14 +141,14 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
       if (b.Root != name || b.RootScope != owner)
         continue;
       if (b.Inout) {
-        error(loc, "'" + name + "' is borrowed by 'edit' local '" + b.By +
-                       "' until '" + b.By +
+        error(loc, "'" + name + "' is borrowed by " + borrowHolder(b) +
+                       " until '" + b.By +
                        "' is last used; a function cannot capture it");
         return false;
       }
       if (sharesStorage(ty)) {
-        error(loc, "'" + name + "' is viewed by 'view' local '" + b.By +
-                       "' until '" + b.By +
+        error(loc, "'" + name + "' is viewed by " + borrowHolder(b) +
+                       " until '" + b.By +
                        "' is last used; a function cannot capture it (it "
                        "could change it through its copy)");
         return false;
@@ -263,6 +266,7 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
   bool ok = true;
   for (ast::Param &p : node->getMutableParams()) {
     SliceAllowed = p.Mode != ast::ParamMode::Value;
+    BorrowsAllowed = true;
     allowFuture(p.Mode);
     TypeContext what("parameter '" + p.getName() + "'");
     what.setFunction(enclosingFunction());
@@ -487,10 +491,12 @@ ast::Type *Sema::checkFunctionValueCall(ast::FunctionType *fnt,
   // form its parameter says.
   for (size_t i = 0; i < args.size(); ++i)
     if (modes.mode(i) == ast::ParamMode::Value &&
-        !checkQualifiedFlow(fnt->getParamQual(i), args[i],
-                            "parameter " + std::to_string(i + 1) + " of '" +
-                                what + "'",
-                            args[i]->getLocation()))
+        (ast::holdsBorrow(fnt->getParamType(i))
+             ? !checkPassedOn(args[i])
+             : !checkQualifiedFlow(fnt->getParamQual(i), args[i],
+                                   "parameter " + std::to_string(i + 1) +
+                                       " of '" + what + "'",
+                                   args[i]->getLocation())))
       ok = false;
   // (A function type's borrow carries no qualifier: getFunctionType.)
   if (ok && !checkBorrowQualifiers(modes, fnt->getParamQuals(), args, what))

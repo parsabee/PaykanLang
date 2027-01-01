@@ -1460,9 +1460,11 @@ private:
     if (e.Text == "array-type") {
       Nested inner(*this, e);
       Type *elem = inner.ok() ? type(f, "the element type") : nullptr;
-      if (!elem || !f.done())
+      // The element's mode follows it, as a parameter's does: `[view Str]`.
+      ParamMode mode = ParamMode::Value;
+      if (!elem || !paramMode(f, mode) || !f.done())
         return nullptr;
-      return Ctx.make<ArrayType>(loc, elem);
+      return Ctx.make<ArrayType>(loc, elem, mode);
     }
     if (e.Text == "fixed-array-type") {
       Type *elem = nullptr;
@@ -1470,7 +1472,8 @@ private:
         Nested inner(*this, e);
         elem = inner.ok() ? type(f, "the element type") : nullptr;
       }
-      if (!elem)
+      ParamMode mode = ParamMode::Value;
+      if (!elem || !paramMode(f, mode))
         return nullptr;
       // `_`: a length the declaration infers (docs/grammar.md).
       int64_t n = 0;
@@ -1490,7 +1493,7 @@ private:
         return fail(e, "a fixed-size array has at least one element: its "
                        "length must be 1 or more"),
                nullptr;
-      return Ctx.make<FixedArrayType>(loc, elem, n);
+      return Ctx.make<FixedArrayType>(loc, elem, n, Qualifier{}, mode);
     }
     // `future T` (`future` alone where the type is inferred), as the parser
     // builds it: it covers the whole type after it, and its own level.
@@ -1591,16 +1594,25 @@ private:
       if (!inner.ok())
         return nullptr;
       std::vector<Type *> elems;
+      std::vector<ParamMode> modes;
+      bool anyMode = false;
       while (!f.atEnd()) {
         Type *t = type(f, "an element type");
-        if (!t)
+        // Each element's mode follows it: `(view Str, int)`.
+        ParamMode mode = ParamMode::Value;
+        if (!t || !paramMode(f, mode))
           return nullptr;
         elems.push_back(t);
+        modes.push_back(mode);
+        anyMode |= mode != ParamMode::Value;
       }
       if (elems.size() < 2)
         return fail(e, "a tuple type needs at least two element types"),
                nullptr;
-      return Ctx.make<TupleType>(loc, std::move(elems));
+      if (!anyMode)
+        modes.clear();
+      return Ctx.make<TupleType>(loc, std::move(elems),
+                                 std::vector<Qualifier>{}, std::move(modes));
     }
     if (e.Text == "fn-type") {
       // The parameters and the result, one level in.

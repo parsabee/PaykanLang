@@ -291,10 +291,13 @@ bool Sema::checkRequirement(const ast::FuncDecl *fn, const StringSet &params,
     const bool slice = p.Mode != ast::ParamMode::Value;
     if (namesParam(p.ParamType, params)) {
       if (!checkBoundArgument(p.ParamType, params, p.Loc, param,
-                              PartKind::Whole, {false, slice}))
+                              PartKind::Whole,
+                              {false, slice, false, ast::ParamMode::Value,
+                               /*Borrows=*/true}))
         return false;
     } else {
       SliceAllowed = slice;
+      BorrowsAllowed = true;
       allowFuture(p.Mode);
       TypeContext ctx(param);
       ctx.setNoTypeParam(); // a requirement is never generic
@@ -353,6 +356,7 @@ bool Sema::resolveRequirement(const ast::FuncDecl *fn, const Subst &subst,
     here.Part = "parameter '" + p.getName() + "' of " + what;
     here.PartLoc = p.Loc;
     SliceAllowed = p.Mode != ast::ParamMode::Value; // as declareMethod's
+    BorrowsAllowed = true;
     allowFuture(p.Mode);
     const SlotType slot =
         resolveValueSlot(cloner.cloneType(p.ParamType),
@@ -597,6 +601,15 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
   // what it finds whatever the parameters are.  A part that names no
   // parameter is resolved as a use resolves it.
   const TypeFlags none{false, false};
+  // The parts of an array or a tuple: borrowed elements where the whole
+  // may hold them (resolveFixedArrayAnnotation and the like).
+  const TypeFlags nested{false, false, false, ast::ParamMode::Value,
+                         flags.Borrows};
+  auto elementMode = [&](ast::ParamMode mode, ast::Type *elem,
+                         const std::string &what) {
+    return checkElementMode(mode, elem, elem, {}, flags, what, ann, context,
+                            loc);
+  };
   // A parameter: what each use gives.
   if (ast::isa<ast::ClassType>(ann))
     return true;
@@ -664,8 +677,10 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
       return false;
     }
     const TypeContext element(context, {" element"});
+    if (!elementMode(st->getElemMode(), st->getElementType(), element.str()))
+      return false;
     return checkBoundArgument(st->getElementType(), params, loc, element,
-                              PartKind::ArrayElement, none);
+                              PartKind::ArrayElement, nested);
   }
   if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ann)) {
     // resolveFixedArrayAnnotation: an array of arrays is one, its innermost
@@ -675,9 +690,12 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     ast::Qualifier held;
     int64_t count = 1;
     bool tooBig = false;
+    const TypeContext element(context, {" element"});
     while (auto *f = ast::dyn_cast<ast::FixedArrayType>(elem)) {
       held = f->getElemQual();
       elem = f->getElementType();
+      if (!elementMode(f->getElemMode(), elem, element.str()))
+        return false;
       // (As fixedElementBytes counts them; `_` is no length yet.)
       if (f->isInferred() || tooBig)
         continue;
@@ -686,9 +704,8 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
       else
         count *= f->getLength();
     }
-    const TypeContext element(context, {" element"});
     if (!checkBoundArgument(Ctx.getQualifiedType(held, elem), params, loc,
-                            element, PartKind::ArrayElement, none))
+                            element, PartKind::ArrayElement, nested))
       return false;
     if (hasInferredLength(ft)) {
       if (flags.Inferred)
@@ -742,7 +759,8 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
       const std::string n = std::to_string(i + 1);
       const TypeContext what(context, {" parameter ", n});
       const ast::ParamMode mode = fnt->getMode(i);
-      const TypeFlags part{false, mode != ast::ParamMode::Value};
+      const TypeFlags part{false, mode != ast::ParamMode::Value, false,
+                           ast::ParamMode::Value, /*Borrows=*/true};
       ast::Type *p =
           Ctx.getQualifiedType(fnt->getParamQual(i), fnt->getParamType(i));
       if (namesParam(p, params)) {
@@ -788,17 +806,20 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     for (size_t i = 0; i < tt->getArity(); ++i) {
       const std::string n = std::to_string(i);
       const TypeContext element(context, {" element ", n});
+      if (!elementMode(tt->getElemMode(i), tt->getElementType(i),
+                       element.str()))
+        return false;
       ast::Type *e =
           Ctx.getQualifiedType(tt->getElemQual(i), tt->getElementType(i));
       if (namesParam(e, params)) {
         if (!checkBoundArgument(e, params, loc, element, PartKind::TupleElement,
-                                none))
+                                nested))
           return false;
         continue;
       }
       ast::Qualifier q;
       ast::Type *t =
-          resolveBoundPart(e, loc, element, PartKind::TupleElement, none, q);
+          resolveBoundPart(e, loc, element, PartKind::TupleElement, nested, q);
       if (!t)
         return false;
       if (t == Ctx.getVoidTy()) {
@@ -875,6 +896,7 @@ ast::Type *Sema::resolveBoundPart(ast::Type *part, ast::SourceLocation loc,
   ast::Type *copy = cloner.cloneType(part);
   InferredLengthAllowed = flags.Inferred;
   SliceAllowed = flags.Slice;
+  BorrowsAllowed = flags.Borrows;
   return resolvePart(copy, loc, context, kind, qual);
 }
 
@@ -1244,6 +1266,9 @@ std::string Sema::notEquatableReason(ast::Type *ty) {
     return "";
   if (std::string no = optOutReason(ty, names::kTraitEquatable); !no.empty())
     return no;
+  if (ast::holdsBorrow(ty))
+    return "an array or a tuple with borrowed elements is not Equatable: "
+           "compare its elements";
   if (!why.empty())
     return "its " + why + ", which is not Equatable";
   return ast::isFunctionValue(ty) ? "a function value is not Equatable"
@@ -1272,6 +1297,10 @@ bool Sema::checkEquatable(const ast::BinaryExpr *node, ast::Type *ty) {
 bool Sema::partsMeet(ast::Type *ty, std::string *why, TextQuery &query,
                      std::string_view trait) {
   const bool text = trait == names::kTraitShowable;
+  // An array or a tuple with borrowed elements is read element by element:
+  // it has neither a text nor an `equals` (notEquatableReason says so).
+  if (ast::holdsBorrow(ty))
+    return false;
   // One that opts out has not the trait, whatever its parts are (its
   // reason is the type's: optOutReason).
   if ((ast::isa<ast::StructType>(ty) || ast::isa<ast::EnumType>(ty)) &&

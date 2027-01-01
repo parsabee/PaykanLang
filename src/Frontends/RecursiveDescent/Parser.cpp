@@ -346,9 +346,10 @@ bool Parser::errorAtCurrent(const std::string &expected) {
   std::string hint;
   if (t.Kind == Tok::KwView || t.Kind == Tok::KwEdit)
     hint = " (" + found +
-           " only marks the type of a parameter or a local: 'fn f(x: " +
+           " only marks the type of a parameter or a local, or an element of "
+           "an array or a tuple: 'fn f(x: " +
            std::string(t.Text) + " int)', 'y: " + std::string(t.Text) +
-           " = x;'" +
+           " = x;', '[" + std::string(t.Text) + " int; 2]'" +
            (t.Kind == Tok::KwView
                 ? "; a 'shared' or 'weak' reference that only reads: 'shared "
                   "view Node'; or a method that does not change 'self': "
@@ -3102,8 +3103,9 @@ MatchArm *Parser::parseMatchArm() {
 // plainAnnotation ::= qualifier? primaryType "?"*
 // primaryType ::= IDENT | modulePath "::" IDENT
 //               | IDENT "<" typeArgList ">" | modulePath "::" IDENT "<"
-//               typeArgList ">" | "(" typeAnnotation ( "," typeAnnotation )+
-//               ")" | "[" typeAnnotation ( ";" ( INT | "_" ) )? "]"
+//               typeArgList ">" | "(" element ( "," element )+ ")"
+//               | "[" element ( ";" ( INT | "_" ) )? "]"
+// element ::= ( "view" | "edit" )? typeAnnotation
 
 bool Parser::parseTypeArgList(std::vector<Type *> &out,
                               std::vector<SourceLocation> *starts) {
@@ -3125,8 +3127,8 @@ Type *Parser::parsePrimaryType() {
     if (!enterNesting())
       return nullptr;
     // `(T1, T2)` is a tuple type and `(T1, T2) -> R` a function type: the
-    // `->` after the `)` decides, so the elements are parsed alike, a
-    // parameter's mode kept until it is known which it is.
+    // `->` after the `)` decides, so the elements are parsed alike, with
+    // their modes: a parameter's, or an element's (`(view Str, int)`).
     std::vector<Type *> elems;
     std::vector<ParamMode> modes;
     SourceLocation firstModeLoc;
@@ -3157,10 +3159,13 @@ Type *Parser::parsePrimaryType() {
         errorAtCurrent("expected a type");
         return nullptr;
       }
-      if (anyMode) {
-        error(firstModeLoc, "a tuple element has no mode: 'view' and 'edit' "
-                            "go on a function type's parameters ('(view Str) "
-                            "-> int')");
+      // One type in parentheses is no tuple, so it has no element to mark.
+      if (anyMode && elems.size() == 1) {
+        error(firstModeLoc,
+              "'" + std::string(paramModeName(modes[0])) +
+                  "' marks a parameter of a function type ('(view Str) -> "
+                  "int') or an element of a tuple ('(view Str, int)'); a "
+                  "type in parentheses has neither");
         return nullptr;
       }
       // `((int) -> int)?`: a function type takes a suffix in parentheses,
@@ -3175,7 +3180,10 @@ Type *Parser::parsePrimaryType() {
         return nullptr;
       if (elems.size() == 1)
         return elems[0];
-      return Ctx.make<TupleType>(span(start), std::move(elems));
+      if (!anyMode)
+        modes.clear();
+      return Ctx.make<TupleType>(span(start), std::move(elems),
+                                 std::vector<Qualifier>{}, std::move(modes));
     }
     consume(); // ')'
     consume(); // '->'
@@ -3199,10 +3207,15 @@ Type *Parser::parsePrimaryType() {
 
   // `[T; n]` is an array of `n` elements, `[T; _]` one whose length its
   // variable's initializer gives, and `[T]` a slice.  The element is any
-  // type, its qualifier included (`[shared view Node; 3]`, `[int ! E; 2]`).
+  // type, its qualifier included (`[shared view Node; 3]`, `[int ! E; 2]`),
+  // and may be borrowed: `[view Str; 2]`, `[edit int]`.
   if (accept(Tok::LBracket)) {
     if (!enterNesting())
       return nullptr;
+    ParamMode elemMode = ParamMode::Value;
+    if (at(Tok::KwView) || at(Tok::KwEdit))
+      elemMode =
+          consume().Kind == Tok::KwView ? ParamMode::View : ParamMode::Inout;
     Type *elem = parseTypeAnnotation();
     if (!elem) {
       leaveNesting();
@@ -3210,7 +3223,7 @@ Type *Parser::parsePrimaryType() {
     }
     if (accept(Tok::RBracket)) {
       leaveNesting();
-      return Ctx.make<ArrayType>(span(start), elem);
+      return Ctx.make<ArrayType>(span(start), elem, elemMode);
     }
     if (!at(Tok::Semi)) {
       leaveNesting();
@@ -3240,7 +3253,8 @@ Type *Parser::parsePrimaryType() {
     return Ctx.make<FixedArrayType>(span(start), elem,
                                     n.Kind == Tok::Int
                                         ? static_cast<int64_t>(n.IntValue)
-                                        : FixedArrayType::kInferredLength);
+                                        : FixedArrayType::kInferredLength,
+                                    Qualifier{}, elemMode);
   }
 
   if (!at(Tok::Ident)) {

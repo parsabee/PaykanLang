@@ -701,7 +701,8 @@ fn @main() -> i64 {
 }
 
 // Scalar and box slots have addresses (an `inout` parameter is the address
-// of the caller's slot), and an address is read and written as one of those.
+// of the caller's slot), and an address is read and written as one of
+// those, or as an address held there.
 TEST(PIRVerifier, ChecksAddressOps) {
   std::string errs = verifyText(R"(module "m"
 class C {
@@ -734,6 +735,8 @@ fn @main() -> i64 {
   ptr.store %u, %x
   %y = ptr.load box, %p
   ptr.store %r, null box
+  %z = ptr.load ptr, %u
+  ptr.store %u, %z
   ret 0
 }
 )");
@@ -751,6 +754,10 @@ fn @main() -> i64 {
   // ptr.load / ptr.store through it is accepted.
   EXPECT_EQ(errs.find("ptr.load of f64"), std::string::npos) << errs;
   EXPECT_EQ(errs.find("ptr.store of f64"), std::string::npos) << errs;
+  // An address is held in memory too (an `edit` element of an array), but
+  // a `ptr` local has none of its own.
+  EXPECT_EQ(errs.find("ptr.load of ptr"), std::string::npos) << errs;
+  EXPECT_EQ(errs.find("ptr.store of ptr"), std::string::npos) << errs;
 
   ParseError err;
   EXPECT_FALSE(parseProgram("module \"m\"\nfn @f(%p: ptr) -> void {\n"

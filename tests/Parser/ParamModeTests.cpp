@@ -81,8 +81,9 @@ TEST(ParamMode, KeywordsOnlyMarkAParameterType) {
     return; // the wording of a syntax error is the frontend's
   EXPECT_NE(parseErrors(cases[0]).find(
                 "error: unexpected 'edit'; expected an expression ('edit' "
-                "only marks the type of a parameter or a local: 'fn f(x: "
-                "edit int)', 'y: edit = x;')"),
+                "only marks the type of a parameter or a local, or an "
+                "element of an array or a tuple: 'fn f(x: edit int)', 'y: "
+                "edit = x;', '[edit int; 2]')"),
             std::string::npos);
   EXPECT_NE(parseErrors(cases[10]).find("error: unexpected 'edit'; expected "
                                         "a type ('edit' only marks the type "
@@ -199,11 +200,12 @@ TEST(ViewFn, MarksAMethod) {
   if (testFrontend() != "recursive-descent")
     return;
   EXPECT_NE(parseErrors("fn main() -> int { return view; }")
-                .find("('view' only marks the type of a parameter or a local: "
-                      "'fn f(x: view int)', 'y: view = x;'; a 'shared' or "
-                      "'weak' reference that only reads: 'shared view Node'; "
-                      "or a method that does not change 'self': 'view fn "
-                      "len()')"),
+                .find("('view' only marks the type of a parameter or a "
+                      "local, or an element of an array or a tuple: 'fn "
+                      "f(x: view int)', 'y: view = x;', '[view int; 2]'; a "
+                      "'shared' or 'weak' reference that only reads: "
+                      "'shared view Node'; or a method that does not change "
+                      "'self': 'view fn len()')"),
             std::string::npos);
 }
 

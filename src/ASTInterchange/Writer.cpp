@@ -339,6 +339,15 @@ private:
 
   // -- Types
 
+  /// An element's mode after its type, `(qual view)`; nothing for a value.
+  void mode(ParamMode m) {
+    if (m == ParamMode::Value)
+      return;
+    open("qual");
+    sym(paramModeName(m));
+    close();
+  }
+
   void optionalType(const Type *t) {
     if (t)
       type(t);
@@ -365,10 +374,12 @@ private:
     } else if (const auto *at = dyn_cast<ArrayType>(t)) {
       open("array-type", at);
       type(at->getElementType());
+      mode(at->getElemMode());
       close();
     } else if (const auto *ft = dyn_cast<FixedArrayType>(t)) {
       open("fixed-array-type", ft);
       type(ft->getElementType());
+      mode(ft->getElemMode());
       if (ft->isInferred())
         OS << " _";
       else
@@ -395,8 +406,10 @@ private:
       close();
     } else if (const auto *tt = dyn_cast<TupleType>(t)) {
       open("tuple-type", tt);
-      for (const Type *e : tt->getElementTypes())
-        type(e);
+      for (size_t i = 0; i < tt->getArity(); ++i) {
+        type(tt->getElementType(i));
+        mode(tt->getElemMode(i));
+      }
       close();
     } else if (const auto *fnt = dyn_cast<FunctionType>(t)) {
       // Each parameter is (param TYPE QUAL?), as a function's without the

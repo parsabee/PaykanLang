@@ -254,13 +254,17 @@ bool ModuleLowering::holdsUnique(const ast::Type *ty) {
                         st->findFieldQualifier(st->getFieldName(i)), parts);
           return ast::PartVerdict::Parts;
         }
+        // A borrowed element is a view's copy (what it names is retained),
+        // never the one owner of what it names.
         if (const auto *tt = ast::dyn_cast<ast::TupleType>(t)) {
           for (size_t i = 0; i < tt->getArity(); ++i)
-            uniqueParts(tt->getElementType(i), tt->getElemQual(i), parts);
+            if (tt->getElemMode(i) == ast::ParamMode::Value)
+              uniqueParts(tt->getElementType(i), tt->getElemQual(i), parts);
           return ast::PartVerdict::Parts;
         }
         if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
-          uniqueParts(ft->getElementType(), ft->getElemQual(), parts);
+          if (ft->getElemMode() == ast::ParamMode::Value)
+            uniqueParts(ft->getElementType(), ft->getElemQual(), parts);
           return ast::PartVerdict::Parts;
         }
         return ast::PartVerdict::No;

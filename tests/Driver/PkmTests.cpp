@@ -2985,6 +2985,96 @@ TEST(Pkm, ParamModesAcrossModules) {
       << manifest.out;
 }
 
+// Borrowed elements keep their modes in another module's signatures, from
+// its source, its cache entry and a prebuilt file: an importer passes its
+// locals and literals as they are, what they name stays borrowed while they
+// are used, and an override must keep the modes.
+TEST(Pkm, BorrowedElementsAcrossModules) {
+  REQUIRE_BACKEND();
+  fs::path dir =
+      fs::temp_directory_path() / ("pkm_elements_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(
+      dir / "base.pkn",
+      "class Names { n: int;\n"
+      "  fn count(ps: view [view Str]) -> int {\n"
+      "    self.n = self.n + ps.len(); return self.n; } }\n"
+      "fn first(ps: [view Str; 2]) -> Str { return ps[0].clone(); }\n"
+      "fn width(t: (view Str, int)) -> int { return t.0.len() + t.1; }\n"
+      "fn rows(g: [[view Str; 2]; 2]) -> int { return g[1][0].len(); }\n");
+  writeFile(dir / "main.pkn", "import ::io; import base;\n"
+                              "fn main() -> int {\n"
+                              "  a = \"ab\";\n"
+                              "  b = \"cde\";\n"
+                              "  ps: [view Str; 2] = [a, b];\n"
+                              "  owned: [Str; 2] = [\"p\", \"qq\"];\n"
+                              "  io::println(base::first(ps));\n"
+                              "  io::println(base::first(owned));\n"
+                              "  io::println(base::width((b, 1)));\n"
+                              "  io::println(base::rows([[a, b], [b, a]]));\n"
+                              "  k = base::Names(0);\n"
+                              "  io::println(k.count(ps));\n"
+                              "  io::println(k.count([\"x\", a, b]));\n"
+                              "  io::println(k.count(owned));\n"
+                              "  io::println(owned[1]);\n"
+                              "  return 0;\n}\n");
+  writeFile(dir / "bad.pkn",
+            "import base;\n"
+            "class M extn base::Names {\n"
+            "  fn count(ps: view [Str]) -> int { return 0; } }\n"
+            "fn main() -> int {\n"
+            "  a = \"ab\";\n"
+            "  ps: [view Str; 2] = [a, a];\n"
+            "  a.concat(\"!\");\n"
+            "  return base::width((ps[0], 1));\n}\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  const char *kExpected = "ab\np\n4\n3\n2\n5\n7\nqq\n";
+  const char *kErrors[] = {
+      "bad.pkn:3:3: error: override of 'Names.count([view Str]) -> int' has "
+      "incompatible signature 'M.count([Str]) -> int'",
+      "bad.pkn:7:3: error: 'a' is viewed by 'ps' until 'ps' is last used; "
+      "'concat' is not a 'view fn'"};
+  auto check = [&](const char *from) {
+    auto bad = paykan("--check-only bad.pkn");
+    EXPECT_NE(bad.exitCode, 0) << from;
+    for (const char *e : kErrors)
+      EXPECT_TRUE(contains(bad.out, e)) << from << ": " << e << "\n" << bad.out;
+  };
+
+  auto src = paykan("--track-heap main.pkn");
+  ASSERT_EQ(src.exitCode, 0) << src.out;
+  EXPECT_TRUE(contains(src.out, kExpected)) << src.out;
+  EXPECT_TRUE(contains(src.out, "live blocks       : 0")) << src.out;
+  check("source");
+  auto cached = paykan("--verbose main.pkn");
+  ASSERT_EQ(cached.exitCode, 0) << cached.out;
+  EXPECT_TRUE(contains(cached.out, "module base: cache .paykan_cache/base.pkm "
+                                   "usable"))
+      << cached.out;
+  EXPECT_TRUE(contains(cached.out, kExpected)) << cached.out;
+  check("cache");
+
+  ASSERT_EQ(paykan("--emit-pkm base.pkn").exitCode, 0);
+  fs::remove(dir / "base.pkn");
+  fs::remove_all(dir / ".paykan_cache");
+  auto pkm = paykan("--track-heap --verbose main.pkn");
+  ASSERT_EQ(pkm.exitCode, 0) << pkm.out;
+  EXPECT_TRUE(contains(pkm.out, "module base: prebuilt base.pkm usable"))
+      << pkm.out;
+  EXPECT_TRUE(contains(pkm.out, kExpected)) << pkm.out;
+  EXPECT_TRUE(contains(pkm.out, "live blocks       : 0")) << pkm.out;
+  check("prebuilt");
+  auto dump = paykan("pkm dump --section=iface base.pkm");
+  for (const char *sig : {"func first([view Str; 2]) -> Str",
+                          "func width((view Str, int)) -> int",
+                          "func rows([[view Str; 2]; 2]) -> int",
+                          "method count(view [view Str]) -> int flags 0x0"})
+    EXPECT_TRUE(contains(dump.out, sig)) << sig << "\n" << dump.out;
+  fs::remove_all(dir);
+}
+
 // A `view fn` keeps its marker in a prebuilt module (flag 0x2): an importer
 // calls it, and an override of it there must be a `view fn` too.
 TEST(Pkm, ViewFnAcrossModules) {

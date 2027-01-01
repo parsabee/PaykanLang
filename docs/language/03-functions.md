@@ -674,10 +674,13 @@ compared with `==`, as the value read too, whether it is a variable's or a field
 - A function value's type carries its parameters' modes (`(edit int) -> void`), so a
   mode is always known where a function is called, by name or through a value
   ([Function types](14-function-types.md)).
+- To an element of an array, a slice or a tuple: `fn bump(xs: [edit int; 2])` takes
+  `bump([a, b])` and changes `a` and `b`, and `fn join(parts: view [view Str])` reads
+  strings without copying them ([Borrowed elements](09-arrays.md#borrowed-elements)).
 
 `view` and `edit` are reserved words. They go where a type goes: a parameter's, a
-[local borrow's](02-basics.md#local-borrows), a `match` arm's or a result's
-([Borrowed results](#borrowed-results)). Written before the name, as in `edit n: int`,
+[local borrow's](02-basics.md#local-borrows), a `match` arm's, a result's
+([Borrowed results](#borrowed-results)) or an element's (`[view Str; 2]`). Written before the name, as in `edit n: int`,
 they are a syntax error that shows the fix: `'edit' goes after the colon, before the
 type: write 'n: edit int'`.
 

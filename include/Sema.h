@@ -464,6 +464,14 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// value read from a place moves only by `move`.
   bool checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
                      bool implicitMove = false);
+  /// An array or a tuple with borrowed elements (@p src) passed on into a
+  /// slot that holds them too (a parameter, a local, an element): copied,
+  /// its borrows and what it owns alike, so what it owns is Copyable when
+  /// it is read from a place (a temporary moves in).
+  bool checkPassedOn(ast::Expr *src);
+  /// The part of @p ty, an array or a tuple with borrowed elements, that it
+  /// owns and that is not Copyable ("element '.1' ('Str')"); "" when none.
+  std::string movesWithBorrows(ast::Type *ty);
   /// What a unique @p src becomes in a slot of form @p dst: a cell or a
   /// frozen object, after the send check of what it holds.
   bool materializeFlow(ast::Qualifier dst, ast::Expr *src,
@@ -1601,6 +1609,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     bool Slice;
     bool Future = false;
     ast::ParamMode FutureMode = ast::ParamMode::Value;
+    bool Borrows = false;
   };
   /// Where the annotation being resolved leaves its qualifier: the part's
   /// frame, or the whole place's (SlotForms).
@@ -1640,7 +1649,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
                                        ast::SourceLocation loc,
                                        const TypeContext &context);
   ast::Type *resolveTupleAnnotation(ast::TupleType *tt, ast::SourceLocation loc,
-                                    const TypeContext &context);
+                                    const TypeContext &context,
+                                    const TypeFlags &flags);
   /// A type argument, resolved: its qualifier (#368) on it, as the
   /// canonical QualifiedType a template's substitution holds.
   ast::Type *resolveTypeArgument(ast::Type *ty, ast::SourceLocation loc,
@@ -1707,6 +1717,20 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// Set around the resolveType of a `view` or `edit` parameter's type:
   /// only there is `[T]` (a slice) a type.
   bool SliceAllowed = false;
+  /// Set around the resolveType of a parameter's type and a local's
+  /// annotation: only there may an array, a slice or a tuple have a `view`
+  /// or `edit` element (docs/language/09-arrays.md, "Borrowed elements"),
+  /// at any depth of arrays and tuples.
+  bool BorrowsAllowed = false;
+  /// The rules of an element's @p mode on its resolved type @p ty, written
+  /// @p written (its qualifier): where the annotation being resolved, whose
+  /// flags are @p flags, allows one; no qualifier; no cell.  @p what names
+  /// the element, @p whole the type it is part of.
+  bool checkElementMode(ast::ParamMode mode, ast::Type *ty,
+                        const ast::Type *written, ast::Qualifier q,
+                        const TypeFlags &flags, const std::string &what,
+                        ast::Type *whole, const TypeContext &context,
+                        ast::SourceLocation loc);
   /// Set around the resolveType of a local's annotation, a parameter's type
   /// and a result's (allowFuture): only there is `future T` a type.
   /// FutureMode is the parameter's mode: a future is taken by value.
@@ -1756,8 +1780,15 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// is not one.
   std::string letValueRoot(const ast::Expr *e);
   /// The tuple element, if any, that holds the struct whose field @p e is
-  /// (through any structs in between): part of a tuple, so immutable.
+  /// (through any structs in between): part of a tuple, so immutable.  An
+  /// `edit` element holds none: it names a place of its own.
   const ast::TupleIndexExpr *tupleElementHolding(const ast::Expr *e);
+  /// Whether @p ti is a tuple's `edit` element (`t.0` of a `(edit int,
+  /// Str)`): a place, the one it names.
+  static bool isEditElement(const ast::TupleIndexExpr *ti);
+  /// What holds @p place when it is an `edit` element (`es[i]`, `t.0`):
+  /// the array, the slice or the tuple; null for any other place.
+  static const ast::Expr *editElementHolder(const ast::Expr *place);
 
   // -- Private members (docs/design/visibility.md; SemaVisibility.cpp)
 
@@ -1860,8 +1891,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// evaluated once and copied, and any other is evaluated for each element
   /// (marked on @p node), so it is no place to copy from and moves nothing:
   /// a variable it moved is one in MovedVars that @p before did not have.
+  /// Borrowed elements (@p elemMode) name `v` where it is: `view` ones
+  /// each view it, and an `edit` place is named once.
   bool checkRepeatValue(ast::ArrayLiteralExpr *node, ast::Type *elemTy,
-                        const MovedMap &before);
+                        const MovedMap &before,
+                        ast::ParamMode elemMode = ast::ParamMode::Value);
   /// Whether `[v; n]` @p node is one whose `v`, a place, checkRepeatValue
   /// reports rather than the copy rule (it is copied into no element).
   bool repeatsAPlace(const ast::ArrayLiteralExpr *node, ast::Type *elemTy);
@@ -1987,6 +2021,12 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
       if (ty) {
         e->setResolvedType(ty);
         S.noteMovedFrom(e);
+        // A literal's borrowed elements name each place once where one
+        // writes it (docs/language/09-arrays.md, "Borrowed elements").
+        if ((ast::isa<ast::ArrayLiteralExpr>(e) ||
+             ast::isa<ast::TupleLiteralExpr>(e)) &&
+            ast::holdsBorrow(ty))
+          S.checkElementsNameOnce(e);
       }
       return ty;
     }
@@ -2170,6 +2210,21 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// The slot type the array / tuple literal about to be visited flows into
   /// (set by visitExpecting, taken by the literal's visitor).
   ast::Type *LiteralExpectation = nullptr;
+  /// With none, the array or tuple literal about to be visited takes its
+  /// elements' modes from this type: a generic parameter's, as written
+  /// (`xs: view [view T]` makes `count([a, b])` view `a` and `b`).
+  const ast::Type *LiteralModes = nullptr;
+  /// The element modes and the element LiteralModes of @p modes, an array,
+  /// a slice or a tuple type (element @p i's): Value and null for any other.
+  static ast::ParamMode literalElementMode(const ast::Type *modes,
+                                           size_t i = 0);
+  static const ast::Type *literalElementModes(const ast::Type *modes,
+                                              size_t i = 0);
+  /// Parameter @p i of the generic function or class @p callee (its
+  /// `__init__`'s), as written, when it has borrowed elements: the
+  /// LiteralModes of an argument literal.
+  const ast::Type *templateParamModes(const std::string &callee,
+                                      size_t i) const;
   /// Set with the expectation of the array literal, tuple literal or
   /// conditional about to be visited when it is soft: a conditional's other
   /// arm's type, not a slot's.  An array literal's element that does not
@@ -2787,6 +2842,16 @@ private:
   /// What a place starts from: the variable, or the call, under its fields,
   /// elements and tuple slots.
   static const ast::Expr *placeBase(const ast::Expr *e);
+  /// The mode of the element @p e is, an array's, a slice's or a tuple's
+  /// (docs/language/09-arrays.md, "Borrowed elements"); a value for any
+  /// other expression.
+  static ast::ParamMode elementModeOf(const ast::Expr *e);
+  /// The borrowed element the place @p e is or is part of, the one nearest
+  /// its root (`parts[0]` of `parts[0].n`), of @p mode (any mode for a
+  /// value); null when it is none.
+  static const ast::Expr *
+  borrowedElementOf(const ast::Expr *e,
+                    ast::ParamMode mode = ast::ParamMode::Value);
 
   // -- Borrowed results (SemaResults.cpp)
 
@@ -2930,8 +2995,18 @@ private:
     /// An `edit` arm's binding: a copy of the subject that goes back to
     /// it after the binding's last use, or on the way out of the arm.
     bool WritesBack = false;
+    /// Held by an array's or a tuple's borrowed elements, not by a `view`
+    /// or an `edit` local.
+    bool Element = false;
+    /// The element of By that holds it, as the indices on the way there
+    /// ("1", "0.2"); "" for all of By.  A borrow of a part of By takes on
+    /// only what that part holds (borrowRoots).
+    std::string Part = {};
   };
   std::vector<Borrow> Borrows;
+  /// Who holds a borrow, for a message: "'edit' local 'x'", or "'x'" for
+  /// an array or a tuple with borrowed elements.
+  static std::string borrowHolder(const Borrow &b);
   /// How what each `view` local and `view` arm binding views is reached,
   /// by varKey, and whether a way there is one something may write
   /// (reachOf): a view of the frame's own storage is the frame's.
@@ -2957,8 +3032,11 @@ private:
   std::string reachOf(const ast::Expr *p, bool through, bool &written);
   /// The exclusivity records of startBorrow: one for each variable the
   /// place is rooted in.
+  /// @p within is an element of the place, as Borrow::Part spells it (a
+  /// destructuring's target).
   void borrowRoots(const ast::Expr *place, const std::string &by, bool inout,
-                   const std::vector<ast::Stmt *> *block, size_t end);
+                   const std::vector<ast::Stmt *> *block, size_t end,
+                   std::string_view within = {});
   /// Whether the borrow @p b is used after the wait of @p wait, which is
   /// being checked: in a later statement of its block, or, in the statement
   /// of its last use, in what runs after the wait there (a later statement
@@ -2993,8 +3071,20 @@ private:
   /// `match` arm's binding), live until statement @p end of @p block.
   /// False when the place itself waits: an `await` in the place of an
   /// `edit` borrow of storage the function does not own (reported).
+  /// @p within: element @p within of the place (borrowRoots).
   bool startBorrow(const ast::Expr *place, const std::string &by, bool inout,
-                   const std::vector<ast::Stmt *> *block, size_t end);
+                   const std::vector<ast::Stmt *> *block, size_t end,
+                   std::string_view within = {});
+  /// Start the borrows of @p init, the initializer of @p by, a local of
+  /// type @p ty with borrowed elements (docs/language/09-arrays.md,
+  /// "Borrowed elements"): what each borrowed element of a literal names,
+  /// or the place the whole is read from, live until statement @p end of
+  /// @p block.  @p part is the element of @p by that @p init fills
+  /// (Borrow::Part).
+  bool startElementBorrows(const ast::Expr *init, const ast::Type *ty,
+                           const std::string &by,
+                           const std::vector<ast::Stmt *> *block, size_t end,
+                           const std::string &part = "");
   /// Check the body of @p arm, a match over @p subject, its binding
   /// borrowing the subject when it is `n: view T` or `n: edit T` until its
   /// last use (MatchArm::bindingUses).
@@ -3054,6 +3144,36 @@ private:
   /// variable or a chain of fields on one; an element borrows its array, a
   /// conditional both branches, a borrowed result what its call borrowed.
   void borrowedPaths(const ast::Expr *e, std::vector<std::string> &out);
+  /// A place a literal's borrowed elements name (docs/language/09-arrays.md,
+  /// "Borrowed elements"): its path (borrowedPaths), whether an `edit`
+  /// element names it, the element's mode and its index path in the
+  /// literal ("1", "0.1"), and where it is written.
+  struct ElementPlace {
+    std::string Path;
+    bool Writes = false;
+    ast::ParamMode Mode = ast::ParamMode::Value;
+    std::string At;
+    ast::SourceLocation Loc;
+  };
+  /// The places element @p elem, of type @p elemTy in mode @p mode, names
+  /// (at index path @p at): a borrowed element's place, those a literal
+  /// in it names, or what one with borrowed elements of its own names
+  /// (passed on, by its own name).
+  void elementPlaces(const ast::Expr *elem, const ast::Type *elemTy,
+                     ast::ParamMode mode, const std::string &at,
+                     std::vector<ElementPlace> &out);
+  /// Those of every element of @p literal.
+  void literalPlaces(const ast::Expr *literal, const std::string &at,
+                     std::vector<ElementPlace> &out);
+  /// No two elements of @p literal name one place where one of them is an
+  /// `edit` element: a place is borrowed by one writer at a time.  (A
+  /// literal in it checked its own elements.)
+  bool checkElementsNameOnce(const ast::Expr *literal);
+  /// Element @p index of a literal of type @p whole (null while it is
+  /// inferred) is an `edit` element, of type @p elemTy: a place of exactly
+  /// its type, which can change, as an `edit` argument is.
+  bool checkEditElement(ast::Expr *elem, ast::Type *elemTy, size_t index,
+                        const ast::Type *whole);
 
   /// Register classes: names and hierarchy, as stubs (phases 1–3).  Stores
   /// the topological class order in SortedClasses.

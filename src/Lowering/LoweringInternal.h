@@ -1059,6 +1059,23 @@ private:
   /// The expression whose numbers emitNewCells is reading, which is not
   /// made cells again.
   const ast::Expr *CellsMadeExpr = nullptr;
+  /// Whether @p e reads its `edit` elements out of their places here (Sema's
+  /// ast::Expr::getEditsReadInto), into a value held in memory: a slice's
+  /// are read by emitSliceArg.
+  bool readsEdits(const ast::Expr *e) const;
+  /// The expression whose own value readsEdits is reading.
+  const ast::Expr *EditsReadExpr = nullptr;
+  /// Writes at @p dst the value of type @p dstTy that the value of type
+  /// @p srcTy at @p src is with each `edit` element's place read: its
+  /// value copied, its references retained.
+  void emitEditsRead(const Val &src, ast::Type *srcTy, const Val &dst,
+                     ast::Type *dstTy);
+  /// The @p len elements of slice @p from at @p addr read into memory of
+  /// their own (Paykan_malloc) as slice @p to holds them (emitEditsRead):
+  /// the address, which goes to MemTemps with @p to and @p len, for
+  /// releaseSliceCopy.
+  Val readEditsIntoSlice(const Val &addr, const Val &len, ast::SliceType *from,
+                         ast::SliceType *to);
   /// Whether @p e is wrapped in its optional here, before any conversion
   /// into a result: the present value of a `(T ! E)?` is the converted
   /// value, while a `T? ! E` is converted from the value, its success
@@ -1509,6 +1526,10 @@ private:
   /// memLayout's answers, by type.
   std::unordered_map<const ast::Type *, MemLayout> MemLayouts;
   MemLayout computeMemLayout(ast::Type *ty);
+  /// The slot of an element of @p ty in mode @p mode: an `edit` element
+  /// holds the address of the place it names (docs/language/09-arrays.md,
+  /// "Borrowed elements"), any other the element's bytes.
+  MemLayout elementLayout(ast::Type *ty, ast::ParamMode mode);
   /// The byte offset of element @p i of a value of the tuple type @p tt.
   int64_t tupleElementOffset(const ast::TupleType *tt, size_t i);
   /// True when letting go of a value of @p ty (isMemType) does something:
@@ -1669,6 +1690,8 @@ private:
   /// one for a few, in a loop for more.
   void forEachSlot(const Val &base, int64_t from, int64_t to, int64_t stride,
                    const std::function<void(Val)> &fn);
+  /// Calls @p fn with each index below @p n, in a loop.
+  void forEachIndex(const Val &n, const std::function<void(Val)> &fn);
   /// forEachSlot's loop, up to @p to slots known when the program runs.
   void forEachSlotUpTo(const Val &base, int64_t from, const Val &to,
                        int64_t stride, const std::function<void(Val)> &fn);
@@ -1677,6 +1700,11 @@ private:
   Val emitFixedElementAddress(ast::Expr *array, ast::Expr *index);
   /// The address of element @p index of the tuple @p tuple.
   Val emitTupleElementAddress(ast::Expr *tuple, size_t index);
+  /// Writes `value` to the `ty` slot at `addr`, taking the new value
+  /// before dropping the old (a value held in memory is assigned by
+  /// emitMemAssign, as `reached` says).
+  void emitStoreAt(const Val &addr, ast::Type *ty, ast::Expr *value,
+                   bool reached);
   /// The value held in memory that @p e is a part of, when it is one, read
   /// in place: a struct's field (`s.f`), a tuple's element (`t.0`) or an
   /// element of a fixed-size array or a slice (`a[i]`); else null.
@@ -1696,6 +1724,15 @@ private:
   /// the slot at @p dst: an owned box for a reference, the bytes of a value
   /// held in memory.
   void emitElementInit(ast::Expr *e, ast::Type *ty, const Val &dst);
+  /// Write the address of the place @p e (a literal's `edit` element) into
+  /// the slot at @p dst.  An object on the way that nothing else holds
+  /// (emitInoutArg) is kept: by the variable being declared, when
+  /// ElementKeeps says so, or else for the statement, as a call's
+  /// argument's is.
+  void emitEditElementInit(ast::Expr *e, const Val &dst);
+  /// The objects a variable with `edit` elements keeps alive for as long as
+  /// it can be used (declareMemVar), while its initializer is written.
+  std::vector<Val> *ElementKeeps = nullptr;
   /// Initialise the array of type @p ft at @p dst from `[elem; n]`.
   void emitFixedRepeat(ast::ArrayLiteralExpr *lit, ast::FixedArrayType *ft,
                        const Val &dst);

@@ -294,6 +294,13 @@ class Expr : public ASTNode {
   // destination's; the lowering builds the destination's carrier from the
   // value.  nullptr = no such conversion.
   Type *ResultCoercion = nullptr;
+  // Set by Sema when a value with `edit` elements (docs/language/
+  // 09-arrays.md, "Borrowed elements") flows into a slot whose elements
+  // hold values (`[int; 2]` of a `[edit int; 2]`, or a `view` of one): the
+  // value the slot takes, with each `edit` element read out of its place.
+  // A fixed-size array into a slice takes the array the slice views.
+  // nullptr = no such conversion.
+  Type *EditsReadInto = nullptr;
   // Set by Sema on a call of a function or method with an `edit` result
   // (`-> edit T`): its value is the storage it names, not a temporary.
   bool InoutResult = false;
@@ -380,6 +387,9 @@ public:
 
   void setResultCoercion(Type *ty) { ResultCoercion = ty; }
   Type *getResultCoercion() const { return ResultCoercion; }
+
+  void setEditsReadInto(Type *ty) { EditsReadInto = ty; }
+  Type *getEditsReadInto() const { return EditsReadInto; }
 
   void setInoutResult(bool inout) { InoutResult = inout; }
   bool isInoutResult() const { return InoutResult; }
@@ -2365,12 +2375,16 @@ public:
 // parameter that is a slice, which Sema resolves to the canonical SliceType.
 class ArrayType : public Type {
   Type *ElementType;
+  /// The elements' mode: `[view Str]` is a slice of borrowed strings.
+  ParamMode ElemMode;
 
 public:
-  ArrayType(SourceLocation loc, Type *elemTy)
-      : Type(NK_ArrayType, loc), ElementType(elemTy) {}
+  ArrayType(SourceLocation loc, Type *elemTy,
+            ParamMode elemMode = ParamMode::Value)
+      : Type(NK_ArrayType, loc), ElementType(elemTy), ElemMode(elemMode) {}
 
   Type *getElementType() const { return ElementType; }
+  ParamMode getElemMode() const { return ElemMode; }
 
   static bool classof(const ASTNode *N) { return N->getKind() == NK_ArrayType; }
 };
@@ -2386,6 +2400,9 @@ class FixedArrayType : public Type {
   /// The elements' qualifier (#368): `[shared view Node; 4]` is four `shared`
   /// references.  Unique unless the canonical type says otherwise.
   Qualifier ElemQual;
+  /// The elements' mode: `[view Str; 2]` holds two borrowed strings, and
+  /// `[edit int; 2]` names two places (docs/language/09-arrays.md).
+  ParamMode ElemMode;
 
 public:
   /// The length of `[T; _]`, which a variable declaration infers from its
@@ -2393,9 +2410,9 @@ public:
   static constexpr int64_t kInferredLength = -1;
 
   FixedArrayType(SourceLocation loc, Type *elemTy, int64_t length,
-                 Qualifier elemQual = {})
+                 Qualifier elemQual = {}, ParamMode elemMode = ParamMode::Value)
       : Type(NK_FixedArrayType, loc), ElementType(elemTy), Length(length),
-        ElemQual(elemQual) {
+        ElemQual(elemQual), ElemMode(elemMode) {
     // == / != compare element by element (PaykanTuple_equals of a tuple of
     // the one array).  Sema checks the elements are Equatable.
     addBinaryOp(BinaryOpcode::Eq);
@@ -2406,6 +2423,7 @@ public:
   int64_t getLength() const { return Length; }
   bool isInferred() const { return Length == kInferredLength; }
   const Qualifier &getElemQual() const { return ElemQual; }
+  ParamMode getElemMode() const { return ElemMode; }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_FixedArrayType;
@@ -3027,6 +3045,10 @@ class TupleType : public Type {
   /// The elements' qualifiers (#368), parallel to ElementTypes, or empty
   /// when every one is unique.  A struct's are its FieldQuals instead.
   std::vector<Qualifier> ElemQuals;
+  /// The elements' modes, parallel to ElementTypes, or empty when every one
+  /// is a value: `(view Str, int)` borrows its first element.  A struct has
+  /// none.
+  std::vector<ParamMode> ElemModes;
 
 protected:
   TupleType(NodeKind kind, SourceLocation loc, std::vector<Type *> elemTys)
@@ -3042,9 +3064,11 @@ protected:
 
 public:
   TupleType(SourceLocation loc, std::vector<Type *> elemTys,
-            std::vector<Qualifier> elemQuals = {})
+            std::vector<Qualifier> elemQuals = {},
+            std::vector<ParamMode> elemModes = {})
       : TupleType(NK_TupleType, loc, std::move(elemTys)) {
     ElemQuals = std::move(elemQuals);
+    ElemModes = std::move(elemModes);
   }
 
   const std::vector<Type *> &getElementTypes() const { return ElementTypes; }
@@ -3055,6 +3079,11 @@ public:
     return i < ElemQuals.size() ? ElemQuals[i] : Qualifier{};
   }
   const std::vector<Qualifier> &getElemQuals() const { return ElemQuals; }
+  /// Element @p i's mode: a value unless the type says otherwise.
+  ParamMode getElemMode(size_t i) const {
+    return i < ElemModes.size() ? ElemModes[i] : ParamMode::Value;
+  }
+  const std::vector<ParamMode> &getElemModes() const { return ElemModes; }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_TupleType || N->getKind() == NK_StructType;
@@ -3271,13 +3300,17 @@ public:
 class SliceType : public Type {
   Type *ElementType;
   Qualifier ElemQual; // the elements' (#368), as a FixedArrayType's
+  ParamMode ElemMode; // the elements' mode, as a FixedArrayType's
 
 public:
-  SliceType(SourceLocation loc, Type *elemTy, Qualifier elemQual = {})
-      : Type(NK_SliceType, loc), ElementType(elemTy), ElemQual(elemQual) {}
+  SliceType(SourceLocation loc, Type *elemTy, Qualifier elemQual = {},
+            ParamMode elemMode = ParamMode::Value)
+      : Type(NK_SliceType, loc), ElementType(elemTy), ElemQual(elemQual),
+        ElemMode(elemMode) {}
 
   Type *getElementType() const { return ElementType; }
   const Qualifier &getElemQual() const { return ElemQual; }
+  ParamMode getElemMode() const { return ElemMode; }
 
   static bool classof(const ASTNode *N) { return N->getKind() == NK_SliceType; }
 };
@@ -3480,6 +3513,15 @@ inline bool isMemType(const Type *ty) {
   return ty && (isa<FixedArrayType>(ty) || isa<TupleType>(ty) ||
                 isFunctionValue(ty) || isMemOptional(ty) || isTaggedUnion(ty));
 }
+
+/// Whether @p ty is an array, a slice or a tuple with a borrowed element
+/// (`[view Str; 2]`, `[edit int]`, `(view Str, int)`), at any depth of
+/// arrays, slices and tuples (docs/language/09-arrays.md, "Borrowed
+/// elements").  Nothing else holds a borrow: a struct's field, an optional
+/// and a type argument never does.
+bool holdsBorrow(const Type *ty);
+/// Whether one of them is an `edit` element: holdsBorrow, of that mode.
+bool holdsEditElement(const Type *ty);
 
 /// Whether a value of @p ty runs a struct's `__deinit__` when it is
 /// destroyed (#378): a struct that declares one, or a struct, tuple,

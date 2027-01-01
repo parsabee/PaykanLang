@@ -2497,23 +2497,31 @@ Val ModuleLowering::lowerSubscriptAssignStmt(ast::SubscriptAssignStmt *node) {
   if (!addr)
     return Val();
   ast::Type *elemTy = ft ? ft->getElementType() : st->getElementType();
-  if (ast::isMemType(elemTy)) {
-    // A slice views storage that is another's.
-    emitMemAssign(addr, elemTy, node->getValue(),
-                  !ft || placeMayBeReached(node->getArray()));
-  } else if (ast::isCountedRef(elemTy)) {
+  // A slice views storage that is another's, and an `edit` element names
+  // a place that is.
+  const bool edit =
+      (ft ? ft->getElemMode() : st->getElemMode()) == ast::ParamMode::Inout;
+  emitStoreAt(addr, elemTy, node->getValue(),
+              !ft || edit || placeMayBeReached(node->getArray()));
+  releaseMemTemps(mark);
+  return Val();
+}
+
+void ModuleLowering::emitStoreAt(const Val &addr, ast::Type *ty,
+                                 ast::Expr *value, bool reached) {
+  if (ast::isMemType(ty)) {
+    emitMemAssign(addr, ty, value, reached);
+  } else if (ast::isCountedRef(ty)) {
     // The new reference is taken before the old one goes (`xs[0] =
     // xs[0];`).
-    if (Val box = emitAsShared(node->getValue())) {
+    if (Val box = emitAsShared(value)) {
       Val old = B.ptrLoad(addr, Type::Box, "old");
       B.ptrStore(addr, box);
       emitRelease(old);
     }
-  } else if (Val v = emitExpr(node->getValue())) {
-    B.ptrStore(addr, coerceTo(v, toPIRType(elemTy)));
+  } else if (Val v = emitExpr(value)) {
+    B.ptrStore(addr, coerceTo(v, toPIRType(ty)));
   }
-  releaseMemTemps(mark);
-  return Val();
 }
 
 // -- Tuples
@@ -2581,7 +2589,25 @@ Val ModuleLowering::visitDestructureStmt(ast::DestructureStmt *node) {
   // The tuple's bytes, kept until every element is copied out (`a, b = (b,
   // a);` reads both before either is replaced).
   size_t mark = MemTemps.size();
+  // A literal's `edit` elements that new names take (`x, n = (o.f, 1);`):
+  // the objects of their places are kept as long as the names can be used,
+  // as an `edit` local keeps them.
+  auto bindsPlace = [&](size_t i) {
+    const auto &target = node->getTargets()[i];
+    return tt->getElemMode(i) == ast::ParamMode::Inout && !target.isSkip() &&
+           !target.DeclType && !CurrentScope->findOwner(target.getName());
+  };
+  std::vector<Val> keep;
+  std::string keeper;
+  for (size_t i = 0; literal && i < node->getNumTargets(); ++i)
+    if (bindsPlace(i)) {
+      keeper = node->getTargets()[i].getName();
+      break;
+    }
+  std::vector<Val> *savedKeeps =
+      std::exchange(ElementKeeps, keeper.empty() ? ElementKeeps : &keep);
   Val base = emitMemAddress(node->getValue());
+  ElementKeeps = savedKeeps;
   for (const auto &entry : weakAt)
     WeakElements.erase(literal->getElements()[entry.first]);
   if (!base)
@@ -2598,6 +2624,23 @@ Val ModuleLowering::visitDestructureStmt(ast::DestructureStmt *node) {
     ast::Type *bindTy =
         target.DeclType ? canonicalizeDeclType(target.DeclType) : elemTy;
     Scope *owner = target.DeclType ? nullptr : CurrentScope->findOwner(name);
+
+    // An `edit` element is its place (docs/language/09-arrays.md,
+    // "Borrowed elements"): a new name is an `edit` local of it, and any
+    // other target copies its value (Sema: a Copyable one).
+    if (tt->getElemMode(i) == ast::ParamMode::Inout) {
+      at = B.ptrLoad(at, Type::Ptr, "elem.place");
+      if (!target.DeclType && !owner) {
+        pir::LocalId local = B.addLocal(name, Type::Ptr);
+        B.store(local, at);
+        CurrentScope->declareInout(
+            name, local, ast::isMemType(elemTy) ? Type::Mem : toPIRType(elemTy),
+            elemTy);
+        if (name == keeper && !keep.empty())
+          holdObjects(name, std::exchange(keep, {}), MemTemps.size());
+        continue;
+      }
+    }
 
     // A new weak variable (`w: weak view Node?`, or `w: weak view` of a `Node`
     // element): a weak reference to the element, which the tuple still

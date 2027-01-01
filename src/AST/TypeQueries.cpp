@@ -23,12 +23,44 @@ uint64_t typeChanges() { return TypeChanges.load(std::memory_order_relaxed); }
 
 void noteTypeChange() { TypeChanges.fetch_add(1, std::memory_order_relaxed); }
 
+namespace {
+
+/// Whether @p ty has an element whose mode @p is says is a borrow's.
+template <typename Is> bool holdsElement(const Type *ty, Is is) {
+  // Only arrays, slices and tuples hold one, and only in one another: the
+  // walk ends at any other type, and none of these holds itself.
+  if (const auto *ft = dyn_cast<FixedArrayType>(ty))
+    return is(ft->getElemMode()) || holdsElement(ft->getElementType(), is);
+  if (const auto *st = dyn_cast<SliceType>(ty))
+    return is(st->getElemMode()) || holdsElement(st->getElementType(), is);
+  // (The parser's slice, before Sema resolves it.)
+  if (const auto *at = dyn_cast<ArrayType>(ty))
+    return is(at->getElemMode()) || holdsElement(at->getElementType(), is);
+  if (const auto *tt = dyn_cast<TupleType>(ty); tt && !isa<StructType>(ty))
+    for (size_t i = 0; i < tt->getArity(); ++i)
+      if (is(tt->getElemMode(i)) || holdsElement(tt->getElementType(i), is))
+        return true;
+  return false;
+}
+
+} // namespace
+
+bool holdsBorrow(const Type *ty) {
+  return holdsElement(ty, [](ParamMode m) { return m != ParamMode::Value; });
+}
+
+bool holdsEditElement(const Type *ty) {
+  return holdsElement(ty, [](ParamMode m) { return m == ParamMode::Inout; });
+}
+
 bool partsHeld(const Type *ty, std::vector<const Type *> &parts) {
   if (const auto *tt = dyn_cast<TupleType>(ty)) {
-    parts.insert(parts.end(), tt->getElementTypes().begin(),
-                 tt->getElementTypes().end());
+    for (size_t i = 0; i < tt->getArity(); ++i)
+      if (tt->getElemMode(i) != ParamMode::Inout)
+        parts.push_back(tt->getElementType(i));
   } else if (const auto *ft = dyn_cast<FixedArrayType>(ty)) {
-    parts.push_back(ft->getElementType());
+    if (ft->getElemMode() != ParamMode::Inout)
+      parts.push_back(ft->getElementType());
   } else if (const auto *ot = dyn_cast<OptionalType>(ty)) {
     parts.push_back(ot->getInnerType());
   } else if (const auto *rt = dyn_cast<FallibleType>(ty)) {

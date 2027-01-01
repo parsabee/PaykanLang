@@ -311,6 +311,20 @@ static ast::Type *parseExportedType(ast::ASTContext &ctx,
   return ty;
 }
 
+/// The mode written at @p pos, a parameter's or an element's (`view `,
+/// `edit `), read past; a value when there is none.
+static ast::ParamMode readExportedMode(const std::string &text, size_t &pos) {
+  if (text.compare(pos, 5, "view ") == 0) {
+    pos += 5;
+    return ast::ParamMode::View;
+  }
+  if (text.compare(pos, 5, "edit ") == 0) {
+    pos += 5;
+    return ast::ParamMode::Inout;
+  }
+  return ast::ParamMode::Value;
+}
+
 /// A type with no result tail (parseExportedType).
 static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
                                          const std::string &text, size_t &pos,
@@ -348,9 +362,11 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     ++pos;
     ty = ctx.getOptionalType(ty);
   } else if (pos < text.size() && text[pos] == '[') {
-    // `[T; n]`, an array, or `[T]`, a slice, its element's qualifier in its
-    // brackets; `[atomic int; 4]` is an array of cells.
+    // `[T; n]`, an array, or `[T]`, a slice, its element's mode and
+    // qualifier in its brackets (`[view Str]`); `[atomic int; 4]` is an
+    // array of cells.
     ++pos;
+    const ast::ParamMode elemMode = readExportedMode(text, pos);
     ast::Qualifier elemQual;
     ast::Type *elem = parseExportedType(ctx, text, pos, elemQual);
     if (!elem || elem == ctx.getVoidTy())
@@ -360,7 +376,7 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
       return nullptr;
     if (pos < text.size() && text[pos] == ']') {
       ++pos;
-      ty = ctx.getSliceType(elem, elemQual);
+      ty = ctx.getSliceType(elem, elemQual, elemMode);
     } else {
       if (text.compare(pos, 2, "; ") != 0)
         return nullptr;
@@ -368,7 +384,7 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
       const int64_t n = readExportedLength(text, pos);
       if (n < 1)
         return nullptr;
-      ty = ctx.getFixedArrayType(elem, n, elemQual);
+      ty = ctx.getFixedArrayType(elem, n, elemQual, elemMode);
     }
   } else if (pos < text.size() && text[pos] == '(') {
     // `(T1, T2)`, a tuple type, or `(view T1, T2) -> R`, a function type
@@ -383,14 +399,7 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
       ++pos;
     } else {
       for (;;) {
-        ast::ParamMode mode = ast::ParamMode::Value;
-        if (text.compare(pos, 5, "view ") == 0) {
-          mode = ast::ParamMode::View;
-          pos += 5;
-        } else if (text.compare(pos, 5, "edit ") == 0) {
-          mode = ast::ParamMode::Inout;
-          pos += 5;
-        }
+        const ast::ParamMode mode = readExportedMode(text, pos);
         anyMode |= mode != ast::ParamMode::Value;
         ast::Qualifier q;
         ast::Type *elem = parseExportedType(ctx, text, pos, q);
@@ -420,7 +429,8 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
                                std::move(quals), retQual);
       return ty; // a suffix needs the parentheses below
     }
-    if (anyMode)
+    // One type in parentheses has no element to mark.
+    if (anyMode && elems.size() < 2)
       return nullptr;
     // A result in parentheses keeps its qualifier there, the slot's:
     // `(shared view Node ! E)?` (#519).
@@ -435,7 +445,9 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     } else if (elems.size() < 2) {
       return nullptr;
     } else {
-      ty = ctx.getTupleType(std::move(elems), std::move(quals));
+      ty = ctx.getTupleType(std::move(elems), std::move(quals),
+                            anyMode ? std::move(modes)
+                                    : std::vector<ast::ParamMode>{});
     }
   } else {
     const size_t start = pos;

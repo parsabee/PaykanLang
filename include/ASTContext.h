@@ -85,12 +85,12 @@ class ASTContext {
   // Canonical FixedArrayType per (element type, length), lazily created by
   // getFixedArrayType.  Keys are canonical within this ASTContext, so
   // identity holds at any nesting depth.
-  // The elements' qualifier (#368) is part of the key.
-  std::map<std::tuple<Type *, int64_t, uint8_t>, FixedArrayType *>
+  // The elements' qualifier (#368) and mode are part of the key.
+  std::map<std::tuple<Type *, int64_t, uint8_t, ParamMode>, FixedArrayType *>
       FixedArrayTypes;
 
-  // Canonical SliceType per element type and its qualifier.
-  std::map<std::pair<Type *, uint8_t>, SliceType *> SliceTypes;
+  // Canonical SliceType per element type, its qualifier and its mode.
+  std::map<std::tuple<Type *, uint8_t, ParamMode>, SliceType *> SliceTypes;
 
   // Canonical QualifiedType per (qualifier, inner type): a template's type
   // argument only (#368; see ast::QualifiedType).
@@ -108,9 +108,11 @@ class ASTContext {
   // Canonical TupleType per element-type list (lazily created by
   // getTupleType).  Key: the element Type* pointers, each canonical, so that
   // `(int, (Str, bool))` resolves to one node everywhere.
-  // The elements' qualifiers (#368) are part of the key, empty when every
-  // one is unique.
-  std::map<std::pair<std::vector<Type *>, std::vector<uint8_t>>, TupleType *>
+  // The elements' qualifiers (#368) and modes are part of the key, each
+  // empty when every one is unique, or a value.
+  std::map<std::tuple<std::vector<Type *>, std::vector<uint8_t>,
+                      std::vector<ParamMode>>,
+           TupleType *>
       TupleTypes;
 
   // -- Function types
@@ -232,11 +234,14 @@ public:
   /// @p elemTy (`[int; 3]`), creating it on first use.  @p elemTy must itself
   /// be canonical (a builtin singleton, a registered ClassType/EnumType, or
   /// another canonical type), so that type identity is pointer identity.
-  /// @p elemQual is the elements' qualifier (#368): `[shared view Node; 4]`.
+  /// @p elemQual is the elements' qualifier (#368): `[shared view Node; 4]`,
+  /// and @p elemMode their mode: `[view Str; 2]`.
   FixedArrayType *getFixedArrayType(Type *elemTy, int64_t length,
-                                    Qualifier elemQual = {});
+                                    Qualifier elemQual = {},
+                                    ParamMode elemMode = ParamMode::Value);
   /// The canonical slice of @p elemTy (see ast::SliceType); Sema-internal.
-  SliceType *getSliceType(Type *elemTy, Qualifier elemQual = {});
+  SliceType *getSliceType(Type *elemTy, Qualifier elemQual = {},
+                          ParamMode elemMode = ParamMode::Value);
   /// The canonical `q T` of a template's type argument (#368; see
   /// ast::QualifiedType): @p innerTy canonical and not itself qualified.
   /// A unique @p q is no qualifier: @p innerTy itself.
@@ -256,9 +261,11 @@ public:
   /// it on first use.  Each element must itself be canonical (see
   /// getFixedArrayType) so that tuple type identity is pointer identity.
   /// @p elemQuals are the elements' qualifiers (#368), parallel to
-  /// @p elemTys or empty; all unique is the same as empty.
+  /// @p elemTys or empty; all unique is the same as empty.  @p elemModes
+  /// are the elements' modes, the same way: all values is empty.
   TupleType *getTupleType(std::vector<Type *> elemTys,
-                          std::vector<Qualifier> elemQuals = {});
+                          std::vector<Qualifier> elemQuals = {},
+                          std::vector<ParamMode> elemModes = {});
 
   /// Return the canonical FunctionType of the given parameter types and
   /// modes and result type (each canonical), creating it on first use.

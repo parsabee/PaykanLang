@@ -266,7 +266,8 @@ ast::Type *ModuleLowering::canonicalizeDeclType(ast::Type *ty) {
     elems.reserve(tt->getArity());
     for (ast::Type *e : tt->getElementTypes())
       elems.push_back(canonicalizeDeclType(e));
-    return ASTCtx.getTupleType(std::move(elems), tt->getElemQuals());
+    return ASTCtx.getTupleType(std::move(elems), tt->getElemQuals(),
+                               tt->getElemModes());
   }
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty)) {
     return ASTCtx.getOptionalType(canonicalizeDeclType(ot->getInnerType()));

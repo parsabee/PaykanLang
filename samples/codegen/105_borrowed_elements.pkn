@@ -1,0 +1,69 @@
+// 105 — borrowed elements: `[view Str; 2]`, `view [view Str]`, `[edit int; 2]`
+// Exercises: arrays, slices and tuples whose elements are borrows
+//            (docs/language/09-arrays.md, "Borrowed elements"); a `view`
+//            slice of strings read without copying them, a temporary element
+//            kept as long as its array, `edit` elements that write the
+//            variables, fields and elements they name (through an argument
+//            literal, a local, a method call and a tuple element), a copy of
+//            the places' values out of an `edit` array, and a tuple's `edit`
+//            element destructured into a new name for its place.
+// expect-stdout: Ada Lovelace
+// expect-stdout: [12] count 3
+// expect-stdout: 2 12
+// expect-stdout: 112 100
+// expect-stdout: hits 7 misses 1
+// expect-stdout: Ada #7!
+import ::io;
+
+struct Score {
+  hits: int;
+  misses: int;
+}
+
+impl Score {
+  fn hit() { self.hits = self.hits + 1; }
+}
+
+fn join(parts: view [view Str]) -> Str {
+  let out = "";
+  for i in 0..parts.len() { out.concat(parts[i]); }
+  return out;
+}
+
+fn bump(counts: [edit int; 2]) {
+  counts[0] = counts[0] + 1;
+  counts[1] = counts[1] + 10;
+}
+
+fn label(entry: (edit Str, int)) {
+  entry.0.concat(" #" + Str(entry.1));
+}
+
+fn main() -> int {
+  first = "Ada";
+  let last = "Lovelace";
+  io::println(join([first, " ", last]));
+  let n = 3;
+  io::println(join(["[", Str(n * 4), "] count ", Str(n)]));
+  a = 1;
+  b = 2;
+  bump([a, b]);
+  io::println(Str(a) + " " + Str(b));
+  both: [edit int; 2] = [a, b];
+  both[0] = 100;
+  let copy: [int; 2] = both;
+  io::println(Str(copy[0] + copy[1]) + " " + Str(a));
+  s = Score(5, 0);
+  parts: [edit int; 1] = [s.misses];
+  parts[0] = 1;
+  scores: [edit Score; 1] = [s];
+  scores[0].hit();
+  scores[0].hit();
+  io::println("hits " + Str(s.hits) + " misses " + Str(s.misses));
+  label((first, 7));
+  entry: (edit Str, int) = (first, 0);
+  name, _ = entry;
+  name.concat("!");
+  io::println(first);
+  return 0;
+}
