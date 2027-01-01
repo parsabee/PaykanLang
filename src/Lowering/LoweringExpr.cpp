@@ -300,6 +300,10 @@ Val ModuleLowering::ExprEmitter::visitIdentifier(ast::Identifier *node) {
   // A function used as a value: a function value held in memory.
   if (node->isFunctionRef())
     return L.emitMemAddress(node);
+  // A future not awaited yet: its task.
+  if (ast::isa<ast::TaskType>(node->getResolvedType()))
+    return L.B.load(L.CurrentScope->lookup(futureHandleName(node->getName())),
+                    node->getName());
   // A value held in memory, or a slice: the address of its bytes.
   if (ast::Type *t = L.CurrentScope->lookupASTType(node->getName());
       ast::isMemType(t) || ast::dyn_cast<ast::SliceType>(t))
@@ -450,10 +454,56 @@ Val ModuleLowering::ExprEmitter::visitTernaryExpr(ast::TernaryExpr *node) {
   return L.B.load(tmp, "tern");
 }
 
+Val ModuleLowering::emitAwaitInPlace(ast::UnaryExpr *node, bool wantValue) {
+  const std::string &name =
+      ast::cast<ast::Identifier>(node->getOperand())->getName();
+  Val task = B.load(CurrentScope->lookup(futureHandleName(name)), name);
+  ast::Type *ty = node->getResolvedType();
+  if (!ty || ty == ASTCtx.getVoidTy()) {
+    B.await(task, Type::I64, "awaited");
+    return Val();
+  }
+  // The slot declareFuture made, empty until now: nothing in it to let go.
+  pir::LocalId slot = CurrentScope->lookup(name);
+  ast::Type *slotTy = CurrentScope->lookupASTType(name);
+  if (ast::isMemType(ty)) {
+    // On the heap (visitReturnStmt): the value leaves its block for t.
+    const Val size = Val::i64(memLayout(slotTy).Size);
+    Val heap = B.await(task, Type::Ptr, "awaited");
+    Val addr = B.localAddr(slot, name + ".addr");
+    B.memCopy(addr, heap, size);
+    callRuntime(names::kPaykanFree, {heap});
+    if (!wantValue)
+      return Val();
+    // A Copyable value (Sema): a copy, with references of its own.
+    Val copy = emitMemResultSlot(ty);
+    B.memCopy(copy, addr, size);
+    emitMemRetain(copy, ty);
+    return copy;
+  }
+  Val value;
+  if (asyncResultOnHeap(ty)) {
+    Val heap = B.await(task, Type::Ptr, "awaited");
+    value = B.ptrLoad(heap, toPIRType(ty), "awaited");
+    callRuntime(names::kPaykanFree, {heap});
+  } else {
+    value = B.await(task, toPIRType(ty), "awaited");
+  }
+  B.store(slot, coerceTo(value, B.localType(slot)));
+  if (!wantValue)
+    return Val();
+  // The await's value is a reference of its own (exprProducesFreshBox).
+  if (value.Ty == Type::Box)
+    emitRetain(value, /*lend=*/false, slotTy);
+  return value;
+}
+
 Val ModuleLowering::ExprEmitter::visitUnaryExpr(ast::UnaryExpr *node) {
   // The concurrency prototype: `await t` is the task's result; `move x` is
   // x's box, which x no longer holds (a value is read as it is).
   if (node->getOpcode() == ast::UnaryOpcode::Await) {
+    if (node->awaitStores())
+      return L.emitAwaitInPlace(node, /*wantValue=*/true);
     const ast::Expr *savedCall =
         std::exchange(L.AwaitedCall, node->getOperand());
     Val task = visit(node->getOperand());
@@ -514,6 +564,9 @@ Val ModuleLowering::ExprEmitter::visitUnaryExpr(ast::UnaryExpr *node) {
                  : v;
     }
     auto *id = ast::cast<ast::Identifier>(node->getOperand());
+    // A future not awaited yet: its task, which it hands on.
+    if (ast::isa<ast::TaskType>(id->getResolvedType()))
+      return visit(id);
     // `move` of an `atomic` variable where its value is wanted: the value.
     if (L.holdsBox(id->getName()) &&
         !(ast::isa<ast::AtomicType>(
@@ -1246,7 +1299,7 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
         initArgs.push_back(p);
         continue;
       }
-      if (paramTy == Type::Ptr) { // `inout`: the argument's address
+      if (passedByAddress(paramTy, argExpr)) { // `inout`: its address
         Val p = L.emitInoutArg(argExpr, keep);
         if (!p)
           return Val();
@@ -1294,7 +1347,7 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
       Val v;
       if (L.isMemArg(arg))
         v = L.emitMemAddress(arg); // a value held in memory: its address
-      else if (paramTy == Type::Ptr)
+      else if (passedByAddress(paramTy, arg))
         v = L.emitInoutArg(arg, keep);
       else if (paramTy == Type::Box)
         v = L.emitBorrowedBox(arg, keep);
@@ -1351,7 +1404,7 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
       args.push_back(p);
       continue;
     }
-    if (paramTy == Type::Ptr) { // `inout`: the argument's address
+    if (passedByAddress(paramTy, arg)) { // `inout`: the argument's address
       Val p = L.emitInoutArg(arg, keep);
       if (!p)
         return Val();
@@ -2421,7 +2474,7 @@ bool ModuleLowering::ExprEmitter::emitMethodArgs(
       args.push_back(p);
       continue;
     }
-    if (at < sig.Params.size() && sig.Params[at] == Type::Ptr) {
+    if (at < sig.Params.size() && passedByAddress(sig.Params[at], argExpr)) {
       // `inout`: the argument's address
       Val p = L.emitInoutArg(argExpr, keep);
       if (!p)

@@ -83,9 +83,9 @@ namespace {
 
 /// Whether an importer of the module of @p iface can come by a task: the
 /// type of something it declares (a function's or a method's result, a
-/// field) names one, spelled `async Task<T>` (docs/design/pkm.md §3.5).
+/// parameter) names one, spelled `future T` (docs/design/pkm.md §3.5).
 bool handsOutTasks(const pkm::Interface &iface) {
-  static constexpr std::string_view kTask = "async Task<";
+  static constexpr std::string_view kTask = "future ";
   const std::vector<uint8_t> bytes = pkm::writeInterface(iface);
   return std::search(bytes.begin(), bytes.end(), kTask.begin(), kTask.end()) !=
          bytes.end();

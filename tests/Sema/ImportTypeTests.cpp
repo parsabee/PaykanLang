@@ -1607,23 +1607,26 @@ TEST(Module, ALockBlockStartsAnotherModulesTaskThatWaitsForNothing) {
 async fn bump(c: mutex Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
 async fn quiet(n: int) -> int { return n + 1; }
 )");
+  // (A future leaves a `lock` block as an argument, here of a function that
+  // awaits it, which the block cannot call either.)
   auto main = writeFile(tmp, "main.pkn", R"(import jobs as j;
+fn spend(t: future int) -> int { await t; return t; }
 async fn main() -> int {
   counts: mutex j::Counts = j::Counts(0);
-  t = j::quiet(0);
-  n = await t;
-  lock counts as c: inout { t = j::bump(counts); }
-  n += await t;
-  lock counts as c: inout { t = j::quiet(1); }
-  n += await t;
-  return n;
+  lock counts as c: inout { c.total += spend(j::bump(counts)); }
+  lock counts as c: inout { c.total += spend(j::quiet(1)); }
+  return 0;
 }
 )");
   auto r = semaCheckFile(main, tmp);
   EXPECT_FALSE(r.Ok);
   EXPECT_EQ(diagSummary(r.Diagnostics),
-            "main.pkn:6:33: error: 'j::bump' may wait; a 'lock' block cannot "
-            "start it (a task may run where it is started)\n")
+            "main.pkn:5:46: error: 'j::bump' may wait; a 'lock' block cannot "
+            "start it (a task may run where it is started)\n"
+            "main.pkn:5:40: error: 'spend' may wait (it awaits a task); a "
+            "'lock' block cannot call it\n"
+            "main.pkn:6:40: error: 'spend' may wait (it awaits a task); a "
+            "'lock' block cannot call it\n")
       << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
@@ -1641,7 +1644,7 @@ fn bump(c: view atomic int) { c += 1; }
 fn fresh(v: int) -> atomic int { return v; }
 fn total(a: view atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
 fn pass() -> (atomic int) -> atomic int { return fn(c: atomic int) -> atomic int { return move c; }; }
-async fn later(v: int) -> atomic f32 { return f32(v); }
+async fn later(v: int) -> f32 { return f32(v); }
 class Session { closed: atomic int; id: int; }
 impl Session { fn __deinit__() { self.closed += 1; } }
 class Tally { hits: atomic u8[3]; done: atomic bool; }
@@ -1675,8 +1678,8 @@ async fn main() -> int {
   f = x::pass();
   g = f(move k);
   g += 1;
-  l = x::later(2);
-  w = await l;
+  let l = x::later(2);
+  w: atomic f32 = await l;
   w += 0.5;
   let o = x::empty();
   let kept = x::kept();
@@ -1730,7 +1733,7 @@ fn main() -> int {
       "declared type 'Str' for variable 's'\n"
       "main.pkn:9:3: error: initializer of type '(atomic int) -> atomic int' "
       "does not match declared type 'Str' for variable 'f'\n"
-      "main.pkn:10:3: error: initializer of type 'Task<atomic f32>' does not "
+      "main.pkn:10:3: error: initializer of type 'future f32' does not "
       "match declared type 'Str' for variable 't'\n"
       "main.pkn:11:16: error: 'x::Tally(...).hits' is an 'atomic u8[3]': it "
       "is read by element\n"
@@ -1787,7 +1790,6 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
                                           "atomic f32[2]?",
                                           "(atomic int, atomic char[2])",
                                           "(atomic int) -> atomic int",
-                                          "async Task<atomic int>",
                                           "shared atomic int",
                                           "shared atomic int[2]",
                                           "atomic int?[2]",
@@ -1795,7 +1797,7 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
                                           "atomic bool[3]?[2]",
                                           "atomic atomic u8[2]?"};
   // As typeName names each type; a declaration's qualifier is no part of
-  // it, and a task is a `Task<T>` to a reader.
+  // it.
   const std::vector<std::string> named = {"atomic int",
                                           "atomic u8",
                                           "atomic f32",
@@ -1807,7 +1809,6 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
                                           "atomic f32[2]?",
                                           "(atomic int, atomic char[2])",
                                           "(atomic int) -> atomic int",
-                                          "Task<atomic int>",
                                           "atomic int",
                                           "atomic int[2]",
                                           "atomic int?[2]",

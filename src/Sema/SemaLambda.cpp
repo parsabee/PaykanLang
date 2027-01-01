@@ -258,6 +258,7 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
   bool ok = true;
   for (ast::Param &p : node->getMutableParams()) {
     SliceAllowed = p.Mode != ast::ParamMode::Value;
+    allowFuture(p.Mode);
     TypeContext what("parameter '" + p.getName() + "'");
     what.setFunction(enclosingFunction());
     const auto [pty, q] = resolveValueSlot(p.ParamType, p.Loc, what);
@@ -293,6 +294,7 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
     TypeContext what("the lambda's result");
     what.setFunction(enclosingFunction());
     // Its qualifier is its function type's (#368).
+    allowFuture();
     const SlotType ret =
         resolveSlot(node->getReturnType(), node->getLocation(), what);
     retTy = ret.Ty;
@@ -355,7 +357,7 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
   bool bodyOk;
   {
     ScopeGuard guard(*this);
-    // The lambda's task handles are its own (the prototype).
+    // The lambda's futures are its own (the prototype).
     Scope *savedFunctionScope = std::exchange(FunctionScope, CurrentScope);
     std::unordered_map<std::string, ast::SourceLocation> savedTasks =
         std::exchange(TaskLocals, {});

@@ -2504,7 +2504,7 @@ checks of the language chapters, docs/language/, with tests of their own.
 | Situation | Message |
 |---|---|
 | copy of a unique place | `cannot copy 'a' (a unique 'Node'); write 'move a' to transfer it, or declare it 'shared Node'` |
-| copy of a task handle | `cannot copy 't' (a 'Task<int>'); write 'move t' to transfer it` |
+| copy of a future | `cannot copy 't' (a 'future int'); write 'move t' to transfer it` |
 | copy of a value that holds a unique part (a struct, a tuple, an array) | `cannot copy 'p': 'Person' holds move-only field 'name' ('Str'); write 'move p' to transfer it, or 'p.clone()' to copy it`; `cannot copy 't': '(int, Node)' holds move-only element '.1' ('Node'); write 'move t' to transfer it`; `cannot copy 't': 'Node[2]' holds move-only elements ('Node'); write 'move t' to transfer it` |
 | copy of a borrow (a `view` parameter, a `view` local, an `inout` parameter, an `inout` local) | `'n' is a 'view' parameter; it cannot be stored, only read or passed to a 'view' parameter`; `'v' is a 'view' local; it cannot be stored, only read or passed to a 'view' parameter`; `cannot copy 'n' (a unique 'Node'); it is an 'inout' borrow, and what it names stays with its owner`; `cannot copy 'x' (a unique 'Node'); it is an 'inout' borrow, and what it names stays with its owner` |
 | `raise` of a borrow (a `view` parameter, a borrowing `match` binding) | `'v' is a 'view' parameter; it cannot be raised`; `'e' is a 'match' binding, a borrow of 'r' ('match move r' binds what it owns); it cannot be raised` |
@@ -2594,21 +2594,22 @@ checks of the language chapters, docs/language/, with tests of their own.
 | copy of `T` | `'T' is not 'Copyable': declare 'T is Copyable' to copy it` |
 | method or `static fn` of an `impl` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`) | `no method 'get' on type 'List<Node>': 'get' is in 'impl List<T is Copyable>', and 'Node' is not 'Copyable'`; `'List<Node>' has no static function 'pair': 'pair' is in 'impl List<T is Copyable>', and 'Node' is not 'Copyable'`; `no method 'get' on type 'List<Job>': 'get' is in 'impl List<T is Copyable>', and 'Job' is not 'Copyable'; and in 'impl List<T is Sendable>', and 'Job' is not 'Sendable'`; `no method 'name' on type 'Box<Node>': 'name' is in 'impl Named for Box<T is Copyable>', and 'Node' is not 'Copyable'`; `no method 'clone' on type 'List<Node>': 'clone' is in 'impl Cloneable for List<T is Cloneable>', and 'Node' is not 'Cloneable'` |
 | `clone` of an instance of a generic class not declared Cloneable | `class 'List<Node>' is not Cloneable: declare it 'class List<T> is Cloneable' to derive its 'clone', or write one` |
-| `Copyable` bound not met | `'Node' does not implement trait 'Copyable', which 'twice' requires of 'T': a unique reference, a 'Str' or a task is move-only` |
+| `Copyable` bound not met | `'Node' does not implement trait 'Copyable', which 'twice' requires of 'T': a unique reference, a 'Str' or a future is move-only` |
 | `impl Copyable` | `'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented` |
 | `is Copyable` or `is Sendable` that is not true (a class, a field that is not Copyable, a field that is not Sendable) | `class 'Named' is not 'Copyable': a unique reference is not Copyable`; `struct 'Person' is not 'Copyable': its field 'name' has type 'Str', which is not Copyable`; `struct 'Job' is not 'Sendable': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread` |
 
-**Tasks**
+**Futures**
 
 | Situation | Message |
 |---|---|
-| task handle not awaited (never, before a `return`, on some paths, replaced) | `task 't' is never awaited: a task handle is spent by 'await' (or 'move') on every path before its scope ends`; `task 't' is not awaited before this 'return': a task handle is spent by 'await' (or 'move') on every path before its scope ends`; `task 't' is not awaited on every path before this 'return': it is spent on some paths only (by the 'if' at 6:3, at 6:14); every path awaits it, or moves it`; `task 't' is replaced before it is awaited: await it (or move it) first` |
-| task handle not awaited before a `raise` or a `try` | `task 't' is not awaited before this 'raise': a task handle is spent by 'await' (or 'move') on every path before its scope ends`; `task 't' is not awaited before this 'try', which may pass an error up: a task handle is spent by 'await' (or 'move') on every path before its scope ends` |
-| task handle awaited twice | `'t' was awaited at 4:11; a task handle is spent by its 'await'` |
-| task handle borrowed by a local (a variable's, a call's) | `'view' local 'v' cannot name a task: a task handle is spent by 'await' or 'move', and a borrow does neither`; `'inout' local 'x' cannot name a task: a task handle is spent by 'await' or 'move', and a borrow does neither` |
-| task handle qualified, or given to a template | `'shared' qualifies a reference; 'Task<int>' is a value`; `type argument 1 of 'peek' cannot be a task yet: a task is held by a variable` |
-| async call whose task is dropped | `this task is never awaited: 'await' it` |
-| `await` operand | `'await' takes a task (the result of calling an 'async fn'), not an 'int'` |
+| future not awaited (never, before a `return`, on some paths) | `future 't' is never awaited: every path awaits a future (or moves it) before its scope ends`; `future 't' is not awaited before this 'return': every path awaits a future (or moves it) before its scope ends`; `future 't' is not awaited on every path before this 'return': it is spent on some paths only (by the 'if' at 6:3, at 6:14); every path awaits it, or moves it` |
+| future not awaited before a `raise` or a `try` | `future 't' is not awaited before this 'raise': every path awaits a future (or moves it) before its scope ends`; `future 't' is not awaited before this 'try', which may pass an error up: every path awaits a future (or moves it) before its scope ends` |
+| future awaited twice, or read after its value moved on | `'t' was awaited at 4:3: it is its value now, an 'int', which is read as 't'`; `'t' gave its value on at its 'await' (5:11), as a move: await it in a statement of its own ('await t;') to keep the value in 't'` |
+| future assigned, or bound without `let` | `'t' is a future, which nothing assigns: its 'await' makes it its value`; `a future is bound by 'let': write 'let t = ...'; its 'await' makes 't' its value, and nothing assigns it` |
+| future borrowed by a local (a variable's, a call's) | `'view' local 'v' cannot name a future: a future has one owner, which awaits it or hands it on, and a borrow does neither`; `'inout' local 'x' cannot name a future: a future has one owner, which awaits it or hands it on, and a borrow does neither` |
+| future qualified, or given to a template | `a future takes no qualifier: 'shared future' is not a form, as a future has one owner, which awaits it`; `a future owns its value, and a 'shared Node' has other owners: write 'future Node', and make it 'shared' once it is awaited`; `type argument 1 of 'peek' cannot be a future: a future is held by a variable, a parameter or a result` |
+| async call whose future is dropped | `this future is never awaited: 'await' it` |
+| `await` operand | `'await' takes a future (the result of calling an 'async fn'), not an 'int'` |
 | `await` in a `parallel for` | `'await' cannot be used in a 'parallel for' body` |
 | async function as a value | `async function 'f' is not a value: call it` |
 | override of an `async fn`, or by one | `override of 'run' must be an 'async fn', like the method it overrides`; `override of 'run' cannot be an 'async fn': the method it overrides is not` |

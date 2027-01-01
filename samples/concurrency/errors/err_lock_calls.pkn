@@ -30,6 +30,10 @@ fn sum(n: int) -> int {
 fn waitFor(n: int) -> int {
   return await work(n);
 }
+fn settle(t: future int) -> int {
+  await t;
+  return t;
+}
 fn double(n: int) -> int {
   return n * 2;
 }
@@ -38,8 +42,9 @@ fn main() -> int {
   let counts: mutex Counts = Counts(0);
   let f = fn(n: int) -> int { return n + 1; };
   input = io::stdin();
-  t = work(0);
-  n = await t;
+  let t = work(0);
+  await t;
+  n = t;
   lock counts as c: inout {
     bump(counts);                 // error: it takes a lock
     record(counts);               // error: it takes a lock, through 'bump'
@@ -47,11 +52,10 @@ fn main() -> int {
     c.total = waitFor(1);         // error: it awaits a task
     let line = input.readln();    // error: another module's, which may wait
     c.total = f(c.total);         // error: a function value
-    t = poke(counts);             // error: a task may run where it is started
+    n += settle(poke(counts));    // error: a task may run where it is started (and 'settle' awaits)
     c.total = double(c.total);    // fine: it waits for nothing
     io::println(c.total);         // fine: printing waits for no other thread
   }
-  n += await t;
   io::println(n);
   return 0;
 }

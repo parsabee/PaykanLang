@@ -702,7 +702,7 @@ fn g7() -> bool {
   match fab() { n: int { return False; } x: _ { return x == 3; } }
 }
 fn g8() -> bool ! A {
-  t = w();
+  let t = w();
   b = fa() != 1;
   x = await t;
   return b;
@@ -764,7 +764,7 @@ fn main() -> int { return 0; }
                  R"pkn(fn g1() -> bool ! A { return try fa() == try ff(); }
 fn g2() -> bool ! A { return try fu() == 1; }
 fn g8() -> bool ! A {
-  t = w();
+  let t = w();
   b = False;
   match fa() {
     v: int { b = v != 1; }
@@ -2392,7 +2392,8 @@ fn main() -> int { return 0; }
 }
 
 TEST(ErrorResult, TryCoversNothing) {
-  expectErrors(check(R"pkn(fn n() -> int { return 1; }
+  expectErrors(
+      check(R"pkn(fn n() -> int { return 1; }
 async fn fetch() -> int ! A { raise A(); }
 async fn g() -> int ! A {
   let x = try n();
@@ -2405,12 +2406,12 @@ async fn g() -> int ! A {
 }
 fn main() -> int { return 0; }
 )pkn"),
-               {"'try' covers no result: 'n' returns 'int', which cannot fail",
-                "'try' covers no result: 'y' is an 'int', which cannot fail",
-                "'try' covers no result: 'fetch' returns a task ('Task<int ! "
-                "A>'); write 'try await' before the call",
-                "'try' covers no result: 'u' is a task ('Task<int ! A>'); "
-                "write 'try await u'"});
+      {"'try' covers no result: 'n' returns 'int', which cannot fail",
+       "'try' covers no result: 'y' is an 'int', which cannot fail",
+       "'try' covers no result: 'fetch' returns a future ('future int ! "
+       "A'); write 'try await' before the call",
+       "'try' covers no result: 'u' is a future ('future int ! A'); "
+       "write 'try await u'"});
 }
 
 TEST(ErrorResult, TryDoesNotUnwrapVariables) {
@@ -5264,7 +5265,8 @@ fn main() -> int { return wide(G(), G()); }
 
 TEST(ErrorResult, TasksAreAwaitedBeforeARaiseOrATry) {
   // Each covered expression is a way out, checked where it is.
-  expectErrors(check(R"pkn(async fn fetch() -> int ! A { raise A(); }
+  expectErrors(
+      check(R"pkn(async fn fetch() -> int ! A { raise A(); }
 async fn work() -> int { return 1; }
 fn use(a: int, b: int) -> int { return a + b; }
 async fn g() -> int ! A {
@@ -5281,12 +5283,11 @@ async fn h() -> int ! A {
 }
 fn main() -> int { return 0; }
 )pkn"),
-               {"task 't' is not awaited before this 'raise': a task handle "
-                "is spent by 'await' (or 'move') on every path before its "
-                "scope ends",
-                "task 't2' is not awaited before this 'try', which may pass an "
-                "error up: a task handle is spent by 'await' (or 'move') on "
-                "every path before its scope ends"});
+      {"future 't' is not awaited before this 'raise': every path "
+       "awaits a future (or moves it) before its scope ends",
+       "future 't2' is not awaited before this 'try', which may pass an "
+       "error up: every path awaits a future (or moves it) before its "
+       "scope ends"});
 }
 
 TEST(ErrorResult, SendCheckOfAResult) {

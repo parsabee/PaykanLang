@@ -13,6 +13,30 @@ samples/concurrency/README.md.
 
 ### Added
 
+- `future T`, the type of a call of an `async fn` (docs/language/19-concurrency.md,
+  "Futures: `future T`"): `let t: future int = fib(20);`, `let t: future = fib(20);` or
+  `let t = fib(20);`, a `future Node` parameter (`fn label(t: future Node) -> Str`) and a
+  `future Node` result (`fn start(id: int) -> future Node { return make(id); }`). The type
+  had no spelling before (messages and `.pkm` interfaces said `Task<int>`, which no program
+  could write), so a task could not be passed or returned. `await t;`, a statement of its
+  own, waits for the task and makes `t` its value, which `t` names from there on (`return
+  t.id;`); `await t` in an expression gives the value on, copied when it is Copyable and
+  moved, spending `t`, when it is not (`'t' gave its value on at its 'await' (5:11), as a
+  move: await it in a statement of its own ('await t;') to keep the value in 't'`). A second
+  await names the first (`'t' was awaited at 4:3: it is its value now, an 'int', which is
+  read as 't'`). A future is bound by `let` and nothing assigns it (`a future is bound by
+  'let': write 'let t = ...'; its 'await' makes 't' its value, and nothing assigns it`); it
+  has one owner and one awaiter, so it is never borrowed, takes no qualifier (`a future
+  takes no qualifier: 'shared future' is not a form, as a future has one owner, which awaits
+  it`) and owns its value (`a future owns its value, and a 'shared Node' has other owners:
+  write 'future Node', and make it 'shared' once it is awaited`); an `async fn`'s result is
+  owned for the same reason, so `async fn f() -> atomic Node` and `-> mutex Node` are
+  refused. `future T ! E` awaits to `T ! E` and `future T?` to `T?`. A future is no part of
+  a value (a field, a tuple's element, an array's, a type argument), and an `async fn`
+  returns its value, never a future. Every message that said "task" of a variable says
+  "future" (`future 't' is never awaited: every path awaits a future (or moves it) before its
+  scope ends`), and `.pkm` interfaces write `future int` (`(int) -> future int`).
+
 - `atomic fn`, a method that writes its object's `atomic` fields and nothing else of it
   (docs/language/19-concurrency.md, "`atomic` objects"): an `atomic` receiver calls it
   where a plain `fn`, which may write any field, is refused (`'st' is an 'atomic Stats',

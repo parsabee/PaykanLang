@@ -1137,6 +1137,7 @@ ast::MethodDecl *Sema::resolveMethodDecl(ast::FuncDecl *method,
   if (method->getReturnType()) {
     TypeContext what({"method '", method->getName(), "' in '", className, "'"});
     what.setFunction(method);
+    allowFuture();
     const SlotType ret =
         resolveSlot(method->getReturnType(), method->getLocation(), what);
     retTy = ret.Ty;
@@ -1173,6 +1174,7 @@ ast::MethodDecl *Sema::resolveMethodDecl(ast::FuncDecl *method,
                          "a parameter name"))
       return nullptr;
     SliceAllowed = p.Mode != ast::ParamMode::Value; // or a slice
+    allowFuture(p.Mode);
     TypeContext what({"parameter '", p.getName(), "' of method '",
                       method->getName(), "' in '", className, "'"});
     what.setFunction(method);
@@ -1230,7 +1232,7 @@ ast::MethodDecl *Sema::resolveMethodDecl(ast::FuncDecl *method,
       }
     if (!checkAsyncDecl(method, retTy))
       return nullptr;
-    retTy = taskOf(method->getResultQual(), retTy);
+    retTy = taskOf(retTy);
     flags |= ast::MethodDecl::Async;
   }
   if (overridden && overridden->isAsync() != method->isAsync()) {
@@ -2549,6 +2551,7 @@ bool Sema::checkMethodBody(ast::FuncDecl *method, ast::Type *owner) {
   // The result's qualifier (`-> shared N`) is what its `return`s flow into.
   ast::Qualifier resultQual = method->getResultQual();
   if (method->getReturnType()) {
+    allowFuture();
     const SlotType ret =
         resolveSlot(method->getReturnType(), method->getLocation(),
                     "method '" + method->getName() + "'");
@@ -2600,7 +2603,7 @@ bool Sema::checkMethodBody(ast::FuncDecl *method, ast::Type *owner) {
       CurrentMethodUse->Enum = ctx.Enum;
       CurrentMethodUse->Decl = method;
     }
-    // The method's moves, task handles and loop depths are its own (the
+    // The method's moves, futures and loop depths are its own (the
     // prototype); a generic instance's methods are checked in the middle
     // of another body, whose state comes back after.
     Scope *savedFunctionScope = std::exchange(FunctionScope, CurrentScope);

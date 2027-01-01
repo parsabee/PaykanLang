@@ -328,20 +328,17 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
                                          ast::Qualifier &qual) {
   qual = readExportedQualifier(text, pos, &ctx);
   ast::Type *ty = nullptr;
-  static constexpr std::string_view kTask = "async Task<";
+  static constexpr std::string_view kTask = "future ";
   if (text.compare(pos, kTask.size(), kTask) == 0) {
-    // A task, as exportedTypeName spells one: what an `async fn` returns.
+    // A future, as exportedTypeName spells one: what an `async fn` returns.
+    // It covers the whole type after it, as in a program.
     pos += kTask.size();
     ast::Qualifier resultQual;
     ast::Type *result = parseExportedType(ctx, text, pos, resultQual);
-    // No task is of a task: an `async fn`'s result is its value's.
-    if (!result || ast::isa<ast::TaskType>(result) || pos >= text.size() ||
-        text[pos] != '>')
+    // A future owns its value: no future is of a future, or of a form.
+    if (!result || ast::isa<ast::TaskType>(result) || !resultQual.isUnique())
       return nullptr;
-    ++pos;
-    ty = ctx.getTaskType(resultQual.isUnique()
-                             ? result
-                             : ctx.getQualifiedType(resultQual, result));
+    ty = ctx.getTaskType(result);
   } else if (std::string name; atExportedCell(&ctx, text, pos, &name, &pos)) {
     // A cell, as typeName spells one: what it holds by name, a builtin or
     // an enum without payloads, then the length of a cell of an array.
@@ -515,13 +512,13 @@ static ast::Type *resolveExportedType(ast::ASTContext &ctx,
 /// type's alone for the bare form.  The qualifier is part of the type of a
 /// parameter, a field or a result (docs/language/19-concurrency.md), so an
 /// importer reads it back (splitExportedQualifier).
-/// ast::typeName of @p ty, with a task spelled `async Task<T>` wherever it
-/// is: a class may be named Task, so a task's name says what it is.  A
-/// task is a call's result, a function type's (`(int) -> async Task<int>`)
-/// and an optional function type's too.
+/// ast::typeName of @p ty, with a future spelled `future T` in the value's
+/// exported spelling wherever it is: a call's result, a parameter's, a
+/// function type's (`(int) -> future int`) and an optional function type's
+/// too.
 static std::string exportedSpelling(ast::Type *ty) {
   if (auto *tt = ast::dyn_cast<ast::TaskType>(ty))
-    return "async Task<" + exportedSpelling(tt->getInnerType()) + ">";
+    return "future " + exportedSpelling(tt->getInnerType());
   if (auto *fnt = ast::dyn_cast<ast::FunctionType>(ty)) {
     // typeName ends with the result's.
     const std::string whole = ast::typeName(ty);
@@ -1192,7 +1189,7 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
         type == names::kString)
       return false;
     if (type.find_first_of("[?(!|") == std::string::npos &&
-        type.rfind("async Task<", 0) != 0 && !type.starts_with(kExportedCell))
+        type.rfind("future ", 0) != 0 && !type.starts_with(kExportedCell))
       return true;
     if (composite.count(type))
       return false;
@@ -1212,17 +1209,12 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
     if (!why.empty())
       return why;
     if (auto *tt = ast::dyn_cast<ast::TaskType>(ty)) {
-      // An `async fn`'s result is its value's, in its form, which is
-      // written over the task too (`atomic async Task<atomic Node>`).
-      ast::Type *value = tt->getInnerType();
-      ast::Qualifier own;
-      if (auto *qt = ast::dyn_cast<ast::QualifiedType>(value)) {
-        own = qt->getQualifier();
-        value = qt->getInnerType();
-      }
-      if (why = qualifierRefusal(q, value); !why.empty())
+      // A future owns its value: no form is written over it.
+      if (!q.isUnique())
+        return qualifierRefusal(q, tt);
+      if (why = futureValueRefusal({}, tt->getInnerType()); !why.empty())
         return why;
-      return self(self, own, value, PartKind::Whole);
+      return self(self, ast::Qualifier{}, tt->getInnerType(), PartKind::Whole);
     }
     if (why = qualifierRefusal(q, ty); !why.empty())
       return why;
@@ -1261,6 +1253,21 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
   // (#419); empty when nothing is.
   auto fault = [&](const std::string &name) -> std::string {
     std::string unknownType = "has unknown type '" + name + "'";
+    static constexpr std::string_view kFuture = "future ";
+    if (name.starts_with(kFuture)) {
+      // A future's value is written unique: the reader keeps no form over
+      // it, so a form written there is refused here, as the source refuses
+      // it.
+      ast::Qualifier q;
+      if (ast::Type *ty =
+              resolveExportedType(context(), name.substr(kFuture.size()), &q);
+          ty && !q.isUnique()) {
+        std::string why = misqualified(misqualified, q, ty, PartKind::Whole);
+        if (why.empty())
+          why = futureValueRefusal(q, ty);
+        return "is '" + name + "': " + why;
+      }
+    }
     if (unknown(name))
       return unknownType;
     if (name.find('@') == std::string::npos &&

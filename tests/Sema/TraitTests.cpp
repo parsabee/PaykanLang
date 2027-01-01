@@ -559,7 +559,7 @@ fn main() -> int {
   EXPECT_FALSE(r.Ok);
   const std::string copy = "'Node' does not implement trait 'Copyable', which "
                            "'Other' requires of 'W': a unique reference, a "
-                           "'Str' or a task is move-only\n";
+                           "'Str' or a future is move-only\n";
   const std::string cell = "'atomic' qualifies a reference; '";
   EXPECT_EQ(countOf(r.Diagnostics, ":7:1: error: " + copy), 1u)
       << r.Diagnostics;
@@ -641,7 +641,7 @@ fn main() -> int { return 0; }
         ":5:29: note: in the result of method 'r' of trait 'R<atomic "
         "bool>'\n",
         ":11:1: error: 'Node' does not implement trait 'Copyable', which "
-        "'Other' requires of 'W': a unique reference, a 'Str' or a task is "
+        "'Other' requires of 'W': a unique reference, a 'Str' or a future is "
         "move-only\n",
         ":6:28: note: in parameter 'o' of method 'cv' of trait 'Conv<Node>'\n",
         ":11:1: error: 'Node' does not implement trait 'Hashable', which "
@@ -704,7 +704,7 @@ impl Conv<bool> for D;
 fn main() -> int { return 0; }
 )",
        ":3:28: error: 'Node' does not implement trait 'Copyable', which "
-       "'Other' requires of 'W': a unique reference, a 'Str' or a task is "
+       "'Other' requires of 'W': a unique reference, a 'Str' or a future is "
        "move-only\n"},
       {R"(class Node { v: int; }
 class Other<W is Copyable> { w: W; }
@@ -714,7 +714,7 @@ impl Conv for C;
 fn main() -> int { return 0; }
 )",
        ":3:25: error: 'Node' does not implement trait 'Copyable', which "
-       "'Other' requires of 'W': a unique reference, a 'Str' or a task is "
+       "'Other' requires of 'W': a unique reference, a 'Str' or a future is "
        "move-only\n"},
   };
   for (const Case &c : cases) {
@@ -948,7 +948,7 @@ class D { n: int; }
 )";
   const std::string copy = "error: 'Node' does not implement trait 'Copyable', "
                            "which 'V' requires of 'T': a unique reference, a "
-                           "'Str' or a task is move-only\n";
+                           "'Str' or a future is move-only\n";
   struct Case {
     const char *Trait;
     const char *Arg;
@@ -997,7 +997,7 @@ fn main() -> int { h = Holder<Node>(None); return 0; }
   EXPECT_FALSE(r.Ok);
   const std::string copy = "'Node' does not implement trait 'Copyable', which "
                            "'Other' requires of 'W': a unique reference, a "
-                           "'Str' or a task is move-only\n";
+                           "'Str' or a future is move-only\n";
   EXPECT_EQ(countOf(r.Diagnostics, ":4:27: error: " + copy), 1u)
       << r.Diagnostics;
   EXPECT_EQ(countOf(r.Diagnostics, ":3:19: error: " + copy), 1u)
@@ -1088,7 +1088,7 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
        "Copyable, and its copies share its closure"},
       {"view fn cv() -> Other<Other<Q>>",
        "'Other<Q>' does not implement trait 'Copyable', which 'Other' "
-       "requires of 'W': a unique reference, a 'Str' or a task is "
+       "requires of 'W': a unique reference, a 'Str' or a future is "
        "move-only"},
       {"view fn cv(o: Nope<Q>) -> int", "unknown generic class 'Nope'"},
       {"view fn cv() -> (Self, Nope)",
@@ -1120,11 +1120,11 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
        "and a '! Sub' arm matches it"},
       {"view fn cv(o: (Q, Other<Node>)) -> int",
        "'Node' does not implement trait 'Copyable', which 'Other' requires "
-       "of 'W': a unique reference, a 'Str' or a task is move-only",
+       "of 'W': a unique reference, a 'Str' or a future is move-only",
        true},
       {"view fn cv(o: view Other<Node>) -> Q",
        "'Node' does not implement trait 'Copyable', which 'Other' requires "
-       "of 'W': a unique reference, a 'Str' or a task is move-only",
+       "of 'W': a unique reference, a 'Str' or a future is move-only",
        true},
       // `Self` is a class or a struct, never what a cell holds; an optional
       // is no number, a tuple no object; a function value is not Hashable;
@@ -2134,28 +2134,32 @@ TEST(Trait, ABlocksTraitIsCheckedOnceAtTheBlock) {
        "}\n"
        "fn main() -> int { return 0; }\n",
        ":5:1: error: 'Node' does not implement trait 'Copyable', which 'Other' "
-       "requires of 'W': a unique reference, a 'Str' or a task is move-only\n"},
+       "requires of 'W': a unique reference, a 'Str' or a future is "
+       "move-only\n"},
       {"class Box<T> { v: T; }\n"
        "impl Conv<Other<Node>> for Box<T> { view fn cv() -> int { return 1; } "
        "}\n"
        "fn main() -> int { let a = Box<int>(1); let b = Box<bool>(True); "
        "return a.cv(); }\n",
        ":5:1: error: 'Node' does not implement trait 'Copyable', which 'Other' "
-       "requires of 'W': a unique reference, a 'Str' or a task is move-only\n"},
+       "requires of 'W': a unique reference, a 'Str' or a future is "
+       "move-only\n"},
       {"class H { b: Box<int>; c: Box<bool>?; }\n"
        "class Box<T> { v: T; }\n"
        "impl Conv<Other<Node>> for Box<T> { view fn cv() -> int { return 1; } "
        "}\n"
        "fn main() -> int { let h = H(Box<int>(1), None); return h.b.cv(); }\n",
        ":6:1: error: 'Node' does not implement trait 'Copyable', which 'Other' "
-       "requires of 'W': a unique reference, a 'Str' or a task is move-only\n"},
+       "requires of 'W': a unique reference, a 'Str' or a future is "
+       "move-only\n"},
       // Inside a part that names one.
       {"class Box<T> { v: T; }\n"
        "impl Conv<(T, Other<Node>)> for Box<T> { view fn cv() -> int { return "
        "1; } }\n"
        "fn main() -> int { let a = Box<int>(1); return 0; }\n",
        ":5:1: error: 'Node' does not implement trait 'Copyable', which 'Other' "
-       "requires of 'W': a unique reference, a 'Str' or a task is move-only\n"},
+       "requires of 'W': a unique reference, a 'Str' or a future is "
+       "move-only\n"},
       {"class Box<T> { v: T; }\n"
        "impl Conv<int[]> for Box<T> { view fn cv() -> int { return 1; } }\n"
        "fn main() -> int { return 0; }\n",
@@ -2189,10 +2193,10 @@ TEST(Trait, ABlocksTraitIsCheckedOnceAtTheBlock) {
        "fn main() -> int { let a = Box<int>(1); let b = Box<Node>(Node(1)); "
        "let c = Box<Str>(\"x\"); return a.cv(); }\n",
        ":5:1: error: 'Node' does not implement trait 'Copyable', which 'Other' "
-       "requires of 'W': a unique reference, a 'Str' or a task is move-only\n"
+       "requires of 'W': a unique reference, a 'Str' or a future is move-only\n"
        ":6:49: note: in instantiation of 'Box<Node>' requested here\n"
        ":5:1: error: 'Str' does not implement trait 'Copyable', which 'Other' "
-       "requires of 'W': a unique reference, a 'Str' or a task is move-only\n"
+       "requires of 'W': a unique reference, a 'Str' or a future is move-only\n"
        ":6:77: note: in instantiation of 'Box<Str>' requested here\n"},
   };
   for (const Case &c : cases) {

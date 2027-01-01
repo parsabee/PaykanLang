@@ -384,7 +384,8 @@ private:
       close();
     } else if (const auto *tt = dyn_cast<TaskType>(t)) {
       open("task-type", tt);
-      type(tt->getInnerType());
+      if (tt->getInnerType()) // `future` alone where the type is inferred
+        type(tt->getInnerType());
       close();
     } else if (const auto *qt = dyn_cast<QualifiedType>(t)) {
       open("qualified-type", qt);

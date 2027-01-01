@@ -109,7 +109,7 @@ unsigned typeLevels(const Type *ty) {
   if (auto *a = dyn_cast<AtomicType>(ty))
     return typeLevels(a->getInnerType());
   if (auto *t = dyn_cast<TaskType>(ty))
-    return typeLevels(t->getInnerType());
+    return t->getInnerType() ? typeLevels(t->getInnerType()) : 0;
   return 0;
 }
 
@@ -3243,6 +3243,21 @@ Type *Parser::parsePrimaryType() {
 // only here, after a type's `!`.
 Type *Parser::parseTypeAnnotation() {
   SourceLocation start = cur().Loc;
+  // `future T`: a task's handle, its `T` reached by `await`.  It covers the
+  // whole type after it, a result's errors included (`future int ! E` is a
+  // task of an `int ! E`); alone, in a declaration, the `T` is inferred.
+  if (accept(Tok::KwFuture)) {
+    if (at(Tok::Assign) || at(Tok::Semi) || at(Tok::Comma) || at(Tok::RParen) ||
+        at(Tok::LBrace))
+      return Ctx.make<TaskType>(span(start), nullptr);
+    SavedDepth savedDepth(*this);
+    if (!enterNesting())
+      return nullptr;
+    Type *inner = parseTypeAnnotation();
+    if (!inner)
+      return nullptr;
+    return Ctx.make<TaskType>(span(start), inner);
+  }
   if (at(Tok::Not))
     return parseErrorSet(start, nullptr);
   Type *ty = parsePlainAnnotation();
@@ -3483,6 +3498,14 @@ Type *Parser::parsePlainAnnotation() {
     qualified = false;
   }
   if (qualified) {
+    // A future is its one owner's, which awaits it.
+    if (at(Tok::KwFuture)) {
+      error(start, std::string("a future takes no qualifier: '") +
+                       qual.spelling() +
+                       " future' is not a form, as a future has one owner, "
+                       "which awaits it");
+      return nullptr;
+    }
     if (at(Tok::KwMutable) || at(Tok::KwShared) || at(Tok::KwMutex) ||
         at(Tok::KwAtomic)) {
       error(cur().Loc, std::string("a type takes one qualifier: '") +

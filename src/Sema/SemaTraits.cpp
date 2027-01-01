@@ -28,7 +28,7 @@ namespace {
 /// `shared fn ...` for a `shared fn`.
 /// Why a unique reference is not Copyable (isCopyable names no part of it).
 constexpr const char *kUniqueMoveOnly =
-    "a unique reference, a 'Str' or a task is move-only";
+    "a unique reference, a 'Str' or a future is move-only";
 
 } // namespace
 
@@ -244,7 +244,10 @@ bool Sema::checkTraitDecls(ast::TranslationUnit *tu) {
       const bool sigOk =
           paramsOk && checkRequirement(fn, params, td->getName());
       CheckingBoundsOf = savedOf;
-      if (!sigOk || (fn->isAsync() && !checkAsyncModes(fn))) {
+      if (!sigOk || (fn->isAsync() &&
+                     (!checkAsyncModes(fn) ||
+                      (fn->getReturnType() &&
+                       !checkAsyncResultForm(fn, fn->getReturnType()))))) {
         it->second.Erroneous = true;
         ok = false;
       }
@@ -272,6 +275,7 @@ bool Sema::checkRequirement(const ast::FuncDecl *fn, const StringSet &params,
     } else {
       TypeContext ctx(what);
       ctx.setNoTypeParam(); // a requirement is never generic
+      allowFuture();
       if (!resolveType(cloner.cloneType(ret), fn->getLocation(), ctx))
         return false;
     }
@@ -291,6 +295,7 @@ bool Sema::checkRequirement(const ast::FuncDecl *fn, const StringSet &params,
         return false;
     } else {
       SliceAllowed = slice;
+      allowFuture(p.Mode);
       TypeContext ctx(param);
       ctx.setNoTypeParam(); // a requirement is never generic
       if (!resolveValueType(cloner.cloneType(p.ParamType), p.Loc, ctx))
@@ -326,6 +331,7 @@ bool Sema::resolveRequirement(const ast::FuncDecl *fn, const Subst &subst,
     here.Part = "the result of " + what;
     here.PartLoc =
         ret->getLocation().isValid() ? ret->getLocation() : fn->getLocation();
+    allowFuture();
     const SlotType slot =
         resolveSlot(cloner.cloneType(ret),
                     block.isValid() ? block : fn->getLocation(), what);
@@ -337,7 +343,7 @@ bool Sema::resolveRequirement(const ast::FuncDecl *fn, const Subst &subst,
   // What a method of its colour returns: a task of the result in its form,
   // as declareMethod makes an implementing method's.
   if (fn->isAsync())
-    out.Ret = taskOf(out.RetQual, out.Ret);
+    out.Ret = taskOf(out.Ret);
   for (const auto &p : fn->getParams()) {
     if (p.getName() == names::kSelf) {
       error(p.Loc, "'self' cannot be used as a parameter name of " + what +
@@ -347,6 +353,7 @@ bool Sema::resolveRequirement(const ast::FuncDecl *fn, const Subst &subst,
     here.Part = "parameter '" + p.getName() + "' of " + what;
     here.PartLoc = p.Loc;
     SliceAllowed = p.Mode != ast::ParamMode::Value; // as declareMethod's
+    allowFuture(p.Mode);
     const SlotType slot =
         resolveValueSlot(cloner.cloneType(p.ParamType),
                          block.isValid() ? block : p.Loc, here.Part);
@@ -1390,6 +1397,9 @@ std::string Sema::noTextReason(ast::Type *ty) {
   std::string why;
   if (hasText(ty, &why))
     return "";
+  // A future's value has a text once its `await` gives it.
+  if (ast::isa<ast::TaskType>(ty))
+    return "a future is awaited first ('await t;' makes 't' its value)";
   if (std::string no = optOutReason(ty, names::kTraitShowable); !no.empty())
     return no;
   if (why.empty())
@@ -2198,8 +2208,11 @@ bool Sema::checkImplBounds(const ast::ImplDecl *im) {
       }
       const auto *gt = ast::dyn_cast<ast::GenericType>(b);
       for (size_t i = 0; gt && i < gt->getNumArgs(); ++i) {
-        TypeContext what({"type argument ", std::to_string(i + 1),
-                          " of trait '", gt->getName(), "'"});
+        // The context holds views of its pieces, so the number is a
+        // string that lives as long as it does.
+        const std::string n = std::to_string(i + 1);
+        TypeContext what(
+            {"type argument ", n, " of trait '", gt->getName(), "'"});
         if (!namesTypes(gt->getArgs()[i], params, loc, what))
           ok = false;
       }

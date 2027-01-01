@@ -3,7 +3,7 @@
 // `raise` and failing `try` leave the task with the error, and its awaiter
 // gets the result: it `match`es it, or `try await`s it to pass the error
 // up.  A task still running when a `raise` or a `try` may leave is awaited
-// first (each task handle is spent on every way out): the two shapes are
+// first (each future is awaited on every way out): the two shapes are
 // awaiting before the `try`, and matching the call and awaiting in the
 // error arm before raising.
 // expect-stdout: fetched 3 bytes of a

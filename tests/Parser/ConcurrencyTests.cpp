@@ -755,10 +755,62 @@ fn main() -> int {
 // `move`, `async`, `await`, `parallel`, `atomic`, `shared`, `mutable`,
 // `mutex` and `lock` are reserved: none names a variable, a function, a
 // parameter, a field, a class or a type.
+// `future T` covers the whole type after it (`future int ! E` is a future
+// of the result, `future (int, int)?` of the optional), and stands alone
+// before what ends a type where a variable's initializer infers it.  A
+// future takes no qualifier: one written before it is rejected at the
+// qualifier.
+TEST(Future, CoversTheTypeAfterIt) {
+  auto [ok, driver] =
+      parse(R"(class E is Raisable { view fn message() -> Str { return "e"; } }
+async fn f() -> int { return 1; }
+fn g(t: future int) -> future int ! E { return t; }
+fn h() -> future (int, int)? { return t; }
+fn main() -> int {
+  let a: future int = f();
+  let b: future = f();
+  let c: future int[2] = f();
+  return 0;
+})");
+  ASSERT_TRUE(ok);
+  std::string dump = dumpAST(*driver);
+  for (const char *line :
+       {"TaskType <3:24-3:38>\n", "FallibleType <3:31-3:38> 1 errors\n",
+        "TaskType <4:11-4:29>\n", "OptionalType <4:18-4:29>\n",
+        "TaskType <6:10-6:20>\n", "TaskType <7:10-7:16>\n",
+        "TaskType <8:10-8:23>\n", "FixedArrayType <8:17-8:23> 2\n"})
+    EXPECT_NE(dump.find(line), std::string::npos) << line << dump;
+  const auto &stmts =
+      driver->getRoot()->getFuncDecls()[3]->getBody()->getStatements();
+  ASSERT_EQ(stmts.size(), 4u);
+  const auto *bare = ast::dyn_cast<ast::TaskType>(
+      ast::cast<ast::VarDecl>(ast::cast<ast::DeclStmt>(stmts[1])->getDecl())
+          ->getType());
+  ASSERT_NE(bare, nullptr);
+  EXPECT_EQ(bare->getInnerType(), nullptr);
+
+  const char *const cases[][2] = {
+      {"x: shared future int = a;",
+       "a future takes no qualifier: 'shared future' is not a form, as a "
+       "future has one owner, which awaits it"},
+      {"x: shared mutable future int = a;",
+       "a future takes no qualifier: 'shared mutable future' is not a form"},
+      {"x: mutex future int = a;",
+       "a future takes no qualifier: 'mutex future' is not a form"},
+      {"x: atomic future int = a;",
+       "a future takes no qualifier: 'atomic future' is not a form"},
+      {"let t: future;", "unexpected ';'; expected '=' (a 'let' declaration "
+                         "needs an initial value)"},
+      {"x = future;", "unexpected 'future'; expected an expression"},
+  };
+  for (const auto &c : cases)
+    expectRejected(inMain(c[0]), c[1]);
+}
+
 TEST(ConcurrencyKeywords, AreNotIdentifiers) {
-  const char *const keywords[] = {"move",     "async",  "await",
-                                  "parallel", "atomic", "shared",
-                                  "mutable",  "mutex",  "lock"};
+  const char *const keywords[] = {"move",   "async",  "await",   "parallel",
+                                  "atomic", "shared", "mutable", "mutex",
+                                  "lock",   "future"};
   for (const char *kw : keywords) {
     const std::string k(kw);
     const std::string cases[] = {

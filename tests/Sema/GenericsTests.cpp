@@ -2208,7 +2208,7 @@ TEST(Generics, ABoundThatNamesAParameterIsEachUsesAsItIsWritten) {
   const std::vector<Case> cases = {
       {"Conv<Other<A>>", "N1",
        "'Node' does not implement trait 'Copyable', which 'Other' requires "
-       "of 'W': a unique reference, a 'Str' or a task is move-only"},
+       "of 'W': a unique reference, a 'Str' or a future is move-only"},
       {"Conv<HOther<A>>", "N2",
        "'Node' does not implement trait 'Hashable', which 'HOther' requires "
        "of 'W'"},
@@ -2223,7 +2223,7 @@ TEST(Generics, ABoundThatNamesAParameterIsEachUsesAsItIsWritten) {
       // `X3<int, A, NI>` asks `NI` for `Conv<int>`, whatever `A` is.
       {"Conv<(X3<int, A, NI>, Other<A>)>", "N5",
        "'Node' does not implement trait 'Copyable', which 'Other' requires "
-       "of 'W': a unique reference, a 'Str' or a task is move-only"},
+       "of 'W': a unique reference, a 'Str' or a future is move-only"},
   };
   for (const ParamBoundTemplate &t : paramBoundTemplates())
     for (const Case &c : cases) {
@@ -2343,7 +2343,7 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
   };
   const std::string nodeCopy =
       "'Node' does not implement trait 'Copyable', which 'Other' requires of "
-      "'W': a unique reference, a 'Str' or a task is move-only";
+      "'W': a unique reference, a 'Str' or a future is move-only";
   const std::string mutexArg =
       "cannot qualify a type argument yet: a cell's contents are reached in "
       "a 'lock' block, which a template's code does not write";
@@ -2424,10 +2424,10 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
       // makes it Copyable.
       {"Conv<Other<Other<A>>>",
        "'Other<A>' does not implement trait 'Copyable', which 'Other' "
-       "requires of 'W': a unique reference, a 'Str' or a task is move-only"},
+       "requires of 'W': a unique reference, a 'Str' or a future is move-only"},
       {"Conv<Other<Other<A>?>>",
        "'Other<A>?' does not implement trait 'Copyable', which 'Other' "
-       "requires of 'W': a unique reference, a 'Str' or a task is move-only"},
+       "requires of 'W': a unique reference, a 'Str' or a future is move-only"},
       // A bound of an instance's parameter is made with every argument the
       // instance is given that names no parameter, whether that one is
       // bounded or not.
@@ -2640,7 +2640,7 @@ class N { n: int; }
        "'Raisable'"},
       {"Node ! V2<int>", "Conv<A ! V2<A>>", "Node(1)",
        "error: 'Node' does not implement trait 'Copyable', which 'V2' "
-       "requires of 'T': a unique reference, a 'Str' or a task is "
+       "requires of 'T': a unique reference, a 'Str' or a future is "
        "move-only"},
   };
   for (const Case &c : cases) {
@@ -4666,7 +4666,7 @@ TEST(Generics, AUseMakesEachTypeArgumentOfItsBoundsOnce) {
   const char *kAtomicP = "'atomic' qualifies a reference; 'P' is a value";
   const char *kOtherNode =
       "'Node' does not implement trait 'Copyable', which 'Other' requires of "
-      "'W': a unique reference, a 'Str' or a task is move-only";
+      "'W': a unique reference, a 'Str' or a future is move-only";
   struct Case {
     const char *Decl; // line 4 of the program
     const char *Use;  // with a class for every parameter
@@ -4738,7 +4738,7 @@ TEST(Generics, AnAnnotationThatNamesAFailingInstanceTwiceIsOneError) {
        "'shared' qualifies a reference; 'int' is a value"},
       {"Conv<Other<A>>", "Node",
        "'Node' does not implement trait 'Copyable', which 'Other' requires "
-       "of 'W': a unique reference, a 'Str' or a task is move-only"},
+       "of 'W': a unique reference, a 'Str' or a future is move-only"},
       {"Conv<Other<(A, bool)>>", "Gen<int>",
        "'(Gen<int>, bool)' does not implement trait 'Copyable', which "
        "'Other' requires of 'W': it holds move-only element '.0' "

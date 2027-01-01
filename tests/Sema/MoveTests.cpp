@@ -629,9 +629,9 @@ fn main() -> int {
   x = (consume(move c) > 0, 1) == yes(Pair::Left(consume(move c)) == leftN(peek(c)));
   d = Job(4);
   x = (consume(move d), 1) == tupN(d);
-  t = fib(5);
+  let t = fib(5);
   x = (await t, 1) == tupN(await t + await t);
-  u = fib(6);
+  let u = fib(6);
   x = (await u > 0, 1) == yes(Pair::Left(await u) == leftN(await u));
   return 0;
 }
@@ -650,14 +650,14 @@ fn main() -> int {
           "move",
           ":19:36: error: 'd' was moved at 19:16; it cannot be used after the "
           "move",
-          ":21:34: error: 't' was awaited at 21:8; a task handle is spent by "
-          "its 'await'",
-          ":21:44: error: 't' was awaited at 21:8; a task handle is spent by "
-          "its 'await'",
-          ":23:48: error: 'u' was awaited at 23:8; a task handle is spent by "
-          "its 'await'",
-          ":23:66: error: 'u' was awaited at 23:8; a task handle is spent by "
-          "its 'await'"});
+          ":21:28: error: 't' was awaited at 21:8: it is its value now, an "
+          "'int', which is read as 't'",
+          ":21:38: error: 't' was awaited at 21:8: it is its value now, an "
+          "'int', which is read as 't'",
+          ":23:42: error: 'u' was awaited at 23:8: it is its value now, an "
+          "'int', which is read as 'u'",
+          ":23:60: error: 'u' was awaited at 23:8: it is its value now, an "
+          "'int', which is read as 'u'"});
 }
 
 // `move x.f` moves a unique reference field out of an owned variable (a

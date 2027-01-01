@@ -621,7 +621,8 @@ std::string typeName(Type *ty) {
   if (auto *at = dyn_cast<AtomicType>(ty))
     return "atomic " + typeName(at->getInnerType());
   if (auto *tt = dyn_cast<TaskType>(ty))
-    return "Task<" + typeName(tt->getInnerType()) + ">";
+    return tt->getInnerType() ? "future " + typeName(tt->getInnerType())
+                              : std::string("future");
   if (auto *qt = dyn_cast<QualifiedType>(ty)) {
     std::string s = qt->getQualifier().spelling();
     if (qt->getInnerType())

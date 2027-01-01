@@ -507,7 +507,7 @@ another does.
 - **Move-only** values are a unique reference (a `T`, a class's reference without
   `shared`), a `Str`, a container (`collections::List<T>`, `memory::Buffer<T>`, of numbers
   too), an `atomic` cell (`atomic int`, `atomic T[n]`: it is the storage it names, so a copy
-  would be a second cell), a task handle, and every struct, tuple, array, optional or enum
+  would be a second cell), a [future](19-concurrency.md#futures-future-t), and every struct, tuple, array, optional or enum
   holding one.
 
 A move-only value read from a place (a variable, a parameter, a field, an element) goes into

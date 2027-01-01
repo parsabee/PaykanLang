@@ -64,6 +64,7 @@ enum class Tok : uint8_t {
   KwFinal,
   KwShared,
   KwMutex,
+  KwFuture,
   KwMutable,
   KwLock,
   // Error results (docs/language/20-errors.md).

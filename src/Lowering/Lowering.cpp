@@ -1185,6 +1185,10 @@ Val ModuleLowering::visitDeclStmt(ast::DeclStmt *node) {
 }
 
 Val ModuleLowering::visitExprStmt(ast::ExprStmt *node) {
+  // `await t;` of a future variable: t is its value from here on.
+  if (auto *u = ast::dyn_cast<ast::UnaryExpr>(node->getExpr());
+      u && u->getOpcode() == ast::UnaryOpcode::Await && u->awaitStores())
+    return emitAwaitInPlace(u, /*wantValue=*/false);
   // A result held in memory bound to nothing: its references go now.
   if (ast::isMemType(node->getExpr()->getResolvedType())) {
     size_t mark = MemTemps.size();
@@ -1506,7 +1510,8 @@ Val ModuleLowering::visitReturnStmt(ast::ReturnStmt *node) {
   if (node->getReturnValue()) {
     auto *retExpr = node->getReturnValue();
     Val val;
-    if (B.function() && B.function()->Sig.Ret == Type::Ptr) {
+    if (B.function() && B.function()->Sig.Ret == Type::Ptr &&
+        !ast::isa<ast::TaskType>(CurrentFuncReturnASTType)) {
       val = emitPlaceAddress(retExpr); // an `inout` result
     } else if (CurrentFuncReturnASTType &&
                (ast::isCountedRef(CurrentFuncReturnASTType) ||
@@ -2201,12 +2206,61 @@ Val ModuleLowering::visitContinueStmt(ast::ContinueStmt *) {
   return Val();
 }
 
+Val ModuleLowering::zeroValue(Type ty) {
+  switch (ty) {
+  case Type::F64:
+    return Val::f64(0.0);
+  case Type::Bool:
+    return Val::boolean(false);
+  case Type::Char:
+    return Val::chr(0);
+  case Type::Box:
+  case Type::Obj:
+    return Val::null(ty);
+  case Type::OptI64:
+  case Type::OptF64:
+  case Type::OptBool:
+  case Type::OptChar:
+    return B.none(ty, "none");
+  default:
+    return Val::i64(0);
+  }
+}
+
+void ModuleLowering::declareFuture(const std::string &name, ast::TaskType *tt,
+                                   const Val &task) {
+  const std::string handle = futureHandleName(name);
+  pir::LocalId h = B.addLocal(handle, Type::Ptr);
+  B.store(h, coerceTo(task, Type::Ptr));
+  CurrentScope->declare(handle, h, tt);
+  // The value's slot, empty until the `await` fills it: what the scope's
+  // exit lets go of finds nothing in it before then.
+  ast::Type *value = canonicalizeDeclType(tt->getInnerType());
+  if (!value || value == ASTCtx.getVoidTy())
+    return;
+  if (ast::isMemType(value)) {
+    declareMemVar(name, value, nullptr);
+    return;
+  }
+  Type pirTy = toPIRType(value);
+  pir::LocalId local = B.addLocal(name, pirTy);
+  B.store(local, zeroValue(pirTy));
+  CurrentScope->declare(name, local, value);
+}
+
 Val ModuleLowering::visitVarDecl(ast::VarDecl *node) {
   if (node->getMode() == ast::ParamMode::Inout)
     return emitInoutLocal(node);
   ast::Type *varTy = node->getType();
   if (!varTy && node->getInitExpr())
     varTy = node->getInitExpr()->getResolvedType();
+  // A future: its task, and the slot its `await` fills.
+  if (auto *tt = ast::dyn_cast<ast::TaskType>(varTy)) {
+    Val task = emitExpr(node->getInitExpr());
+    if (task)
+      declareFuture(node->getName(), tt, task);
+    return Val();
+  }
   if (ast::isMemType(varTy)) {
     pir::LocalId local = declareMemVar(
         node->getName(), canonicalizeDeclType(varTy), node->getInitExpr());
@@ -2268,34 +2322,7 @@ Val ModuleLowering::visitVarDecl(ast::VarDecl *node) {
   pir::LocalId local = B.addLocal(node->getName(), pirTy);
   if (node->getMode() == ast::ParamMode::View)
     B.markView(local);
-  if (initVal)
-    B.store(local, initVal);
-  else {
-    switch (pirTy) {
-    case Type::F64:
-      B.store(local, Val::f64(0.0));
-      break;
-    case Type::Bool:
-      B.store(local, Val::boolean(false));
-      break;
-    case Type::Char:
-      B.store(local, Val::chr(0));
-      break;
-    case Type::Box:
-    case Type::Obj:
-      B.store(local, Val::null(pirTy));
-      break;
-    case Type::OptI64:
-    case Type::OptF64:
-    case Type::OptBool:
-    case Type::OptChar:
-      B.store(local, B.none(pirTy, "none"));
-      break;
-    default:
-      B.store(local, Val::i64(0));
-      break;
-    }
-  }
+  B.store(local, initVal ? initVal : zeroValue(pirTy));
 
   ast::Type *scopeTy = declTy;
   // Narrow the scope type to the concrete RHS class (base-typed declarations

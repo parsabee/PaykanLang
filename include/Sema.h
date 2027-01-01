@@ -624,17 +624,15 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// The name, and the number of the scope, that @p key was made from.
   static std::string_view keyName(std::string_view key);
   static unsigned keyScope(std::string_view key);
-  /// The task handles of the function being checked (the prototype): its
-  /// locals and parameters of a `Task<T>` type, by varKey, with where each
-  /// is declared.  A handle is spent by `await`, by `move`, or by its use
-  /// as a value (checkQualifiedFlow), and every path spends it before its
-  /// scope ends (checkTasksAwaited): the design's typestate, reduced to the
-  /// one operation the prototype has.
+  /// The futures of the function being checked: its locals and parameters
+  /// of a `future T` type, by varKey, with where each is declared.  Every
+  /// path awaits a future, or moves it, before its scope ends
+  /// (checkTasksAwaited); `await t;` makes t its value (holdsAwaitedValue).
   std::unordered_map<std::string, ast::SourceLocation> TaskLocals;
   /// The scope of the body being checked (a function's, a method's, a
-  /// lambda's): a `return` checks the task handles of every scope up to it.
+  /// lambda's): a `return` checks the futures of every scope up to it.
   Scope *FunctionScope = nullptr;
-  /// The task handles of @p s not spent on every path: an error for each, at
+  /// The futures of @p s not spent on every path: an error for each, at
   /// its declaration, or at @p loc when @p exit names the statement leaving
   /// (`return`, `break`, `continue`).
   void checkTasksAwaited(const Scope *s, const char *exit,
@@ -643,7 +641,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// including, @p stop.
   void checkTasksAwaitedUpTo(const Scope *stop, const char *exit,
                              ast::SourceLocation loc);
-  /// Whether a task handle of a scope from the current one up to, not
+  /// Whether a future of a scope from the current one up to, not
   /// including, @p stop is not spent on every path: what
   /// checkTasksAwaitedUpTo would report, unreported.
   bool tasksPendingUpTo(const Scope *stop);
@@ -664,7 +662,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     MovedMap Entry;
     std::vector<MovedMap> Breaks;
     /// The scope the loop stands in: a `break` or `continue` spends the
-    /// task handles of the scopes inside it (checkTasksAwaitedUpTo).
+    /// futures of the scopes inside it (checkTasksAwaitedUpTo).
     Scope *Outer = nullptr;
     /// What is moved when the loop ends without an iteration, when that is
     /// more than Entry: a `while`'s condition has run.
@@ -1025,8 +1023,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// result is known only where it is implemented: by-value parameters and
   /// result, and no `shared fn`.
   bool checkAsyncModes(const ast::FuncDecl *fn);
-  /// The type of a call of an `async fn` whose result is a @p q @p result.
-  ast::Type *taskOf(ast::Qualifier q, ast::Type *result);
+  /// The type of a call of an `async fn` whose result is a @p result: a
+  /// future, which owns its value (checkAsyncResultForm), so a result's
+  /// qualifier is no part of it.
+  ast::Type *taskOf(ast::Type *result);
   /// The receiver of a call of an async method: it crosses to the task,
   /// and one that is not frozen is lent, so the call is awaited in place.
   bool checkAsyncMethodCall(const ast::MethodCallExpr *call,
@@ -1034,6 +1034,34 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// The operand of the `await` being checked: a call of an async method
   /// there lends its receiver only while the caller waits.
   const ast::Expr *AwaitOperand = nullptr;
+  /// The expression of the expression statement being checked: an `await t;`
+  /// there keeps the value in the future variable `t`, whatever its type.
+  const ast::Expr *AwaitStatement = nullptr;
+  /// A future variable's state in MovedVars after its `await`: `By` is
+  /// "await" once the variable is its value (on every path, not Maybe),
+  /// "await-out" once the await gave the value on (a move of it), and
+  /// "await-some" when some paths awaited it and others moved it.
+  static bool holdsAwaitedValue(const MovedState &st) {
+    return st.By == "await" && !st.Maybe;
+  }
+  /// The type a read of the variable @p name, declared @p ty, has: a
+  /// future's value once it holds it (holdsAwaitedValue), as the body it
+  /// belongs to has it where a lambda that reads it is written; @p ty
+  /// otherwise.
+  ast::Type *awaitedValueOf(const std::string &name, ast::Type *ty) const;
+  /// Whether the future variable @p name is still a future where `await`
+  /// @p node (at @p loc) awaits it: not after an `await` that made it its
+  /// value, decided in the order they run (MovesInRunOrder).
+  bool checkNotAwaited(const std::string &name, ast::SourceLocation loc,
+                       const ast::ASTNode *node);
+  /// A use of the future variable @p e names reported as an error: read as
+  /// its value after, never again as one its scope leaves unawaited.
+  void noteFutureReported(const ast::Expr *e);
+  /// After an `await` of @p e refused where it is written (a `lock` block,
+  /// a `parallel for` body, a `__deinit__`): the future @p e names is its
+  /// value from here on, a variable of that type, which no path or loop
+  /// check follows.
+  void noteAwaitRefused(const ast::Expr *e);
   /// How many operands being checked run on some paths only (a branch of a
   /// conditional, the right of `&&` and `||`): an `await` of a task variable
   /// there would leave it unspent on the others.
@@ -1070,6 +1098,9 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     ast::SourceLocation Loc;
     const ast::ASTNode *Node;
     std::optional<MovedState> After;
+    /// An `await` of a future (checkNotAwaited): after the first operand's
+    /// `await` of it, a second one, where a read takes the value.
+    bool Awaits = false;
   };
   /// The uses checkNotMoved checked in the body @c Body (a FunctionScope),
   /// and the moves made before the outermost of the pairs typed out of
@@ -1570,6 +1601,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   struct TypeFlags {
     bool Inferred;
     bool Slice;
+    bool Future = false;
+    ast::ParamMode FutureMode = ast::ParamMode::Value;
   };
   /// Where the annotation being resolved leaves its qualifier: the part's
   /// frame, or the whole place's (SlotForms).
@@ -1640,6 +1673,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// Why qualifier @p q may not be written on a part of @p kind; empty when
   /// it may (checkPartQualifier, and an imported module's types).
   static std::string partQualifierRefusal(ast::Qualifier q, PartKind kind);
+  /// Why a future may not own @p inner, written with qualifier @p q: a
+  /// future owns its value, so neither a form other places share nor a cell
+  /// every thread holds; empty when it may (resolveTaskAnnotation, and an
+  /// imported module's types).
+  static std::string futureValueRefusal(ast::Qualifier q, ast::Type *inner);
   /// The qualifier a template's written @p outer (on `T`) and @p inner (T's
   /// argument's) join to (#368, docs/design/concurrency.md "Generics and
   /// Copyable"), into @p out; false when they join to none.
@@ -1677,6 +1715,20 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// Set around the resolveType of a `view` or `inout` parameter's type:
   /// only there is `T[]` (a slice) a type.
   bool SliceAllowed = false;
+  /// Set around the resolveType of a local's annotation, a parameter's type
+  /// and a result's (allowFuture): only there is `future T` a type.
+  /// FutureMode is the parameter's mode: a future is taken by value.
+  bool FutureAllowed = false;
+  ast::ParamMode FutureMode = ast::ParamMode::Value;
+  void allowFuture(ast::ParamMode mode = ast::ParamMode::Value) {
+    FutureAllowed = true;
+    FutureMode = mode;
+  }
+  /// `future T` (docs/language/19-concurrency.md): a task's handle, which
+  /// owns its T, written where flags.Future allows it.
+  ast::Type *resolveTaskAnnotation(ast::TaskType *tt, ast::SourceLocation loc,
+                                   const TypeContext &context,
+                                   const TypeFlags &flags);
   /// Set around the resolveType of a variable declaration's annotation when
   /// it has an initializer: only there can a length be `_` (inferred).
   bool InferredLengthAllowed = false;
@@ -5129,6 +5181,10 @@ private:
   /// of an instance made while another was.
   std::vector<PendingAsyncResult> PendingAsyncResults;
   bool checkAsyncResult(const PendingAsyncResult &check);
+  /// What the result @p result of `async fn` @p fn (an implementation's, a
+  /// trait's requirement) is: the value its future owns, so no future and
+  /// no handle every thread holds (`atomic`, `mutex`).
+  bool checkAsyncResultForm(const ast::FuncDecl *fn, ast::Type *result);
   /// Check those, once the module's types and `impl` blocks are known and
   /// no instance is being made.
   bool checkPendingAsyncResults();

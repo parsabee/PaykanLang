@@ -559,6 +559,56 @@ inline constexpr const char *kStdlibDir =
 
 // -- Paykan language keywords
 
+/// The grammar's keywords (docs/grammar.md section 1), which every frontend
+/// lexes as keywords (paykan/Keywords.h).
+inline constexpr const char *kKwImport = "import";
+inline constexpr const char *kKwAs = "as";
+inline constexpr const char *kKwClass = "class";
+inline constexpr const char *kKwStruct = "struct";
+inline constexpr const char *kKwEnum = "enum";
+inline constexpr const char *kKwMatch = "match";
+inline constexpr const char *kKwFn = "fn";
+inline constexpr const char *kKwNative = "native";
+inline constexpr const char *kKwReturn = "return";
+inline constexpr const char *kKwIf = "if";
+inline constexpr const char *kKwThen = "then";
+inline constexpr const char *kKwElse = "else";
+inline constexpr const char *kKwElif = "elif"; ///< an if-statement's `else if`
+inline constexpr const char *kKwWhile = "while";
+inline constexpr const char *kKwFor = "for";
+inline constexpr const char *kKwBreak = "break";
+inline constexpr const char *kKwContinue = "continue";
+inline constexpr const char *kKwTrue = "True";
+inline constexpr const char *kKwFalse = "False";
+inline constexpr const char *kKwNone = "None";
+/// `_` alone; a longer identifier that starts with `_` is an identifier.
+inline constexpr const char *kKwUnderscore = "_";
+inline constexpr const char *kKwView = "view";
+inline constexpr const char *kKwInout = "inout";
+inline constexpr const char *kKwLet = "let";
+inline constexpr const char *kKwWeak = "weak";
+inline constexpr const char *kKwStatic = "static";
+inline constexpr const char *kKwTrait = "trait";
+inline constexpr const char *kKwFinal = "final";
+// Logical operators (docs/grammar.md section 3).
+inline constexpr const char *kKwAnd = "and";
+inline constexpr const char *kKwOr = "or";
+inline constexpr const char *kKwNot = "not";
+// Concurrency (docs/language/19-concurrency.md).
+inline constexpr const char *kKwMove = "move";
+inline constexpr const char *kKwAsync = "async";
+inline constexpr const char *kKwAwait = "await";
+inline constexpr const char *kKwParallel = "parallel";
+inline constexpr const char *kKwAtomic = "atomic";
+inline constexpr const char *kKwShared = "shared";
+inline constexpr const char *kKwMutex = "mutex";
+inline constexpr const char *kKwLock = "lock";
+inline constexpr const char *kKwMutable = "mutable";
+inline constexpr const char *kKwFuture = "future";
+// Error results (docs/language/20-errors.md).
+inline constexpr const char *kKwRaise = "raise";
+inline constexpr const char *kKwTry = "try";
+
 inline constexpr const char *kSelf = "self"; ///< Receiver parameter in methods
 
 // -- IR / ABI naming conventions

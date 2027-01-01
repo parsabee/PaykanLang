@@ -1492,11 +1492,28 @@ private:
                nullptr;
       return Ctx.make<FixedArrayType>(loc, elem, n);
     }
+    // `future T` (`future` alone where the type is inferred), as the parser
+    // builds it: it covers the whole type after it, and its own level.
+    if (e.Text == "task-type") {
+      Type *inner = nullptr;
+      {
+        Nested level(*this, e);
+        if (!level.ok())
+          return nullptr;
+        if (!f.atEnd()) {
+          inner = type(f, "the inner type");
+          if (!inner)
+            return nullptr;
+        }
+      }
+      if (!f.done())
+        return nullptr;
+      return Ctx.make<TaskType>(loc, inner);
+    }
     // The concurrency prototype: `atomic T`, which the qualifier spells as
-    // well (and the parser writes that way), a task's type (never written
-    // by a program, kept for an AST that has one), and a qualified type
-    // (`shared Node`; `shared` alone where the type is inferred).
-    if (e.Text == "atomic-type" || e.Text == "task-type") {
+    // well (and the parser writes that way), and a qualified type (`shared
+    // Node`; `shared` alone where the type is inferred).
+    if (e.Text == "atomic-type") {
       Type *inner = nullptr;
       {
         Nested level(*this, e);
@@ -1505,14 +1522,12 @@ private:
       if (!inner || !f.done())
         return nullptr;
       // As the parser builds `atomic int ! E`: the cell is the success.
-      if (e.Text == "atomic-type" && isa<FallibleType>(inner))
+      if (isa<FallibleType>(inner))
         return fail(e, "'atomic' covers a result's success type, not the "
                        "result"),
                nullptr;
-      if (e.Text == "atomic-type")
-        return Ctx.make<QualifiedType>(loc, Qualifier{QualForm::Atomic, false},
-                                       inner);
-      return Ctx.make<TaskType>(loc, inner);
+      return Ctx.make<QualifiedType>(loc, Qualifier{QualForm::Atomic, false},
+                                     inner);
     }
     if (e.Text == "qualified-type") {
       const std::string *spelling = f.string("the qualifier");

@@ -2111,7 +2111,8 @@ TEST(Pkm, AnInterfaceThatDisagreesIsNotUsed) {
   };
   unknown("int??", "int??");
   unknown("void?", "void?");
-  unknown("async Task<async Task<int>>", "async Task<async Task<int>>");
+  unknown("future future int", "future future int");
+  unknown("future", "future");
   unknown("atomic shared int", "atomic shared int");
   unknown("mutable int", "mutable int");
   const std::string questions = "int" + std::string(60000, '?');
@@ -2242,7 +2243,7 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
             "      f: (shared Node) -> shared mutable Node) -> int {\n"
             "  return 0;\n"
             "}\n"
-            "async fn q2(a: atomic Node) -> atomic Node { return a; }\n"
+            "async fn q2(a: atomic Node) -> int { return 1; }\n"
             "fn q3(t: (mutex Node, int), u: (atomic Node, int),\n"
             "      f: (atomic Node) -> mutex Node) -> int { return 0; }\n");
   writeFile(dir / "use" / "main.pkn",
@@ -2352,18 +2353,19 @@ TEST(Pkm, AQualifierIsWhereTheSourceWritesOne) {
                 value);
   writeFile(dir / "pre" / "hq.pkm", pristine);
   rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
-    named(i.Functions, "p7").ReturnTypeName = "async Task<shared int>";
+    named(i.Functions, "p7").ReturnTypeName = "future shared int";
   });
   expectRefused("has a bad IFACE section: return type of function 'p7' is "
-                "'async Task<shared int>': 'shared" +
+                "'future shared int': 'shared" +
                 value);
   writeFile(dir / "pre" / "hq.pkm", pristine);
   rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
-    named(i.Functions, "p7").ReturnTypeName = "shared async Task<int>";
+    named(i.Functions, "p7").ReturnTypeName = "shared future int";
   });
   expectRefused("has a bad IFACE section: return type of function 'p7' is "
-                "'shared async Task<int>': 'shared" +
-                value);
+                "'shared future int': a future takes no qualifier: 'shared "
+                "future' is not a form, as a future has one owner, which "
+                "awaits it");
   writeFile(dir / "pre" / "hq.pkm", pristine);
   rewriteIface(dir / "pre" / "hq.pkm", "hq", [](paykan::pkm::Interface &i) {
     std::string &name = named(i.Functions, "p8").ReturnTypeName;
@@ -3200,8 +3202,7 @@ TEST(Pkm, AsyncAcrossModules) {
   ASSERT_EQ(fromFile.exitCode, 0) << fromFile.out;
   EXPECT_TRUE(contains(fromFile.out, "56\n")) << fromFile.out;
   auto dump = paykan("pkm dump --section=iface lib.pkm");
-  EXPECT_TRUE(contains(dump.out, "func twice(int) -> async Task<int>"))
-      << dump.out;
+  EXPECT_TRUE(contains(dump.out, "func twice(int) -> future int")) << dump.out;
   fs::remove_all(dir);
 }
 
@@ -4379,7 +4380,7 @@ TEST(Pkm, TasksInAModulesTypesAndCopies) {
   }
   ASSERT_EQ(paykan("--emit-pkm lib.pkn").exitCode, 0);
   auto dump = paykan("pkm dump --section=iface lib.pkm");
-  EXPECT_TRUE(contains(dump.out, "(int) -> async Task<int>")) << dump.out;
+  EXPECT_TRUE(contains(dump.out, "(int) -> future int")) << dump.out;
   fs::remove_all(dir);
 }
 

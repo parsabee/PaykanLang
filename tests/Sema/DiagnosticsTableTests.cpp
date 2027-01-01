@@ -43,9 +43,9 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"copy of a task handle",
+    {"copy of a future",
      By::Sema, "error",
-     "cannot copy 't' (a 'Task<int>'); write 'move t' to transfer it",
+     "cannot copy 't' (a 'future int'); write 'move t' to transfer it",
      R"pkn(async fn fib(n: int) -> int { return n; }
 async fn main() -> int {
   let t = fib(5);
@@ -1345,16 +1345,13 @@ fn measure(c: mutex Counts, b: view Base) -> int {
      "'bump' may wait (it takes a lock); a 'lock' block cannot start it (a task may run where it is started)",
      R"pkn(class Counts { total: int; }
 async fn bump(c: mutex Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
-async fn quiet(n: int) -> int { return n + 1; }
+fn spend(t: future int) -> int { await t; return t; }
 async fn main() -> int {
   counts: mutex Counts = Counts(0);
-  t = quiet(0);
-  n = await t;
   lock counts as c: inout {
-    t = bump(counts);
+    c.total += spend(bump(counts));
   }
-  n += await t;
-  return n;
+  return 0;
 }
 )pkn"},
     {"a `__deinit__` that waits (it takes a lock, it runs a `parallel for`, it calls what may wait, it calls what cannot be resolved)",
@@ -1681,7 +1678,7 @@ fn main() -> int {
 )pkn"},
     {"`Copyable` bound not met",
      By::Sema, "error",
-     "'Node' does not implement trait 'Copyable', which 'twice' requires of 'T': a unique reference, a 'Str' or a task is move-only",
+     "'Node' does not implement trait 'Copyable', which 'twice' requires of 'T': a unique reference, a 'Str' or a future is move-only",
      R"pkn(class Node { key: int; }
 fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 fn main() -> int {
@@ -1715,9 +1712,9 @@ fn main() -> int { return 0; }
 struct Job is Sendable { cache: shared Cache; }
 fn main() -> int { return 0; }
 )pkn"},
-    {"task handle not awaited (never, before a `return`, on some paths, replaced)",
+    {"future not awaited (never, before a `return`, on some paths)",
      By::Sema, "error",
-     "task 't' is never awaited: a task handle is spent by 'await' (or 'move') on every path before its scope ends",
+     "future 't' is never awaited: every path awaits a future (or moves it) before its scope ends",
      R"pkn(async fn fib(n: int) -> int { return n; }
 fn work() {
   let t = fib(5);
@@ -1727,18 +1724,18 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"task handle not awaited (never, before a `return`, on some paths, replaced)",
+    {"future not awaited (never, before a `return`, on some paths)",
      By::Sema, "error",
-     "task 't' is not awaited before this 'return': a task handle is spent by 'await' (or 'move') on every path before its scope ends",
+     "future 't' is not awaited before this 'return': every path awaits a future (or moves it) before its scope ends",
      R"pkn(async fn fib(n: int) -> int { return n; }
 fn main() -> int {
   let t = fib(5);
   return 0;
 }
 )pkn"},
-    {"task handle not awaited (never, before a `return`, on some paths, replaced)",
+    {"future not awaited (never, before a `return`, on some paths)",
      By::Sema, "error",
-     "task 't' is not awaited on every path before this 'return': it is spent on some paths only (by the 'if' at 6:3, at 6:14); every path awaits it, or moves it",
+     "future 't' is not awaited on every path before this 'return': it is spent on some paths only (by the 'if' at 6:3, at 6:14); every path awaits it, or moves it",
      R"pkn(async fn fib(n: int) -> int { return n; }
 fn main() -> int {
   let c = True;
@@ -1748,19 +1745,29 @@ fn main() -> int {
   return k;
 }
 )pkn"},
-    {"task handle not awaited (never, before a `return`, on some paths, replaced)",
+    {"future assigned, or bound without `let`",
      By::Sema, "error",
-     "task 't' is replaced before it is awaited: await it (or move it) first",
+     "'t' is a future, which nothing assigns: its 'await' makes it its value",
+     R"pkn(async fn fib(n: int) -> int { return n; }
+fn run(t: future int) -> int {
+  t = fib(4);
+  await t;
+  return t;
+}
+fn main() -> int { return run(fib(5)); }
+)pkn"},
+    {"future assigned, or bound without `let`",
+     By::Sema, "error",
+     "a future is bound by 'let': write 'let t = ...'; its 'await' makes 't' its value, and nothing assigns it",
      R"pkn(async fn fib(n: int) -> int { return n; }
 fn main() -> int {
   t = fib(5);
-  t = fib(4);
   return await t;
 }
 )pkn"},
-    {"task handle not awaited before a `raise` or a `try`",
+    {"future not awaited before a `raise` or a `try`",
      By::Sema, "error",
-     "task 't' is not awaited before this 'raise': a task handle is spent by 'await' (or 'move') on every path before its scope ends",
+     "future 't' is not awaited before this 'raise': every path awaits a future (or moves it) before its scope ends",
      R"pkn(class Bad;
 impl Bad { view fn message() -> Str { return "bad"; } }
 impl Raisable for Bad;
@@ -1771,9 +1778,9 @@ fn run() -> ! Bad {
 }
 fn main() -> int { return 0; }
 )pkn"},
-    {"task handle not awaited before a `raise` or a `try`",
+    {"future not awaited before a `raise` or a `try`",
      By::Sema, "error",
-     "task 't' is not awaited before this 'try', which may pass an error up: a task handle is spent by 'await' (or 'move') on every path before its scope ends",
+     "future 't' is not awaited before this 'try', which may pass an error up: every path awaits a future (or moves it) before its scope ends",
      R"pkn(class Bad;
 impl Bad { view fn message() -> Str { return "bad"; } }
 impl Raisable for Bad;
@@ -1786,20 +1793,32 @@ fn run() -> int ! Bad {
 }
 fn main() -> int { return 0; }
 )pkn"},
-    {"task handle awaited twice",
+    {"future awaited twice, or read after its value moved on",
      By::Sema, "error",
-     "'t' was awaited at 4:11; a task handle is spent by its 'await'",
+     "'t' was awaited at 4:3: it is its value now, an 'int', which is read as 't'",
      R"pkn(async fn fib(n: int) -> int { return n; }
 fn main() -> int {
   let t = fib(5);
-  let a = await t;
+  await t;
   let b = await t;
-  return a + b;
+  return b;
 }
 )pkn"},
-    {"task handle borrowed by a local (a variable's, a call's)",
+    {"future awaited twice, or read after its value moved on",
      By::Sema, "error",
-     "'view' local 'v' cannot name a task: a task handle is spent by 'await' or 'move', and a borrow does neither",
+     "'t' gave its value on at its 'await' (5:11), as a move: await it in a statement of its own ('await t;') to keep the value in 't'",
+     R"pkn(class Node { v: int; }
+async fn mk() -> Node { return Node(1); }
+fn main() -> int {
+  let t = mk();
+  let a = await t;
+  let b = t;
+  return a.v;
+}
+)pkn"},
+    {"future borrowed by a local (a variable's, a call's)",
+     By::Sema, "error",
+     "'view' local 'v' cannot name a future: a future has one owner, which awaits it or hands it on, and a borrow does neither",
      R"pkn(async fn f(n: int) -> int { return n + 1; }
 async fn main() -> int {
   let t = f(1);
@@ -1807,27 +1826,38 @@ async fn main() -> int {
   return await t;
 }
 )pkn"},
-    {"task handle borrowed by a local (a variable's, a call's)",
+    {"future borrowed by a local (a variable's, a call's)",
      By::Sema, "error",
-     "'inout' local 'x' cannot name a task: a task handle is spent by 'await' or 'move', and a borrow does neither",
+     "'inout' local 'x' cannot name a future: a future has one owner, which awaits it or hands it on, and a borrow does neither",
      R"pkn(async fn f(n: int) -> int { return n + 1; }
 async fn main() -> int {
   x: inout = f(1);
   return 0;
 }
 )pkn"},
-    {"task handle qualified, or given to a template",
+    {"future qualified, or given to a template",
      By::Sema, "error",
-     "'shared' qualifies a reference; 'Task<int>' is a value",
+     "a future takes no qualifier: 'shared future' is not a form, as a future has one owner, which awaits it",
      R"pkn(async fn fib(n: int) -> int { return n; }
 fn main() -> int {
   let t: shared = fib(5);
   return await t;
 }
 )pkn"},
-    {"task handle qualified, or given to a template",
+    {"future qualified, or given to a template",
      By::Sema, "error",
-     "type argument 1 of 'peek' cannot be a task yet: a task is held by a variable",
+     "a future owns its value, and a 'shared Node' has other owners: write 'future Node', and make it 'shared' once it is awaited",
+     R"pkn(class Node { v: int; }
+async fn mk() -> Node { return Node(1); }
+fn main() -> int {
+  let t: future shared Node = mk();
+  await t;
+  return t.v;
+}
+)pkn"},
+    {"future qualified, or given to a template",
+     By::Sema, "error",
+     "type argument 1 of 'peek' cannot be a future: a future is held by a variable, a parameter or a result",
      R"pkn(async fn fib(n: int) -> int { return n; }
 fn peek<T>(t: view T) -> int { return 1; }
 fn main() -> int {
@@ -1836,9 +1866,9 @@ fn main() -> int {
   return await t;
 }
 )pkn"},
-    {"async call whose task is dropped",
+    {"async call whose future is dropped",
      By::Sema, "error",
-     "this task is never awaited: 'await' it",
+     "this future is never awaited: 'await' it",
      R"pkn(async fn fetch(n: int) -> int { return n; }
 fn main() -> int {
   fetch(1);
@@ -1847,7 +1877,7 @@ fn main() -> int {
 )pkn"},
     {"`await` operand",
      By::Sema, "error",
-     "'await' takes a task (the result of calling an 'async fn'), not an 'int'",
+     "'await' takes a future (the result of calling an 'async fn'), not an 'int'",
      R"pkn(fn main() -> int {
   let w = await 3;
   return w;

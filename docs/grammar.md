@@ -59,7 +59,7 @@ Keywords (reserved; never identifiers):
 import  as  class  struct  enum  match  fn  native  return  if  then  else
 elif  while  for  break  continue  True  False  None  _  view  inout  let  weak
 static  trait  move  async  await  parallel  atomic  shared  mutex  lock  mutable
-final  raise  try  and  or  not
+future  final  raise  try  and  or  not
 ```
 
 `_` alone is the `UNDERSCORE` token (destructuring skip, match wildcard,
@@ -440,6 +440,7 @@ borrow carries no qualifier; a 'view' takes every form of the object
 ```
 typeAnnotation  ::= plainAnnotation ( "!" errorSet )?
                   | "!" errorSet                 -- a result without a value: `! E`
+                  | "future" typeAnnotation?     -- a future; alone, inferred (§6)
 plainAnnotation ::= qualifier plainType
                   | qualifier                    -- alone: the type is inferred (§6)
                   | plainType
@@ -629,6 +630,18 @@ The syntax errors of a result, each at the offending token:
   needs a type (`fn f() -> shared {`: `unexpected '{'; expected a type`).
   `atomic` alone infers like the rest (`x: atomic = 0;` is a cell, `let c:
   atomic = Cache(0);` an object whose cells change).
+- `future T` ([language/19-concurrency.md](language/19-concurrency.md#futures-future-t))
+  is a `TaskType` node over the type that follows, a whole `typeAnnotation`:
+  `future int ! E` is a future of `int ! E`, and `future Node?` one of
+  `Node?`.  `future` alone, before `=`, `;`, `,`, `)` or `{`, is a `TaskType`
+  with no inner type, which Sema takes from the initializer in a variable
+  declaration only (`'future' needs a type here ('future T'); only a variable
+  declaration infers it`).  A future takes no qualifier: one before it is a
+  syntax error (`a future takes no qualifier: 'shared future' is not a form,
+  as a future has one owner, which awaits it`), and one inside it is Sema's
+  (`future shared N`, `future mutex N` and `future atomic int` are errors).
+  Sema allows it on a local, a parameter and a result only, by value; a
+  field, a tuple's element, an array's and a type argument are errors.
 
 ## 6. Statements
 
@@ -767,7 +780,7 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
 - A `discardStmt` evaluates its expression and drops the value.  It is an
   `ExprStmt`, the node of `expression ";"`, spanning `_` (or `let`) to the
   `;`; no node or flag records the `_`, so Sema checks it as it checks
-  `e;` (a task is still never awaited, a result is still not used).  After
+  `e;` (a future is still never awaited, a result is still not used).  After
   a statement's leading `_` the next token decides: `=` makes a discard,
   `,` a destructuring, and anything else is `expected '=' (a discard,
   '_ = f();') or ',' (a destructuring, '_, b = t;')`.  After `let _` only

@@ -412,7 +412,7 @@ Val ModuleLowering::emitClosureCall(const Val &addr, ast::FunctionType *fnt,
       args.push_back(p);
       continue;
     }
-    if (paramTy == Type::Ptr) { // `inout`: the argument's address
+    if (passedByAddress(paramTy, arg)) { // `inout`: the argument's address
       Val p = emitInoutArg(arg, keep);
       if (!p)
         return Val();

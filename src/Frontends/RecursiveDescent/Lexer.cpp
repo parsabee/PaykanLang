@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "Lexer.h"
+#include "Names.h"
 #include "paykan/Frontend.h"
 
 #include <algorithm>
@@ -75,28 +76,49 @@ struct Keyword {
 // Keywords in docs/grammar.md.  `_` on its own is the UNDERSCORE token; any
 // longer identifier starting with `_` is an ordinary identifier.
 constexpr Keyword kKeywords[] = {
-    {"import", Tok::KwImport},   {"as", Tok::KwAs},
-    {"class", Tok::KwClass},     {"enum", Tok::KwEnum},
-    {"match", Tok::KwMatch},     {"fn", Tok::KwFn},
-    {"native", Tok::KwNative},   {"static", Tok::KwStatic},
-    {"return", Tok::KwReturn},   {"if", Tok::KwIf},
-    {"then", Tok::KwThen},       {"else", Tok::KwElse},
-    {"elif", Tok::KwElif}, // an if-statement's `else if`
-    {"while", Tok::KwWhile},     {"for", Tok::KwFor},
-    {"break", Tok::KwBreak},     {"continue", Tok::KwContinue},
-    {"True", Tok::KwTrue},       {"False", Tok::KwFalse},
-    {"None", Tok::KwNone},       {"_", Tok::Underscore},
-    {"view", Tok::KwView},       {"inout", Tok::KwInout},
-    {"let", Tok::KwLet},         {"weak", Tok::KwWeak},
-    {"trait", Tok::KwTrait},     {"struct", Tok::KwStruct},
-    {"move", Tok::KwMove},       {"async", Tok::KwAsync},
-    {"await", Tok::KwAwait},     {"parallel", Tok::KwParallel},
-    {"atomic", Tok::KwAtomic},   {"final", Tok::KwFinal},
-    {"and", Tok::KwAnd},         {"or", Tok::KwOr},
-    {"not", Tok::KwNot},         {"shared", Tok::KwShared},
-    {"mutex", Tok::KwMutex},     {"lock", Tok::KwLock},
-    {"mutable", Tok::KwMutable}, {"raise", Tok::KwRaise},
-    {"try", Tok::KwTry},
+    {names::kKwImport, Tok::KwImport},
+    {names::kKwAs, Tok::KwAs},
+    {names::kKwClass, Tok::KwClass},
+    {names::kKwEnum, Tok::KwEnum},
+    {names::kKwMatch, Tok::KwMatch},
+    {names::kKwFn, Tok::KwFn},
+    {names::kKwNative, Tok::KwNative},
+    {names::kKwStatic, Tok::KwStatic},
+    {names::kKwReturn, Tok::KwReturn},
+    {names::kKwIf, Tok::KwIf},
+    {names::kKwThen, Tok::KwThen},
+    {names::kKwElse, Tok::KwElse},
+    {names::kKwElif, Tok::KwElif},
+    {names::kKwWhile, Tok::KwWhile},
+    {names::kKwFor, Tok::KwFor},
+    {names::kKwBreak, Tok::KwBreak},
+    {names::kKwContinue, Tok::KwContinue},
+    {names::kKwTrue, Tok::KwTrue},
+    {names::kKwFalse, Tok::KwFalse},
+    {names::kKwNone, Tok::KwNone},
+    {names::kKwUnderscore, Tok::Underscore},
+    {names::kKwView, Tok::KwView},
+    {names::kKwInout, Tok::KwInout},
+    {names::kKwLet, Tok::KwLet},
+    {names::kKwWeak, Tok::KwWeak},
+    {names::kKwTrait, Tok::KwTrait},
+    {names::kKwStruct, Tok::KwStruct},
+    {names::kKwMove, Tok::KwMove},
+    {names::kKwAsync, Tok::KwAsync},
+    {names::kKwAwait, Tok::KwAwait},
+    {names::kKwParallel, Tok::KwParallel},
+    {names::kKwAtomic, Tok::KwAtomic},
+    {names::kKwFinal, Tok::KwFinal},
+    {names::kKwAnd, Tok::KwAnd},
+    {names::kKwOr, Tok::KwOr},
+    {names::kKwNot, Tok::KwNot},
+    {names::kKwShared, Tok::KwShared},
+    {names::kKwMutex, Tok::KwMutex},
+    {names::kKwLock, Tok::KwLock},
+    {names::kKwMutable, Tok::KwMutable},
+    {names::kKwRaise, Tok::KwRaise},
+    {names::kKwTry, Tok::KwTry},
+    {names::kKwFuture, Tok::KwFuture},
 };
 
 // The table spells the grammar's keywords, frontend::kKeywords, each once
@@ -187,6 +209,8 @@ const char *describe(Tok k) {
     return "'shared'";
   case Tok::KwMutex:
     return "'mutex'";
+  case Tok::KwFuture:
+    return "'future'";
   case Tok::KwLock:
     return "'lock'";
   case Tok::KwMutable:
@@ -375,6 +399,8 @@ const char *tokenKindName(Tok k) {
     return "KW_SHARED";
   case Tok::KwMutex:
     return "KW_MUTEX";
+  case Tok::KwFuture:
+    return "KW_FUTURE";
   case Tok::KwLock:
     return "KW_LOCK";
   case Tok::KwMutable:

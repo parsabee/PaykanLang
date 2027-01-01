@@ -1293,6 +1293,11 @@ private:
   // argument's Copyable form (#368: `f: T` with T = `shared Node`): the move
   // is the copy, and leaves the field as it is.
   bool MoveIsCopy = false;
+  // Set by Sema on `await t` of a future variable that keeps its value: a
+  // statement's, or one whose value is Copyable.  The await stores the value
+  // in the variable, which is then its value (and gives a copy when the
+  // await's value is used); otherwise the value leaves it, as a move.
+  bool AwaitStores = false;
 
 public:
   UnaryExpr(SourceLocation loc, UnaryOpcode op, Expr *operand)
@@ -1302,6 +1307,8 @@ public:
   Expr *getOperand() const { return Operand; }
   void setMoveIsCopy(bool v) { MoveIsCopy = v; }
   bool moveIsCopy() const { return MoveIsCopy; }
+  void setAwaitStores(bool v) { AwaitStores = v; }
+  bool awaitStores() const { return AwaitStores; }
 
   const char *getOpcodeStr() const;
 
