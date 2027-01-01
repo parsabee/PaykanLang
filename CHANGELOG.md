@@ -13,6 +13,28 @@ samples/concurrency/README.md.
 
 ### Added
 
+- Borrowed elements (docs/language/09-arrays.md, "Borrowed elements"): an element of an
+  array, a slice or a tuple may be `view` or `edit`, as a parameter is: `[view Str; 2]`,
+  `view [view Str]`, `(view Str, int)`, `[edit int; 2]`, `edit [edit Str]`, `(edit Str,
+  edit int)`. An array or a tuple with one is a borrow, held by a parameter, a local or an
+  argument: `fn join(parts: view [view Str])` takes `join([first, " ", last])` without
+  copying a string, and `fn bump(xs: [edit int; 2])` changes `a` and `b` in `bump([a,
+  b])`. A `view` element takes any value (a temporary lives as long as the array) and only
+  reads it; an `edit` element takes a variable, a field or an element, which assigning to
+  it writes, and a literal names a place once (`'x' is named by 'edit' element 0; it cannot
+  also be named by 'edit' element 1; an 'edit' element is the one name of its place while
+  it is borrowed`). While a local with borrowed elements is used, what they name is
+  borrowed (`'a' is borrowed by 'es' until 'es' is last used; it cannot be used before
+  then`). It is indexed, measured, destructured and passed on, and never printed, compared,
+  cloned, moved or assigned whole; into a slot that holds values it copies out, each `edit`
+  element read from its place, when its elements are `Copyable` (`c: [int; 2] = es`, a
+  `view [int]` slice; `cannot copy 'names': '[edit Str; 2]' holds move-only elements
+  ('Str')`). A field, a result, a type argument, an optional, a `let`, a qualified place,
+  a lambda's capture and an `async fn`'s parameter cannot hold one. An `edit` slice takes
+  elements held as it holds them (`edit [int]` refuses a `[view int; 2]`). `.pkm`
+  interfaces and the AST interchange format write an element's mode after its type
+  (`(fixed-array-type (named-type "Str") (qual view) 2)`).
+
 - `future T`, the type of a call of an `async fn` (docs/language/19-concurrency.md,
   "Futures: `future T`"): `let t: future int = fib(20);`, `let t: future = fib(20);` or
   `let t = fib(20);`, a `future Node` parameter (`fn label(t: future Node) -> Str`) and a

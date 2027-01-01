@@ -859,14 +859,19 @@ ValueLayout valueLayout(const ast::Type *ty) {
     return {alignUp(alignUp(1, inner.Align) + inner.Size, inner.Align),
             inner.Align};
   }
+  // (An `edit` element is its place's address.)
   if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty)) {
-    const ValueLayout elem = valueLayout(ft->getElementType());
+    const ValueLayout elem = ft->getElemMode() == ast::ParamMode::Inout
+                                 ? ValueLayout{8, 8}
+                                 : valueLayout(ft->getElementType());
     return {elem.Size * std::max<int64_t>(ft->getLength(), 0), elem.Align};
   }
   if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     ValueLayout l;
-    for (const ast::Type *e : tt->getElementTypes()) {
-      const ValueLayout el = valueLayout(e);
+    for (size_t i = 0; i < tt->getArity(); ++i) {
+      const ValueLayout el = tt->getElemMode(i) == ast::ParamMode::Inout
+                                 ? ValueLayout{8, 8}
+                                 : valueLayout(tt->getElementType(i));
       l.Size = alignUp(l.Size, el.Align) + el.Size;
       l.Align = std::max(l.Align, el.Align);
     }

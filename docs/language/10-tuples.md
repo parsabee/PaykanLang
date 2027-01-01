@@ -214,7 +214,8 @@ title 'fix the leak', priority 'high'
 - Element access: `t.0`, `t.1`, … — the index is a compile-time constant and
   is checked against the tuple's size.  Chain for nesting: `t.1.0`.
 - Tuples are **immutable**: `t.0 = v` is a compile-time error.  Build a new
-  tuple instead.  (Objects *inside* a tuple keep their own mutability.)
+  tuple instead.  (Objects *inside* a tuple keep their own mutability, and an
+  `edit` element, `(edit Str, int)`, writes the place it names.)
 - Destructuring: `q, r = divmod(7, 2);` binds each element to a name; `_`
   skips an element; `q: int, r: int = ...` annotates the targets.
 - Tuples are **values held in place**, like arrays: a tuple's elements sit in the
@@ -246,6 +247,13 @@ slot: `p: (Node?, int) = (None, 1)` and
 An element may be a fixed-size array (`(1, [2, 3])` is an `(int, [int; 2])`), held in place,
 but not a slice (`variable 't' element 0 has type '[int]': a slice can only be a 'view' or
 'edit' parameter, and an array has a length ('[int; 3]')`).
+
+An element may be a borrow, marked as a parameter is: `(view Str, int)`, `(edit Str, edit
+int)`. Such a tuple is a borrow itself, held by a parameter, a local or an argument, as an
+array with borrowed elements is ([Borrowed elements](09-arrays.md#borrowed-elements)). Its
+`edit` element names a place, so `t.0 = "new"` writes that place, where a tuple's other
+elements are never assigned; destructuring it gives a new name for a borrowed element a
+borrow of it.
 
 ---
 
@@ -441,7 +449,7 @@ True
 | A tuple as an `Obj` | `o: Obj = (1, 2)`; passing a tuple to an `Obj` parameter |
 | A method other than `toString` | `t.equals(u)`, `t.len()` |
 | `void` element | `(nothing(), 1)` |
-| Array element | `([1, 2], 1)` |
+| Borrowed element where no borrow goes | `-> (view Str, int)`, a field of type `(edit int, int)` ([Borrowed elements](09-arrays.md#borrowed-elements)) |
 
 ---
 

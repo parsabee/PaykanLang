@@ -551,6 +551,14 @@ Val ModuleLowering::emitInoutArg(ast::Expr *arg, std::vector<Val> &keep,
       return Val();
     return elementAddressIn(se->getArray(), se->getIndex(), base);
   }
+  // A tuple's `edit` element names a place: the address its slot holds
+  // (docs/language/09-arrays.md, "Borrowed elements").
+  if (auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(arg)) {
+    Val base = emitInoutArg(ti->getTuple(), keep, keepObject);
+    if (!base)
+      return Val();
+    return tupleElementIn(ti->getTuple(), ti->getIndex(), base);
+  }
   auto *id = ast::dyn_cast<ast::Identifier>(arg);
   if (!id || !CurrentScope->hasLocal(id->getName())) {
     reportInternalError("an 'edit' argument is not a variable or a field");

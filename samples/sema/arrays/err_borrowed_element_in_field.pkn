@@ -1,0 +1,8 @@
+// ERROR: field 'names' in struct 'Pair' has type '[view Str; 2]': its 'view' element is a borrow, which only a parameter or a local can hold
+struct Pair {
+  names: [view Str; 2];
+}
+
+fn main() -> int {
+  return 0;
+}

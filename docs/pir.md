@@ -876,7 +876,8 @@ its storage, and the callee reads and writes it in place with `ptr.load` and
 `ptr.store`.  Scalar, optional and box slots have addresses: `local.addr`
 takes an `i64`, `f64`, `bool`, `char`, optional, `box` or `mem` local, `field.addr` a
 field of any type, and `ptr.load` / `ptr.store` read and write every one of
-those types but `mem`.  A `mem` slot is the bytes of an aggregate: its parts
+those types but `mem`, and a `ptr`: an address held in memory, as an `edit`
+element of an array or a tuple is (the address of the place it names).  A `mem` slot is the bytes of an aggregate: its parts
 are reached with `ptr.add` from its address and read and written with
 `ptr.load` / `ptr.store` at their own types, and the whole is copied with
 `mem.copy` and cleared with `mem.zero`.  A new object's `mem` fields are

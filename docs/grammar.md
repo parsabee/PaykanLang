@@ -445,12 +445,13 @@ plainAnnotation ::= qualifier plainType
                   | qualifier                    -- alone: the type is inferred (§6)
                   | plainType
 qualifier       ::= "shared" "view"? | "atomic" | "mutex"
-plainType       ::= primaryType ( "[" "]" | "[" ( INT | "_" ) "]" | "?" )*
+plainType       ::= primaryType "?"*
 primaryType     ::= IDENT
                   | modulePath "::" IDENT
                   | IDENT "<" typeArgList ">"
                   | modulePath "::" IDENT "<" typeArgList ">"
-                  | "(" typeAnnotation ( "," typeAnnotation )+ ")"   -- tuple type
+                  | "(" element ( "," element )+ ")"      -- tuple type
+                  | "[" element ( ";" ( INT | "_" ) )? "]" -- array, or slice
                   | functionType
                   | "(" functionType ")"
                   | "(" typeAnnotation ")"       -- only around a fallible type
@@ -459,6 +460,7 @@ errorType       ::= IDENT | modulePath "::" IDENT
                   | IDENT "<" typeArgList ">" | modulePath "::" IDENT "<" typeArgList ">"
 functionType    ::= "(" ( paramType ( "," paramType )* )? ")" "->" typeAnnotation
 paramType       ::= ( "view" | "edit" )? typeAnnotation
+element         ::= ( "view" | "edit" )? typeAnnotation   -- a borrowed element
 typeArgList     ::= typeAnnotation ( "," typeAnnotation )*
 ```
 
@@ -528,8 +530,11 @@ The syntax errors of a result, each at the offending token:
 | `x: shared view ! E = e` | `unexpected '!'; expected a type` (a qualifier alone infers the whole type) |
 
 - `(int, view Str) -> bool` is a function type (docs/language/14-function-types.md):
-  the `->` after the `)` tells it from a tuple type, so a tuple type's elements have
-  no mode (`a tuple element has no mode`).  `() -> int` takes no parameter; the result
+  the `->` after the `)` tells it from a tuple type, whose elements take a mode too,
+  `(int, view Str)` ([language/09-arrays.md](language/09-arrays.md#borrowed-elements)).
+  One type in parentheses is neither, so `(view Str)` without a `->` is an error (`'view'
+  marks a parameter of a function type ('(view Str) -> int') or an element of a tuple
+  ('(view Str, int)'); a type in parentheses has neither`).  `() -> int` takes no parameter; the result
   may be `void`, never `view` or `edit`.  `->` is right-associative, and a function
   type takes the `?` suffix only in parentheses: `((int) -> int)?` is an optional
   function.  Brackets need none: `[(int) -> int; 3]` is three functions, and
@@ -544,7 +549,10 @@ The syntax errors of a result, each at the offending token:
   An array of arrays's first length is its first index's, as in C:
   `[[int; 3]; 2]` is two `[int; 3]`s, indexed `grid[i][j]` with `i < 2` and
   `j < 3`.  A length of `_` (`[int; _]`) is the initializer's; Sema allows it
-  only in a variable declaration with one.
+  only in a variable declaration with one.  An element may be borrowed, `[view
+  Str; 2]`, `[edit int]` (the mode comes first, before any qualifier's place:
+  `[view shared Str; 2]` parses, and Sema refuses it, as a borrow carries no
+  qualifier).
 - `[T]` parses wherever a type does, but it is only the spelling of a
   `view` or `edit` parameter's slice
   ([language/09-arrays.md](language/09-arrays.md#slices)): Sema rejects it

@@ -170,9 +170,10 @@ TEST(FunctionType, Rejections) {
       {"fn main() -> int { x: (int) = 1; return 0; }",
        "expected ',' (a tuple type needs at least two element types; there "
        "are no parenthesised types)"},
-      {"fn main() -> int { x: (view int, int) = (1, 2); return 0; }",
-       "a tuple element has no mode: 'view' and 'edit' go on a function "
-       "type's parameters ('(view Str) -> int')"},
+      {"fn main() -> int { x: (view int) = 1; return 0; }",
+       "'view' marks a parameter of a function type ('(view Str) -> int') "
+       "or an element of a tuple ('(view Str, int)'); a type in parentheses "
+       "has neither"},
       {"fn main() -> int { f: (int) -> view Str = g; return 0; }",
        "a function type's result is a copy: '-> view T' is not supported in "
        "a function type"},

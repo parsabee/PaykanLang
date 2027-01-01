@@ -667,14 +667,14 @@ Type *ASTCloner::cloneType(Type *ty) {
     Type *elem = cloneType(at->getElementType());
     if (elem == at->getElementType() && !Foreign)
       return ty;
-    return Ctx.make<ArrayType>(at->getLocation(), elem);
+    return Ctx.make<ArrayType>(at->getLocation(), elem, at->getElemMode());
   }
   if (auto *ft = dyn_cast<FixedArrayType>(ty)) {
     Type *elem = cloneType(ft->getElementType());
     if (elem == ft->getElementType() && !Foreign)
       return ty;
     return Ctx.make<FixedArrayType>(ft->getLocation(), elem, ft->getLength(),
-                                    ft->getElemQual());
+                                    ft->getElemQual(), ft->getElemMode());
   }
   if (auto *gt = dyn_cast<GenericType>(ty)) {
     std::string name = Names ? Names->generic(gt->getName()) : gt->getName();
@@ -732,7 +732,7 @@ Type *ASTCloner::cloneType(Type *ty) {
     if (!changed)
       return ty;
     return Ctx.make<TupleType>(tt->getLocation(), std::move(elems),
-                               tt->getElemQuals());
+                               tt->getElemQuals(), tt->getElemModes());
   }
   if (auto *fnt = dyn_cast<FunctionType>(ty)) {
     bool changed = Foreign;

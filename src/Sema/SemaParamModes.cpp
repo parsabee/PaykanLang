@@ -73,11 +73,12 @@ std::vector<const ast::UnaryExpr *> detail::movesIn(const ast::Expr *e) {
 
 namespace {
 
-/// The storage @p e names when it is a variable or a chain of fields and
-/// array elements on one (`k`, `self.n`, `a.b.n`, `xs[1].n`, a fixed-size
-/// array's or a slice's); "" for anything else.  An element whose index is not
-/// a literal is any of them: its path is the whole array's, and @p whole is
-/// set, since a part of it is in any element (`xs[i].n` is `xs`).
+/// The storage @p e names when it is a variable or a chain of fields, tuple
+/// elements and array elements on one (`k`, `self.n`, `a.b.n`, `t.0`,
+/// `xs[1].n`, a fixed-size array's or a slice's); "" for anything else.  An
+/// element whose index is not a literal is any of them: its path is the whole
+/// array's, and @p whole is set, since a part of it is in any element
+/// (`xs[i].n` is `xs`).
 std::string placePath(const ast::Expr *e, bool &whole) {
   if (const auto *id = ast::dyn_cast<ast::Identifier>(e))
     return id->getName();
@@ -92,6 +93,12 @@ std::string placePath(const ast::Expr *e, bool &whole) {
       return base;
     }
     return base + "[" + std::to_string(lit->getValue()) + "]";
+  }
+  // A tuple's element, `t.0`: a part of the tuple, as a field is.
+  if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(e)) {
+    std::string base = placePath(ti->getTuple(), whole);
+    return base.empty() || whole ? base
+                                 : base + "." + std::to_string(ti->getIndex());
   }
   const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(e);
   if (!ma)
@@ -116,12 +123,25 @@ bool overlaps(const std::string &a, const std::string &b) {
           longer[shorter.size()] == '[');
 }
 
+/// Whether the elements of @p arg are held as a slice @p param's are (by
+/// value, `view` or `edit`); true when @p param is no slice.
+bool sameElementMode(const ast::Type *arg, const ast::Type *param) {
+  const auto *ps = ast::dyn_cast<ast::SliceType>(param);
+  if (!ps)
+    return true;
+  if (const auto *af = ast::dyn_cast<ast::FixedArrayType>(arg))
+    return af->getElemMode() == ps->getElemMode();
+  const auto *as = ast::dyn_cast<ast::SliceType>(arg);
+  return !as || as->getElemMode() == ps->getElemMode();
+}
+
 /// One place a call borrows: an argument's, or the receiver's.
 struct CallUse {
   std::string Path;
   std::string What;  // "passed to 'edit' parameter 'm'", ...
   std::string Param; // the parameter's name; "" for the receiver
   bool Writes = false;
+  bool EditParam = false; // passed to an `edit` parameter
 };
 
 /// Why @p use cannot share storage with @p earlier in one call; "" if it can.
@@ -129,7 +149,7 @@ std::string callConflict(const CallUse &earlier, const CallUse &use) {
   if ((!earlier.Writes && !use.Writes) || !overlaps(earlier.Path, use.Path))
     return "";
   if (earlier.Path == use.Path) {
-    if (earlier.Writes && use.Writes && !earlier.Param.empty())
+    if (earlier.EditParam && use.EditParam)
       return "'" + use.Path + "' is passed to two 'edit' parameters ('" +
              earlier.Param + "' and '" + use.Param + "')";
     return "'" + use.Path + "' is " + earlier.What + "; it cannot also be " +
@@ -306,6 +326,19 @@ void Sema::declareParams(const ast::FuncDecl *fn,
 
 std::string Sema::inoutPlaceError(const ast::Expr *place,
                                   const std::string &use, bool letRootOk) {
+  // A `view` element, or a part of one, only reads what it names
+  // (docs/language/09-arrays.md, "Borrowed elements").
+  if (const ast::Expr *el = borrowedElementOf(place, ast::ParamMode::View))
+    return "'" + placeText(el) + "' is a 'view' element; it cannot be " + use;
+  // An `edit` element names a place of its own, which it writes unless it
+  // is reached through something read-only (a `view` of it).  That a tuple
+  // holds it is no matter: the place is not the tuple's.
+  if (const ast::Expr *holder = editElementHolder(place)) {
+    std::string why = frozenPlace(holder);
+    if (!why.empty())
+      why += "; its 'edit' elements cannot be " + use;
+    return why;
+  }
   // A cell is reached by its operations, never by address.
   if (ast::isa<ast::Identifier>(place) ||
       ast::isa<ast::MemberAccessExpr>(place) ||
@@ -325,7 +358,8 @@ std::string Sema::inoutPlaceError(const ast::Expr *place,
     if (!ma || !ast::isa<ast::StructType>(ma->getReceiver()->getResolvedType()))
       break;
     const ast::Expr *recv = ma->getReceiver();
-    if (ast::isa<ast::SubscriptExpr>(recv))
+    if (ast::isa<ast::SubscriptExpr>(recv) ||
+        isEditElement(ast::dyn_cast<ast::TupleIndexExpr>(recv)))
       return inoutPlaceError(recv, use, letRootOk);
     if (ast::isa<ast::TupleIndexExpr>(recv))
       return "a field of a struct held in a tuple cannot be " + use +
@@ -447,7 +481,8 @@ bool Sema::checkLocalBorrow(const ast::VarDecl *node) {
     return false; // the initializer's error was reported
   if (!ast::isa<ast::Identifier>(place) &&
       !ast::isa<ast::MemberAccessExpr>(place) &&
-      !ast::isa<ast::SubscriptExpr>(place) && !isInoutResult(place))
+      !ast::isa<ast::SubscriptExpr>(place) && !isInoutResult(place) &&
+      !editElementHolder(place))
     msg = local + " must name a variable or a field";
   else if (!typesEqual(placeTy, node->getType()))
     msg = local + " has type '" + typeName(node->getType()) +
@@ -459,6 +494,139 @@ bool Sema::checkLocalBorrow(const ast::VarDecl *node) {
     return true;
   error(place->getLocation(), msg);
   return false;
+}
+
+bool Sema::checkEditElement(ast::Expr *elem, ast::Type *elemTy, size_t index,
+                            const ast::Type *whole) {
+  ast::Type *ty = elem->getResolvedType();
+  if (!ty || !elemTy)
+    return false; // the element's own error was reported
+  // Another name for a variable or a field, of exactly its type, as an
+  // `edit` local is (docs/language/09-arrays.md, "Borrowed elements").
+  const std::string what =
+      "'edit' element " + std::to_string(index) +
+      (whole ? " of '" + typeName(const_cast<ast::Type *>(whole)) + "'" : "");
+  std::string msg;
+  if (!ast::isa<ast::Identifier>(elem) &&
+      !ast::isa<ast::MemberAccessExpr>(elem) &&
+      !ast::isa<ast::SubscriptExpr>(elem) && !isInoutResult(elem) &&
+      !editElementHolder(elem))
+    msg = what + " must name a variable or a field";
+  else if (!typesEqual(ty, elemTy))
+    msg = what + " has type '" + typeName(elemTy) +
+          "', but what it names has type '" + typeName(ty) + "'";
+  else
+    msg = inoutPlaceError(elem, "named by an 'edit' element");
+  if (msg.empty())
+    if (std::string why = wholeSelfLent(elem); !why.empty())
+      msg = "'self' cannot be named by an 'edit' element: " + why;
+  if (!msg.empty()) {
+    error(elem->getLocation(), msg);
+    return false;
+  }
+  // A borrow of a cell would reach its contents with no lock.
+  if (!checkNotMutex(elem, elem->getLocation()) ||
+      !checkParallelWrite(elem, nullptr, "named by an 'edit' element",
+                          elem->getLocation()))
+    return false;
+  elem->setChangedByCall(true);
+  return true;
+}
+
+void Sema::elementPlaces(const ast::Expr *elem, const ast::Type *elemTy,
+                         ast::ParamMode mode, const std::string &at,
+                         std::vector<ElementPlace> &out) {
+  if (!elem)
+    return;
+  std::vector<std::string> paths;
+  if (mode != ast::ParamMode::Value) {
+    borrowedPaths(elem, paths);
+    for (std::string &path : paths)
+      out.push_back({std::move(path), mode == ast::ParamMode::Inout, mode, at,
+                     elem->getLocation()});
+    return;
+  }
+  if (!elemTy || !ast::holdsBorrow(elemTy))
+    return;
+  if (ast::isa<ast::ArrayLiteralExpr>(elem) ||
+      ast::isa<ast::TupleLiteralExpr>(elem)) {
+    literalPlaces(elem, at, out);
+    return;
+  }
+  // One passed on names what its own elements do, under its own name; an
+  // owned array viewed in place (`[Str; 2]` into `[view Str; 2]`) is read.
+  const ast::Type *own = elem->getResolvedType();
+  borrowedPaths(elem, paths);
+  for (std::string &path : paths)
+    out.push_back({std::move(path), own && ast::holdsEditElement(own), mode, at,
+                   elem->getLocation()});
+}
+
+void Sema::literalPlaces(const ast::Expr *literal, const std::string &at,
+                         std::vector<ElementPlace> &out) {
+  const ast::Type *ty = literal->getResolvedType();
+  auto index = [&](size_t i) {
+    return at.empty() ? std::to_string(i) : at + "." + std::to_string(i);
+  };
+  if (const auto *al = ast::dyn_cast<ast::ArrayLiteralExpr>(literal)) {
+    const auto *ft = ty ? ast::dyn_cast<ast::FixedArrayType>(ty) : nullptr;
+    for (size_t i = 0; ft && i < al->getNumElements(); ++i)
+      elementPlaces(al->getElements()[i], ft->getElementType(),
+                    ft->getElemMode(), index(i), out);
+  } else if (const auto *tl = ast::dyn_cast<ast::TupleLiteralExpr>(literal)) {
+    const auto *tt = ty ? ast::dyn_cast<ast::TupleType>(ty) : nullptr;
+    for (size_t i = 0;
+         tt && tt->getArity() == tl->getNumElements() && i < tt->getArity();
+         ++i)
+      elementPlaces(tl->getElements()[i], tt->getElementType(i),
+                    tt->getElemMode(i), index(i), out);
+  }
+}
+
+namespace {
+
+/// How a place the element at index path @p at, in mode @p mode, names is
+/// named, for a conflict's message.
+std::string namedBy(ast::ParamMode mode, const std::string &at,
+                    const std::string &of = "") {
+  const std::string element =
+      mode == ast::ParamMode::Value
+          ? "the borrowed elements of element " + at
+          : "'" + std::string(ast::paramModeName(mode)) + "' element " + at;
+  return "named by " + element + of;
+}
+
+} // namespace
+
+bool Sema::checkElementsNameOnce(const ast::Expr *literal) {
+  // Each element's places against those of the elements before it: a
+  // literal in it compared its own already, so each pair is compared at
+  // the innermost literal that holds both.
+  std::vector<std::vector<ElementPlace>> each;
+  {
+    std::vector<ElementPlace> all;
+    literalPlaces(literal, "", all);
+    for (ElementPlace &p : all) {
+      const size_t i = std::stoul(p.At.substr(0, p.At.find('.')));
+      if (each.size() <= i)
+        each.resize(i + 1);
+      each[i].push_back(std::move(p));
+    }
+  }
+  CallUses uses;
+  for (std::vector<ElementPlace> &places : each) {
+    std::vector<CallUse> mine;
+    mine.reserve(places.size());
+    for (const ElementPlace &p : places)
+      mine.push_back({p.Path, namedBy(p.Mode, p.At), "", p.Writes});
+    if (std::string msg = uses.conflictWith(mine); !msg.empty()) {
+      error(places.front().Loc, msg + "; an 'edit' element is the one name of "
+                                      "its place while it is borrowed");
+      return false;
+    }
+    uses.add(std::move(mine));
+  }
+  return true;
 }
 
 bool Sema::checkOverrideModes(const ast::FuncDecl *method,
@@ -640,6 +808,49 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
         continue;
       }
     }
+    // Borrowed elements (docs/language/09-arrays.md, "Borrowed elements"):
+    // a literal's name their places (which its elements compared with each
+    // other), and an array or a tuple passed on names what its elements
+    // do, by its own name.  An `edit` element writes its place.
+    const bool literal = ast::isa<ast::ArrayLiteralExpr>(arg) ||
+                         ast::isa<ast::TupleLiteralExpr>(arg);
+    if (ast::holdsBorrow(paramTys[i]) &&
+        (literal || modes.mode(i) == ast::ParamMode::Value)) {
+      const std::string pname = modes.name(i).empty()
+                                    ? std::to_string(i + 1)
+                                    : "'" + modes.name(i) + "'";
+      std::vector<ElementPlace> places;
+      if (literal) {
+        literalPlaces(arg, "", places);
+      } else {
+        std::vector<std::string> paths;
+        borrowedPaths(arg, paths);
+        for (std::string &path : paths)
+          places.push_back({std::move(path), ast::holdsEditElement(argTy),
+                            ast::ParamMode::Value, "", arg->getLocation()});
+      }
+      std::vector<CallUse> mine;
+      mine.reserve(places.size());
+      for (const ElementPlace &p : places)
+        mine.push_back({p.Path,
+                        literal
+                            ? namedBy(p.Mode, p.At,
+                                      " of argument " + std::to_string(i + 1))
+                            : "passed to parameter " + pname,
+                        "", p.Writes});
+      std::string msg = uses.conflictWith(mine);
+      if (msg.empty())
+        for (const CallUse &use : mine)
+          if (use.Writes)
+            writes.push_back({use.Path, callee, modes.name(i), arg, false});
+      uses.add(std::move(mine));
+      if (!msg.empty()) {
+        error(arg->getLocation(), msg);
+        reported.push_back(i);
+        ok = false;
+      }
+      continue;
+    }
     if (modes.mode(i) == ast::ParamMode::View && argTy &&
         (ast::isa<ast::FallibleType>(paramTys[i]) ||
          ast::isa<ast::ErrorSetType>(paramTys[i])) &&
@@ -712,15 +923,18 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
       msg = std::move(why);
     } else if (!ast::isa<ast::Identifier>(arg) &&
                !ast::isa<ast::MemberAccessExpr>(arg) &&
-               !ast::isa<ast::SubscriptExpr>(arg) && !isInoutResult(arg)) {
+               !ast::isa<ast::SubscriptExpr>(arg) && !isInoutResult(arg) &&
+               !editElementHolder(arg)) {
       msg = argN + " must be a variable or a field: parameter '" +
             modes.name(i) + "' is 'edit'";
-    } else if (!typesEqual(argTy, paramTys[i]) &&
-               !ast::dyn_cast<ast::SliceType>(paramTys[i])) {
+    } else if ((!typesEqual(argTy, paramTys[i]) &&
+                !ast::dyn_cast<ast::SliceType>(paramTys[i])) ||
+               !sameElementMode(argTy, paramTys[i])) {
       // The callee reads and writes the storage as the parameter's type, so
       // no conversion can happen on the way: not int -> float, and not a
       // subclass to its base (the callee could store another subclass).  A
-      // slice takes a fixed-size array of exactly its element type.
+      // slice takes a fixed-size array of exactly its element type, held
+      // as it is held (not a `view` element as an owned one it writes).
       msg = argN + " has type '" + typeName(argTy) + "', but ";
       msg += param + " has type '" + typeName(paramTys[i]) + "'";
     } else if (std::string why = inoutPlaceError(arg, "passed to " + param);
@@ -743,7 +957,7 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
       mine.reserve(paths.size());
       for (std::string &path : paths)
         mine.push_back(
-            {std::move(path), "passed to " + param, modes.name(i), true});
+            {std::move(path), "passed to " + param, modes.name(i), true, true});
       msg = uses.conflictWith(mine);
       // A write for the calls it is nested in to check, unless its conflict
       // is reported here, or it is an `edit` result's, which the call

@@ -363,7 +363,9 @@ target), and is never `let`: `let x: view = e;` is an error, `a local borrow can
 fix: `'view' goes after the colon, before the type: write 'x: view = ...'`.
 
 A `match` arm's binding can borrow the subject in the same way, `d: view Dog { … }` or
-`d: edit Dog { … }` ([Borrowing the subject](08-match.md#borrowing-the-subject)).
+`d: edit Dog { … }` ([Borrowing the subject](08-match.md#borrowing-the-subject)), and
+an array's or a tuple's elements can be borrows, `es: [edit int; 2] = [a, b];`
+([Borrowed elements](09-arrays.md#borrowed-elements)).
 
 ---
 

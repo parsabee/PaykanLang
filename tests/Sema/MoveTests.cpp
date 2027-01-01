@@ -514,8 +514,8 @@ fn main() -> int {
           "cannot also be moved into parameter",
           ":26:18: error: 'e' is the receiver of 'view fn peek'; it cannot "
           "also be moved into parameter",
-          ":28:19: error: 'f' is passed to two 'edit' parameters ('a' and "
-          "'b')",
+          ":28:19: error: 'f' is passed to 'edit' parameter 'a'; it cannot "
+          "also be moved into parameter 'b'",
           ":30:25: error: 'g' was moved at 30:17; it cannot be used after the "
           "move"});
   EXPECT_EQ(r.Diagnostics.find(".pkn:33:"), std::string::npos) << r.Diagnostics;

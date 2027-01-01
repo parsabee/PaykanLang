@@ -383,6 +383,9 @@ and are `view fn`s ([Classes](05-classes.md#methods-that-only-read-view-fn)).
 - Its one method is `.len()`. `xs[i]` reads an element and `xs[i] = v` assigns one; every
   index is bounds-checked.
 - A `view [T]` or `edit [T]` parameter is a **slice**: it takes an array of any length.
+- An element can be a borrow, `[view Str; 2]`, `view [view Str]`, `[edit int; 2]`: such an
+  array is held by a parameter, a local or an argument, and reads (`view`) or writes
+  (`edit`) what its elements name ([Borrowed elements](#borrowed-elements)).
 - An array holds at most 16384 elements.
 
 ---
@@ -885,6 +888,85 @@ The program's entry point takes its command-line arguments as a slice,
 `fn main(args: view [Str]) -> int` (see [Functions](03-functions.md) and
 [Input and output](../stdlib/io.md)).
 
+### Borrowed elements
+
+An element of an array, a slice or a tuple can be a borrow, marked as a parameter is:
+`[view Str; 2]`, `view [view Str]`, `(view Str, int)`, `[edit int; 2]`,
+`(edit Str, edit int)`. An array or a tuple with such an element is a borrow itself, so it
+goes where a `view` or `edit` parameter or local does, and lasts as long.
+
+- A `view` element takes any value, and reads it: it is read, passed to a `view`
+  parameter and passed on, never stored, moved, assigned or changed. A temporary (`[a,
+  a.clone()]`, `["x", b]`) lives as long as the array that holds it.
+- An `edit` element takes a place, a variable, a field or an element, and is that place:
+  assigning to it writes the place, and a method that changes it, or an `edit` parameter
+  it is passed to, changes the place. One literal names a place once: `[x, x]` and
+  `[xs[i], xs[j]]` are errors, as passing `x` to two `edit` parameters is.
+- While a local with borrowed elements is still used, what they name is borrowed from it:
+  what an `edit` element names is not used, and what a `view` element names is not
+  changed, until the local's last use.
+- It is indexed, measured with `len()`, destructured (a tuple: a new name for a borrowed
+  element is a borrow of it) and passed on, to a parameter or a local of its type. It is
+  not printed, compared with `==`, cloned, moved or assigned as a whole.
+- Into a slot that holds values it copies out, each `edit` element read from its place:
+  `c: [int; 2] = counts`, a `[int; 2]` parameter, a `view [int]` slice. Only what is
+  `Copyable` copies out (`cannot copy 'names': '[edit Str; 2]' holds move-only elements
+  ('Str')`); a `view` of it, `view [view Str]`, takes any element type.
+- An owned array passes to a `view [view T]` slice as it is, and an `edit` slice takes
+  elements held as it holds them: `edit [edit int]` takes `[edit int; 2]`, `edit [int]`
+  an `[int; 2]`.
+
+```pkn
+import ::io;
+
+fn join(parts: view [view Str]) -> Str {
+  let out = "";
+  for i in 0..parts.len() { out.concat(parts[i]); }
+  return out;
+}
+
+fn bump(counts: [edit int; 2]) {
+  counts[0] = counts[0] + 1;
+  counts[1] = counts[1] + 10;
+}
+
+fn label(entry: (edit Str, int)) {
+  entry.0.concat(" #" + Str(entry.1));
+}
+
+fn main() -> int {
+  first = "Ada";
+  let last = "Lovelace";
+  io::println(join([first, " ", last]));
+  a = 1;
+  b = 2;
+  bump([a, b]);
+  io::println(Str(a) + " " + Str(b));
+  both: [edit int; 2] = [a, b];
+  both[0] = 100;
+  let copy: [int; 2] = both;
+  io::println(Str(copy[0] + copy[1]) + " " + Str(a));
+  label((first, 7));
+  io::println(first);
+  return 0;
+}
+```
+
+Output:
+
+```
+Ada Lovelace
+2 12
+112 100
+Ada #7
+```
+
+Only a parameter, a local and an argument hold one: a field, a result, a type argument
+(`T` is never `[view Str; 2]`; `view [view T]` takes `T` from the elements), an optional,
+a result's value, a `let`, a `shared`, `atomic` or `mutex` place, a lambda's capture and
+an `async fn`'s parameter are errors (`field 'names' in struct 'S' has type '[view Str; 2]': its 'view'
+element is a borrow, which only a parameter or a local can hold`).
+
 ---
 
 ## Limits for now
@@ -918,4 +1000,11 @@ convert to `Obj`, so it is not a `match` arm's type but an optional's (`v: [int;
 | Element assigned through a `let` or a `view` | `xs[0] = 5` with `let xs` or `xs: view [int]` |
 | Slice anywhere but a parameter | `x: [int]`, a field or a result of type `[int]` |
 | Slice element type mismatch | an `[int; 3]` passed to a `view [float]` |
-| Array where it cannot be | a struct field, a tuple element, an optional, a type argument, a `match` arm, an `Obj` |
+| Array where it cannot be | a `match` arm's type on an `Obj` subject, an `Obj` |
+| Borrowed element where no borrow goes | `struct S { names: [view Str; 2]; }`, `-> (view Str, int)`, `[view Str; 2]?`, `mem::Box<[edit int; 2]>`, `let ps: [view Str; 2] = [a, b]`, an `async fn`'s parameter, a lambda's capture |
+| `edit` element that names no place | `bump([x, 5])`, `bump([mk(), x])`; a `let`, `view`, `atomic` or `mutex` place |
+| A place named twice | `bump([x, x])`, `bump([xs[i], xs[j]])`, `[x; 2]` of `edit` elements |
+| A borrowed element stored, moved or assigned | `s: Str = parts[0]`, `move es[0]`, `parts = [b, a]`, `io::println(parts)`, `parts == other` |
+| What a borrowed element names, used while it is borrowed | `es: [edit int; 2] = [a, b]; a = 7; es[0] = 1;` |
+| Copying out what is not `Copyable` | `c: [Str; 2] = names` with `names: [edit Str; 2]` |
+| An `edit` slice given elements held otherwise | a `[view int; 2]` or an `[edit int; 2]` passed to `edit [int]` |

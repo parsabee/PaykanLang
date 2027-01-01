@@ -139,13 +139,13 @@ ModuleLowering::MemLayout ModuleLowering::computeMemLayout(ast::Type *ty) {
   if (ast::Type *shape = memShapeOf(ty); shape != ty)
     return memLayout(shape);
   if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty)) {
-    MemLayout elem = memLayout(ft->getElementType());
+    MemLayout elem = elementLayout(ft->getElementType(), ft->getElemMode());
     return {elem.Size * ft->getLength(), elem.Align};
   }
   if (auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     MemLayout l;
-    for (ast::Type *e : tt->getElementTypes()) {
-      MemLayout el = memLayout(e);
+    for (size_t i = 0; i < tt->getArity(); ++i) {
+      MemLayout el = elementLayout(tt->getElementType(i), tt->getElemMode(i));
       l.Size = alignTo(l.Size, el.Align) + el.Size;
       l.Align = std::max(l.Align, el.Align);
     }
@@ -159,10 +159,17 @@ ModuleLowering::MemLayout ModuleLowering::computeMemLayout(ast::Type *ty) {
   return {pir::storeSize(t), pir::storeAlign(t)};
 }
 
+ModuleLowering::MemLayout ModuleLowering::elementLayout(ast::Type *ty,
+                                                        ast::ParamMode mode) {
+  if (mode == ast::ParamMode::Inout)
+    return {pir::storeSize(Type::Ptr), pir::storeAlign(Type::Ptr)};
+  return memLayout(ty);
+}
+
 int64_t ModuleLowering::tupleElementOffset(const ast::TupleType *tt, size_t i) {
   int64_t offset = 0;
   for (size_t k = 0; k <= i; ++k) {
-    MemLayout el = memLayout(tt->getElementType(k));
+    MemLayout el = elementLayout(tt->getElementType(k), tt->getElemMode(k));
     offset = alignTo(offset, el.Align);
     if (k < i)
       offset += el.Size;
@@ -184,9 +191,120 @@ ast::Type *ModuleLowering::memTypeOf(ast::Expr *e) {
   if (coerced && ast::isMemType(coerced) &&
       (isMemOptionalWrap(e) || ast::isa<ast::NoneLiteral>(e)))
     return coerced;
+  // `edit` elements read out of their places: the value they make.
+  if (readsEdits(e))
+    return e->getEditsReadInto();
   if (ast::isa<ast::NoneLiteral>(e) && !ast::isMemType(e->getResolvedType()))
     return functionValueShape(); // an optional function value's, by default
   return e->getResolvedType();
+}
+
+bool ModuleLowering::readsEdits(const ast::Expr *e) const {
+  return e != EditsReadExpr && e->getEditsReadInto() &&
+         !ast::isa<ast::SliceType>(e->getEditsReadInto());
+}
+
+void ModuleLowering::emitEditsRead(const Val &src, ast::Type *srcTy,
+                                   const Val &dst, ast::Type *dstTy) {
+  using M = ast::ParamMode;
+  // One element or part: an `edit` one kept as it is (the address of its
+  // place), or read; a value copied, as copyToTemporary copies one.
+  auto part = [&](Val from, ast::Type *ty, M fromMode, const Val &to,
+                  ast::Type *toTy, M toMode) {
+    if (fromMode == M::Inout && toMode == M::Inout) {
+      B.ptrStore(to, B.ptrLoad(from, Type::Ptr, "elem.place"));
+      return;
+    }
+    if (fromMode == M::Inout)
+      from = B.ptrLoad(from, Type::Ptr, "elem.place");
+    if (ty != toTy && ast::holdsEditElement(ty)) {
+      emitEditsRead(from, ty, to, toTy);
+      return;
+    }
+    B.memCopy(to, from, Val::i64(memLayout(ty).Size));
+    emitMemRetain(to, ty);
+    emitMemMovedOut(to, ty);
+  };
+  if (auto *st = ast::dyn_cast<ast::TupleType>(srcTy)) {
+    auto *dt = ast::cast<ast::TupleType>(dstTy);
+    for (size_t i = 0; i < st->getArity(); ++i) {
+      const int64_t from = tupleElementOffset(st, i);
+      const int64_t to = tupleElementOffset(dt, i);
+      part(from == 0 ? src : B.ptrAdd(src, Val::i64(from), "elem.addr"),
+           st->getElementType(i), st->getElemMode(i),
+           to == 0 ? dst : B.ptrAdd(dst, Val::i64(to), "elem.addr"),
+           dt->getElementType(i), dt->getElemMode(i));
+    }
+    return;
+  }
+  auto *sf = ast::cast<ast::FixedArrayType>(srcTy);
+  auto *df = ast::cast<ast::FixedArrayType>(dstTy);
+  const int64_t fromStride =
+      elementLayout(sf->getElementType(), sf->getElemMode()).Size;
+  const int64_t toStride =
+      elementLayout(df->getElementType(), df->getElemMode()).Size;
+  // Element i of each, a number of slots into its array (forEachSlot's
+  // walk, over two arrays).
+  auto element = [&](const Val &i) {
+    part(B.ptrAdd(src,
+                  B.binary(Opcode::Mul, i, Val::i64(fromStride), "from.off"),
+                  "from.addr"),
+         sf->getElementType(), sf->getElemMode(),
+         B.ptrAdd(dst, B.binary(Opcode::Mul, i, Val::i64(toStride), "to.off"),
+                  "to.addr"),
+         df->getElementType(), df->getElemMode());
+  };
+  if (sf->getLength() <= kUnrolledSlots) {
+    for (int64_t i = 0; i < sf->getLength(); ++i)
+      part(i == 0 ? src : B.ptrAdd(src, Val::i64(i * fromStride), "from.addr"),
+           sf->getElementType(), sf->getElemMode(),
+           i == 0 ? dst : B.ptrAdd(dst, Val::i64(i * toStride), "to.addr"),
+           df->getElementType(), df->getElemMode());
+    return;
+  }
+  forEachIndex(Val::i64(sf->getLength()), element);
+}
+
+void ModuleLowering::forEachIndex(const Val &n,
+                                  const std::function<void(Val)> &fn) {
+  pir::LocalId i = B.addLocal("i", Type::I64);
+  B.store(i, Val::i64(0));
+  pir::While *w = B.openWhile();
+  B.enter(*w->CondBlock);
+  B.setWhileCond(w, B.cmp(CmpPred::Lt, B.load(i, "i"), n, "more"));
+  B.leave();
+  B.enterLoopBody(*w->Body);
+  Val iv = B.load(i, "i");
+  fn(iv);
+  B.store(i, B.binary(Opcode::Add, iv, Val::i64(1), "i.next"));
+  B.leaveLoopBody();
+}
+
+Val ModuleLowering::readEditsIntoSlice(const Val &addr, const Val &len,
+                                       ast::SliceType *from,
+                                       ast::SliceType *to) {
+  const int64_t fromStride =
+      elementLayout(from->getElementType(), from->getElemMode()).Size;
+  const int64_t toStride =
+      elementLayout(to->getElementType(), to->getElemMode()).Size;
+  Val size = B.binary(Opcode::Mul, len, Val::i64(toStride), "read.size");
+  Val copy = callRuntime(names::kPaykanMalloc, {size}, "read.elems");
+  // Each element as a one-element array's, read by emitEditsRead.
+  auto *one = ASTCtx.getFixedArrayType(
+      from->getElementType(), 1, from->getElemQual(), from->getElemMode());
+  auto *into = ASTCtx.getFixedArrayType(to->getElementType(), 1,
+                                        to->getElemQual(), to->getElemMode());
+  forEachIndex(len, [&](const Val &i) {
+    emitEditsRead(
+        B.ptrAdd(addr, B.binary(Opcode::Mul, i, Val::i64(fromStride), "off"),
+                 "from.addr"),
+        one,
+        B.ptrAdd(copy, B.binary(Opcode::Mul, i, Val::i64(toStride), "off"),
+                 "to.addr"),
+        into);
+  });
+  MemTemps.emplace_back(copy, to, len);
+  return copy;
 }
 
 bool ModuleLowering::makesCells(const ast::Expr *e) const {
@@ -303,11 +421,13 @@ Val ModuleLowering::copyToTemporary(const Val &addr, ast::Type *ty,
 Val ModuleLowering::copySliceToTemporary(const Val &addr, const Val &len,
                                          ast::SliceType *st) {
   ast::Type *elemTy = st->getElementType();
-  const int64_t stride = memLayout(elemTy).Size;
+  const bool edits = st->getElemMode() == ast::ParamMode::Inout;
+  const int64_t stride = elementLayout(elemTy, st->getElemMode()).Size;
   Val size = B.binary(Opcode::Mul, len, Val::i64(stride), "snap.size");
   Val copy = callRuntime(names::kPaykanMalloc, {size}, "snap.elems");
   B.memCopy(copy, addr, size);
-  if (holdsRef(elemTy) || ast::holdsDeinit(elemTy))
+  // (`edit` elements are addresses, which own nothing.)
+  if (!edits && (holdsRef(elemTy) || ast::holdsDeinit(elemTy)))
     forEachSlotUpTo(copy, 0, len, stride, [&](const Val &at) {
       emitMemRetain(at, elemTy);
       emitMemMovedOut(at, elemTy); // the elements stay where they are
@@ -318,7 +438,8 @@ Val ModuleLowering::copySliceToTemporary(const Val &addr, const Val &len,
 
 void ModuleLowering::releaseSliceCopy(const Val &copy, const Val &len,
                                       ast::SliceType *st) {
-  if (ast::Type *elemTy = st->getElementType(); needsDrop(elemTy))
+  if (ast::Type *elemTy = st->getElementType();
+      st->getElemMode() != ast::ParamMode::Inout && needsDrop(elemTy))
     forEachSlotUpTo(copy, 0, len, memLayout(elemTy).Size,
                     [&](const Val &at) { emitMemRelease(at, elemTy); });
   callRuntime(names::kPaykanFree, {copy});
@@ -409,6 +530,25 @@ ModuleLowering::MemValue ModuleLowering::emitMemRead(ast::Expr *e) {
     for (const ast::Expr *c : covered)
       CoveredNow.erase(c);
     return v;
+  }
+  // `edit` elements read out of their places: the value they make, in a
+  // temporary; what the value it is read of held for it goes then.
+  if (readsEdits(e)) {
+    ast::Type *into = e->getEditsReadInto();
+    const size_t mark = MemTemps.size();
+    const ast::Expr *saved = std::exchange(EditsReadExpr, e);
+    MemValue from = emitMemRead(e);
+    EditsReadExpr = saved;
+    if (!from.Addr)
+      return {};
+    MemLayout l = memLayout(into);
+    pir::LocalId tmp = B.addMemLocal("read", l.Size, l.Align);
+    Val addr = B.localAddr(tmp, "read.addr");
+    emitEditsRead(from.Addr, e->getResolvedType(), addr, into);
+    if (from.Temp)
+      emitMemDrop(from.Addr, e->getResolvedType());
+    releaseMemTemps(mark);
+    return {addr, /*Temp=*/true};
   }
   // None of an optional held in memory: all zeros.
   if (ast::isa<ast::NoneLiteral>(e)) {
@@ -600,8 +740,10 @@ void ModuleLowering::forEachMemRef(
     return;
   }
   if (auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
+    // (An `edit` element holds an address, which owns nothing.)
     for (size_t i = 0; i < tt->getArity(); ++i) {
-      if (!holdsRef(tt->getElementType(i)))
+      if (tt->getElemMode(i) == ast::ParamMode::Inout ||
+          !holdsRef(tt->getElementType(i)))
         continue;
       int64_t off = tupleElementOffset(tt, i);
       forEachMemRef(off == 0 ? addr
@@ -690,8 +832,9 @@ size_t ModuleLowering::memReleaseCount(ast::Type *ty) {
   } else if (ast::isCountedRef(ty)) {
     n = 1;
   } else if (auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
-    for (ast::Type *e : tt->getElementTypes())
-      n += memReleaseCount(e);
+    for (size_t i = 0; i < tt->getArity(); ++i)
+      if (tt->getElemMode(i) != ast::ParamMode::Inout)
+        n += memReleaseCount(tt->getElementType(i));
     // (A `__deinit__` is as much code as a release.)
     if (auto *st = ast::dyn_cast<ast::StructType>(tt);
         st && st->getDeinitMethod())
@@ -781,7 +924,8 @@ void ModuleLowering::emitMemReleaseByTag(const Val &addr, ast::Type *ty,
       }
     }
     for (size_t i = 0; i < tt->getArity(); ++i) {
-      if (!visits(tt->getElementType(i)))
+      if (tt->getElemMode(i) == ast::ParamMode::Inout ||
+          !visits(tt->getElementType(i)))
         continue;
       const int64_t off = tupleElementOffset(tt, i);
       emitMemReleaseByTag(off == 0 ? addr
@@ -837,16 +981,23 @@ Val ModuleLowering::emitFixedElementAddress(ast::Expr *array,
 Val ModuleLowering::elementAddressIn(ast::Expr *array, ast::Expr *index,
                                      const Val &base) {
   auto *ft = ast::dyn_cast<ast::FixedArrayType>(array->getResolvedType());
-  ast::Type *elemTy = ft ? ft->getElementType()
-                         : ast::cast<ast::SliceType>(array->getResolvedType())
-                               ->getElementType();
-  int64_t elemSize = memLayout(elemTy).Size;
+  auto *st = ft ? nullptr : ast::cast<ast::SliceType>(array->getResolvedType());
+  ast::Type *elemTy = ft ? ft->getElementType() : st->getElementType();
+  const ast::ParamMode mode = ft ? ft->getElemMode() : st->getElemMode();
+  int64_t elemSize = elementLayout(elemTy, mode).Size;
+  // An `edit` element's slot holds the address of its place, which is the
+  // element's (docs/language/09-arrays.md, "Borrowed elements").
+  auto place = [&](const Val &slot) {
+    return mode == ast::ParamMode::Inout
+               ? B.ptrLoad(slot, Type::Ptr, "elem.place")
+               : slot;
+  };
   // Sema checked a constant index into a fixed-size array.
   if (auto *lit = ast::dyn_cast<ast::IntegerLiteral>(index); lit && ft)
-    return lit->getValue() == 0
-               ? base
-               : B.ptrAdd(base, Val::i64(lit->getValue() * elemSize),
-                          "elem.addr");
+    return place(lit->getValue() == 0
+                     ? base
+                     : B.ptrAdd(base, Val::i64(lit->getValue() * elemSize),
+                                "elem.addr"));
   Val idx = emitExpr(index);
   if (!idx)
     return Val();
@@ -860,7 +1011,7 @@ Val ModuleLowering::elementAddressIn(ast::Expr *array, ast::Expr *index,
   B.emitUnreachable();
   B.leave();
   Val off = B.binary(Opcode::Mul, idx, Val::i64(elemSize), "elem.off");
-  return B.ptrAdd(base, off, "elem.addr");
+  return place(B.ptrAdd(base, off, "elem.addr"));
 }
 
 Val ModuleLowering::emitTupleElementAddress(ast::Expr *tuple, size_t index) {
@@ -872,9 +1023,13 @@ Val ModuleLowering::emitTupleElementAddress(ast::Expr *tuple, size_t index) {
 
 Val ModuleLowering::tupleElementIn(ast::Expr *tuple, size_t index,
                                    const Val &base) {
-  int64_t off = tupleElementOffset(
-      ast::cast<ast::TupleType>(tuple->getResolvedType()), index);
-  return off == 0 ? base : B.ptrAdd(base, Val::i64(off), "elem.addr");
+  auto *tt = ast::cast<ast::TupleType>(tuple->getResolvedType());
+  int64_t off = tupleElementOffset(tt, index);
+  Val slot = off == 0 ? base : B.ptrAdd(base, Val::i64(off), "elem.addr");
+  // An `edit` element's slot holds its place's address.
+  return tt->getElemMode(index) == ast::ParamMode::Inout
+             ? B.ptrLoad(slot, Type::Ptr, "elem.place")
+             : slot;
 }
 
 Val ModuleLowering::emitElementLoad(const Val &addr, ast::Type *ty,
@@ -936,6 +1091,13 @@ void ModuleLowering::emitMemInit(ast::Expr *e, const Val &dst) {
     }
     e = u->getOperand();
   }
+  // `edit` elements read out of their places (emitMemRead's temporary,
+  // whose references move here).
+  if (readsEdits(e)) {
+    if (MemValue v = emitMemRead(e); v.Addr)
+      B.memCopy(dst, v.Addr, Val::i64(memLayout(e->getEditsReadInto()).Size));
+    return;
+  }
   ast::Type *ty = e == UnwrappedExpr ? e->getResolvedType() : memTypeOf(e);
   // A local a `return` hands on (Sema: its last use) leaves with its
   // bytes when it holds a struct with a `__deinit__` (#378), or when its
@@ -972,9 +1134,11 @@ void ModuleLowering::emitMemInit(ast::Expr *e, const Val &dst) {
     auto *tt = ast::cast<ast::TupleType>(ty);
     for (size_t i = 0; i < tl->getNumElements(); ++i) {
       int64_t off = tupleElementOffset(tt, i);
-      emitElementInit(tl->getElements()[i], tt->getElementType(i),
-                      off == 0 ? dst
-                               : B.ptrAdd(dst, Val::i64(off), "elem.addr"));
+      Val at = off == 0 ? dst : B.ptrAdd(dst, Val::i64(off), "elem.addr");
+      if (tt->getElemMode(i) == ast::ParamMode::Inout)
+        emitEditElementInit(tl->getElements()[i], at);
+      else
+        emitElementInit(tl->getElements()[i], tt->getElementType(i), at);
     }
     return;
   }
@@ -1000,17 +1164,36 @@ void ModuleLowering::emitMemInit(ast::Expr *e, const Val &dst) {
   }
   auto *ft = ast::cast<ast::FixedArrayType>(ty);
   ast::Type *elemTy = ft->getElementType();
-  int64_t elemSize = memLayout(elemTy).Size;
+  const bool edits = ft->getElemMode() == ast::ParamMode::Inout;
+  int64_t elemSize = elementLayout(elemTy, ft->getElemMode()).Size;
   if (lit->isRepeat()) {
     emitFixedRepeat(lit, ft, dst);
     return;
   }
-  for (size_t i = 0; i < lit->getNumElements(); ++i)
-    emitElementInit(
-        lit->getElements()[i], elemTy,
-        i == 0 ? dst
-               : B.ptrAdd(dst, Val::i64(static_cast<int64_t>(i) * elemSize),
-                          "elem.addr"));
+  for (size_t i = 0; i < lit->getNumElements(); ++i) {
+    Val at = i == 0
+                 ? dst
+                 : B.ptrAdd(dst, Val::i64(static_cast<int64_t>(i) * elemSize),
+                            "elem.addr");
+    if (edits)
+      emitEditElementInit(lit->getElements()[i], at);
+    else
+      emitElementInit(lit->getElements()[i], elemTy, at);
+  }
+}
+
+void ModuleLowering::emitEditElementInit(ast::Expr *e, const Val &dst) {
+  std::vector<Val> keep;
+  Val addr = emitInoutArg(e, keep, /*keepObject=*/ElementKeeps != nullptr);
+  if (!addr)
+    return;
+  B.ptrStore(dst, addr);
+  for (const Val &box : keep) {
+    if (ElementKeeps)
+      ElementKeeps->push_back(box);
+    else
+      MemTemps.emplace_back(box, nullptr);
+  }
 }
 
 void ModuleLowering::emitElementInit(ast::Expr *e, ast::Type *ty,
@@ -1095,10 +1278,18 @@ pir::LocalId ModuleLowering::declareMemVar(const std::string &name,
   MemLayout l = memLayout(ty);
   pir::LocalId local = B.addMemLocal(name, l.Size, l.Align);
   Val addr = B.localAddr(local, name + ".addr");
+  // A variable with `edit` elements keeps the objects of the places they
+  // name for as long as it can be used, as an `edit` local does.
+  std::vector<Val> keep;
+  std::vector<Val> *savedKeeps = std::exchange(
+      ElementKeeps, init && ast::holdsEditElement(ty) ? &keep : nullptr);
   if (init)
     emitMemInit(init, addr);
   else
     B.memZero(addr, Val::i64(l.Size));
+  ElementKeeps = savedKeeps;
+  if (!keep.empty())
+    holdObjects(name, std::move(keep), MemTemps.size());
   CurrentScope->declare(name, local, ty);
   return local;
 }
@@ -1124,10 +1315,14 @@ void ModuleLowering::declareMemParam(const std::string &name,
       CurrentScope->declare(name, local, ty);
       return;
     }
-    if (holdsUnique(ty, qual))
+    if (holdsUnique(ty, qual)) {
       B.memZero(addr, Val::i64(l.Size));
-    else
+    } else {
       emitMemRetain(own, ty);
+      // A struct with a `__deinit__` a borrowed element names runs it
+      // where it is, not in this copy.
+      emitMemMovedOut(own, ty);
+    }
     CurrentScope->declare(name, local, ty);
     return;
   }
@@ -1158,6 +1353,16 @@ bool ModuleLowering::emitSliceArg(ast::Expr *arg, std::vector<Val> &args) {
     return true;
   }
   Val len = emitSliceLength(arg);
+  // `edit` elements read out of their places, into memory of the call's:
+  // a copy made now, which no later argument writes.
+  if (auto *into = arg->getEditsReadInto()
+                       ? ast::dyn_cast<ast::SliceType>(arg->getEditsReadInto())
+                       : nullptr) {
+    args.push_back(readEditsIntoSlice(
+        addr, len, ast::cast<ast::SliceType>(arg->getResolvedType()), into));
+    args.push_back(len);
+    return true;
+  }
   if (auto snap = SnapshotReads.find(arg); snap != SnapshotReads.end()) {
     // The elements, as many as the slice has when the call runs, in memory
     // allocated for the call: the one copy of a value read where it is that

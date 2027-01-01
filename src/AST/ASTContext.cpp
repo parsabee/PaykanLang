@@ -80,24 +80,27 @@ void ASTContext::buildStringType() {
 // allocates a source-located node for every annotation, but Sema resolves
 // each one to the instance returned here, so these types compare by pointer.
 FixedArrayType *ASTContext::getFixedArrayType(Type *elemTy, int64_t length,
-                                              Qualifier elemQual) {
-  auto key = std::make_tuple(elemTy, length, elemQual.code());
+                                              Qualifier elemQual,
+                                              ParamMode elemMode) {
+  auto key = std::make_tuple(elemTy, length, elemQual.code(), elemMode);
   auto it = FixedArrayTypes.find(key);
   if (it != FixedArrayTypes.end())
     return it->second;
-  auto *at =
-      make<FixedArrayType>(SourceLocation(), elemTy, length, elemQual.form());
+  auto *at = make<FixedArrayType>(SourceLocation(), elemTy, length,
+                                  elemQual.form(), elemMode);
   FixedArrayTypes[key] = at;
   return at;
 }
 
 // One SliceType per (canonical) element type, as for getFixedArrayType.
-SliceType *ASTContext::getSliceType(Type *elemTy, Qualifier elemQual) {
-  auto key = std::make_pair(elemTy, elemQual.code());
+SliceType *ASTContext::getSliceType(Type *elemTy, Qualifier elemQual,
+                                    ParamMode elemMode) {
+  auto key = std::make_tuple(elemTy, elemQual.code(), elemMode);
   auto it = SliceTypes.find(key);
   if (it != SliceTypes.end())
     return it->second;
-  auto *st = make<SliceType>(SourceLocation(), elemTy, elemQual.form());
+  auto *st =
+      make<SliceType>(SourceLocation(), elemTy, elemQual.form(), elemMode);
   SliceTypes[key] = st;
   return st;
 }
@@ -174,16 +177,23 @@ std::vector<Qualifier> normalQuals(std::vector<Qualifier> quals) {
 } // namespace
 
 TupleType *ASTContext::getTupleType(std::vector<Type *> elemTys,
-                                    std::vector<Qualifier> elemQuals) {
+                                    std::vector<Qualifier> elemQuals,
+                                    std::vector<ParamMode> elemModes) {
   elemQuals = normalQuals(std::move(elemQuals));
   if (!elemQuals.empty())
     elemQuals.resize(elemTys.size());
-  auto key = std::make_pair(elemTys, qualifierCodes(elemQuals));
+  // All values is no modes, as all unique is no qualifiers.
+  if (std::all_of(elemModes.begin(), elemModes.end(),
+                  [](ParamMode m) { return m == ParamMode::Value; }))
+    elemModes.clear();
+  else
+    elemModes.resize(elemTys.size(), ParamMode::Value);
+  auto key = std::make_tuple(elemTys, qualifierCodes(elemQuals), elemModes);
   auto it = TupleTypes.find(key);
   if (it != TupleTypes.end())
     return it->second;
   auto *tt = make<TupleType>(SourceLocation(), std::move(elemTys),
-                             std::move(elemQuals));
+                             std::move(elemQuals), std::move(elemModes));
   TupleTypes[std::move(key)] = tt;
   return tt;
 }
@@ -564,6 +574,13 @@ std::string typeName(Type *ty) {
     std::string s = q.spelling();
     return (s.empty() ? s : s + " ") + typeName(part);
   };
+  // An element's mode goes before its qualifier, as a parameter's does:
+  // `[view Str; 2]`, `(edit int, Str)`.
+  auto element = [&](ParamMode m, const Qualifier &q, Type *part) {
+    return m == ParamMode::Value
+               ? qualified(q, part)
+               : std::string(paramModeName(m)) + " " + qualified(q, part);
+  };
   if (auto *fnt = dyn_cast<FunctionType>(ty)) {
     // "(int, view Str) -> bool", as the parser accepts it, so the serialised
     // form round-trips through module export.
@@ -585,10 +602,11 @@ std::string typeName(Type *ty) {
     return f->isInferred() ? std::string("_") : std::to_string(f->getLength());
   };
   if (auto *at = dyn_cast<ArrayType>(ty))
-    return "[" + typeName(at->getElementType()) + "]";
+    return "[" + element(at->getElemMode(), {}, at->getElementType()) + "]";
   if (auto *ft = dyn_cast<FixedArrayType>(ty))
-    return "[" + qualified(ft->getElemQual(), ft->getElementType()) + "; " +
-           length(ft) + "]";
+    return "[" +
+           element(ft->getElemMode(), ft->getElemQual(), ft->getElementType()) +
+           "; " + length(ft) + "]";
   if (auto *ot = dyn_cast<OptionalType>(ty))
     return suffixed(ot->getInnerType()) + "?";
   if (auto *at = dyn_cast<AtomicType>(ty))
@@ -604,7 +622,9 @@ std::string typeName(Type *ty) {
   }
   // A slice is spelled as its parameter's type is, its mode aside.
   if (auto *st = dyn_cast<SliceType>(ty))
-    return "[" + qualified(st->getElemQual(), st->getElementType()) + "]";
+    return "[" +
+           element(st->getElemMode(), st->getElemQual(), st->getElementType()) +
+           "]";
   if (auto *gt = dyn_cast<GenericType>(ty)) {
     // An annotation not resolved yet: `Box<int>`, a bound `Into<int>`.
     std::string s = gt->getName() + "<";
@@ -623,7 +643,8 @@ std::string typeName(Type *ty) {
     for (size_t i = 0; i < tt->getArity(); ++i) {
       if (i)
         s += ", ";
-      s += qualified(tt->getElemQual(i), tt->getElementType(i));
+      s += element(tt->getElemMode(i), tt->getElemQual(i),
+                   tt->getElementType(i));
     }
     return s + ")";
   }

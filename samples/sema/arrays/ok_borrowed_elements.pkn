@@ -1,0 +1,28 @@
+// OK: arrays, slices and tuples with `view` and `edit` elements as parameters,
+// locals and argument literals
+fn join(parts: view [view Str]) -> Str {
+  let out = "";
+  for i in 0..parts.len() { out.concat(parts[i]); }
+  return out;
+}
+
+fn bump(counts: [edit int; 2]) {
+  counts[0] = counts[0] + 1;
+}
+
+fn label(entry: (edit Str, int)) {
+  entry.0.concat("!");
+}
+
+fn main() -> int {
+  a = "a";
+  b = 1;
+  c = 2;
+  let s = join([a, "b"]);
+  bump([b, c]);
+  es: [edit int; 2] = [b, c];
+  es[1] = 5;
+  let copy: [int; 2] = es;
+  label((a, 0));
+  return copy[0] + s.len();
+}

@@ -1,0 +1,10 @@
+// ERROR: 'x' is named by 'edit' element 0; it cannot also be named by 'edit' element 1
+fn bump(counts: [edit int; 2]) {
+  counts[0] = counts[0] + 1;
+}
+
+fn main() -> int {
+  x = 1;
+  bump([x, x]);
+  return x;
+}

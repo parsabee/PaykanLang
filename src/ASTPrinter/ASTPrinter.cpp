@@ -485,6 +485,8 @@ void ASTPrinter::visitClassType(ClassType *node) {
 
 void ASTPrinter::visitArrayType(ArrayType *node) {
   header("ArrayType", node);
+  if (node->getElemMode() != ParamMode::Value)
+    OS << " " << paramModeName(node->getElemMode());
   OS << "\n";
   ChildScope cs(*this, true);
   visit(node->getElementType());
@@ -493,9 +495,12 @@ void ASTPrinter::visitArrayType(ArrayType *node) {
 void ASTPrinter::visitFixedArrayType(FixedArrayType *node) {
   header("FixedArrayType", node);
   if (node->isInferred())
-    OS << " _\n";
+    OS << " _";
   else
-    OS << " " << node->getLength() << "\n";
+    OS << " " << node->getLength();
+  if (node->getElemMode() != ParamMode::Value)
+    OS << " " << paramModeName(node->getElemMode());
+  OS << "\n";
   ChildScope cs(*this, true);
   visit(node->getElementType());
 }
@@ -517,8 +522,14 @@ void ASTPrinter::visitOptionalType(OptionalType *node) {
 }
 
 void ASTPrinter::visitTupleType(TupleType *node) {
+  // "TupleType 2 elements view 0": the modes of the elements that have one
+  // (by index), as a FunctionType's parameters.
   header("TupleType", node);
-  OS << " " << node->getArity() << " elements\n";
+  OS << " " << node->getArity() << " elements";
+  for (size_t i = 0; i < node->getArity(); ++i)
+    if (node->getElemMode(i) != ParamMode::Value)
+      OS << " " << paramModeName(node->getElemMode(i)) << " " << i;
+  OS << "\n";
   for (size_t i = 0; i < node->getArity(); ++i) {
     ChildScope cs(*this, i + 1 == node->getArity());
     visit(node->getElementType(i));
@@ -572,6 +583,8 @@ void ASTPrinter::visitStructType(StructType *node) {
 
 void ASTPrinter::visitSliceType(SliceType *node) {
   header("SliceType", node);
+  if (node->getElemMode() != ParamMode::Value)
+    OS << " " << paramModeName(node->getElemMode());
   OS << "\n";
   ChildScope cs(*this, true);
   visit(node->getElementType());

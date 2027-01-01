@@ -36,6 +36,76 @@ namespace {
 
 bool mentions(const ast::Stmt *s, const std::string &name);
 
+/// Whether @p t, an array or a tuple, has an `edit` element, at any depth.
+bool editsElements(const ast::Type *t) {
+  if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(t))
+    return ft->getElemMode() == ast::ParamMode::Inout ||
+           editsElements(ft->getElementType());
+  if (const auto *st = ast::dyn_cast<ast::SliceType>(t))
+    return st->getElemMode() == ast::ParamMode::Inout ||
+           editsElements(st->getElementType());
+  if (const auto *tt = ast::dyn_cast<ast::TupleType>(t);
+      tt && !ast::isa<ast::StructType>(t))
+    for (size_t k = 0; k < tt->getArity(); ++k)
+      if (tt->getElemMode(k) == ast::ParamMode::Inout ||
+          editsElements(tt->getElementType(k)))
+        return true;
+  return false;
+}
+
+/// Two element paths (Borrow::Part) joined: @p b within @p a.
+std::string joinPart(std::string_view a, std::string_view b) {
+  if (a.empty())
+    return std::string(b);
+  if (b.empty())
+    return std::string(a);
+  return std::string(a) + "." + std::string(b);
+}
+
+/// The element of the variable @p place is rooted in that it names, as
+/// Borrow::Part spells it: the indices on the way, as far as they are known
+/// (a computed index or a field ends them).
+std::string partPath(const ast::Expr *place) {
+  std::vector<std::string> steps; // the last step first; "" is unknown
+  for (const ast::Expr *p = place;;) {
+    if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(p)) {
+      steps.push_back(std::to_string(ti->getIndex()));
+      p = ti->getTuple();
+    } else if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(p)) {
+      const auto *lit = ast::dyn_cast<ast::IntegerLiteral>(se->getIndex());
+      steps.push_back(lit ? std::to_string(lit->getValue()) : "");
+      p = se->getArray();
+    } else if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(p)) {
+      steps.emplace_back();
+      p = ma->getReceiver();
+    } else {
+      break;
+    }
+  }
+  std::string path;
+  for (auto it = steps.rbegin(); it != steps.rend() && !it->empty(); ++it)
+    path = joinPart(path, *it);
+  return path;
+}
+
+/// What of a borrow held by part @p held of a variable a borrow of its part
+/// @p at takes on: all of it ("") when @p held is @p at or holds it, the
+/// rest of @p held when it is inside @p at, and nothing when neither is in
+/// the other.
+std::optional<std::string> partWithin(std::string_view held,
+                                      std::string_view at) {
+  auto holds = [](std::string_view outer, std::string_view inner) {
+    return outer.empty() ||
+           (inner.substr(0, outer.size()) == outer &&
+            (inner.size() == outer.size() || inner[outer.size()] == '.'));
+  };
+  if (holds(held, at))
+    return std::string();
+  if (holds(at, held))
+    return std::string(held.substr(at.empty() ? 0 : at.size() + 1));
+  return std::nullopt;
+}
+
 /// An expression `mentions` passes over, and the start (line, column) of
 /// an `await` whose earlier `await`s' operands it passes over too: what
 /// they name was read before that wait (Sema::usedAfterWait).
@@ -359,8 +429,35 @@ bool Sema::visitStatements(const std::vector<ast::Stmt *> &stmts) {
     Sema &S;
     ~PopCursor() { S.StmtCursor.pop_back(); }
   } popCursor{*this};
+  // An array or a tuple with borrowed elements borrows what they name for
+  // as long as it is used, as a local borrow does.
+  auto elementBorrows = [&](size_t i, const std::string &name,
+                            const ast::Expr *init, const ast::Type *ty) {
+    size_t end = i;
+    for (size_t j = i + 1; j < stmts.size(); ++j)
+      if (mentions(stmts[j], name))
+        end = j;
+    const size_t before = Borrows.size();
+    const bool started =
+        end <= i || startElementBorrows(init, ty, name, &stmts, end);
+    for (size_t k = before; k < Borrows.size(); ++k)
+      Borrows[k].Element = true;
+    return started;
+  };
   for (size_t i = 0; i < stmts.size(); ++i) {
     StmtCursor.back().second = i;
+    // An assignment to a name not yet declared declares it, as a
+    // destructuring does each such target (and each annotated one).
+    const auto *as = ast::dyn_cast<ast::AssignStmt>(stmts[i]);
+    const bool declares =
+        as && CurrentScope && !CurrentScope->findOwner(as->getVarName());
+    const auto *dst = ast::dyn_cast<ast::DestructureStmt>(stmts[i]);
+    std::vector<bool> fresh;
+    if (dst && CurrentScope)
+      for (const auto &target : dst->getTargets())
+        fresh.push_back(!target.isSkip() &&
+                        (target.DeclType || target.Weak ||
+                         !CurrentScope->findOwner(target.getName())));
     const bool checked = visit(stmts[i]);
     if (!checked)
       ok = false;
@@ -369,26 +466,70 @@ bool Sema::visitStatements(const std::vector<ast::Stmt *> &stmts) {
     if (ast::isa<ast::ReturnStmt>(stmts[i]) ||
         ast::isa<ast::RaiseStmt>(stmts[i]))
       FlowEnded = true;
-    if (const auto *ds = ast::dyn_cast<ast::DeclStmt>(stmts[i]))
-      if (const auto *vd = ast::dyn_cast<ast::VarDecl>(ds->getDecl()))
-        if (checked && vd->getMode() != ast::ParamMode::Value) {
-          // Live until the last later statement that uses it.  (One that
-          // was refused borrows nothing.)
-          size_t end = i;
-          for (size_t j = i + 1; j < stmts.size(); ++j)
-            if (mentions(stmts[j], vd->getName()))
-              end = j;
-          if (vd->getMode() == ast::ParamMode::View) {
-            bool written = false;
-            std::string why =
-                reachOf(vd->getInitExpr(), /*through=*/false, written);
-            ViewLocalReach[varKey(vd->getName())] = {std::move(why), written};
-          }
-          if (end > i &&
-              !startBorrow(vd->getInitExpr(), vd->getName(),
-                           vd->getMode() == ast::ParamMode::Inout, &stmts, end))
-            ok = false;
+    const auto *ds = ast::dyn_cast<ast::DeclStmt>(stmts[i]);
+    if (const auto *vd =
+            ds ? ast::dyn_cast<ast::VarDecl>(ds->getDecl()) : nullptr) {
+      if (checked && vd->getMode() != ast::ParamMode::Value) {
+        // Live until the last later statement that uses it.  (One that
+        // was refused borrows nothing.)
+        size_t end = i;
+        for (size_t j = i + 1; j < stmts.size(); ++j)
+          if (mentions(stmts[j], vd->getName()))
+            end = j;
+        if (vd->getMode() == ast::ParamMode::View) {
+          bool written = false;
+          std::string why =
+              reachOf(vd->getInitExpr(), /*through=*/false, written);
+          ViewLocalReach[varKey(vd->getName())] = {std::move(why), written};
         }
+        if (end > i &&
+            !startBorrow(vd->getInitExpr(), vd->getName(),
+                         vd->getMode() == ast::ParamMode::Inout, &stmts, end))
+          ok = false;
+      } else if (checked && vd->getInitExpr() && vd->getType() &&
+                 ast::holdsBorrow(vd->getType())) {
+        if (!elementBorrows(i, vd->getName(), vd->getInitExpr(), vd->getType()))
+          ok = false;
+      }
+    } else if (declares && checked) {
+      const ast::Type *ty = as->getValue()->getResolvedType();
+      if (ty && ast::holdsBorrow(ty) &&
+          !elementBorrows(i, as->getVarName(), as->getValue(), ty))
+        ok = false;
+    } else if (dst && checked) {
+      // A new name for a borrowed element of a tuple borrows what the
+      // element names, as a local borrow of its mode does; one for an
+      // element with borrowed elements of its own, what they name.
+      const ast::Type *valTy = dst->getValue()->getResolvedType();
+      const auto *tt = valTy ? ast::dyn_cast<ast::TupleType>(valTy) : nullptr;
+      for (size_t k = 0;
+           tt && ast::holdsBorrow(tt) && k < fresh.size() && k < tt->getArity();
+           ++k) {
+        if (!fresh[k])
+          continue;
+        const std::string &name = dst->getTargets()[k].getName();
+        const ast::Type *var =
+            CurrentScope ? CurrentScope->lookup(name) : nullptr;
+        const ast::ParamMode mode = tt->getElemMode(k);
+        if (mode == ast::ParamMode::Value && (!var || !ast::holdsBorrow(var)))
+          continue;
+        size_t end = i;
+        for (size_t j = i + 1; j < stmts.size(); ++j)
+          if (mentions(stmts[j], name))
+            end = j;
+        if (end <= i)
+          continue;
+        const size_t before = Borrows.size();
+        const bool inout =
+            mode == ast::ParamMode::Inout ||
+            (mode == ast::ParamMode::Value && editsElements(var));
+        if (!startBorrow(dst->getValue(), name, inout, &stmts, end,
+                         std::to_string(k)))
+          ok = false;
+        for (size_t b = before; b < Borrows.size(); ++b)
+          Borrows[b].Element = mode == ast::ParamMode::Value;
+      }
+    }
     // Borrows whose last use was this statement end here.
     std::erase_if(Borrows, [&](const Borrow &b) {
       return b.Block == &stmts && b.End <= i;
@@ -461,7 +602,7 @@ bool Sema::visitBody(const std::vector<ast::Stmt *> &stmts) {
 
 bool Sema::startBorrow(const ast::Expr *place, const std::string &by,
                        bool inout, const std::vector<ast::Stmt *> *block,
-                       size_t end) {
+                       size_t end, std::string_view within) {
   // An `edit` borrow of storage the frame does not own cannot be live
   // across an `await` (checkBorrowsAcrossWait): how the place as written
   // is reached, whatever it is rooted in.
@@ -472,10 +613,17 @@ bool Sema::startBorrow(const ast::Expr *place, const std::string &by,
       InoutLocalReach[varKey(by)] = reached;
   }
   const size_t before = Borrows.size();
-  borrowRoots(place, by, inout, block, end);
+  borrowRoots(place, by, inout, block, end, within);
   // What the borrow holds, as written: a borrow of one part of a variable
-  // leaves its other parts alone (`self.next` and `self.n`).
+  // leaves its other parts alone (`self.next` and `self.n`).  What a
+  // borrow it borrows names keeps its own place (borrowRoots).
+  const ast::Identifier *root = placeRoot(place);
+  auto written = [&](const Borrow &b) {
+    return !root || b.Root == root->getName();
+  };
   for (size_t i = before; i < Borrows.size(); ++i) {
+    if (!written(Borrows[i]))
+      continue;
     Borrows[i].Place = placeText(place);
     Borrows[i].At = place->getLocation();
   }
@@ -491,8 +639,10 @@ bool Sema::startBorrow(const ast::Expr *place, const std::string &by,
   for (size_t i = before; i < Borrows.size(); ++i) {
     Borrows[i].Reached = reached;
     // The entry a rootless place pushed above has none yet.
-    Borrows[i].Place = placeText(place);
-    Borrows[i].At = place->getLocation();
+    if (written(Borrows[i]) || Borrows[i].Root.empty()) {
+      Borrows[i].Place = placeText(place);
+      Borrows[i].At = place->getLocation();
+    }
     Borrows[i].AcrossWait = wait != nullptr;
   }
   if (!wait)
@@ -505,9 +655,60 @@ bool Sema::startBorrow(const ast::Expr *place, const std::string &by,
   return false;
 }
 
+bool Sema::startElementBorrows(const ast::Expr *init, const ast::Type *ty,
+                               const std::string &by,
+                               const std::vector<ast::Stmt *> *block,
+                               size_t end, const std::string &part) {
+  // A conditional gives one of its branches: each is borrowed.
+  if (const auto *te = ast::dyn_cast<ast::TernaryExpr>(init))
+    return startElementBorrows(te->getTrueExpr(), ty, by, block, end, part) &&
+           startElementBorrows(te->getFalseExpr(), ty, by, block, end, part);
+  // The borrows of @p place, held by element @p at of the local.
+  auto borrow = [&](const ast::Expr *place, bool inout, const std::string &at) {
+    const size_t before = Borrows.size();
+    const bool started = startBorrow(place, by, inout, block, end);
+    for (size_t i = before; i < Borrows.size(); ++i)
+      Borrows[i].Part = joinPart(at, Borrows[i].Part);
+    return started;
+  };
+  // A literal's elements, each by its slot's mode; an element that holds
+  // borrows of its own is looked into the same way.
+  auto element = [&](const ast::Expr *e, size_t k, ast::ParamMode mode,
+                     const ast::Type *elemTy) {
+    const std::string at = joinPart(part, std::to_string(k));
+    if (mode != ast::ParamMode::Value)
+      return borrow(e, mode == ast::ParamMode::Inout, at);
+    return !ast::holdsBorrow(elemTy) ||
+           startElementBorrows(e, elemTy, by, block, end, at);
+  };
+  if (const auto *al = ast::dyn_cast<ast::ArrayLiteralExpr>(init))
+    if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty)) {
+      bool ok = true;
+      for (size_t k = 0; k < al->getElements().size(); ++k)
+        ok = element(al->getElements()[k], k, ft->getElemMode(),
+                     ft->getElementType()) &&
+             ok;
+      return ok;
+    }
+  if (const auto *tl = ast::dyn_cast<ast::TupleLiteralExpr>(init))
+    if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty);
+        tt && tt->getArity() == tl->getNumElements()) {
+      bool ok = true;
+      for (size_t k = 0; k < tl->getNumElements(); ++k)
+        ok = element(tl->getElements()[k], k, tt->getElemMode(k),
+                     tt->getElementType(k)) &&
+             ok;
+      return ok;
+    }
+  // A place read as a whole: an array whose elements are viewed, or
+  // another one that borrows (whose borrows this one takes on).  An `edit`
+  // element anywhere in it makes the borrow an `edit` one.
+  return borrow(init, editsElements(ty), part);
+}
+
 void Sema::borrowRoots(const ast::Expr *place, const std::string &by,
                        bool inout, const std::vector<ast::Stmt *> *block,
-                       size_t end) {
+                       size_t end, std::string_view within) {
   // A borrowed result borrows what its call borrowed.
   if (const BorrowResult *r = borrowResultOf(place)) {
     for (const ast::Expr *from : r->From)
@@ -539,10 +740,17 @@ void Sema::borrowRoots(const ast::Expr *place, const std::string &by,
   if (!owner)
     return;
   std::vector<Borrow> added{{name, owner, by, inout, block, end, "", "", {}}};
-  // A borrow of a borrow borrows what that one names too.
+  // A borrow of a borrow borrows what that one names too, the place it
+  // names: of an array or a tuple with borrowed elements, what the part
+  // borrowed holds.
+  const std::string at = joinPart(partPath(place), within);
   for (const Borrow &b : Borrows)
     if (b.By == name && b.RootScope)
-      added.push_back({b.Root, b.RootScope, by, inout, block, end, "", "", {}});
+      if (std::optional<std::string> rest = partWithin(b.Part, at)) {
+        added.push_back(
+            {b.Root, b.RootScope, by, inout, block, end, "", b.Place, b.At});
+        added.back().Part = std::move(*rest);
+      }
   Borrows.insert(Borrows.end(), added.begin(), added.end());
 }
 
@@ -866,8 +1074,8 @@ bool Sema::checkNotBorrowed(const std::string &name, ast::SourceLocation loc) {
     return true;
   // One error for each line that uses it (`a = a + 1` reads and writes).
   if (BorrowedUsesReported.insert({name, loc.getLineStart()}).second)
-    error(loc, "'" + name + "' is borrowed by 'edit' local '" + b->By +
-                   "' until '" + b->By +
+    error(loc, "'" + name + "' is borrowed by " + borrowHolder(*b) +
+                   " until '" + b->By +
                    "' is last used; it cannot be used before then");
   return false;
 }
@@ -877,8 +1085,14 @@ std::string Sema::viewedBy(const std::string &name, std::string_view place,
   const Borrow *b = activeBorrow(name, /*inout=*/false, place, storing);
   if (!b)
     return "";
-  return "'" + name + "' is viewed by 'view' local '" + b->By + "' until '" +
+  return "'" + name + "' is viewed by " + borrowHolder(*b) + " until '" +
          b->By + "' is last used";
+}
+
+std::string Sema::borrowHolder(const Borrow &b) {
+  if (b.Element)
+    return "'" + b.By + "'";
+  return std::string(b.Inout ? "'edit'" : "'view'") + " local '" + b.By + "'";
 }
 
 } // namespace sema

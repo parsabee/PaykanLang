@@ -1108,6 +1108,59 @@ TEST(ASTInterchange, ParamModes) {
   }
 }
 
+// A borrowed element's mode follows its type, `(qual view)` as a
+// parameter's does: in an array type, a fixed-size one (before its length)
+// and a tuple type, each element its own.
+TEST(ASTInterchange, BorrowedElements) {
+  parser::ParserDriver driver("recursive-descent");
+  auto path =
+      std::filesystem::temp_directory_path() /
+      ("paykan_interchange_elements_" + std::to_string(::getpid()) + ".pkn");
+  {
+    std::ofstream(path)
+        << "fn f(a: [view Str; 2], b: view [view Str], c: (view Str, edit "
+           "int, int), d: [(view Str, int); 2], e: [view [Str; 2]; 3]) { }\n";
+  }
+  ASSERT_EQ(driver.parseFile(path.string()), 0);
+  std::filesystem::remove(path);
+  std::string text = write(*driver.getRoot());
+  std::string flat; // one line: every run of whitespace is one space
+  for (char c : text)
+    if (!std::isspace(static_cast<unsigned char>(c)))
+      flat += c;
+    else if (!flat.empty() && flat.back() != ' ')
+      flat += ' ';
+  for (const char *part :
+       {"(fixed-array-type @1:9-1:22 (named-type \"Str\") (qual view) 2)",
+        "(array-type @1:32-1:42 (named-type \"Str\") (qual view)) (qual view)",
+        "(tuple-type @1:47-1:72 (named-type \"Str\") (qual view) (named-type "
+        "\"int\") (qual edit) (named-type \"int\"))",
+        "(tuple-type @1:78-1:93 (named-type \"Str\") (qual view) (named-type "
+        "\"int\")) 2)",
+        "(fixed-array-type @1:108-1:116 (named-type \"Str\") 2) (qual view) "
+        "3)"})
+    EXPECT_NE(flat.find(part), std::string::npos) << part << "\n" << text;
+  ast::ASTContext ctx;
+  std::string error;
+  ast::TranslationUnit *back = read(text, ctx, error);
+  ASSERT_NE(back, nullptr) << error;
+  EXPECT_EQ(dump(back), dump(driver.getRoot()));
+  EXPECT_EQ(write(*back), text);
+
+  for (const char *bad :
+       {"(fixed-array-type (named-type \"Str\") (qual frob) 2)",
+        "(array-type (named-type \"Str\") (qual let))",
+        "(tuple-type (named-type \"Str\") (qual) (named-type \"int\"))"}) {
+    std::string doc = "(paykan-ast 1 (unit (fn \"f\" (type-params) (params "
+                      "(param \"n\" " +
+                      std::string(bad) + ")) _ (block))))";
+    EXPECT_EQ(read(doc, ctx, error), nullptr) << bad;
+    EXPECT_NE(error.find("expected (qual view) or (qual edit)"),
+              std::string::npos)
+        << bad << ": " << error;
+  }
+}
+
 // A parameter is written with its location, `n: int` (the caret of an
 // error about it); read without one, which is optional, it is at its
 // function's or its lambda's.
