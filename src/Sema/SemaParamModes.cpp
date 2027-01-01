@@ -655,6 +655,26 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
       continue;
     }
     if (modes.mode(i) == ast::ParamMode::View) {
+      // A `view` of a cell is lent where it stands, and its operations
+      // write it: a `view fn` lends none of its own object's, which it
+      // writes nothing of.  (An argument that gets here has the
+      // parameter's type: a number made into a new cell left the loop at
+      // the type test above.)
+      if (holdsCellInline(paramTys[i]) && isViewFnSelfPart(arg)) {
+        const bool one = ast::isa<ast::AtomicType>(ast::stripOptional(argTy));
+        error(arg->getLocation(),
+              "'" + placeText(arg) + "' " +
+                  (one ? "is a cell" : "holds cells") +
+                  " of a 'view fn''s object, and a 'view fn' writes nothing "
+                  "of it: 'view' parameter " +
+                  (modes.name(i).empty() ? std::to_string(i + 1)
+                                         : "'" + modes.name(i) + "'") +
+                  " of '" + callee + "' can write " + (one ? "it" : "them") +
+                  "; declare an 'atomic fn' to lend " + (one ? "it" : "them"));
+        reported.push_back(i);
+        ok = false;
+        continue;
+      }
       // The lowering keeps what the argument is part of alive for the call
       // (ast::Expr::isViewedByCall).
       arg->setViewedByCall(true);

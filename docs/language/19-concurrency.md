@@ -2173,6 +2173,17 @@ Error:
 'self.served' is a cell of a 'view fn''s object, and a 'view fn' writes nothing of it: declare an 'atomic fn' to write its object's 'atomic' fields
 ```
 
+Nor does it write them by a call: a `view fn` calls only `view fn`s on its object and the
+parts of it (`'self' is read-only in 'view fn total', its 'atomic' fields included; 'bump'
+is an 'atomic fn'`), and lends none of its cells, or a value holding them, to a `view`
+parameter, whose operations write them (`'self.served' is a cell of a 'view fn''s object,
+and a 'view fn' writes nothing of it: 'view' parameter 'c' of 'add' can write it; declare
+an 'atomic fn' to lend it`). An `atomic fn` calls `view fn`s and `atomic fn`s on its
+object, which is an `atomic` one there: a plain `fn` is refused as on any `atomic`
+receiver (`'self' is an 'atomic Stats', which changes its 'atomic' fields and nothing
+else; 'rename' is not a 'view fn'`). Another object's cells are not the method's own: a
+`view fn` may call an `atomic fn` on a parameter.
+
 Declared `atomic fn`, it is called on an `atomic` receiver, while a plain `fn` of the same
 class is not:
 

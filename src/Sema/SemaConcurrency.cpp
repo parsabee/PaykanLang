@@ -937,16 +937,61 @@ bool Sema::checkCellWritable(const ast::Expr *recv, const ast::Expr *place,
   // `self.f`: a `view fn` writes nothing of its object, its cells included,
   // so writing one is an `atomic fn`'s (whose receiver says the cells may
   // change) or a plain `fn`'s (whose receiver may change anything).
-  if (CurrentClassCtx && CurrentClassCtx->ViewMethod)
-    if (const ast::Identifier *root = placeRoot(recv);
-        root && root->getName() == names::kSelf) {
-      error(loc, "'" + placeText(place) +
-                     "' is a cell of a 'view fn''s object, and a 'view fn' "
-                     "writes nothing of it: declare an 'atomic fn' to write "
-                     "its object's 'atomic' fields");
-      return false;
-    }
+  if (isViewFnSelfPart(recv)) {
+    error(loc, "'" + placeText(place) +
+                   "' is a cell of a 'view fn''s object, and a 'view fn' "
+                   "writes nothing of it: declare an 'atomic fn' to write "
+                   "its object's 'atomic' fields");
+    return false;
+  }
   return true;
+}
+
+bool Sema::isViewFnSelfPart(const ast::Expr *e) {
+  if (!CurrentClassCtx || !CurrentClassCtx->ViewMethod ||
+      CurrentClassCtx->MethodName.empty())
+    return false;
+  const ast::Expr *base = placeBase(e);
+  if (const auto *te = ast::dyn_cast<ast::TernaryExpr>(base))
+    return isViewFnSelfPart(te->getTrueExpr()) ||
+           isViewFnSelfPart(te->getFalseExpr());
+  const auto *id = ast::dyn_cast<ast::Identifier>(base);
+  return id && id->getName() == names::kSelf;
+}
+
+/// holdsCellInline's walk: @p seen holds the composites on the way, so a
+/// type that holds itself (an enum's payload) ends the walk.
+static bool cellInline(ast::Type *ty, std::vector<const ast::Type *> &seen) {
+  if (!ty)
+    return false;
+  if (ast::isa<ast::AtomicType>(ty))
+    return true;
+  if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
+    return cellInline(ot->getInnerType(), seen);
+  if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty))
+    return cellInline(ft->getElementType(), seen);
+  if (auto *sl = ast::dyn_cast<ast::SliceType>(ty))
+    return cellInline(sl->getElementType(), seen);
+  if (!ast::isa<ast::TupleType>(ty) && !ast::isa<ast::EnumType>(ty))
+    return false;
+  if (std::find(seen.begin(), seen.end(), ty) != seen.end())
+    return false;
+  seen.push_back(ty);
+  bool holds = false;
+  // (A struct is a tuple too: its fields are its element types.)
+  if (auto *tt = ast::dyn_cast<ast::TupleType>(ty))
+    for (ast::Type *t : tt->getElementTypes())
+      holds = holds || cellInline(t, seen);
+  else if (auto *et = ast::dyn_cast<ast::EnumType>(ty))
+    for (size_t i = 0; i < et->getNumVariants() && !holds; ++i)
+      holds = cellInline(et->getPayload(i), seen);
+  seen.pop_back();
+  return holds;
+}
+
+bool Sema::holdsCellInline(ast::Type *ty) {
+  std::vector<const ast::Type *> seen;
+  return cellInline(ty, seen);
 }
 
 bool Sema::readsCellForMethod(const ast::MethodCallExpr *node,

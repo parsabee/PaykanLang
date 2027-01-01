@@ -2619,6 +2619,167 @@ class Sub extn Base {
                       "receiver as the overridden method says)"});
 }
 
+// A method calls on its object only what needs no more of it than it has:
+// a `view fn` writes nothing of it, an `atomic fn` its cells alone, and
+// only a `shared fn` or a `shared view fn` hands it on, each as its own
+// form.  So a `view fn` calls `view fn`s, an `atomic fn` `view fn`s and
+// `atomic fn`s, a plain `fn` those and plain ones, a `shared fn` all but a
+// `shared view fn` (a `shared mutable` reference is never a `shared` one),
+// and a `shared view fn` `view fn`s and `shared view fn`s.
+TEST(Concurrency, AMethodCallsOnItsObjectWhatItsKindAllows) {
+  auto r = semaCheck(R"(class C {
+  n: atomic int;
+  fn p() { }
+  view fn v() { }
+  atomic fn a() { self.n += 1; }
+  shared fn s() { }
+  shared view fn sv() { }
+  fn p1() { self.p(); self.v(); self.a(); }
+  fn p2() { self.s(); }
+  fn p3() { self.sv(); }
+  view fn v1() { self.v(); }
+  view fn v2() { self.p(); }
+  view fn v3() { self.a(); }
+  view fn v4() { self.s(); }
+  view fn v5() { self.sv(); }
+  atomic fn a1() { self.v(); self.a(); }
+  atomic fn a2() { self.p(); }
+  atomic fn a3() { self.s(); }
+  atomic fn a4() { self.sv(); }
+  shared fn s1() { self.p(); self.v(); self.a(); self.s(); }
+  shared fn s2() { self.sv(); }
+  shared view fn w1() { self.v(); self.sv(); }
+  shared view fn w2() { self.p(); }
+  shared view fn w3() { self.a(); }
+  shared view fn w4() { self.s(); }
+})");
+  const std::string shared = "' is a 'shared fn', which takes its receiver "
+                             "as a 'shared mutable C'; 'self' is ";
+  const std::string sharedView = "' is a 'shared view fn', which takes its "
+                                 "receiver as a 'shared C'; 'self' is ";
+  const std::string cells = "', its 'atomic' fields included; 'a' is an "
+                            "'atomic fn'";
+  const std::string atomicSelf = "error: 'self' is an 'atomic C', which "
+                                 "changes its 'atomic' fields and nothing "
+                                 "else; 'p' is not a 'view fn'";
+  expectErrors(
+      r, {(":9:13: error: 's" + shared +
+           "borrowed in 'p2': make it a 'shared "
+           "fn' too")
+              .c_str(),
+          (":10:13: error: 'sv" + sharedView +
+           "borrowed in 'p3': make it a 'shared view fn' too")
+              .c_str(),
+          ":12:18: error: 'self' is read-only in 'view fn v2'; 'p' is not a "
+          "'view fn'",
+          (":13:18: error: 'self' is read-only in 'view fn v3" + cells).c_str(),
+          (":14:18: error: 's" + shared +
+           "borrowed in 'v4': make it a 'shared "
+           "fn' too")
+              .c_str(),
+          (":15:18: error: 'sv" + sharedView +
+           "borrowed in 'v5': make it a 'shared view fn' too")
+              .c_str(),
+          (":17:20: " + atomicSelf).c_str(),
+          (":18:20: error: 's" + shared +
+           "borrowed in 'a3': make it a 'shared "
+           "fn' too")
+              .c_str(),
+          (":19:20: error: 'sv" + sharedView +
+           "borrowed in 'a4': make it a 'shared view fn' too")
+              .c_str(),
+          (":21:20: error: 'sv" + sharedView + "a 'shared mutable C' here")
+              .c_str(),
+          ":23:25: error: 'self' is read-only in 'view fn w2'; 'p' is not a "
+          "'view fn'",
+          (":24:25: error: 'self' is read-only in 'view fn w3" + cells).c_str(),
+          ":25:25: error: 's' is a 'shared fn', which takes its receiver as a "
+          "'shared mutable C'; 'self' is a 'shared C' here"});
+  EXPECT_EQ(r.ErrorCount, 13u) << r.Diagnostics;
+  // What each kind calls is accepted, all on one line.
+  expectCleanLines(r, {":8:", ":11:", ":16:", ":20:", ":22:"});
+}
+
+// A `view fn` writes none of its object's cells by a call either: no
+// `atomic fn` on the object or a part of it (through a conditional too),
+// and no cell, or value holding cells, lent to a `view` parameter, whose
+// operations write it.  A number made into a new cell is none of the
+// object's, a call inferring its `T` takes the number, and another
+// object's cells are its own; an `atomic fn` lends its object's.
+TEST(Concurrency, AViewFnWritesNoCellOfItsObjectByACall) {
+  auto r = semaCheck(R"(struct P { c: atomic int; }
+fn add(c: view atomic int) { c += 1; }
+fn total(a: view [atomic int]) -> int { return a[0]; }
+fn whole(p: view P) -> int { return p.c; }
+fn slot(s: view atomic int?) -> int { return 0; }
+fn show<T>(x: view T) -> int { return 1; }
+class Node {
+  n: atomic int;
+  atomic fn up() { self.n += 1; }
+}
+class Stats {
+  one: atomic int;
+  k: int;
+  hits: [atomic int; 2];
+  p: P;
+  oc: atomic int?;
+  child: Node;
+  atomic fn up() { self.one += 1; }
+  view fn a(o: view Stats, c: bool) { (if c then self else o).up(); }
+  view fn b() { self.child.up(); }
+  view fn c(f: (view atomic int) -> void) { f(self.one); }
+  view fn d() -> int { add(self.hits[1]); return total(self.hits); }
+  view fn e() -> int { return whole(self.p) + slot(self.oc); }
+  view fn f(o: view Stats, n: Node) { add(self.k); o.up(); add(o.one); n.up(); }
+  view fn g() -> int { return show(self.one) + self.one + self.hits[0]; }
+  atomic fn h() -> int { add(self.one); self.child.up(); return total(self.hits) + whole(self.p); }
+})");
+  const std::string lent = " of a 'view fn''s object, and a 'view fn' "
+                           "writes nothing of it: 'view' parameter ";
+  const std::string upOf = "', its 'atomic' fields included; 'up' is an "
+                           "'atomic fn'";
+  expectErrors(
+      r, {(":19:39: error: 'self' is read-only in 'view fn a" + upOf).c_str(),
+          (":20:17: error: 'self' is read-only in 'view fn b" + upOf).c_str(),
+          (":21:47: error: 'self.one' is a cell" + lent +
+           "'1' of 'f' can write it; declare an 'atomic fn' to lend it")
+              .c_str(),
+          (":22:28: error: 'self.hits[1]' is a cell" + lent +
+           "'c' of 'add' can write it; declare an 'atomic fn' to lend it")
+              .c_str(),
+          (":22:56: error: 'self.hits' holds cells" + lent +
+           "'a' of 'total' can write them; declare an 'atomic fn' to lend them")
+              .c_str(),
+          (":23:37: error: 'self.p' holds cells" + lent +
+           "'p' of 'whole' can write them; declare an 'atomic fn' to lend them")
+              .c_str(),
+          (":23:52: error: 'self.oc' is a cell" + lent +
+           "'s' of 'slot' can write it; declare an 'atomic fn' to lend it")
+              .c_str()});
+  EXPECT_EQ(r.ErrorCount, 7u) << r.Diagnostics;
+  expectCleanLines(r, {":24:", ":25:", ":26:"});
+
+  // A tuple and a variant hold their cells in their own storage too.
+  auto parts = semaCheck(R"(enum Slot { Empty, Held(c: atomic int) }
+fn tp(t: view (atomic int, int)) -> int { return t.1; }
+fn sp(s: view Slot) -> int { return 0; }
+class Stats {
+  pair: (atomic int, int);
+  slot: Slot;
+  view fn a() -> int { return tp(self.pair) + sp(self.slot); }
+})");
+  expectErrors(parts,
+               {(":7:34: error: 'self.pair' holds cells" + lent +
+                 "'t' of 'tp' can write them; declare an 'atomic fn' to lend "
+                 "them")
+                    .c_str(),
+                (":7:50: error: 'self.slot' holds cells" + lent +
+                 "'s' of 'sp' can write them; declare an 'atomic fn' to lend "
+                 "them")
+                    .c_str()});
+  EXPECT_EQ(parts.ErrorCount, 2u) << parts.Diagnostics;
+}
+
 TEST(Concurrency, AtomicRules) {
   auto r = semaCheck(R"(class Box { n: atomic int; }
 struct P { c: atomic int; }
