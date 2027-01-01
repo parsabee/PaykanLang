@@ -31,7 +31,7 @@ std::string printed(const std::string &written) {
 TEST(Article, AVowelSoundTakesAn) {
   EXPECT_EQ(printed("'x' is a 'Obj'"), "'x' is an 'Obj'");
   EXPECT_EQ(printed("'x' is a 'int'"), "'x' is an 'int'");
-  EXPECT_EQ(printed("a 'inout' parameter"), "an 'inout' parameter");
+  EXPECT_EQ(printed("a 'edit' parameter"), "an 'edit' parameter");
   EXPECT_EQ(printed("a 'async fn' is called"), "an 'async fn' is called");
   EXPECT_EQ(printed("a 'atomic Node'"), "an 'atomic Node'");
   EXPECT_EQ(printed("a 'unsigned'"), "an 'unsigned'");
@@ -43,7 +43,7 @@ TEST(Article, AVowelSoundTakesAn) {
 TEST(Article, AConsonantSoundTakesA) {
   EXPECT_EQ(printed("'x' is a 'Node'"), "'x' is a 'Node'");
   EXPECT_EQ(printed("an 'Node'"), "a 'Node'");
-  EXPECT_EQ(printed("a 'shared mutable Node'"), "a 'shared mutable Node'");
+  EXPECT_EQ(printed("a 'shared Node'"), "a 'shared Node'");
   EXPECT_EQ(printed("a 'Str?'"), "a 'Str?'");
   EXPECT_EQ(printed("an 'HashMap<int, int>'"), "a 'HashMap<int, int>'");
 }

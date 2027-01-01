@@ -83,7 +83,7 @@ Create an object by calling the class name with the constructor's arguments, as 
 A method may change its object. A method that only reads it is written `view fn`, and the
 compiler holds it to that: inside it, `self` is read-only. A `view fn` is what can be called
 on a `shared` object, and on a `view` parameter (see
-[Parameter modes](03-functions.md#parameter-modes-view-and-inout)), which promises the
+[Parameter modes](03-functions.md#parameter-modes-view-and-edit)), which promises the
 caller that the function will not change what it was given:
 
 ```pkn
@@ -148,8 +148,8 @@ error: 'self' is read-only in 'view fn report'; cannot assign to its field 'bala
 error: 'a' is a 'view' parameter; 'deposit' is not a 'view fn'
 ```
 
-So is `deposit` on a `shared Account`: with `let a: shared = Account(10);` in `main`,
-`a.deposit(5)` is `'a' is immutable (a 'shared Account'; write 'shared mutable Account' to
+So is `deposit` on a `shared view Account`: with `let a: shared view = Account(10);` in `main`,
+`a.deposit(5)` is `'a' is immutable (a 'shared view Account'; write 'shared Account' to
 change it); 'deposit' is not a 'view fn'`.
 
 The compiler warns about a method that never changes its object but is not a `view fn`,
@@ -164,14 +164,14 @@ Objects live on the heap, and a variable holds a **reference** to one. An object
 owner, the variable, field or element that holds its reference, so assigning it to another
 variable or passing it to a plain parameter hands it over: `let b = move a;` leaves `a`
 empty, and `let b = a;` is an error (`cannot copy 'a' (a unique 'Box'); write 'move a'
-to transfer it, or declare it 'shared Box'`). A function that only reads the object
-takes a `view` of it, and one that changes it in place an `inout`, so the caller keeps it
-([Parameter modes](03-functions.md#parameter-modes-view-and-inout)); a class that opts into
+to transfer it, or declare it 'shared view Box'`). A function that only reads the object
+takes a `view` of it, and one that changes it in place an `edit`, so the caller keeps it
+([Parameter modes](03-functions.md#parameter-modes-view-and-edit)); a class that opts into
 [`Cloneable`](06-traits.md#cloneable) is copied with `clone()`. Several names hold one
-object when its reference is `shared`, or `shared mutable` to change it through them: then
+object when its reference is `shared view`, or `shared` to change it through them: then
 assigning or passing the reference shares the object, and copies nothing
 ([Ownership transfers](16-memory.md#ownership-transfers)). Each reference says whether the
-object may be changed through it: here `a`, `b` and `bump`'s parameter are `shared mutable`,
+object may be changed through it: here `a`, `b` and `bump`'s parameter are `shared`,
 and each sees the others' writes:
 
 ```pkn
@@ -185,12 +185,12 @@ impl Box {
   fn __init__(v: int) { self.value = v; }
 }
 
-fn bump(b: shared mutable Box) {
+fn bump(b: shared Box) {
   b.value = b.value + 1;
 }
 
 fn main() -> int {
-  let a: shared mutable Box = Box(1);
+  let a: shared Box = Box(1);
   let b = a;       // b and a are the same object
   a.value = 5;
   bump(a);
@@ -216,11 +216,11 @@ method cannot return it, pass it to a plain parameter, store it or capture it in
 function. Any of those would make a second owner of an object that has one (`cannot copy
 'self' (a unique 'Counter'); a method borrows its receiver (a 'shared fn' hands on a
 shared one)`). A method that hands its object on is declared `shared fn`: its `self` is a
-`shared mutable` reference, which copies, so the method may return it (for chained calls),
-pass it, store it in a `shared mutable` field or capture it. A `shared view fn` only reads its
-object, and its `self` is a `shared` reference. Storing `self` in a weak field or local,
-the back link of a child to its parent, takes one of them too: a `weak mutable` reference
-names the `shared mutable` `self` of a `shared fn`, a `weak` one the `shared` `self` of a
+`shared` reference, which copies, so the method may return it (for chained calls),
+pass it, store it in a `shared` field or capture it. A `shared view fn` only reads its
+object, and its `self` is a `shared view` reference. Storing `self` in a weak field or local,
+the back link of a child to its parent, takes one of them too: a `weak` reference
+names the `shared` `self` of a `shared fn`, a `weak view` one the `shared view` `self` of a
 `shared view fn` ([Weak references](16-memory.md#weak-references)).
 
 ```pkn
@@ -228,7 +228,7 @@ import ::io;
 
 class Counter {
   n: int;
-  shared fn add(by: int) -> shared mutable Counter {
+  shared fn add(by: int) -> shared Counter {
     self.n = self.n + by;
     return self;
   }
@@ -236,16 +236,16 @@ class Counter {
 }
 
 class Board {
-  last: shared mutable Counter?;
-  fn keep(c: shared mutable Counter) { self.last = c; }
+  last: shared Counter?;
+  fn keep(c: shared Counter) { self.last = c; }
 }
 
 impl Counter {
-  shared fn post(b: inout Board) { b.keep(self); }
+  shared fn post(b: edit Board) { b.keep(self); }
 }
 
 fn main() -> int {
-  let c: shared mutable = Counter(1);
+  let c: shared = Counter(1);
   c.add(2).add(3);
   b = Board(None);
   c.post(b);
@@ -265,13 +265,13 @@ Output:
 ```
 
 The method hands on what its caller holds, so it is called on a receiver held the same way:
-a `shared fn` on a `shared mutable` one (`c` above), a `shared view fn` on a `shared` one, or
+a `shared fn` on a `shared` one (`c` above), a `shared view fn` on a `shared view` one, or
 on a new object nothing else holds yet (`Counter(10).add(5)`), which the call shares.
 On any other receiver it is an error: `'add' is a 'shared fn', which takes its receiver
-as a 'shared mutable Counter'; 'u' is a 'mutable Counter': declare it 'shared mutable Counter'`. So
+as a 'shared Counter'; 'u' is a 'Counter': declare it 'shared Counter'`. So
 is calling it on `self` in a method that is not a `shared fn` itself (`'self' is borrowed
 in 'reset': make it a 'shared fn' too`). The result of `return self` is the shared form,
-`-> shared mutable Counter`; `-> Counter` is `cannot store a 'shared mutable Counter' in the
+`-> shared Counter`; `-> Counter` is `cannot store a 'shared Counter' in the
 result, a 'Counter'`. An override is a `shared fn` exactly when the method it overrides
 is, and a trait's `shared fn` is implemented by one. `__init__` is never one (the new
 object is the constructor's result, held as its caller declares), nor is a struct's
@@ -521,7 +521,7 @@ Things to know about `__deinit__`:
 - The object is going away, so `__deinit__` cannot keep it: like any method that is not a
   `shared fn` it cannot store, return or capture `self`, or pass it by value, and it cannot
   call a `shared fn` on it. It can read and change the fields, call the object's other
-  methods, and lend `self` to a `view` or `inout` parameter (`registry.note(self)`).
+  methods, and lend `self` to a `view` or `edit` parameter (`registry.note(self)`).
 - What it drops is destroyed where it is dropped, as in any function.
 - An assignment stores its new value before it lets go of the one it replaces. A
   `__deinit__` that runs as the old value goes and reaches the place through another
@@ -751,7 +751,7 @@ The rest of this chapter gives the precise rules.
   one of those may have type parameters of its own, `view fn map<U>(...)`
   ([Generic Methods](13-generics.md#generic-methods)).
 - A method **borrows** its object: it cannot return, pass, store or capture `self`. A
-  **`shared fn`** can: its `self` is `shared mutable` (a `shared view fn`'s is `shared`), and it
+  **`shared fn`** can: its `self` is `shared` (a `shared view fn`'s is `shared view`), and it
   is called on a receiver held that way or on a new object (see
   [Methods that hand on self](#methods-that-hand-on-self-shared-fn)).
 - A method of the class body declared **without a body** (`view fn area() -> float;`) is
@@ -883,16 +883,15 @@ not found: /tmp/x: error 2
 - Field types may be builtins, `Str`, fixed-size arrays (`[T; n]`), other class types, enums,
   tuples, structs, optionals and function types; not a slice (`[T]`). A field holding an
   object follows the object it is part of: it is written through the owner of that object
-  (or through `self` in a method that may change it) and read through a `shared` reference,
+  (or through `self` in a method that may change it) and read through a `shared view` reference,
   so it takes no word of its own for the writes. A field whose object has several owners says so,
-  `next: shared Node` or `next: shared mutable Node` ([Concurrency](19-concurrency.md)); a
-  `shared mutable` field is the object's own form and keeps its writes through any object that
-  holds it, a `shared` one is read-only by its declaration.
+  `next: shared view Node` or `next: shared Node` ([Concurrency](19-concurrency.md)); a
+  `shared` field is the object's own form and keeps its writes through any object that
+  holds it, a `shared view` one is read-only by its declaration.
 - A field whose type is qualified `weak` is a `shared` reference that owns nothing: it
   refers to its object without keeping it alive and reads as `None` once the object is
-  gone; its type is `T?` for a class `T`. `parent: weak Node?` names a `shared` object and
-  reads as a `shared Node?`, `parent: weak mutable Node?` a `shared mutable` one, read as a `shared
-  mutable Node?`, and what is stored in it has exactly that form. It is the back link that
+  gone; its type is `T?` for a class `T`. `parent: weak view Node?` names a `shared view` object and
+  reads as a `shared view Node?`, `parent: weak Node?` a `shared` one, read as a `shared Node?`, and what is stored in it has exactly that form. It is the back link that
   breaks a reference cycle (see [Weak references](16-memory.md#weak-references)).
 
 ```pkn
@@ -1113,7 +1112,7 @@ function 'Point' expects 2 argument(s), got 1 (it has no '__init__', so it takes
   4)` is `function 'Named' expects 3 argument(s), got 2 (it has no '__init__', so it takes
   x: int, y: int, name: Str)`, and one a field of the subclass also names gets a `_` (`x_:
   int`). An imported superclass's are `arg1`, `arg2`, ... unless one of them is `view` or
-  `inout`: its module records no other names.
+  `edit`: its module records no other names.
 - A generic class's infers its type arguments from the fields: with `class Box<T> { v: T; }`,
   `Box(3)` is a `Box<int>` (see [Generics](13-generics.md)).
 - Writing an `__init__` replaces the default one.
@@ -1131,13 +1130,13 @@ different parameter lists are not supported.
 ### Methods that hand on self
 
 A method's `self` is a borrow of its receiver. A `shared fn` (`shared fn name(...)`, in the
-class body or an `impl` block) has a `shared mutable` `self`, and a `shared view fn` a
-`shared` one, which the body may return, pass, store or capture like any `shared`
+class body or an `impl` block) has a `shared` `self`, and a `shared view fn` a
+`shared view` one, which the body may return, pass, store or capture like any `shared`
 reference ([Methods that hand on self: `shared fn`](#methods-that-hand-on-self-shared-fn)).
 
 - It is called on a receiver of exactly that form, or a temporary: `'add' is a 'shared
-  fn', which takes its receiver as a 'shared mutable Counter'; 'u' is a 'mutable Counter': declare
-  it 'shared mutable Counter'`, and for `self` in a method that is not one, `'self' is
+  fn', which takes its receiver as a 'shared Counter'; 'u' is a 'Counter': declare
+  it 'shared Counter'`, and for `self` in a method that is not one, `'self' is
   borrowed in 'reset': make it a 'shared fn' too`.
 - An override is a `shared fn` exactly when the method it overrides is (`override of
   'bump' must be a 'shared fn', like the method it overrides: ...`), and a trait's `shared
@@ -1147,8 +1146,8 @@ reference ([Methods that hand on self: `shared fn`](#methods-that-hand-on-self-s
   method cannot be a 'shared fn': its 'self' is the receiver's storage, a value, which is
   never shared`), nor a free function (`only a method can be a 'shared fn': 'free' is a
   free function, with no 'self'`).
-- It gets no warning to make it a `view fn`: a `shared view fn` takes a `shared` receiver,
-  not a `shared mutable` one.
+- It gets no warning to make it a `view fn`: a `shared view fn` takes a `shared view` receiver,
+  not a `shared` one.
 - A module's `shared fn` markers are part of its interface, from source or from a `.pkm`.
 
 ### Methods that don't change self
@@ -1160,8 +1159,8 @@ A method may change `self`. One that does not is written `view fn`, like `report
 - call a method that is not a `view fn` (`self.tick()`, `self.child.tick()`), an
   [`atomic fn`](19-concurrency.md#the-cells-change) included, or lend one of its `atomic`
   cells to a `view` parameter, whose operations write it;
-- pass `self`'s fields to an `inout` parameter (`bump(self.n)`) or name one with an
-  `inout` local;
+- pass `self`'s fields to an `edit` parameter (`bump(self.n)`) or name one with an
+  `edit` local;
 - pass `self` or its fields to a parameter that is not `view`, or store `self` or a
   reference reached through it ([A `view` stays a
   `view`](03-functions.md#a-view-of-a-reference-stays-a-view)); a `weak` local
@@ -1183,13 +1182,12 @@ count() -> int`, `view fn bounds() -> (int, int)`). An override of a
 method that returns a copy, such as `toString`, returns a new value instead. A method that
 is not a `view fn` may return part of `self` for its caller to change.
 
-Only a `view fn` can be called on a `shared` object, held by a variable, a
-parameter or a field alike (`'c' is immutable (a 'shared Counter'; write 'shared mutable
+Only a `view fn` can be called on a `shared view` object, held by a variable, a
+parameter or a field alike (`'c' is immutable (a 'shared view Counter'; write 'shared
 Counter' to change it); 'increment' is not a 'view fn'`), or on a `view`, a parameter or a
 local ([`view`: read-only](03-functions.md#view-read-only)): `'c' is a 'view' parameter;
 'increment' is not a 'view fn'`. The builtin methods that only read are `view fn`s:
-`toString`, `equals`, `len`; `concat` is not, so it needs the string's owner or a `shared
-mutable Str`. `let` is about the
+`toString`, `equals`, `len`; `concat` is not, so it needs the string's owner or a `shared Str`. `let` is about the
 variable, not the object: a `let` local cannot be reassigned, and whether a method may
 change what it holds is its type's ([Variables](02-basics.md#variables--declarations)).
 
@@ -1301,8 +1299,8 @@ and `toString` run), and an object the code drops is
 destroyed where it is dropped, not once the object being destroyed is done.
 
 An assignment lets go of the value it replaces after the new one is in its place: in an
-object's field, in what an `inout` parameter, an `inout` local, an `inout` result or a
-struct method's `self` names, in an element of a slice and in an `inout` arm's write-back,
+object's field, in what an `edit` parameter, an `edit` local, an `edit` result or a
+struct method's `self` names, in an element of a slice and in an `edit` arm's write-back,
 for a reference and for a value held in memory (a buffer, a struct, a tuple, an array, an
 optional, a result, a function value) alike. So a `__deinit__` that the old value's end
 runs, and that reads or assigns the place through another reference to what holds it,
@@ -1331,7 +1329,7 @@ no object's end waits.
 
 The object cannot be kept: `self` is borrowed as in any method that is not a `shared fn`, so
 it is not stored, returned, passed by value or captured, a `shared fn` is not called on it
-(`'share' is a 'shared fn', which takes its receiver as a 'shared mutable Node'; 'self' is
+(`'share' is a 'shared fn', which takes its receiver as a 'shared Node'; 'self' is
 borrowed in '__deinit__', where the object is being destroyed`), and a field is not moved
 out of it. Should a reference to the object remain when its `__deinit__`s are done, the
 program stops (`an object was kept by its '__deinit__'`). `await` is an error there (`'await' cannot be used in '__deinit__': an object is
@@ -1369,8 +1367,8 @@ destroyed the same way; declare it in 'impl Box<T>'`).
   call, after the first or under an `if` or a loop, or one after another statement, is an
   error (`'__super__' may be called only once, as the first statement of '__init__'`).
 - A method with the same name as a base method is an **override**. The override must have the
-  same parameter and return types, and keep each parameter's mode (`view`, `inout`; see
-  [Parameter modes](03-functions.md#parameter-modes-view-and-inout)) and the `view fn`
+  same parameter and return types, and keep each parameter's mode (`view`, `edit`; see
+  [Parameter modes](03-functions.md#parameter-modes-view-and-edit)) and the `view fn`
   marker.
 
 ### Three-Level Inheritance
@@ -1630,11 +1628,11 @@ created for that argument list. See [Generics](13-generics.md).
 | `__super__(…)` twice or not first | A `__super__(…)` call that is not the first statement of `__init__`: a second one, after the first or under an `if` or a loop, or one after another statement: `'__super__' may be called only once, as the first statement of '__init__'`, at the call |
 | `__super__(…)` outside `__init__` | `__super__(…)` called in any method other than `__init__` |
 | Direct call to `destroy` | User code calls `obj.destroy()` explicitly |
-| `weak` field of the wrong type | `f: weak Node;` (not optional) or `f: weak int?;` (not a class): `'weak' field 'f' of class 'C' must be optional ...` / `... has type 'int?'; a weak reference is an optional class type` |
-| `weak` field passed `inout` | `f(obj.parent)` where `parent` is `weak` and the parameter is `inout`: a weak reference is not a place a strong reference could be written to |
-| Store of another form in a `weak` field | A `weak` field takes a `shared T` and a `weak mutable` one a `shared mutable T` (or `None`), assigned or passed to the generated `__init__`: `cannot store 'a' (a 'mutable Node') in field 'tail', a 'weak mutable Node?': a 'weak mutable' reference names a 'shared mutable' object; declare 'a' 'shared mutable Node'`, `cannot pass 'b' (a 'shared Node') to parameter 'tail' of 'Node', a 'weak mutable' field's: ...`; for `self` in a plain method, `...; a 'shared fn' has a 'shared mutable' 'self'` |
-| `weak` before the field's name | `weak parent: Node?;`, the spelling of earlier releases: `'weak' goes after the colon, before the type: write 'parent: weak Node?' (a weak reference names a 'shared' object, 'weak mutable' a 'shared mutable' one)` |
-| A qualifier after `weak` but `mutable` | `parent: weak shared Node?;`: `'weak' takes 'mutable' or nothing: 'weak Node?' names a 'shared' object, 'weak mutable Node?' a 'shared mutable' one` |
+| `weak` field of the wrong type | `f: weak view Node;` (not optional) or `f: weak view int?;` (not a class): `'weak' field 'f' of class 'C' must be optional ...` / `... has type 'int?'; a weak reference is an optional class type` |
+| `weak` field passed `edit` | `f(obj.parent)` where `parent` is `weak` and the parameter is `edit`: a weak reference is not a place a strong reference could be written to |
+| Store of another form in a `weak` field | A `weak` field takes a `shared T` and a `weak view` one a `shared view T` (or `None`), assigned or passed to the generated `__init__`: `cannot store 'a' (a 'Node') in field 'tail', a 'weak Node?': a 'weak' reference names a 'shared' object; declare 'a' 'shared Node'`, `cannot pass 'b' (a 'shared view Node') to parameter 'tail' of 'Node', a 'weak' field's: ...`; for `self` in a plain method, `...; a 'shared fn' has a 'shared' 'self'` |
+| `weak` before the field's name | `weak parent: Node?;`, the spelling of earlier releases: `'weak' goes after the colon, before the type: write 'parent: weak Node?' (a weak reference names a 'shared' object, 'weak view' a 'shared view' one)` |
+| A qualifier after `weak` but `view` | `parent: weak shared Node?;`: `'weak' takes 'view' or nothing: 'weak Node?' names a 'shared' object, 'weak view Node?' a 'shared view' one` |
 | Override of `destroy` | A class declares its own `fn destroy()` or `static fn destroy()`, in its body or an `impl` block, with any signature (never checked as an override of `Obj`'s): `'destroy' is reserved for the compiler-generated destructor and cannot be declared in class 'A'` |
 | Declaration of `__walk` | A class, a struct or an enum declares a field, method or `static fn` named `__walk`, in its body or an `impl` block, or a variant a field of the name: `'__walk' is reserved for the compiler-generated walk and cannot be declared in class 'C'` (the walk freezes what an `atomic` object holds, [Concurrency](19-concurrency.md#atomic-objects)) |
 | Declaration of `__super__` | A method or `static fn` named `__super__`, in a class body or an `impl` block of a class, a struct or an enum: `'__super__' is reserved for the call of the superclass's constructor and cannot be declared in class 'C'`; a trait's requirement: `a trait cannot require '__super__'`; a free function: `'__super__' is reserved for the call of a superclass's constructor and cannot be declared as a function` |
@@ -1643,14 +1641,14 @@ created for that argument list. See [Generics](13-generics.md).
 | Constructing an abstract class | `Shape()` where a pure virtual method of `Shape` has no implementation: `cannot instantiate abstract class 'Shape': 'Shape.area' has no implementation` |
 | Pure virtual over an implementation | A subclass declares without a body a method its superclass implements |
 | Bodiless function outside a class body | `fn f();` at the top level: `function 'f' has no body: ...`; in an `impl` block: `'f' in an 'impl' block has no body: ...`, `'f' has no body: a 'static fn' needs one` or `'__init__' has no body: an initializer needs one` (syntax errors) |
-| Override changes a parameter mode | Override drops, adds or changes a parameter's `view` / `inout` |
+| Override changes a parameter mode | Override drops, adds or changes a parameter's `view` / `edit` |
 | Override changes `view fn` | Override of a `view fn` is not one, or an override of another method is one |
 | `view fn __init__` or a free `view fn` | `__init__` sets up `self`; a free function has no `self` |
 | `self` handed on by a method that is not a `shared fn` | Returned, passed to a plain parameter, stored or captured: a method borrows its receiver |
-| `shared fn` called on another receiver | The receiver is not held in the method's form (`shared mutable`, or `shared` for a `shared view fn`) and is not a temporary |
+| `shared fn` called on another receiver | The receiver is not held in the method's form (`shared`, or `shared view` for a `shared view fn`) and is not a temporary |
 | Override changes `shared fn` | An override is a `shared fn` exactly when the method it overrides is |
 | `shared fn` on `__init__`, a struct's method or a free function | The new object is the constructor's; a struct's `self` is a value; a free function has no `self` |
-| `self` changed in a `view fn` | A `view fn` assigns `self`'s fields or elements, calls a method on `self` that is not a `view fn`, passes them to `inout`, or passes on or stores a reference reached through `self` |
+| `self` changed in a `view fn` | A `view fn` assigns `self`'s fields or elements, calls a method on `self` that is not a `view fn`, passes them to `edit`, or passes on or stores a reference reached through `self` |
 | Multiple bases | More than one superclass (`class C extn A, B`, a syntax error) |
 | Superclass after the `is` list | `class B is Named extn A`: `a class names its superclass before its 'is' list: write 'extn A' before 'is'` (a syntax error) |
 | Superclass that is not a class | `class A extn S` with `S` a struct, an enum, a builtin type, a function, a generic struct, enum or function named without type arguments or a generic class's own type parameter: `superclass 'S' of class 'A' is a struct, not a class` (`is a generic struct, not a class`, and so on); a generic class named without type arguments: `superclass 'GC' of class 'H' is a generic class: write its type arguments, as in 'extn GC<U>'`; a trait: `superclass 'T' of class 'C' is a trait, not a class: a class implements a trait with 'impl T for C { ... }'`; a name that is none of these: `superclass 'Nope' of class 'A' is not defined`. The class is still declared, without the superclass: where it, or a subclass of it, is given for another class, one that can have subclasses (`x: Animal = A()`, an argument, a return value, an array element), the mismatch is not reported again. One it could not have kept its superclass for still is: given for a type that is not a class or for a final one (`s: Str = A()`), the other way round (`a: A = Animal()`), or an `A?` given for a class. A superclass of a module whose import failed (`class P extn m::Dog`) is a follow-on of the import's error, and so are those mismatches of `P` |

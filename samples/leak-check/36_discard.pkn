@@ -72,7 +72,7 @@ fn main() -> int {
   io::println("-- named");
   let a = Lease(12);
   let b = Lease(7);
-  let c: shared = Lease(8);
+  let c: shared view = Lease(8);
   let d = Lease(9);
   _ = b;
   _ = c;

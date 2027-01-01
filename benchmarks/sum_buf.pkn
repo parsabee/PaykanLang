@@ -11,7 +11,7 @@ import ::memory as mem;
 import bench;
 
 // Grows @p b to @p n elements, each i % 7.
-fn fill(b: inout mem::Buffer<float>, n: int) -> ! err::Status {
+fn fill(b: edit mem::Buffer<float>, n: int) -> ! err::Status {
   try b.grow(unsigned(n));
   for i in 0..n { try b.set(unsigned(i), float(i % 7)); }
 }

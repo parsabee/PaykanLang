@@ -11,7 +11,7 @@
 
 using namespace paykan::test;
 
-// Copies of a tuple or an array of `shared mutable` nodes name the same nodes:
+// Copies of a tuple or an array of `shared` nodes name the same nodes:
 // a write through one copy is seen through the others, and each copy, a
 // destructured element and a weak reference count as they do for a
 // variable.
@@ -20,7 +20,7 @@ TEST(QualifiedPart, CopiesOfElementsNameOneObject) {
   auto r = compileAndRun(R"(import ::io;
     class Node { v: int; }
     fn main() -> int {
-      s: shared mutable Node = Node(1);
+      s: shared Node = Node(1);
       t = (10, s);
       u = t;
       u.1.v = 2;
@@ -31,7 +31,7 @@ TEST(QualifiedPart, CopiesOfElementsNameOneObject) {
       ks[2].v += 1;
       n, k = t;
       k.v *= 10;
-      w: weak mutable Node? = ys[1];
+      w: weak Node? = ys[1];
       io::println(Str(s.v) + " " + Str(t.1.v) + " " + Str(xs[0].v) + " " +
                   Str(n) + " " + Str(w == None));
       ys = [s, s];
@@ -45,10 +45,10 @@ TEST(QualifiedPart, CopiesOfElementsNameOneObject) {
   g.expectNoLeaks("CopiesOfElementsNameOneObject");
 }
 
-// A container of `shared mutable` references: its elements are the program's
+// A container of `shared` references: its elements are the program's
 // objects, read out as copies (`get`, whose clone of a `T` with T =
-// `shared mutable Node` is the copy), and the hash table, which chains its
-// entries from a buffer of `shared mutable` references, holds them as values.
+// `shared Node` is the copy), and the hash table, which chains its
+// entries from a buffer of `shared` references, holds them as values.
 TEST(QualifiedPart, ContainersHoldSharedReferences) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
@@ -56,14 +56,14 @@ TEST(QualifiedPart, ContainersHoldSharedReferences) {
     class Node { v: int; }
     fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
     fn main() -> int {
-      s: shared mutable Node = Node(1);
-      l = cl::List<shared mutable Node>();
+      s: shared Node = Node(1);
+      l = cl::List<shared Node>();
       l.push(s);
       l.push(Node(7));
       l.get(0).v = 2;
       p = twice(s);
       p.1.v += 1;
-      m = cl::HashMap<Str, shared mutable Node>();
+      m = cl::HashMap<Str, shared Node>();
       m.put("a", s);
       m.put("b", l.get(1));
       m.get("b").v = 8;
@@ -79,21 +79,21 @@ TEST(QualifiedPart, ContainersHoldSharedReferences) {
   g.expectNoLeaks("ContainersHoldSharedReferences");
 }
 
-// A function value whose parameter and result are `shared mutable`: a call
+// A function value whose parameter and result are `shared`: a call
 // through it passes the program's object and gives one back, and a lambda
 // that captures one keeps it as long as the function value lives.
 TEST(QualifiedPart, FunctionValuesTakeAndGiveSharedReferences) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Node { v: int; }
-    fn bump(n: shared mutable Node) -> shared mutable Node { n.v += 1; return n; }
+    fn bump(n: shared Node) -> shared Node { n.v += 1; return n; }
     fn main() -> int {
-      s: shared mutable Node = Node(1);
-      f: (shared mutable Node) -> shared mutable Node = bump;
-      g = fn(n: shared mutable Node) -> shared mutable Node { n.v *= 2; return n; };
+      s: shared Node = Node(1);
+      f: (shared Node) -> shared Node = bump;
+      g = fn(n: shared Node) -> shared Node { n.v *= 2; return n; };
       r = g(f(s));
       r.v += 1;
-      h = fn() -> shared mutable Node { return s; };
+      h = fn() -> shared Node { return s; };
       io::println(Str(s.v) + " " + Str(h().v));
       return 0;
     }
@@ -114,19 +114,19 @@ TEST(QualifiedPart, EveryContainerTakesASharedTypeArgument) {
     class Node { id: int; }
     enum Opt<T> { Some(v: T), Nada }
     fn main() -> int {
-      s: shared mutable Node = Node(1);
-      ll = cl::LinkedList<shared mutable Node>();
+      s: shared Node = Node(1);
+      ll = cl::LinkedList<shared Node>();
       ll.pushBack(s);
       ll.pushFront(Node(2));
       back = ll.popBack();
       back.id = 3;
-      st = cl::Stack<shared mutable Node>();
+      st = cl::Stack<shared Node>();
       st.push(s);
-      q = cl::Queue<shared mutable Node>();
+      q = cl::Queue<shared Node>();
       q.enqueue(s);
       let front = q.dequeue();
       front.id += 1;
-      l = cl::List<Opt<shared mutable Node>>();
+      l = cl::List<Opt<shared Node>>();
       l.push(Opt::Some(s));
       copy = l.clone();
       match copy.get(0) {
@@ -142,10 +142,10 @@ TEST(QualifiedPart, EveryContainerTakesASharedTypeArgument) {
   g.expectNoLeaks("EveryContainerTakesASharedTypeArgument");
 }
 
-// In a template's code a `T` with T = `shared mutable Node` clones as its copy
+// In a template's code a `T` with T = `shared Node` clones as its copy
 // however it is reached: a variable, a tuple's element, an array's element,
 // a list made of an array.  The class's own `clone` runs in the program's
-// code, on a variable declared `shared`.
+// code, on a variable declared `shared view`.
 TEST(QualifiedPart, ATemplatesSharedValuesCloneAsTheirCopy) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
@@ -156,15 +156,15 @@ TEST(QualifiedPart, ATemplatesSharedValuesCloneAsTheirCopy) {
     fn viaTuple<T is Cloneable>(p: (T, int)) -> T { return p.0.clone(); }
     fn viaArray<T is Cloneable>(v: T) -> T { xs: [T; 2] = [v.clone(), move v]; return xs[1].clone(); }
     fn main() -> int {
-      s: shared mutable Node = Node(0);
+      s: shared Node = Node(0);
       viaVar(s).id = 1;
       io::print(Str(s.id));
-      viaTuple<shared mutable Node>((s, 0)).id = 2;
+      viaTuple<shared Node>((s, 0)).id = 2;
       io::print(" " + Str(s.id));
       viaArray(s).id = 3;
       io::print(" " + Str(s.id));
-      arr: [shared mutable Node; 2] = [s, s];
-      l = cl::listOf<shared mutable Node>(arr);
+      arr: [shared Node; 2] = [s, s];
+      l = cl::listOf<shared Node>(arr);
       l.get(0).id = 5;
       io::print(" " + Str(s.id));
       c = s.clone();
@@ -193,8 +193,8 @@ TEST(QualifiedPart, AFreshValueTakesTheBorrowsFormAtRunTime) {
       let f = dup<atomic Node>(Node(7));
       let t = read(f);
       let u = read(f);
-      s: shared mutable Node = Node(1);
-      let c = Cell<shared mutable Node>(s);
+      s: shared Node = Node(1);
+      let c = Cell<shared Node>(s);
       let v = take(move c);
       v.id = 9;
       io::println(Str((await t) + (await u)) + " " + Str(s.id));
@@ -220,7 +220,7 @@ TEST(QualifiedPart, CellsAreMadeWhereValuesBecomeThem) {
     fn main() -> int {
       l: mutex Node = Node(1);
       l = Node(5);
-      lock l as n: inout { n.v += 1; }
+      lock l as n: edit { n.v += 1; }
       lock l as n: view { io::print(Str(n.v)); }
       let c = False;
       let o: mutex Node? = if c then Node(2) else None;
@@ -233,9 +233,9 @@ TEST(QualifiedPart, CellsAreMadeWhereValuesBecomeThem) {
   EXPECT_EQ(r.StdOut, "6 none 4\n");
 }
 
-// A match binding holds its subject's form: an `inout` arm of a `shared
-// mutable` optional trades shared references, and in a template's code the
-// clone of a `view T?` subject's binding with T = `shared mutable Node` is the
+// A match binding holds its subject's form: an `edit` arm of a `shared`
+// optional trades shared references, and in a template's code the
+// clone of a `view T?` subject's binding with T = `shared Node` is the
 // same object.  An arm over a borrowed subject binds it without counting.
 TEST(QualifiedPart, MatchBindingsHoldTheirSubjectsForm) {
   LeakGuard g;
@@ -250,11 +250,11 @@ TEST(QualifiedPart, MatchBindingsHoldTheirSubjectsForm) {
       match o { n: view Node { return n.w; } _ { return 0; } }
     }
     fn main() -> int {
-      s: shared mutable Node = Node(1, 2);
-      o: shared mutable Node? = s;
-      match first<shared mutable Node>(o) { n: Node { n.w = 7; } None { } }
+      s: shared Node = Node(1, 2);
+      o: shared Node? = s;
+      match first<shared Node>(o) { n: Node { n.w = 7; } None { } }
       match o {
-        n: inout Node {
+        n: edit Node {
           let old = mem::replace(n, Node(0, 9));
           old.w += 1;
         }
@@ -280,7 +280,7 @@ TEST(QualifiedPart, AnUncountedBindingIsCountedWhereItLands) {
     import ::collections as cl;
     class Base { v: int; }
     class Node extn Base { w: int; }
-    fn keepAll<T is Cloneable>(o: view T?, l: inout cl::List<T>) {
+    fn keepAll<T is Cloneable>(o: view T?, l: edit cl::List<T>) {
       match o { v: T { l.push(v.clone()); } None { } }
     }
     fn grab<T is Cloneable>(o: view T?) -> T? {
@@ -292,13 +292,13 @@ TEST(QualifiedPart, AnUncountedBindingIsCountedWhereItLands) {
       }
     }
     fn main() -> int {
-      l: cl::List<shared mutable Node> = cl::List<shared mutable Node>();
-      o: shared mutable Node? = Node(1, 2);
+      l: cl::List<shared Node> = cl::List<shared Node>();
+      o: shared Node? = Node(1, 2);
       keepAll(o, l);
       keepAll(o, l);
       o = None;
-      let g = grab<shared mutable Node>(l.get(0));
-      match g { n: shared mutable Node { n.w = 5; } None { } }
+      let g = grab<shared Node>(l.get(0));
+      match g { n: shared Node { n.w = 5; } None { } }
       io::print(Str(l.get(1).w) + " " + Str(l.len()) + " ");
       b: Base = Node(3, 4);
       io::println(Str(b.kind()));
@@ -310,8 +310,8 @@ TEST(QualifiedPart, AnUncountedBindingIsCountedWhereItLands) {
   g.expectNoLeaks("AnUncountedBindingIsCountedWhereItLands");
 }
 
-// A `shared fn`'s `self` is a `shared mutable` reference, so a binding of it is
-// a copy the arm may assign, move or pass `inout`, counted as any copy is;
+// A `shared fn`'s `self` is a `shared` reference, so a binding of it is
+// a copy the arm may assign, move or pass `edit`, counted as any copy is;
 // the object `self` names stays as it was.
 TEST(QualifiedPart, ASharedFnsSelfBindingIsACountedCopy) {
   LeakGuard g;
@@ -319,11 +319,11 @@ TEST(QualifiedPart, ASharedFnsSelfBindingIsACountedCopy) {
     import ::memory as mem;
     class Base { v: int; }
     class Node extn Base { w: int; }
-    fn take(x: shared mutable Node) -> int { return x.w; }
+    fn take(x: shared Node) -> int { return x.w; }
     impl Base {
       shared fn swapOut() -> int {
         match self {
-          n: shared mutable Node {
+          n: shared Node {
             let old = mem::replace(n, Node(0, 0));
             return old.w + n.w;
           }
@@ -332,16 +332,16 @@ TEST(QualifiedPart, ASharedFnsSelfBindingIsACountedCopy) {
       }
       shared fn renew() -> int {
         match self {
-          n: shared mutable Node { for i in 0..3 { n = Node(i, i); } return n.w; }
+          n: shared Node { for i in 0..3 { n = Node(i, i); } return n.w; }
           _ { return 0; }
         }
       }
       shared fn hand() -> int {
-        match self { n: shared mutable Node { return take(move n); } _ { return 0; } }
+        match self { n: shared Node { return take(move n); } _ { return 0; } }
       }
     }
     fn main() -> int {
-      s: shared mutable Base = Node(1, 2);
+      s: shared Base = Node(1, 2);
       io::print(Str(s.swapOut()) + " " + Str(s.swapOut()) + " ");
       io::print(Str(s.renew()) + " " + Str(s.hand()) + " ");
       io::println(Str(s.v));
@@ -430,7 +430,7 @@ TEST(QualifiedPart, AnArmInALockBlockReadsTheContents) {
 }
 
 // A template's `T is Copyable` copies a `view` of a type argument's form as
-// the argument copies (#368): with T = `shared mutable Node`, a `view fn`'s
+// the argument copies (#368): with T = `shared Node`, a `view fn`'s
 // field, a `view` slice's element and a `view` parameter come out as the
 // same object, counted.
 TEST(QualifiedPart, ACopyableArgumentsFormIsCopiedOutOfABorrow) {
@@ -442,13 +442,13 @@ TEST(QualifiedPart, ACopyableArgumentsFormIsCopiedOutOfABorrow) {
     fn first<T is Copyable>(xs: view [T]) -> T { return xs[0]; }
     fn keep<T is Copyable>(x: view T) -> T { let k = x; return k; }
     fn main() -> int {
-      s: shared mutable Node = Node(1);
-      let b = Box<shared mutable Node>(s);
+      s: shared Node = Node(1);
+      let b = Box<shared Node>(s);
       let g = b.get();
       g.v = 2;
-      let a: [shared mutable Node; 2] = [s, s];
-      let t = first<shared mutable Node>(a);
-      let k = keep<shared mutable Node>(s);
+      let a: [shared Node; 2] = [s, s];
+      let t = first<shared Node>(a);
+      let k = keep<shared Node>(s);
       k.v += 1;
       io::println(Str(s.v) + " " + Str(t.v) + " " + Str(b.get().v));
       return 0;

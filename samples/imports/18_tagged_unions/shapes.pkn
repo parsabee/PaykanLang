@@ -40,9 +40,9 @@ fn squares(n, side: int) {
 }
 
 /// Doubles a rectangle's width in place.
-fn widen(s: inout Shape) {
+fn widen(s: edit Shape) {
   match s {
-    r: inout Rect { r.w *= 2; }
+    r: edit Rect { r.w *= 2; }
     _ { io::println("not a rectangle"); }
   }
 }

@@ -177,18 +177,18 @@ TEST(StrOfValue, AnObjectItsToStringLetsGoOfStaysAlive) {
       view fn told() -> Str { return self.c.toString(); }
     }
     class B { c: C; }
-    class A { b: shared mutable B; }
-    fn arm(h: shared mutable H, n: int) {
-      v: shared mutable H = h;
+    class A { b: shared B; }
+    fn arm(h: shared H, n: int) {
+      v: shared H = h;
       h.c = C("two" + Str(n), fn() { v.c = C("three" + Str(n), fn() {}); });
     }
-    fn armB(b: shared mutable B, n: int) {
-      v: shared mutable B = b;
+    fn armB(b: shared B, n: int) {
+      v: shared B = b;
       b.c = C("four" + Str(n), fn() { v.c = C("five" + Str(n), fn() {}); });
     }
     fn shown(h: view H) -> Str { return Str(h.c); }
     fn main() -> int {
-      h: shared mutable H = H(C("one" + Str(1), fn() {}));
+      h: shared H = H(C("one" + Str(1), fn() {}));
       arm(h, 1);
       io::println("Str(h.c): " + Str(h.c));
       arm(h, 2);

@@ -1010,7 +1010,7 @@ ast::FuncDecl *Sema::defaultInit(ast::ClassType *ct, ast::SourceLocation loc) {
   // The superclass constructor's arguments, named as it names them where
   // that is free (a field of this class may take the name).  An imported
   // class's names are its modes', which it has only when one parameter is
-  // `view` or `inout`; `argN` stands for a name it does not have.
+  // `view` or `edit`; `argN` stands for a name it does not have.
   ast::ClassType *super = ct->getSuperClass();
   if (const ast::MethodDecl *superInit =
           super && super != Ctx.getObjTy()
@@ -1263,7 +1263,7 @@ ast::MethodDecl *Sema::resolveMethodDecl(ast::FuncDecl *method,
       sigMatches = typesEqual(baseParams[i], paramTys[i]);
     // And in the forms a caller sees (#368), as a function type's: a call
     // through the base gives and takes what the override does, so an
-    // override's `-> shared mutable Node` of a base's `-> Node` would be a
+    // override's `-> shared Node` of a base's `-> Node` would be a
     // shared object handed out as a new unique one.
     // (formMeets: a plain `view` parameter takes what any `view` takes.)
     std::string forms; // the forms that differ, when the types do not
@@ -2548,7 +2548,8 @@ bool Sema::checkMethodBody(ast::FuncDecl *method, ast::Type *owner) {
   const bool inferring =
       method->hasInferredResult() && !method->getReturnType();
   ast::Type *retTy = inferring ? nullptr : Ctx.getVoidTy();
-  // The result's qualifier (`-> shared N`) is what its `return`s flow into.
+  // The result's qualifier (`-> shared view N`) is what its `return`s flow
+  // into.
   ast::Qualifier resultQual = method->getResultQual();
   if (method->getReturnType()) {
     allowFuture();
@@ -2584,7 +2585,7 @@ bool Sema::checkMethodBody(ast::FuncDecl *method, ast::Type *owner) {
     // and the rest of it is read.  A value's `self` is the receiver's
     // storage: read-only in a `view fn` (frozenPlace), the caller's
     // variable, field or element to change in any other method, as an
-    // `inout` parameter is.
+    // `edit` parameter is.
     CurrentScope->declare(
         names::kSelf, owner,
         !ct ? ast::Qualifier{}
@@ -4605,10 +4606,10 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
       actual == Ctx.getNoneTy() ||
       (aq && aq->getInnerType() == Ctx.getNoneTy()))
     return true;
-  // `shared T` & co. (the prototype): the form is the slot's, the type
+  // `shared view T` & co. (the prototype): the form is the slot's, the type
   // parameter is the plain type.
-  // Against a part of the same form (`(shared T) -> int` against a
-  // `(shared Node) -> int`, #368), T is the plain type, as the form is the
+  // Against a part of the same form (`(shared view T) -> int` against a
+  // `(shared view Node) -> int`, #368), T is the plain type, as the form is the
   // pattern's.
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(pattern)) {
     // `atomic T` is the cell where T is a number
@@ -4685,7 +4686,7 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
     if (typesEqual(it->second, actual))
       return true;
     // A unique argument joins a `shared` one's form (#368): it converts
-    // into it (`pick(s, Node(2))` is `pick<shared Node>`).
+    // into it (`pick(s, Node(2))` is `pick<shared view Node>`).
     auto bare = [](ast::Type *t) {
       auto *q = ast::dyn_cast<ast::QualifiedType>(t);
       return q && q->getQualifier().isSharedForm() ? q->getInnerType()
@@ -4698,7 +4699,7 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
       return true;
     }
     // A value whose unique parts another argument holds `shared` joins its
-    // parts' forms (`replace(t, (0, Node(7)))` with t: `(int, shared mutable
+    // parts' forms (`replace(t, (0, Node(7)))` with t: `(int, shared
     // Node)`): its unique references convert into them.
     if (ast::Type *joined = joinPartForms(it->second, actual)) {
       it->second = joined;
@@ -4726,7 +4727,7 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
     // A fixed-size array or a slice passed for a slice (`view [T]`) gives
     // its element type.
     // Its elements' form is the element's (#368): `view [T]` against a
-    // `[shared Node; 2]` binds T to `shared Node`.
+    // `[shared view Node; 2]` binds T to `shared view Node`.
     if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(actual))
       return unifyTypes(
           at->getElementType(),
@@ -5191,14 +5192,14 @@ bool Sema::inferTypeArgs(const std::string &templateName,
         return conflicts();
       continue;
     }
-    // A by-value or `inout` `T` (or `T?`) parameter given a `shared`
-    // reference binds T to its form (#368): `twice(s)` with `s: shared Node`
-    // is `twice<shared Node>`, and `mem::replace(m, n)` with `m: shared mutable
-    // Node` gives back a `shared mutable Node`, never the object as a unique
+    // A by-value or `edit` `T` (or `T?`) parameter given a `shared`
+    // reference binds T to its form (#368): `twice(s)` with `s: shared view
+    // Node` is `twice<shared view Node>`, and `mem::replace(m, n)` with `m:
+    // shared Node` gives back a `shared Node`, never the object as a unique
     // one.  A `view` binds the plain type.
     ast::Type *actual = argTypes[i];
     if (i < argForms.size() && !argForms[i].isUnique() && actual) {
-      // Through a written qualifier too (`x: shared T` given a `shared
+      // Through a written qualifier too (`x: shared view T` given a `shared
       // Node` binds T to it, which `shared` joins); one of the argument's
       // own form takes the plain type (unifyTypes).
       ast::Type *p = paramTypes[i];
@@ -5305,8 +5306,8 @@ bool Sema::inferTypeArgs(const std::string &templateName,
       for (auto &[name, ty] : fromResult) {
         auto [it, fresh] = bindings.try_emplace(name, ty);
         // An argument's plain type takes the form the slot gives it
-        // (#368): `wrap(n)` into a `Maybe<mutable Node>`, `Box(Node(1))`
-        // into a `Box<shared Node>`; the argument flows into that form.
+        // (#368): `wrap(n)` into a `Maybe<shared Node>`, `Box(Node(1))`
+        // into a `Box<shared view Node>`; the argument flows into that form.
         if (fresh)
           continue;
         const auto *q = ast::dyn_cast<ast::QualifiedType>(ty);
@@ -5488,7 +5489,7 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
         return i < modes.size() ? modes[i] : ast::ParamMode::Value;
       });
       // The slot's type gives what the arguments leave open, and the forms
-      // they take (`h: H<shared Node> = H(Node(2))`, #368).
+      // they take (`h: H<shared view Node> = H(Node(2))`, #368).
       std::vector<ast::Type *> named;
       for (const std::string *p : *params)
         named.push_back(Ctx.make<ast::ClassType>(loc, *p));
@@ -5535,7 +5536,7 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
         return i < modes.size() ? modes[i] : ast::ParamMode::Value;
       });
       // The slot's type gives what the arguments leave open, and the forms
-      // they take (`h: H<shared Node> = H(Node(2))`, #368).
+      // they take (`h: H<shared view Node> = H(Node(2))`, #368).
       std::vector<ast::Type *> named;
       for (const std::string *p : *params)
         named.push_back(Ctx.make<ast::ClassType>(loc, *p));

@@ -3,7 +3,7 @@
 //            a variant made with its fields, `E::B(x, y)`, and one without,
 //            `E::A`; fields of a primitive, an object, a Str, an optional
 //            and a generic struct (`mem::Buffer<int>`); a match whose arms
-//            bind a variant's fields (a copy, and with `inout` the subject's
+//            bind a variant's fields (a copy, and with `edit` the subject's
 //            own), with a wildcard and with a `return` in an arm; the text
 //            of a value (`toString`, `io::println`) and of an enum without
 //            fields; `==` and `!=`; a tagged union in a struct, a tuple, an
@@ -87,9 +87,9 @@ fn show(e: MyType) -> Str {
 fn total(p: MyType::WithPrimitive) => float(p.i) + p.f;
 
 /// Doubles the int a WithPrimitive holds, in place.
-fn double(e: inout MyType) {
+fn double(e: edit MyType) {
   match e {
-    p: inout WithPrimitive { p.i *= 2; }
+    p: edit WithPrimitive { p.i *= 2; }
     _ {}
   }
 }

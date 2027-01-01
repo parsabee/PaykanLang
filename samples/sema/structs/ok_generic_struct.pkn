@@ -10,8 +10,8 @@ struct Pair<A, B> {
 }
 
 impl Pair<A, B> {
-  view fn first() -> view A            { return self.a; }
-  fn swapWith(other: inout Pair<A, B>) { mem::swap(self.a, other.a); }
+  view fn first() -> view A           { return self.a; }
+  fn swapWith(other: edit Pair<A, B>) { mem::swap(self.a, other.a); }
 }
 
 impl Hashable for Pair<A, B> {

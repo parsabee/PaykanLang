@@ -20,10 +20,10 @@ native fn _bufferNew<T>(n: int) -> Obj = "PaykanBuffer_new";
 native fn _bufferLen<T>(b: view Obj) -> int = "PaykanBuffer_len";
 native fn _bufferGet<T>(b: view Obj, i: int) -> view T = "PaykanBuffer_get";
 native fn _bufferCopy<T>(b: view Obj, i: int) -> T = "PaykanBuffer_copy";
-native fn _bufferSet<T>(b: inout Obj, i: int, v: view T) = "PaykanBuffer_set";
-native fn _bufferReserve<T>(b: inout Obj, n: int) = "PaykanBuffer_reserve";
-native fn _bufferGrow<T>(b: inout Obj, by: int) = "PaykanBuffer_grow";
-native fn _bufferShrink<T>(b: inout Obj, by: int) = "PaykanBuffer_shrink";
+native fn _bufferSet<T>(b: edit Obj, i: int, v: view T) = "PaykanBuffer_set";
+native fn _bufferReserve<T>(b: edit Obj, n: int) = "PaykanBuffer_reserve";
+native fn _bufferGrow<T>(b: edit Obj, by: int) = "PaykanBuffer_grow";
+native fn _bufferShrink<T>(b: edit Obj, by: int) = "PaykanBuffer_shrink";
 
 class Buffer<T> {
   __data: Obj;
@@ -377,7 +377,7 @@ fn must(r: ! err::Status) {
 class Holder { items: mem::Buffer<Tracked>; }
 class Tracked {
   id: int;
-  home: weak mutable Holder?;
+  home: weak Holder?;
 }
 impl Tracked {
   fn __deinit__() {
@@ -388,7 +388,7 @@ impl Tracked {
   }
 }
 fn main() -> int {
-  let h: shared mutable Holder = Holder(mem::Buffer<Tracked>());
+  let h: shared Holder = Holder(mem::Buffer<Tracked>());
   must(h.items.push(Tracked(1, h)));
   must(h.items.set(0, Tracked(2, h)));
   must(h.items.push(Tracked(3, h)));
@@ -420,8 +420,8 @@ native fn bNew<T>(n: int) -> Obj = "PaykanBuffer_new";
 native fn bLen<T>(b: view Obj) -> int = "PaykanBuffer_len";
 native fn bIsSet<T>(b: view Obj, i: int) -> bool = "PaykanBuffer_isSet";
 native fn bCheck<T>(b: view Obj, i: int) = "PaykanBuffer_get";
-native fn bGrow<T>(b: inout Obj, by: int) = "PaykanBuffer_tryGrow";
-native fn bPut<T>(b: inout Obj, i: int, v: view T) -> int = "PaykanBuffer_set";
+native fn bGrow<T>(b: edit Obj, by: int) = "PaykanBuffer_tryGrow";
+native fn bPut<T>(b: edit Obj, i: int, v: view T) -> int = "PaykanBuffer_set";
 fn main() -> int {
   // results ::memory does not declare: a bool, none, an int
   s: Obj = bNew<Str>(2);
@@ -448,7 +448,7 @@ TEST(Buffer, AStructWithADeinitIsTheRuntimesToStore) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
 native fn bNew<T>(n: int) -> Obj = "PaykanBuffer_new";
-native fn bSet<T>(b: inout Obj, i: int, v: view T) = "PaykanBuffer_set";
+native fn bSet<T>(b: edit Obj, i: int, v: view T) = "PaykanBuffer_set";
 struct Guard { id: int; }
 impl Guard {
   fn __deinit__() { io::println("guard " + Str(self.id)); }
@@ -488,12 +488,12 @@ class Holder { items: mem::Buffer<Tracked>; }
 class Tracked {
   id: int;
   act: int;
-  home: weak mutable Holder?;
+  home: weak Holder?;
 }
 impl Tracked {
   fn __deinit__() {
     match self.home {
-      h: shared mutable Holder {
+      h: shared Holder {
         io::println("drop " + Str(self.id) + " act " + Str(self.act) + " len " + Str(h.items.len()));
         if self.act == 1 { e = h.items.push(Tracked(self.id * 10, 0, None)); }
         if self.act == 2 and h.items.len() > 0 { e = h.items.set(0, Tracked(self.id * 10, 0, None)); }
@@ -507,7 +507,7 @@ impl Tracked {
     }
   }
 }
-fn show(what: Str, h: shared mutable Holder) {
+fn show(what: Str, h: shared Holder) {
   s = "";
   i: unsigned = 0;
   while i < h.items.len() {
@@ -517,7 +517,7 @@ fn show(what: Str, h: shared mutable Holder) {
   io::println(what + ": [" + s + "]");
 }
 fn main() -> int {
-  let h: shared mutable Holder = Holder(mem::Buffer<Tracked>());
+  let h: shared Holder = Holder(mem::Buffer<Tracked>());
   for act in 1..8 {
     // a store over a value whose __deinit__ changes the buffer
     e = h.items.shrink(h.items.len());
@@ -671,11 +671,11 @@ class Holder {
 }
 impl Holder {
   view fn value() -> view mem::Buffer<int> { return self.other; }
-  fn get() -> inout mem::Buffer<int> { return self.other; }
+  fn get() -> edit mem::Buffer<int> { return self.other; }
 }
 class Box<T> { __data: mem::Buffer<T>; }
 impl Box<T> {
-  fn get() -> inout mem::Buffer<T> {
+  fn get() -> edit mem::Buffer<T> {
     let e = self.__data.shrink(1);
     return self.__data;
   }
@@ -738,7 +738,7 @@ impl Own {
     self.buf = move nb;
     return n;
   }
-  view fn readVia(other: shared mutable Own) -> int { return self.buf.get(other.reset(1)); }
+  view fn readVia(other: shared Own) -> int { return self.buf.get(other.reset(1)); }
 }
 class Holder { bx: mem::Box<mem::Buffer<int>>; }
 impl Holder {
@@ -754,9 +754,9 @@ fn filled(from: int) -> mem::Buffer<int> {
   for i in 0..8 { let e = b.push(from + i); }
   return b;
 }
-fn read(b: view mem::Buffer<int>, p: shared mutable Own) -> int { return b.at(p.reset(3)); }
+fn read(b: view mem::Buffer<int>, p: shared Own) -> int { return b.at(p.reset(3)); }
 fn main() -> int {
-  let o: shared mutable = Own(filled(100));
+  let o: shared = Own(filled(100));
   let p = o;
   io::println(o.buf.at(p.reset(0)));
   o.buf = filled(100);
@@ -770,7 +770,7 @@ fn main() -> int {
   c = filled(0);
   io::println(o.buf.at(unsigned(c.at(p.reset(5)))));
   io::println(o.buf.at(0));
-  let h: shared mutable = Holder(mem::Box(filled(100)));
+  let h: shared = Holder(mem::Box(filled(100)));
   let q = h;
   io::println(h.bx.value().at(q.replace()));
   io::println(h.bx.value().at(0));
@@ -792,18 +792,18 @@ TEST(Buffer, AnIndexThatResizesTheBufferReadsItsNewLength) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
 import ::memory as mem;
-fn grown(bx: shared mutable mem::Box<mem::Buffer<int>>) -> unsigned {
+fn grown(bx: shared mem::Box<mem::Buffer<int>>) -> unsigned {
   for i in 0..1000 { let e = bx.get().push(i); }
   return 500;
 }
-fn shrunk(bx: shared mutable mem::Box<mem::Buffer<int>>) -> unsigned {
+fn shrunk(bx: shared mem::Box<mem::Buffer<int>>) -> unsigned {
   let e = bx.get().shrink(bx.get().len() - 3);
   return 2;
 }
 fn main() -> int {
   b = mem::Buffer<int>();
   let e = b.push(1);
-  let bx: shared mutable = mem::Box(move b);
+  let bx: shared = mem::Box(move b);
   io::println(bx.value().at(grown(bx)));
   io::println(bx.get().len());
   io::println(bx.get().get(shrunk(bx)));
@@ -824,7 +824,7 @@ fn main() -> int {
 TEST(BufferDeathTest, AnIndexThatMovesTheBoxsBufferOutPanics) {
   const std::string reset = R"pkn(import ::io;
 import ::memory as mem;
-fn reset(bx: shared mutable mem::Box<mem::Buffer<int>>) -> unsigned {
+fn reset(bx: shared mem::Box<mem::Buffer<int>>) -> unsigned {
   nb = mem::Buffer<int>();
   mem::swap(bx.get(), nb);
   return 0;
@@ -832,7 +832,7 @@ fn reset(bx: shared mutable mem::Box<mem::Buffer<int>>) -> unsigned {
 fn main() -> int {
   b = mem::Buffer<int>();
   for i in 0..8 { let e = b.push(i + 100); }
-  let bx: shared mutable = mem::Box(move b);
+  let bx: shared = mem::Box(move b);
 )pkn";
   EXPECT_DEATH(compileAndRunUncaptured(
                    reset + "  io::println(bx.value().at(reset(bx)));\n"
@@ -849,14 +849,14 @@ fn main() -> int {
 TEST(BufferDeathTest, AnIndexPastTheEndOfTheShrunkBufferPanics) {
   EXPECT_DEATH(compileAndRunUncaptured(R"pkn(import ::io;
 import ::memory as mem;
-fn shrinkTo(bx: shared mutable mem::Box<mem::Buffer<int>>, keep: unsigned) -> unsigned {
+fn shrinkTo(bx: shared mem::Box<mem::Buffer<int>>, keep: unsigned) -> unsigned {
   let e = bx.get().shrink(bx.get().len() - keep);
   return keep + 1;
 }
 fn main() -> int {
   b = mem::Buffer<int>();
   for i in 0..8 { let e = b.push(i + 100); }
-  let bx: shared mutable = mem::Box(move b);
+  let bx: shared = mem::Box(move b);
   io::println(bx.value().at(shrinkTo(bx, 1)));
   return 0;
 }
@@ -884,9 +884,9 @@ impl Own {
     return 0;
   }
 }
-fn bump(x: inout int) -> unsigned { x += 1; return 0; }
-fn readIt(b: view mem::Buffer<int>, y: inout int) -> int { return b.at(bump(y)); }
-fn resetIt(b: view mem::Buffer<int>, p: shared mutable Own) -> int { return b.at(p.reset()); }
+fn bump(x: edit int) -> unsigned { x += 1; return 0; }
+fn readIt(b: view mem::Buffer<int>, y: edit int) -> int { return b.at(bump(y)); }
+fn resetIt(b: view mem::Buffer<int>, p: shared Own) -> int { return b.at(p.reset()); }
 fn main() -> int {
   b = mem::Buffer<int>();
   let e = b.push(1);
@@ -898,7 +898,7 @@ fn main() -> int {
     t += s;
   }
   io::println(t);
-  let o: shared mutable = Own(mem::Buffer<int>());
+  let o: shared = Own(mem::Buffer<int>());
   let e2 = o.buf.push(3);
   io::println(resetIt(o.buf, o));
   io::println(o.buf.at(0));
@@ -934,7 +934,7 @@ fn main() -> int {
   io::println(t);
   xs = mem::Buffer<float>();
   for i in 0..4 { let e = xs.push(float(i) + 0.5); }
-  let o: shared mutable = Own(move xs);
+  let o: shared = Own(move xs);
   io::println(o.buf.at(pick(5)) + o.buf.get(pick(4)));
   return 0;
 }

@@ -1,18 +1,18 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Exclusivity of local borrows (docs/language/02-basics.md,
-// "Local borrows"): while an `inout` local is live, the variable it names
+// "Local borrows"): while an `edit` local is live, the variable it names
 // cannot be used except through it, and while a `view` local of a variable
 // is live, the variable cannot change.  A borrow is live from its
 // declaration to the last statement of its block that uses it; a loop that
 // uses it is one statement, so the borrow stays live for the whole loop.
 //
-// A borrow of a borrow (`y: inout = x;` with `x: inout = k;`) borrows what
+// A borrow of a borrow (`y: edit = x;` with `x: edit = k;`) borrows what
 // that one names too, so `k` stays borrowed while `y` is live.  A `match`
 // arm's `n: view T` borrows the subject in the same way, from the start of
 // the arm, and a borrow of a call's borrowed result (`v: view = b.peek();`)
 // borrows what the call borrowed: its receiver and the arguments to its
-// `view` / `inout` parameters.  A lambda's body and a call through a
+// `view` / `edit` parameters.  A lambda's body and a call through a
 // function value use the names they hold, no others; a lambda capturing a
 // borrowed variable uses it (captureVariable).  A name is a use only where
 // it means the borrow: a binder of the same name inside a statement (a
@@ -462,7 +462,7 @@ bool Sema::visitBody(const std::vector<ast::Stmt *> &stmts) {
 bool Sema::startBorrow(const ast::Expr *place, const std::string &by,
                        bool inout, const std::vector<ast::Stmt *> *block,
                        size_t end) {
-  // An `inout` borrow of storage the frame does not own cannot be live
+  // An `edit` borrow of storage the frame does not own cannot be live
   // across an `await` (checkBorrowsAcrossWait): how the place as written
   // is reached, whatever it is rooted in.
   std::string reached;
@@ -499,7 +499,7 @@ bool Sema::startBorrow(const ast::Expr *place, const std::string &by,
     return true;
   error(place->getLocation(),
         "'" + placeText(place) + "' is reached " + reached +
-            "; it cannot be borrowed 'inout' across an 'await': another task "
+            "; it cannot be borrowed 'edit' across an 'await': another task "
             "may change it there");
   note(wait->getLocation(), "'" + by + "' is used after this 'await'");
   return false;
@@ -593,7 +593,7 @@ std::string Sema::reachOf(const ast::Expr *p, bool through, bool &written) {
     const std::string &name = id->getName();
     if (name == names::kSelf) {
       // A value type's method is given its receiver's storage as an
-      // `inout` or a `view` parameter is, which its caller checked (or
+      // `edit` or a `view` parameter is, which its caller checked (or
       // copied).
       if (CurrentClassCtx && CurrentClassCtx->value())
         return "";
@@ -634,13 +634,13 @@ std::string Sema::reachOf(const ast::Expr *p, bool through, bool &written) {
   if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(p))
     return reachOf(ti->getTuple(), /*through=*/true, written);
   // A call's borrowed result is part of what the call borrowed: its
-  // receiver and the arguments of its `view` and `inout` parameters.
+  // receiver and the arguments of its `view` and `edit` parameters.
   if (const BorrowResult *r = borrowResultOf(p)) {
     for (const ast::Expr *from : r->From)
       way(from, /*part=*/true);
     return reason;
   }
-  // Any other `inout` result names storage another owner holds; any other
+  // Any other `edit` result names storage another owner holds; any other
   // temporary is the frame's.
   if (p->isInoutResult()) {
     written = true;
@@ -678,7 +678,7 @@ bool Sema::usedAfter(
                             [&](const auto &c) { return c.first == b.Block; });
   if (level == StmtCursor.end() || level->second > b.End)
     return false;
-  // An `inout` arm's binding goes back to the subject after its last use,
+  // An `edit` arm's binding goes back to the subject after its last use,
   // or on the way out of the arm: after any point before that.
   if (b.WritesBack)
     return true;
@@ -770,7 +770,7 @@ bool Sema::checkBorrowsAcrossWait(const ast::UnaryExpr *wait) {
       if (same.By == b.By && same.Block == b.Block)
         same.AcrossWait = true;
     error(b.At, "'" + b.Place + "' is reached " + b.Reached +
-                    "; it cannot be borrowed 'inout' across an 'await': "
+                    "; it cannot be borrowed 'edit' across an 'await': "
                     "another task may change it there");
     note(wait->getLocation(), "'" + b.By + "' is used after this 'await'");
     ok = false;
@@ -783,7 +783,7 @@ bool Sema::visitArmBody(ast::MatchArm *arm, const ast::Expr *subject) {
   bool waits = true;
   if (arm->hasBinding() && arm->getMode() != ast::ParamMode::Value) {
     // `n: view T` borrows the subject from the arm's start to n's last use,
-    // where an `inout` one goes back to the subject (the lowering).
+    // where an `edit` one goes back to the subject (the lowering).
     // A local that borrows the binding keeps it in use to its own last
     // use: a write through it is the binding's.
     std::vector<std::string> names{arm->getBinding()};
@@ -866,7 +866,7 @@ bool Sema::checkNotBorrowed(const std::string &name, ast::SourceLocation loc) {
     return true;
   // One error for each line that uses it (`a = a + 1` reads and writes).
   if (BorrowedUsesReported.insert({name, loc.getLineStart()}).second)
-    error(loc, "'" + name + "' is borrowed by 'inout' local '" + b->By +
+    error(loc, "'" + name + "' is borrowed by 'edit' local '" + b->By +
                    "' until '" + b->By +
                    "' is last used; it cannot be used before then");
   return false;

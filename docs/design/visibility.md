@@ -62,7 +62,7 @@ function '__f': the '__' prefix makes a member private to its class or struct; a
 declares it, including methods in a later `impl` block, in a trait impl
 (`impl Showable for Counter`), and in an instantiation of a generic class or
 struct (`List<int>`'s methods are `List<T>`'s).  Outside those methods every
-use is an error, with the same wording for a read, an assignment, an `inout`
+use is an error, with the same wording for a read, an assignment, an `edit`
 or `view` argument, a method call and a `static fn` call:
 
 ```
@@ -137,7 +137,7 @@ public method's parameter or result naming a private type (`_Node`,
 `_Node?`, `List<_Node>`, `(int) -> _Node`).  A private function, a private
 field, a private method and the members of a private type may name private
 types freely, which is how the standard library's `HashMap<K, V>` holds a
-`_Table<K, V>`, whose buckets are a `mem::Buffer<shared mutable _Entry<K, V>?>`.
+`_Table<K, V>`, whose buckets are a `mem::Buffer<shared _Entry<K, V>?>`.
 
 An error set is part of a signature too ([Errors](../language/20-errors.md)): a public
 function's, field's or method's result `int ! _Bad` would hand the importer an error it

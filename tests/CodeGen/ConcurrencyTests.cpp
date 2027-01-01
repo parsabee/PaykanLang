@@ -148,7 +148,7 @@ TEST(Concurrency, ParallelForReductions) {
   g.expectNoLeaks("ParallelForReductions");
 }
 
-// An array is written at the loop's index only: through an `inout`
+// An array is written at the loop's index only: through an `edit`
 // parameter, and a local array of the caller's own.  Every element is
 // written by exactly one iteration, so the loop needs no reduction.
 // `continue` ends one iteration, on every path: in order on the calling
@@ -294,11 +294,11 @@ TEST(Concurrency, AGenericAsyncFunctionIsAwaited) {
 }
 
 // The folds wrap as the type's own operations do, whatever the chunks'
-// partials added up to; a reduction on an `inout` writes through it.
+// partials added up to; a reduction on an `edit` writes through it.
 TEST(Concurrency, ParallelForReductionsKeepTheirType) {
   auto r = compileAndRun(R"(import ::io;
-    fn f(s: inout int) { parallel for i in 0..4 { s += i; } }
-    fn g(s: inout float, t: inout u8) {
+    fn f(s: edit int) { parallel for i in 0..4 { s += i; } }
+    fn g(s: edit float, t: edit u8) {
       parallel for i in 0..4 { s += 0.5; t += 100; }
     }
     fn main() -> int {
@@ -319,7 +319,7 @@ TEST(Concurrency, ParallelForReductionsKeepTheirType) {
       t = 10;
       f(t);
       k = 1;
-      r: inout = k;
+      r: edit = k;
       parallel for i in 0..10 { r += 1; }
       x = 0.0;
       y: u8 = 0;
@@ -357,7 +357,7 @@ TEST(Concurrency, ALambdaInDeadCodeLeavesItsStatementOpen) {
   EXPECT_EQ(r.ExitCode, 1);
 }
 
-// Borrows across an `await`: an `inout` local of the function's own storage
+// Borrows across an `await`: an `edit` local of the function's own storage
 // keeps its update, a struct's method that changes `self` is given storage
 // the caller owns, a `view fn` of a field of `self` or of a `view`
 // parameter reads a copy lent to it, and a read in use across a wait holds
@@ -385,13 +385,13 @@ TEST(Concurrency, BorrowsAcrossAnAwait) {
     async fn tick(k: int) -> int { return k; }
     fn use(a: view Str, n: int) -> int { return a.len() + n; }
     fn viaView(h: view Holder) -> int { return await h.p.sum(); }
-    fn viaInout(p: inout Pair, q: view Pair) -> int {
-      n: inout = p.b;
+    fn viaInout(p: edit Pair, q: view Pair) -> int {
+      n: edit = p.b;
       let e = await tick(10);
       n = n + e;
       return await p.bump() + await p.sum() + await q.sum();
     }
-    fn held(h: shared mutable Holder) -> int {
+    fn held(h: shared Holder) -> int {
       let t = tick(2);
       return use(h.label, await t);
     }
@@ -406,7 +406,7 @@ TEST(Concurrency, BorrowsAcrossAnAwait) {
       let own = await h.nm.size() + await h.p.bump();
       io::println(Str(w) + " " + Str(g) + " " + Str(viaView(h)) + " " +
                   Str(viaInout(p, Pair(1, 1))) + " " + Str(own));
-      s: shared mutable = Holder(Pair(0, 0), Named("n", 0), "shared");
+      s: shared = Holder(Pair(0, 0), Named("n", 0), "shared");
       let f: atomic = Holder(Pair(5, 6), Named("xyz", 1), "f");
       io::println(Str(held(s)) + " " + Str(frozen(f)));
       return 0;
@@ -767,7 +767,7 @@ fn main() -> int {
 TEST(Concurrency, ParallelForWritesAnInoutArrayAtTheLoopsIndex) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    fn saxpy(a: float, xs: view [float], ys: inout [float]) {
+    fn saxpy(a: float, xs: view [float], ys: edit [float]) {
       parallel for i in 0..xs.len() { ys[i] = a * xs[i] + ys[i]; }
     }
     fn main() -> int {
@@ -1121,7 +1121,7 @@ TEST(Concurrency, AViewBorrowsACellAndAFrozenObjectsFieldChanges) {
 // -- mutex
 
 // A unique value flowing into a `mutex` slot becomes a cell; its contents
-// are reached only in a `lock` block, `inout` to change them and `view` to
+// are reached only in a `lock` block, `edit` to change them and `view` to
 // read them.  The handle copies into two tasks, which bump the counts under
 // the lock, so every increment lands.  The cell is immortal: no heap check.
 TEST(Concurrency, MutexCellIsReachedInLockBlocks) {
@@ -1129,7 +1129,7 @@ TEST(Concurrency, MutexCellIsReachedInLockBlocks) {
     class Counts { hits: [int; 4]; total: int; }
     async fn record(counts: mutex Counts, id: int, n: int) -> int {
       for i in 0..n {
-        lock counts as c: inout {
+        lock counts as c: edit {
           c.hits[(id + i) % 4] += 1;
           c.total += 1;
         }
@@ -1138,7 +1138,7 @@ TEST(Concurrency, MutexCellIsReachedInLockBlocks) {
     }
     fn main() -> int {
       let counts: mutex Counts = Counts([0; 4], 0);
-      lock counts as c: inout { c.total = 10; c.hits[1] = 2; }
+      lock counts as c: edit { c.total = 10; c.hits[1] = 2; }
       lock counts as v: view {
         io::println(Str(v.total) + " " + Str(v.hits[1]));
       }
@@ -1159,7 +1159,7 @@ TEST(Concurrency, MutexCellIsReachedInLockBlocks) {
 }
 
 // A mutex holds an object: a struct is locked in a `mem::Box`, its value
-// changed through the box's `get()` in an `inout` block.  The cell is
+// changed through the box's `get()` in an `edit` block.  The cell is
 // immortal: no heap check.
 TEST(Concurrency, AStructIsLockedInABox) {
   auto r = compileAndRun(R"(import ::io;
@@ -1167,7 +1167,7 @@ TEST(Concurrency, AStructIsLockedInABox) {
     struct P { x: int; s: Str; }
     async fn bump(c: mutex mem::Box<P>, n: int) -> int {
       for i in 0..n {
-        lock c as b: inout { b.get().x += 1; }
+        lock c as b: edit { b.get().x += 1; }
       }
       return n;
     }
@@ -1220,7 +1220,7 @@ TEST(Concurrency, AtomicSharedObjectIsReadByTasks) {
 
 // A unique object stored in an `atomic` field is frozen at the
 // store, with what it holds, and one stored in a `mutex` field becomes
-// a cell there: in `__init__` and in a later assignment through a `mutable`
+// a cell there: in `__init__` and in a later assignment through a writable
 // reference, as in a variable or a parameter.  Tasks read the frozen field
 // and lock the cell; a `lock` block takes the field itself (`lock
 // self.account`, `lock b.account`).  The field stores once kept the object
@@ -1238,7 +1238,7 @@ TEST(Concurrency, AFieldStoreFreezesOrMakesACell) {
       account: mutex Account;
       view fn deposit(n: int) -> int {
         total = 0;
-        lock self.account as a: inout { a.balance += n; total = a.balance; }
+        lock self.account as a: edit { a.balance += n; total = a.balance; }
         return total;
       }
     }
@@ -1255,7 +1255,7 @@ TEST(Concurrency, AFieldStoreFreezesOrMakesACell) {
       }
     }
     async fn work(acct: mutex Account, n: int) -> int {
-      for i in 0..n { lock acct as a: inout { a.balance += 1; } }
+      for i in 0..n { lock acct as a: edit { a.balance += 1; } }
       return n;
     }
     fn main() -> int {
@@ -1316,7 +1316,7 @@ TEST(Concurrency, AtomicSharedBoxedBufferIsReadInAParallelFor) {
 TEST(Concurrency, MovesReleaseTheObjectOnce) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    class Job { name: shared Str; }
+    class Job { name: shared view Str; }
     class Holder { job: Job; tag: Str; }
     struct Pair { left: Job; n: int; }
     fn show(w: view Str?) -> Str {
@@ -1326,11 +1326,11 @@ TEST(Concurrency, MovesReleaseTheObjectOnce) {
     fn take(p: Pair) -> int { return p.left.name.len() + p.n; }
     fn main() -> int {
       let a = Job("abc");
-      wa: weak = a.name;
+      wa: weak view = a.name;
       let n = keep(move a);
       io::println(Str(n) + " " + show(wa));
       let h = Holder(Job("inner"), "t");
-      wj: weak = h.job.name;
+      wj: weak view = h.job.name;
       if True {
         let inner = move h.job;
         io::println(inner.name + " " + show(wj));
@@ -1339,7 +1339,7 @@ TEST(Concurrency, MovesReleaseTheObjectOnce) {
       let p = Pair(Job("left"), 1);
       io::println(Str(take(move p)));
       let r = Pair(Job("xy"), 2);
-      wr: weak = r.left.name;
+      wr: weak view = r.left.name;
       let l = move r.left;
       io::println(l.name + " " + show(wr));
       return 0;
@@ -1367,7 +1367,7 @@ TEST(Concurrency, QualifiersAtRunTime) {
     }
     fn describe(n: view Node) -> Str { return n.name + " #" + Str(n.id); }
     fn main() -> int {
-      let s: shared mutable Node = Node(2, "s");
+      let s: shared Node = Node(2, "s");
       let t = s;
       t.id = 22;
       s.name = "ss";
@@ -1376,7 +1376,7 @@ TEST(Concurrency, QualifiersAtRunTime) {
       let c: Node = move a;
       v: view Node = c;
       io::println(describe(c) + " " + v.label() + " " + c.label());
-      let d: shared Node = move c;
+      let d: shared view Node = move c;
       io::println(describe(d));
       return 0;
     }
@@ -1433,7 +1433,7 @@ TEST(Concurrency, CellsAndFrozenValuesAreFreedByTheirOwner) {
     fn same(c: atomic int) -> atomic int { return move c; }
     async fn read(c: atomic Item) -> int { return c.v; }
     async fn add(l: mutex Item, n: int) -> int {
-      for i in 0..n { lock l as a: inout { a.v += 1; } }
+      for i in 0..n { lock l as a: edit { a.v += 1; } }
       return n;
     }
     fn main() -> int {
@@ -1553,7 +1553,7 @@ TEST(Concurrency, AnArrayOfCellsWorksFromEveryThread) {
 // int`, a generic `view atomic T`, and as a slice `view [atomic int]`), in
 // a variable, a class's field, a struct's, a nested array and an array
 // moved out of cells (`[move c, move d]`).  A clone's cells are new ones,
-// `[0; 4]` makes four, an `inout` array is assigned whole, and the threads
+// `[0; 4]` makes four, an `edit` array is assigned whole, and the threads
 // of a `parallel for` write the cells of a variable and of a frozen
 // object's field.
 TEST(Concurrency, AnArrayOfCellsHoldsACellForEachElement) {
@@ -1568,7 +1568,7 @@ TEST(Concurrency, AnArrayOfCellsHoldsACellForEachElement) {
     }
     fn first<T>(c: view [atomic T; 2]) -> T { return c[0]; }
     fn bumpT<T>(c: view atomic T, v: T) { c += v; }
-    fn reset(a: inout [atomic int; 2]) { a[0] += 1; a = [50, 60]; }
+    fn reset(a: edit [atomic int; 2]) { a[0] += 1; a = [50, 60]; }
     class Hits { h: [atomic int; 2]; }
     struct G { cells: [atomic int; 2]; k: int; }
     class Shared { hits: [atomic int; 4]; }
@@ -1690,10 +1690,10 @@ TEST(Concurrency, AnArrayOfHandlesIsUsedFromEveryThread) {
     fn peek(b: view mem::Box<[int; 4]>) -> int { return b.value()[2]; }
     fn main() -> int {
       ms: [mutex Node; 2] = [Node(1, 0), Node(2, 0)];
-      lock ms[0] as m: inout { m.v += 10; }
+      lock ms[0] as m: edit { m.v += 10; }
       ms[1] = Node(5, 0);
       parallel for i in 0..4 {
-        lock ms[i % 2] as m: inout { m.v += 1; }
+        lock ms[i % 2] as m: edit { m.v += 1; }
       }
       a = 0;
       lock ms[0] as m: view { a = m.v; }
@@ -1721,13 +1721,13 @@ TEST(Concurrency, AHoldOfAPartOfAFrozenValueKeepsItAlive) {
     class C { name: Str; opt: K?; }
     class H { cfg: atomic C; }
     fn mk() -> atomic C { return C("a" + Str(1), K(4)); }
-    fn look(n: view Str, h: shared mutable H) -> int {
+    fn look(n: view Str, h: shared H) -> int {
       h.cfg = C("r", None);
       return n.len();
     }
     fn main() -> int {
       io::println(mk().name);
-      let h: shared mutable H = H(C("o" + Str(2), None));
+      let h: shared H = H(C("o" + Str(2), None));
       io::println(Str(look(h.cfg.name, h)));
       r: atomic C = C("s", K(1));
       // The arm holds the reference the read copied, so the cell is set
@@ -1752,7 +1752,7 @@ TEST(Concurrency, ALockBlockHoldsItsCell) {
     fn mk() -> mutex K { return K(7); }
     fn main() -> int {
       c: mutex K = K(1);
-      lock c as v: inout {
+      lock c as v: edit {
         c = K(2);
         v.v = 5;
         io::println(Str(v.v));
@@ -1772,7 +1772,7 @@ TEST(Concurrency, AnOperationHoldsItsCellWhileLaterOperandsRun) {
   auto r = compileAndRun(R"(import ::io;
     class C { n: atomic int; a: [atomic int; 2]; }
     impl C { fn __init__(v: int) { self.n = v; self.a = [v, v]; } }
-    fn rep(o: inout C) -> int { o = C(2); return 0; }
+    fn rep(o: edit C) -> int { o = C(2); return 0; }
     fn mk() -> [atomic int; 3] { return [7, 8, 9]; }
     fn main() -> int {
       o: C = C(1);
@@ -1828,7 +1828,7 @@ TEST(Concurrency, AnArrayHoldsValuesWithCells) {
     struct Counter { hits: atomic int; name: Str; }
     struct W { c: [atomic int; 2]; k: int; }
     fn total(cs: view [Counter; 2]) -> int { return cs[0].hits + cs[1].hits; }
-    fn bumpAll(cs: inout [Counter; 2]) { for i in 0..2 { cs[i].hits += 100; } }
+    fn bumpAll(cs: edit [Counter; 2]) { for i in 0..2 { cs[i].hits += 100; } }
     fn make(n: int) -> [Counter; 2] {
       return [Counter(n, "m0"), Counter(n + 1, "m1")];
     }
@@ -1924,7 +1924,7 @@ TEST(Concurrency, AParallelForReachesTheCellsOfValues) {
     struct Counter { hits: atomic int; id: int; }
     struct Grid { cells: [atomic int; 4]; scale: int; }
     fn bump(c: view atomic int) { c += 1; }
-    fn fill(xs: inout mem::Buffer<atomic int>) -> ! err::Status {
+    fn fill(xs: edit mem::Buffer<atomic int>) -> ! err::Status {
       try xs.grow(3);
       for i in 0..3 { try xs.set(unsigned(i), 0); }
     }
@@ -2087,14 +2087,14 @@ TEST(Concurrency, CompareExchangeHoldsWhatExpectedIsIn) {
   auto r = compileAndRun(R"(import ::io;
     class B { e: int; }
     class W { b: B; c: B?; }
-    fn rep(w: shared mutable W) -> int {
+    fn rep(w: shared W) -> int {
       w.b = B(7);
       w.c = B(9);
       return 1;
     }
     fn main() -> int {
       n: atomic int = 5;
-      w: shared mutable W = W(B(0), None);
+      w: shared W = W(B(0), None);
       n.compareExchange(w.b.e, rep(w));
       match w.c {
         c: view B { io::println(Str(c.e)); }
@@ -2110,7 +2110,7 @@ TEST(Concurrency, CompareExchangeHoldsWhatExpectedIsIn) {
 
 // A cell borrowed from an object the same call also views, and a cell
 // taken out of a field, each leave the heap clean.  (The cell is no longer
-// a handle, so taking it `view` while the object goes `inout` is the
+// a handle, so taking it `view` while the object goes `edit` is the
 // borrow checker's conflict, not a copy: ACellAndItsObjectConflict.)
 TEST(Concurrency, ACellReadFromAViewedObjectLeaksNothing) {
   LeakGuard g;
@@ -2139,14 +2139,14 @@ TEST(Concurrency, ACellOfAnElementIsLentWhereItIs) {
     fn take(c: view [atomic int; 2]) -> int { c[0] += 10; return c[0]; }
     fn main() -> int {
       t = (G(1), 3);
-      gs: [shared G; 2] = [G(1), G(2)];
+      gs: [shared view G; 2] = [G(1), G(2)];
       g = G(5);
       let x1 = bumpS(g.n);
       let x2 = bumpS(t.0.n);
       let x3 = bumpS(gs[1].n);
       io::println(Str(g.n) + " " + Str(t.0.n) + " " + Str(gs[1].n));
       u = (H([1, 2]), 3);
-      hs: [shared H; 2] = [H([1, 2]), H([3, 4])];
+      hs: [shared view H; 2] = [H([1, 2]), H([3, 4])];
       h = H([5, 6]);
       let y = take(h.cells) + take(u.0.cells) + take(hs[1].cells);
       io::println(Str(h.cells[0]) + " " + Str(u.0.cells[0]) + " " +
@@ -2198,26 +2198,26 @@ TEST(Concurrency, ALiteralForACellIsWhatItHolds) {
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
-// A swap with a `shared mutable` place through a parameter of the plain
+// A swap with a `shared` place through a parameter of the plain
 // type is checked where the value arrives (#547): with nothing else
 // holding the object it runs (the panics are in tests/Stdlib/panics), and
-// one between two `shared mutable` places needs no check.
+// one between two `shared` places needs no check.
 TEST(Concurrency, ASwapWithASharedPlaceRunsWhenItIsTheOnlyHolder) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     import ::memory as mem;
     class Node { id: int; }
-    fn sw(a: inout Node, b: inout Node) { mem::swap(a, b); }
+    fn sw(a: edit Node, b: edit Node) { mem::swap(a, b); }
     fn main() -> int {
-      q: shared mutable Node = Node(1);
+      q: shared Node = Node(1);
       n = Node(2);
       mem::swap<Node>(q, n);
-      p: shared mutable Node = Node(5);
+      p: shared Node = Node(5);
       m = Node(6);
       sw(p, m);
-      r: shared mutable Node = Node(3);
+      r: shared Node = Node(3);
       let t = r;
-      s: shared mutable Node = Node(4);
+      s: shared Node = Node(4);
       mem::swap(r, s);
       io::println(Str(q.id) + " " + Str(n.id) + " " + Str(p.id) + " " +
                   Str(m.id) + " " + Str(r.id) + " " + Str(s.id) + " " +
@@ -2289,7 +2289,7 @@ TEST(Concurrency, ATupleOrAFunctionTypeHoldsACell) {
       lock n as x: view { r = x.v; }
       return r;
     }
-    fn bump(n: mutex Node) { lock n as x: inout { x.v = x.v + 1; } }
+    fn bump(n: mutex Node) { lock n as x: edit { x.v = x.v + 1; } }
     fn readA(n: atomic Node) -> int { return n.v; }
     fn mk() -> mutex Node { return Node(5); }
     fn apply(f: (mutex Node) -> int, n: mutex Node) -> int { return f(n); }
@@ -2301,7 +2301,7 @@ TEST(Concurrency, ATupleOrAFunctionTypeHoldsACell) {
       return r;
     }
     async fn work(t: (mutex Node, int)) -> int {
-      lock t.0 as x: inout { x.v = x.v + t.1; }
+      lock t.0 as x: edit { x.v = x.v + t.1; }
       return t.1;
     }
     async fn workA(t: (atomic Node, int)) -> int { return t.0.v + t.1; }
@@ -2318,7 +2318,7 @@ TEST(Concurrency, ATupleOrAFunctionTypeHoldsACell) {
       let w = (a, 1);
       bump(w.0);
       bump(a);
-      lock t.0 as x: inout { x.v = 10; }
+      lock t.0 as x: edit { x.v = 10; }
       io::println(Str(read(t.0)) + " " + Str(f(t.0)) + " " + Str(read(g())) +
                   " " + Str(h(u.0)) + " " + Str(apply(read, a)) + " " +
                   Str(read(w.0)) + " " + Str(first(t)) + " " +
@@ -2334,7 +2334,7 @@ TEST(Concurrency, ATupleOrAFunctionTypeHoldsACell) {
       io::println(Str(await k1) + Str(await k2) + " " + Str(read(a)) + " " +
                   Str(await ka));
       rows = [(a, 1), (Node(2), 2)];
-      lock rows[1].0 as x: inout { x.v = 20; }
+      lock rows[1].0 as x: edit { x.v = 20; }
       let p = pick(True, a);
       let q = pick(False, a);
       bump(q.0);
@@ -2380,7 +2380,7 @@ TEST(Concurrency, WhatHoldsACellComparesByItsOwnBlocks) {
       s = S(m, 2);
       u = S(Node(5), 2);
       v = S(Node(1), 3);
-      lock m as x: inout { x.v = 7; }
+      lock m as x: edit { x.v = 7; }
       a = A(Node(4), 6);
       t: (atomic Node, int) = (Node(8), 9);
       io::println(Str(s == u) + " " + Str(s != v) + " " + Str(same(s, v)) +

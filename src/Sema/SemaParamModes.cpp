@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// The rules of `view` and `inout` parameters, of any type
+// The rules of `view` and `edit` parameters, of any type
 // (docs/language/03-functions.md, "Parameter modes"): overrides,
-// and the arguments an `inout` parameter takes, none of them overlapping
+// and the arguments an `edit` parameter takes, none of them overlapping
 // anything else the call borrows, nor what it borrows written by a call in
 // a later argument (Exclusivity); and of local borrows
 // (docs/language/02-basics.md, "Local borrows").  Assignments to a
@@ -119,7 +119,7 @@ bool overlaps(const std::string &a, const std::string &b) {
 /// One place a call borrows: an argument's, or the receiver's.
 struct CallUse {
   std::string Path;
-  std::string What;  // "passed to 'inout' parameter 'm'", ...
+  std::string What;  // "passed to 'edit' parameter 'm'", ...
   std::string Param; // the parameter's name; "" for the receiver
   bool Writes = false;
 };
@@ -130,7 +130,7 @@ std::string callConflict(const CallUse &earlier, const CallUse &use) {
     return "";
   if (earlier.Path == use.Path) {
     if (earlier.Writes && use.Writes && !earlier.Param.empty())
-      return "'" + use.Path + "' is passed to two 'inout' parameters ('" +
+      return "'" + use.Path + "' is passed to two 'edit' parameters ('" +
              earlier.Param + "' and '" + use.Param + "')";
     return "'" + use.Path + "' is " + earlier.What + "; it cannot also be " +
            use.What;
@@ -185,7 +185,7 @@ struct Lent {
 };
 
 /// Why @p path, which a call of @p writer in a later argument writes (passed
-/// to its `inout` parameter @p param, or, with no @p param, the receiver of
+/// to its `edit` parameter @p param, or, with no @p param, the receiver of
 /// @p writer, a method that may change it), cannot share storage with
 /// @p lent, borrowed by a call of @p callee with @p modes; "" if it can.
 std::string nestedConflict(const Lent &lent, const ast::ParamModes &modes,
@@ -207,7 +207,7 @@ std::string nestedConflict(const Lent &lent, const ast::ParamModes &modes,
     why += "the receiver of 'view fn " + callee + "'; an argument";
   why += " of '" + callee + "' cannot ";
   if (param)
-    why += "pass it to 'inout' parameter '" + *param + "' of '" + writer + "'";
+    why += "pass it to 'edit' parameter '" + *param + "' of '" + writer + "'";
   else
     why += "call '" + writer + "' on it (not a 'view fn')";
   return why;
@@ -282,7 +282,7 @@ bool Sema::checkNoInoutCell(ast::ParamMode mode, ast::Type *ty,
   if (mode != ast::ParamMode::Inout || !ty ||
       !ast::isa<ast::AtomicType>(ast::stripOptional(ty)))
     return true;
-  error(loc, what + " is 'inout': an 'atomic' cell is never lent by address; "
+  error(loc, what + " is 'edit': an 'atomic' cell is never lent by address; "
                     "borrow it with 'view', which its operations go through");
   return false;
 }
@@ -317,7 +317,7 @@ std::string Sema::inoutPlaceError(const ast::Expr *place,
              use;
   // A struct's field is in the struct's own bytes: it is a place where the
   // struct is one (a variable, a field of an object or of another struct,
-  // an element of a fixed-size array, an `inout` result), not in a
+  // an element of a fixed-size array, an `edit` result), not in a
   // temporary, which dies with the statement.
   const ast::Expr *root = place; // the variable (or field) holding it
   for (const ast::Expr *e = place;;) {
@@ -338,14 +338,14 @@ std::string Sema::inoutPlaceError(const ast::Expr *place,
     e = root = recv;
   }
   // A tuple's element is no place either, tuples being immutable.  Only an
-  // `inout` result gets here with one: the other uses take a variable, a
+  // `edit` result gets here with one: the other uses take a variable, a
   // field or an element.
   if (ast::isa<ast::TupleIndexExpr>(place))
     return "an element of a tuple cannot be " + use + ": tuples are immutable";
   // A fixed-size array's element is in the array's own bytes, as a struct's
   // field is in the struct's: a place where the array is one.  A slice's
   // are in the array its caller lends for the call, a place where the slice
-  // is an `inout` one.
+  // is an `edit` one.
   if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(place)) {
     const ast::Expr *arr = se->getArray();
     const ast::Type *arrTy = arr->getResolvedType();
@@ -375,7 +375,7 @@ std::string Sema::inoutPlaceError(const ast::Expr *place,
   }
   const auto *id = ast::dyn_cast<ast::Identifier>(root);
   // A value type's method has the receiver's storage for `self`, which an
-  // `inout` may name (unless it is read-only, which frozenPlace reports
+  // `edit` may name (unless it is read-only, which frozenPlace reports
   // below); a class method's is its object.
   if (id && id->getName() == names::kSelf &&
       !(CurrentClassCtx && CurrentClassCtx->value()))
@@ -410,7 +410,7 @@ std::string Sema::inoutPlaceError(const ast::Expr *place,
              "' is a 'weak' reference and cannot be " + use;
   // Replacing what an object's field holds changes the object, as an
   // assignment to the field does: its holder is written, whatever the
-  // field's own form (a `shared mutable` field of an immutable object, #368).
+  // field's own form (a `shared` field of an immutable object, #368).
   // (A unique field is immutable under an immutable holder already.)
   if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(place);
       ma && qualifierOf(ma).Form != ast::QualForm::Unique &&
@@ -437,10 +437,10 @@ bool Sema::checkLocalBorrow(const ast::VarDecl *node) {
   case ast::ParamMode::Inout:
     break;
   }
-  // An `inout` local is another name for a variable or a field, of exactly
+  // An `edit` local is another name for a variable or a field, of exactly
   // its type: an assignment to it writes there.
   const ast::Expr *place = node->getInitExpr();
-  const std::string local = "'inout' local '" + name + "'";
+  const std::string local = "'edit' local '" + name + "'";
   ast::Type *placeTy = place ? place->getResolvedType() : nullptr;
   std::string msg;
   if (!placeTy || !node->getType())
@@ -463,7 +463,7 @@ bool Sema::checkLocalBorrow(const ast::VarDecl *node) {
 
 bool Sema::checkOverrideModes(const ast::FuncDecl *method,
                               const ast::MethodDecl *base) {
-  // The mode decides how the argument is passed (`inout`: by address) and
+  // The mode decides how the argument is passed (`edit`: by address) and
   // what a caller may pass, through the base or the subclass alike.
   bool ok = true;
   const auto &params = method->getParams();
@@ -502,7 +502,7 @@ void Sema::borrowedPaths(const ast::Expr *e, std::vector<std::string> &out) {
     borrowedPaths(te->getFalseExpr(), out);
   } else if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(e)) {
     // An array's element (a fixed-size array's or a slice's), or the whole
-    // of what holds it (a string's, or an `inout` result's).
+    // of what holds it (a string's, or an `edit` result's).
     // (An array that was not typed is an error reported already.)
     ast::Type *arrayTy = se->getArray()->getResolvedType();
     std::string path = arrayTy && (ast::isa<ast::FixedArrayType>(arrayTy) ||
@@ -527,9 +527,9 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
                           const std::string &callee, const ast::Expr *receiver,
                           const ast::MethodDecl *method) {
   bool ok = true;
-  // Exclusivity: what each `inout` argument names may not share storage
+  // Exclusivity: what each `edit` argument names may not share storage
   // with anything else the call borrows, the receiver included: another
-  // `inout` argument, a `view` one, or the receiver of a method that may
+  // `edit` argument, a `view` one, or the receiver of a method that may
   // change it, or of a `view fn`.  Places are compared as written, so
   // different chains that might reach the same object at run time (`a.n`
   // and `b.n`) are not checked, and a plain parameter is a copy.
@@ -700,7 +700,7 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
     }
     if (modes.mode(i) != ast::ParamMode::Inout)
       continue;
-    const std::string param = "'inout' parameter '" + modes.name(i) + "'";
+    const std::string param = "'edit' parameter '" + modes.name(i) + "'";
     const std::string argN =
         "argument " + std::to_string(i + 1) + " of '" + callee + "'";
     std::string msg;
@@ -714,7 +714,7 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
                !ast::isa<ast::MemberAccessExpr>(arg) &&
                !ast::isa<ast::SubscriptExpr>(arg) && !isInoutResult(arg)) {
       msg = argN + " must be a variable or a field: parameter '" +
-            modes.name(i) + "' is 'inout'";
+            modes.name(i) + "' is 'edit'";
     } else if (!typesEqual(argTy, paramTys[i]) &&
                !ast::dyn_cast<ast::SliceType>(paramTys[i])) {
       // The callee reads and writes the storage as the parameter's type, so
@@ -733,10 +733,10 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
       msg += why;
     } else {
       arg->setChangedByCall(true);
-      if (!checkParallelWrite(arg, nullptr, "passed 'inout'",
+      if (!checkParallelWrite(arg, nullptr, "passed 'edit'",
                               arg->getLocation()))
         ok = false;
-      // An `inout` result passes on what its call borrowed.
+      // An `edit` result passes on what its call borrowed.
       std::vector<std::string> paths;
       borrowedPaths(arg, paths);
       std::vector<CallUse> mine;
@@ -746,8 +746,8 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
             {std::move(path), "passed to " + param, modes.name(i), true});
       msg = uses.conflictWith(mine);
       // A write for the calls it is nested in to check, unless its conflict
-      // is reported here, or it is an `inout` result's, which the call
-      // returning it writes already: through an `inout` parameter, or as
+      // is reported here, or it is an `edit` result's, which the call
+      // returning it writes already: through an `edit` parameter, or as
       // the receiver of a method that is not a `view fn`.
       if (msg.empty() && !borrowResultOf(arg))
         for (const CallUse &use : mine)
@@ -762,7 +762,7 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
   }
   // A borrow lasts until the call runs, which reads it where it is, so a
   // call in a later argument cannot write it either: pass it (or what holds
-  // it, or a part of it) to an `inout` parameter, or call a method that may
+  // it, or a part of it) to an `edit` parameter, or call a method that may
   // change it.  A call writing it through an object, or through a function
   // value, is not seen here, and the caller copies what such a call may
   // write (SnapshotReads in the lowering).  A lambda's body runs later.

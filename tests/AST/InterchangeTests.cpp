@@ -777,7 +777,7 @@ TEST(Interchange, ErrorResultsRoundTrip) {
     std::ofstream(path)
         << "class NotFound;\n"
            "fn f(a: int? ! A, b: (int ! A)?, c: (int ! A) ! B, "
-           "d: (int) -> int ! A, e: ((int) -> int) ! A, g: shared C ! A, "
+           "d: (int) -> int ! A, e: ((int) -> int) ! A, g: shared view C ! A, "
            "h: (int ! A, Str)) -> ! NotFound | io::Denied | Wrap<int> {\n"
            "  x = try a.m() + 1;\n"
            "  y = try await t;\n"
@@ -795,7 +795,7 @@ TEST(Interchange, ErrorResultsRoundTrip) {
        {"(fallible-type", "(raise", "(try", "(wildcard-arm @8:26-8:43 \"e\""})
     EXPECT_NE(text.find(tag), std::string::npos) << tag << "\n" << text;
   // `! E`'s success is `void`; a nested result's is a result.
-  EXPECT_NE(text.find("(fallible-type @2:135-2:170\n"
+  EXPECT_NE(text.find("(fallible-type @2:140-2:175\n"
                       "        (named-type \"void\")"),
             std::string::npos)
       << text;
@@ -1026,7 +1026,7 @@ TEST(ASTInterchange, ViewFn) {
   EXPECT_EQ(dump(back), dump(driver.getRoot()));
   EXPECT_EQ(write(*back), text);
 
-  for (const char *bad : {"(qual inout)", "(qual)", "(qual frob)"}) {
+  for (const char *bad : {"(qual edit)", "(qual)", "(qual frob)"}) {
     std::string doc = "(paykan-ast 1 (unit (fn \"f\" (type-params) (params) _ "
                       "(block) " +
                       std::string(bad) + ")))";
@@ -1036,7 +1036,7 @@ TEST(ASTInterchange, ViewFn) {
   }
 }
 
-// A borrowed result is a `(qual view)` / `(qual inout)` after the return
+// A borrowed result is a `(qual view)` / `(qual edit)` after the return
 // type, which it needs.
 TEST(ASTInterchange, BorrowedResults) {
   const std::string text =
@@ -1064,14 +1064,14 @@ TEST(ASTInterchange, BorrowedResults) {
       << error;
 }
 
-// A parameter's mode is the optional `(qual view)` / `(qual inout)` item.
+// A parameter's mode is the optional `(qual view)` / `(qual edit)` item.
 TEST(ASTInterchange, ParamModes) {
   parser::ParserDriver driver("recursive-descent");
   auto path =
       std::filesystem::temp_directory_path() /
       ("paykan_interchange_modes_" + std::to_string(::getpid()) + ".pkn");
   {
-    std::ofstream(path) << "fn bump(n: inout int, by: view int, k: int) { }\n"
+    std::ofstream(path) << "fn bump(n: edit int, by: view int, k: int) { }\n"
                            "class C;\n"
                            "impl C { fn __init__(n: view int) { } }\n";
   }
@@ -1085,9 +1085,9 @@ TEST(ASTInterchange, ParamModes) {
     else if (!flat.empty() && flat.back() != ' ')
       flat += ' ';
   for (const char *param :
-       {"(param @1:9-1:21 \"n\" (named-type \"int\") (qual inout))",
-        "(param @1:23-1:35 \"by\" (named-type \"int\") (qual view))",
-        "(param @1:37-1:43 \"k\" (named-type \"int\"))"})
+       {"(param @1:9-1:20 \"n\" (named-type \"int\") (qual edit))",
+        "(param @1:22-1:34 \"by\" (named-type \"int\") (qual view))",
+        "(param @1:36-1:42 \"k\" (named-type \"int\"))"})
     EXPECT_NE(flat.find(param), std::string::npos) << param << "\n" << text;
   ast::ASTContext ctx;
   std::string error;
@@ -1096,13 +1096,13 @@ TEST(ASTInterchange, ParamModes) {
   EXPECT_EQ(dump(back), dump(driver.getRoot()));
   EXPECT_EQ(write(*back), text);
 
-  for (const char *bad : {"(qual)", "(qual frob)", "(qual view inout)",
+  for (const char *bad : {"(qual)", "(qual frob)", "(qual view edit)",
                           "(qual \"view\")", "(qual let)"}) {
     std::string doc = "(paykan-ast 1 (unit (fn \"f\" (type-params) (params "
                       "(param \"n\" (named-type \"int\") " +
                       std::string(bad) + ")) _ (block))))";
     EXPECT_EQ(read(doc, ctx, error), nullptr) << bad;
-    EXPECT_NE(error.find("expected (qual view) or (qual inout)"),
+    EXPECT_NE(error.find("expected (qual view) or (qual edit)"),
               std::string::npos)
         << bad << ": " << error;
   }
@@ -1465,7 +1465,7 @@ TEST(ASTInterchange, OnlyATypeArmAndAWildcardArmHaveABinding) {
 TEST(ASTInterchange, AWildcardArmsBindingTakesAMode) {
   const std::string pre = "(paykan-ast 1 (unit (fn \"f\" (type-params) "
                           "(params) _ (block (match (ident \"x\") ";
-  for (const char *mode : {"view", "inout"}) {
+  for (const char *mode : {"view", "edit"}) {
     ast::ASTContext ctx;
     std::string error;
     auto *tu =
@@ -1499,7 +1499,7 @@ TEST(ASTInterchange, AWildcardArmsBindingTakesAMode) {
     EXPECT_EQ(read(pre + "(wildcard-arm \"w\" (qual shared) (block)))))))", ctx,
                    error),
               nullptr);
-    EXPECT_EQ(error, "1:98: expected (qual view) or (qual inout)");
+    EXPECT_EQ(error, "1:98: expected (qual view) or (qual edit)");
   }
 }
 
@@ -1730,19 +1730,19 @@ TEST(ASTInterchange, GenericEnums) {
 }
 
 // A local borrow is a `var` with a trailing `(qual view)` or
-// `(qual inout)`, and an initialiser.
+// `(qual edit)`, and an initialiser.
 TEST(ASTInterchange, LocalBorrows) {
   const std::string text =
       "(paykan-ast 1 (unit (fn \"f\" (type-params) (params) _ (block "
       "(decl (var \"v\" _ (int 1) (qual view))) (decl (var \"i\" "
-      "(named-type \"int\") (ident \"v\") (qual inout)))))))";
+      "(named-type \"int\") (ident \"v\") (qual edit)))))))";
   ast::ASTContext ctx;
   std::string error;
   ast::TranslationUnit *tu = read(text, ctx, error);
   ASSERT_NE(tu, nullptr) << error;
   std::string d = dump(tu);
   EXPECT_NE(d.find("VarDecl 'v' view\n"), std::string::npos) << d;
-  EXPECT_NE(d.find("VarDecl 'i' inout type\n"), std::string::npos) << d;
+  EXPECT_NE(d.find("VarDecl 'i' edit type\n"), std::string::npos) << d;
   std::string written = write(*tu);
   ast::ASTContext ctx2;
   ast::TranslationUnit *back = read(written, ctx2, error);
@@ -1758,7 +1758,7 @@ TEST(ASTInterchange, LocalBorrows) {
                         Case{"(var \"n\" _ (int 1) (qual view) (let))",
                              "a local borrow cannot be let"},
                         Case{"(var \"n\" _ (int 1) (qual mutable))",
-                             "expected (qual view) or (qual inout)"}}) {
+                             "expected (qual view) or (qual edit)"}}) {
     std::string doc = "(paykan-ast 1 (unit (fn \"f\" (type-params) (params) "
                       "_ (block (decl " +
                       std::string(c.Var) + ")))))";
@@ -1767,12 +1767,12 @@ TEST(ASTInterchange, LocalBorrows) {
   }
 }
 
-// A `match` arm's mode is a `(qual view)` / `(qual inout)` after its type.
+// A `match` arm's mode is a `(qual view)` / `(qual edit)` after its type.
 TEST(ASTInterchange, MatchArmModes) {
   const std::string text =
       "(paykan-ast 1 (unit (fn \"f\" (type-params) (params) _ (block "
       "(match (ident \"a\") (type-arm \"d\" (named-type \"Dog\") (qual "
-      "view) (block)) (type-arm \"c\" (named-type \"Cat\") (qual inout) "
+      "view) (block)) (type-arm \"c\" (named-type \"Cat\") (qual edit) "
       "(block)) (wildcard-arm \"\" (block)))))))";
   ast::ASTContext ctx;
   std::string error;
@@ -1780,7 +1780,7 @@ TEST(ASTInterchange, MatchArmModes) {
   ASSERT_NE(tu, nullptr) << error;
   std::string d = dump(tu);
   EXPECT_NE(d.find("MatchArm binding='d' view\n"), std::string::npos) << d;
-  EXPECT_NE(d.find("MatchArm binding='c' inout\n"), std::string::npos) << d;
+  EXPECT_NE(d.find("MatchArm binding='c' edit\n"), std::string::npos) << d;
   std::string written = write(*tu);
   ast::ASTContext ctx2;
   ast::TranslationUnit *back = read(written, ctx2, error);
@@ -1795,7 +1795,7 @@ TEST(ASTInterchange, MatchArmModes) {
        {Case{"(type-arm \"\" (named-type \"Dog\") (qual view) (block))",
              "an arm without a binding has no mode"},
         Case{"(type-arm \"d\" (named-type \"Dog\") (qual mutable) (block))",
-             "expected (qual view) or (qual inout)"}}) {
+             "expected (qual view) or (qual edit)"}}) {
     std::string doc = "(paykan-ast 1 (unit (fn \"f\" (type-params) (params) "
                       "_ (block (match (ident \"a\") " +
                       std::string(c.Arm) + ")))))";
@@ -1813,16 +1813,16 @@ TEST(ASTInterchange, ErrorArms) {
   std::ofstream(path) << "fn f(r: A ! A | B) {\n"
                          "  match r {\n"
                          "    a: view A { }\n"
-                         "    ! e: inout A { }\n"
+                         "    ! e: edit A { }\n"
                          "    ! B { }\n"
                          "  }\n"
                          "}\n";
   ASSERT_EQ(driver.parseFile(path.string()), 0);
   std::filesystem::remove(path);
   std::string text = write(*driver.getRoot());
-  EXPECT_NE(text.find("(type-arm @4:5-4:21 \"e\"\n"), std::string::npos)
+  EXPECT_NE(text.find("(type-arm @4:5-4:20 \"e\"\n"), std::string::npos)
       << text;
-  EXPECT_NE(text.find("(qual inout)\n            (block @4:19-4:19)\n"
+  EXPECT_NE(text.find("(qual edit)\n            (block @4:18-4:18)\n"
                       "            (error))"),
             std::string::npos)
       << text;
@@ -1838,7 +1838,7 @@ TEST(ASTInterchange, ErrorArms) {
   ASSERT_NE(back, nullptr) << error;
   std::string d = dump(back);
   EXPECT_EQ(d, dump(driver.getRoot()));
-  EXPECT_NE(d.find("MatchArm error binding='e' inout\n"), std::string::npos)
+  EXPECT_NE(d.find("MatchArm error binding='e' edit\n"), std::string::npos)
       << d;
   EXPECT_NE(d.find("MatchArm binding='a' view\n"), std::string::npos) << d;
   EXPECT_EQ(write(*back), text);
@@ -2017,7 +2017,7 @@ TEST(Interchange, FunctionTypesRoundTrip) {
   auto path = std::filesystem::temp_directory_path() /
               ("paykan_interchange_fn_" + std::to_string(::getpid()) + ".pkn");
   {
-    std::ofstream(path) << "import ::io; fn apply(f: (view Str, inout int) -> "
+    std::ofstream(path) << "import ::io; fn apply(f: (view Str, edit int) -> "
                            "bool, g: () -> void) -> "
                            "(int) -> int {\n"
                            "  h = fn(x: int) -> int { return x + 1; };\n"
@@ -2338,7 +2338,7 @@ TEST(Interchange, PureVirtualMethodsRoundTrip) {
       parseProgram(driver,
                    "class Shape {\n"
                    "  view fn area() -> float;\n"
-                   "  fn grow(by: inout float) -> view Shape;\n"
+                   "  fn grow(by: edit float) -> view Shape;\n"
                    "  view fn name() -> Str { return \"shape\"; }\n"
                    "}\n"
                    "class Source<T> { view fn next() -> T; }\n",
@@ -2352,7 +2352,7 @@ TEST(Interchange, PureVirtualMethodsRoundTrip) {
       << text;
   // A borrowed result's `(qual view)` comes before the `_`, a `view fn`'s
   // after it.
-  EXPECT_NE(text.find("(named-type @3:36-3:41 \"Shape\")\n          (qual "
+  EXPECT_NE(text.find("(named-type @3:35-3:40 \"Shape\")\n          (qual "
                       "view) _)"),
             std::string::npos)
       << text;

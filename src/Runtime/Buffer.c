@@ -7,7 +7,7 @@
 // `type->size` bytes (Runtime.h, "Buffer").  The program reaches it only
 // through generic native functions, which are passed T's PaykanType first
 // and then the buffer: its object, borrowed (`view`), or the address of its
-// box for a function that changes it (`inout`).  An index or a count is the
+// box for a function that changes it (`edit`).  An index or a count is the
 // program's `unsigned` in an int64_t, so one of 2^63 or more is negative
 // here; a panic prints it unsigned, as the program wrote it.  A value that
 // was never set is all zero bytes: 0, False, or None, or for a type whose
@@ -63,7 +63,7 @@ static void PaykanBuffer_destroy(PaykanObject *self) {
   Paykan_free(buf->data);
 }
 
-/// The buffer whose box is at @p box (an `inout Obj` argument).
+/// The buffer whose box is at @p box (an `edit Obj` argument).
 static PaykanBuffer *buffer_at(const void *box) {
   return (PaykanBuffer *)PaykanShared_get_inline(*(PaykanShared *const *)box);
 }

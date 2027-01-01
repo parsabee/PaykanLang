@@ -16,7 +16,7 @@
 // each holding the buffer or the one object that keeps its state
 // (LinkedList is a class, that object itself).  A container owns its
 // elements, and it is a move-only value: assigning or passing one moves it
-// (`ys = move xs`), a `view` or `inout` parameter borrows it, and clone()
+// (`ys = move xs`), a `view` or `edit` parameter borrows it, and clone()
 // makes a new container of clones of the elements, when they are Cloneable
 // (docs/language/06-traits.md); a container of elements that are not
 // Cloneable is not Cloneable either.  Every index and size is an
@@ -42,12 +42,12 @@
 // of range, panics.
 //
 // A LinkedList links node objects: each owns the next, and the next one's
-// `prev` and the list's tail reach it by `weak mutable` references.  The nodes
-// are `shared mutable`, so a node reached through a `weak mutable` link is changed
-// through it (a `weak` reference only reads its object), and each end is
+// `prev` and the list's tail reach it by `weak` references.  The nodes
+// are `shared`, so a node reached through a `weak` link is changed
+// through it (a `weak view` reference only reads its object), and each end is
 // O(1).  Its elements are still the list's alone, held in its private
 // nodes.  The hash table chains its entries the same way, each bucket's
-// chain from the bucket, a `shared mutable` reference to its first entry.
+// chain from the bucket, a `shared` reference to its first entry.
 //
 // Names starting with `_` are private (docs/language/15-modules.md,
 // "Private to the module"): `_Table`, `_Heap`, `_panic`, `_fail`,
@@ -60,7 +60,7 @@ import ::memory as mem;
 
 native fn _panic(message: view Str) = "Paykan_panic_message";
 // The value of `slot`, which is left empty: for a node about to die.
-native fn _moveOut<T>(slot: inout T) -> T = "Paykan_mem_move_out";
+native fn _moveOut<T>(slot: edit T) -> T = "Paykan_mem_move_out";
 // _panic for where a value is due: it never returns one.
 native fn _fail<T>(message: view Str) -> T = "Paykan_panic_value";
 // _panic for where a `view` is due: it never returns one.
@@ -275,22 +275,22 @@ fn listToString<T is Showable>(xs: view List<T>) -> Str {
 
 // A node: its element, which moves out when the node is taken (and the
 // node, out of the list, is dropped), the node after it and the node
-// before it.  The nodes are `shared mutable`: the one before a node owns it,
+// before it.  The nodes are `shared`: the one before a node owns it,
 // and the next node's `prev` (and, for the last node, the list's
-// `__tail`) reaches it by a `weak mutable` reference, so the chain holds no
+// `__tail`) reaches it by a `weak` reference, so the chain holds no
 // cycle and a node is changed from either side.
 final class _Node<T> {
   value: T;
-  next: shared mutable _Node<T>?;
-  prev: weak mutable _Node<T>?;
+  next: shared _Node<T>?;
+  prev: weak _Node<T>?;
 }
 
 // A doubly linked list: both ends are O(1) to reach, add to and remove
 // from.  `__head` owns the first node and each node the next; `__tail`
-// reaches the last one by a `weak mutable` reference.
+// reaches the last one by a `weak` reference.
 final class LinkedList<T> {
-  __head: shared mutable _Node<T>?;
-  __tail: weak mutable _Node<T>?;
+  __head: shared _Node<T>?;
+  __tail: weak _Node<T>?;
   __len: unsigned;
 }
 
@@ -310,9 +310,9 @@ impl LinkedList<T> {
 
   // Add `v`, which moves in, before the first element.
   fn pushFront(v: T) {
-    let n: shared mutable = _Node<T>(move v, self.__head, None);
+    let n: shared = _Node<T>(move v, self.__head, None);
     match self.__head {
-      h: shared mutable _Node<T> { h.prev = n; }
+      h: shared _Node<T> { h.prev = n; }
       None { self.__tail = n; }
     }
     self.__head = n;
@@ -322,8 +322,8 @@ impl LinkedList<T> {
   // Add `v`, which moves in, after the last element.
   fn pushBack(v: T) {
     match self.__tail {
-      t: shared mutable _Node<T> {
-        let n: shared mutable = _Node<T>(move v, None, t);
+      t: shared _Node<T> {
+        let n: shared = _Node<T>(move v, None, t);
         t.next = n;
         self.__tail = n;
         self.__len = self.__len + 1;
@@ -335,7 +335,7 @@ impl LinkedList<T> {
   // Remove the first element and return it: it moves out.
   fn popFront() -> T {
     match self.__head {
-      h: shared mutable _Node<T> { return self.__take(h); }
+      h: shared _Node<T> { return self.__take(h); }
       None { return _fail<T>("popFront on an empty LinkedList"); }
     }
   }
@@ -343,7 +343,7 @@ impl LinkedList<T> {
   // Remove the last element and return it: it moves out.
   fn popBack() -> T {
     match self.__tail {
-      t: shared mutable _Node<T> { return self.__take(t); }
+      t: shared _Node<T> { return self.__take(t); }
       None { return _fail<T>("popBack on an empty LinkedList"); }
     }
   }
@@ -351,7 +351,7 @@ impl LinkedList<T> {
   // The first element.
   view fn front() -> view T {
     match self.__head {
-      n: shared mutable _Node<T> {
+      n: shared _Node<T> {
         return n.value;
       }
       None { }
@@ -363,7 +363,7 @@ impl LinkedList<T> {
   // The last element.
   view fn back() -> view T {
     match self.__tail {
-      n: shared mutable _Node<T> {
+      n: shared _Node<T> {
         return n.value;
       }
       None { }
@@ -382,13 +382,13 @@ impl LinkedList<T> {
 
   // Take node `n` out of the chain and return its element, which moves
   // out.
-  fn __take(n: shared mutable _Node<T>) -> T {
+  fn __take(n: shared _Node<T>) -> T {
     match n.prev {
-      p: shared mutable _Node<T> { p.next = n.next; }
+      p: shared _Node<T> { p.next = n.next; }
       None { self.__head = n.next; }
     }
     match n.next {
-      x: shared mutable _Node<T> { x.prev = n.prev; }
+      x: shared _Node<T> { x.prev = n.prev; }
       None { self.__tail = n.prev; }
     }
     n.next = None;
@@ -401,10 +401,10 @@ impl LinkedList<T> {
 impl LinkedList<T is Equatable> {
   // True when some element == v.
   view fn contains(v: view T) -> bool {
-    cur: weak mutable = self.__head; // the cursor: no reference copied out of self
+    cur: weak = self.__head; // the cursor: no reference copied out of self
     while True {
       match cur {
-        n: shared mutable _Node<T> {
+        n: shared _Node<T> {
           if n.value == v {
             return True;
           }
@@ -425,7 +425,7 @@ impl LinkedList<T is Equatable> {
     cur = self.__head;
     while True {
       match cur {
-        node: shared mutable _Node<T> {
+        node: shared _Node<T> {
           if node.value == v {
             if self.__len != n {
               return False;
@@ -462,10 +462,10 @@ impl LinkedList<T is Cloneable> {
   // Clones of the elements from first to last, in a new list.
   view fn toList() -> List<T> {
     out = List<T>();
-    cur: weak mutable = self.__head; // the cursor: no reference copied out of self
+    cur: weak = self.__head; // the cursor: no reference copied out of self
     while True {
       match cur {
-        n: shared mutable _Node<T> {
+        n: shared _Node<T> {
           out.push(n.value.clone());
           cur = n.next;
         }
@@ -481,10 +481,10 @@ impl LinkedList<T is Cloneable> {
 impl Cloneable for LinkedList<T is Cloneable> {
   view fn clone() -> LinkedList<T> {
     let out = LinkedList<T>();
-    cur: weak mutable = self.__head; // the cursor: no reference copied out of self
+    cur: weak = self.__head; // the cursor: no reference copied out of self
     while True {
       match cur {
-        n: shared mutable _Node<T> {
+        n: shared _Node<T> {
           out.pushBack(n.value.clone());
           cur = n.next;
         }
@@ -597,26 +597,26 @@ impl Queue<T is Cloneable> {
 
 // -- HashMap and HashSet --------------------------------------------------------
 
-// One key and its value, in its bucket's chain.  The entries are `shared
-// mutable`: the entry before one (or its bucket) owns it, and a lookup reaches
+// One key and its value, in its bucket's chain.  The entries are
+// `shared`: the entry before one (or its bucket) owns it, and a lookup reaches
 // it through a copy of that link, which changes it.
 final class _Entry<K, V> {
   key: K;
   value: V;
   hash: int;
-  next: shared mutable _Entry<K, V>?;
+  next: shared _Entry<K, V>?;
 }
 
 // The table of a HashMap or a HashSet: its buckets, each the first entry of
 // its chain or None, and its number of keys.
 final class _Table<K is Hashable, V> {
-  __buckets: mem::Buffer<shared mutable _Entry<K, V>?>;
+  __buckets: mem::Buffer<shared _Entry<K, V>?>;
   __size: unsigned;
 }
 
 impl _Table<K, V> {
   fn __init__() {
-    self.__buckets = _buffer<shared mutable _Entry<K, V>?>(8);
+    self.__buckets = _buffer<shared _Entry<K, V>?>(8);
     self.__size = 0;
   }
 
@@ -641,8 +641,7 @@ impl _Table<K, V> {
       self.__rehash(self.__buckets.len() * 2);
     }
     let b = _bucket(h, self.__buckets.len());
-    let e: shared mutable =
-        _Entry<K, V>(move k, move v, h, self.__buckets.get(b));
+    let e: shared = _Entry<K, V>(move k, move v, h, self.__buckets.get(b));
     _check(self.__buckets.set(b, e));
     self.__size = self.__size + 1;
     return True;
@@ -672,7 +671,7 @@ impl _Table<K, V> {
   // True when `k` is a key.
   view fn containsKey(k: view K) -> bool {
     let h = k.hash();
-    cur: weak mutable = self.__buckets.at(_bucket(h, self.__buckets.len()));
+    cur: weak = self.__buckets.at(_bucket(h, self.__buckets.len()));
     while True {
       match cur {
         e: view _Entry<K, V> {
@@ -691,14 +690,14 @@ impl _Table<K, V> {
   fn remove(k: view K) -> bool {
     let h = k.hash();
     let b = _bucket(h, self.__buckets.len());
-    prev: shared mutable _Entry<K, V>? = None; // the entry linking to `cur`
+    prev: shared _Entry<K, V>? = None; // the entry linking to `cur`
     cur = self.__buckets.get(b);
     while True {
       match cur {
-        e: shared mutable _Entry<K, V> {
+        e: shared _Entry<K, V> {
           if e.hash == h and e.key == k {
             match prev {
-              p: shared mutable _Entry<K, V> { p.next = e.next; }
+              p: shared _Entry<K, V> { p.next = e.next; }
               None { _check(self.__buckets.set(b, e.next)); }
             }
             e.next = None;
@@ -718,15 +717,15 @@ impl _Table<K, V> {
   // old buckets hold, which run as they go, find an empty table.
   fn clear() {
     self.__size = 0;
-    self.__buckets = _buffer<shared mutable _Entry<K, V>?>(8);
+    self.__buckets = _buffer<shared _Entry<K, V>?>(8);
   }
 
   // The entry of key `k`, whose hash is `h`, or None.
-  view fn __find(k: view K, h: int) -> shared mutable _Entry<K, V>? {
+  view fn __find(k: view K, h: int) -> shared _Entry<K, V>? {
     cur = self.__buckets.get(_bucket(h, self.__buckets.len()));
     while True {
       match cur {
-        e: shared mutable _Entry<K, V> {
+        e: shared _Entry<K, V> {
           if e.hash == h and e.key == k {
             return e;
           }
@@ -744,7 +743,7 @@ impl _Table<K, V> {
       return e.value;
     }
     match e.next {
-      n: shared mutable _Entry<K, V> { return self.__valueIn(n, k, h); }
+      n: shared _Entry<K, V> { return self.__valueIn(n, k, h); }
       None {
         _panic("HashMap.at of a key it does not have");
         return _unreachableView<V>(self);
@@ -759,7 +758,7 @@ impl _Table<K, V> {
       return e.value;
     }
     match e.next {
-      n: shared mutable _Entry<K, V> {
+      n: shared _Entry<K, V> {
         return self.__valueOr(n, k, h, otherwise);
       }
       None { return otherwise; }
@@ -768,14 +767,14 @@ impl _Table<K, V> {
 
   // Chain every entry into `n` new buckets; no key or value moves.
   fn __rehash(n: unsigned) {
-    fresh = _buffer<shared mutable _Entry<K, V>?>(n);
+    fresh = _buffer<shared _Entry<K, V>?>(n);
     i: unsigned = 0;
     while i < self.__buckets.len() {
       cur = self.__buckets.get(i);
       done = False;
       while not done {
         match cur {
-          e: shared mutable _Entry<K, V> {
+          e: shared _Entry<K, V> {
             let next = e.next;
             let b = _bucket(e.hash, n);
             e.next = fresh.get(b);
@@ -797,7 +796,7 @@ impl _Table<K is Cloneable, V> {
     out = List<K>();
     i: unsigned = 0;
     while i < self.__buckets.len() {
-      cur: weak mutable = self.__buckets.at(i);
+      cur: weak = self.__buckets.at(i);
       done = False;
       while not done {
         match cur {
@@ -836,7 +835,7 @@ impl _Table<K, V is Cloneable> {
     out = List<V>();
     i: unsigned = 0;
     while i < self.__buckets.len() {
-      cur: weak mutable = self.__buckets.at(i);
+      cur: weak = self.__buckets.at(i);
       done = False;
       while not done {
         match cur {
@@ -860,7 +859,7 @@ impl Cloneable for _Table<K is Cloneable, V is Cloneable> {
     let out = _Table<K, V>();
     i: unsigned = 0;
     while i < self.__buckets.len() {
-      cur: weak mutable = self.__buckets.at(i);
+      cur: weak = self.__buckets.at(i);
       done = False;
       while not done {
         match cur {

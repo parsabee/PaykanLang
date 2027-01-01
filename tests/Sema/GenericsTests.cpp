@@ -242,8 +242,8 @@ TEST(Generics, AnOptionalOfAnOptionalArgumentIsRefused) {
     impl Animal { fn __init__(n: int) { self.n = n; } }
     class Dog extn Animal;
     impl Dog { fn __init__(n: int) { __super__(n); } }
-    fn swapIn<T>(a: inout Animal, d: T) {
-      match a { v: inout T { v = move d; } _ { } }
+    fn swapIn<T>(a: edit Animal, d: T) {
+      match a { v: edit T { v = move d; } _ { } }
     }
     fn plain<T>(x: T) -> int {
       match x { v: T { return 1; } }
@@ -2349,15 +2349,15 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
       "a 'lock' block, which a template's code does not write";
   const std::vector<Case> cases = {
       {"Conv<[A]>", "type argument 1 of trait 'Conv' has type '[A]': a slice "
-                    "can only be a 'view' or 'inout' parameter, and an array "
+                    "can only be a 'view' or 'edit' parameter, and an array "
                     "has a length ('[A; 3]')"},
       {"Conv<[Other<A>]>",
        "type argument 1 of trait 'Conv' has type '[Other<A>]': a slice can "
-       "only be a 'view' or 'inout' parameter, and an array has a length "
+       "only be a 'view' or 'edit' parameter, and an array has a length "
        "('[Other<A>; 3]')"},
       {"Conv<([A], int)>",
        "type argument 1 of trait 'Conv' element 0 has type '[A]': a slice can "
-       "only be a 'view' or 'inout' parameter, and an array has a length "
+       "only be a 'view' or 'edit' parameter, and an array has a length "
        "('[A; 3]')"},
       {"Conv<atomic (A, int)>",
        "'atomic' qualifies a reference; '(A, int)' is a value: box it "
@@ -2366,21 +2366,21 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
       {"Conv<(view shared Other<A>) -> int>",
        "type argument 1 of trait 'Conv' parameter 1 is 'view shared': a "
        "borrow carries no qualifier; a 'view' takes every form of the object "
-       "(read-only through it) and an 'inout' a unique or a 'shared "
-       "mutable' one; write it without 'shared'"},
+       "(read-only through it) and an 'edit' a unique or a 'shared' one; "
+       "write it without 'shared'"},
       // So is one written on a borrow of a parameter, whatever the argument
       // is: a borrow is written with none (#433).  (Base took one the
       // argument also has for the argument's.)
       {"Conv<(view shared A) -> int>",
        "type argument 1 of trait 'Conv' parameter 1 is 'view shared': a "
        "borrow carries no qualifier; a 'view' takes every form of the object "
-       "(read-only through it) and an 'inout' a unique or a 'shared "
-       "mutable' one; write it without 'shared'"},
-      {"Conv<(inout atomic A?) -> int>",
-       "type argument 1 of trait 'Conv' parameter 1 is 'inout atomic': a "
+       "(read-only through it) and an 'edit' a unique or a 'shared' one; "
+       "write it without 'shared'"},
+      {"Conv<(edit atomic A?) -> int>",
+       "type argument 1 of trait 'Conv' parameter 1 is 'edit atomic': a "
        "borrow carries no qualifier; a 'view' takes every form of the object "
-       "(read-only through it) and an 'inout' a unique or a 'shared "
-       "mutable' one; write it without 'atomic'"},
+       "(read-only through it) and an 'edit' a unique or a 'shared' "
+       "one; write it without 'atomic'"},
       // A tuple, or an instance of a generic struct or enum, is a value
       // whatever its arguments are: it takes no qualifier.
       {"Conv<shared (A, int)>",
@@ -2411,7 +2411,7 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
       {"Conv<HPair<A, Other<Node>>>", nodeCopy},
       {"Conv<(A, [Node])>",
        "type argument 1 of trait 'Conv' element 1 has type '[Node]': a slice "
-       "can only be a 'view' or 'inout' parameter, and an array has a length "
+       "can only be a 'view' or 'edit' parameter, and an array has a length "
        "('[Node; 3]')"},
       {"Conv<(A, shared int)>",
        "'shared' qualifies a reference; 'int' is a value"},
@@ -2477,7 +2477,7 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
 
 // A bound that names a parameter is not wrong where an argument makes it
 // right, however a form there reads for another: `atomic A` for an `int`,
-// `shared A` for an object, `[A]` as a borrow's slice, a fixed-size array
+// `shared view A` for an object, `[A]` as a borrow's slice, a fixed-size array
 // (as a function value's result, a tuple's element, a type argument), a
 // qualifier a part takes,
 // `Copyable` of a shared object or of a struct's instance, and an
@@ -2493,11 +2493,11 @@ TEST(Generics, ABoundAnArgumentMakesRightIsAccepted) {
                             "Conv<shared A>",
                             "Conv<shared A?>",
                             "Conv<(view [A]) -> int>",
-                            "Conv<(inout [A]) -> int>",
+                            "Conv<(edit [A]) -> int>",
                             "Conv<(A) -> [A; 4]>",
                             "Conv<shared Other<A>>",
                             "Conv<(shared Other<A>, int)>",
-                            "Conv<(A) -> shared mutable Other<A>>",
+                            "Conv<(A) -> shared Other<A>>",
                             "Conv<atomic Other<A>>",
                             "Conv<Other<A>>",
                             "Conv<(view Other<A>) -> int>",
@@ -3220,7 +3220,7 @@ impl Wrap<T is Sendable> {
 class Pair<T> { a: T; k: Key; }
 class Holder { w: Wrap<Pair<int>>?; }
 class Node { v: int; }
-class Key { n: shared Node; }
+class Key { n: shared view Node; }
 fn main() -> int { return 0; }
 )"}) {
     auto ok = semaCheck(src);
@@ -3263,8 +3263,8 @@ impl Box<T is Sendable> {
 class Holder { b: Box<Plain>?; }
 class Plain { n: int; }
 class Node { v: int; }
-class Tree { kid: Box<Tree>?; tag: shared Node; }
-struct Key { n: shared Node; }
+class Tree { kid: Box<Tree>?; tag: shared view Node; }
+struct Key { n: shared view Node; }
 class Late { k: Box<Key>?; }
 fn main() -> int {
   let b = Box<Plain>(Plain(1));
@@ -3612,7 +3612,7 @@ fn main() -> int {
 TEST(Generics, AMissingMethodOfSeveralBoundedBlocks) {
   auto r = semaCheck(R"(trait Named { view fn name() -> Str; }
 class Node { key: int; }
-class Job { n: shared Node; }
+class Job { n: shared view Node; }
 class List<T> { v: T; }
 impl List<T is Copyable> { view fn get() -> int { return 1; } }
 impl List<T is Sendable> { view fn get() -> int { return 2; } }
@@ -4725,7 +4725,7 @@ TEST(Generics, AUseMakesEachTypeArgumentOfItsBoundsOnce) {
 // annotation is resolved later and its first failing part ends it.  (Each
 // check reported it: the same diagnostic twice, which the double-report
 // guard aborts on; in Base already where the bound is accepted where it is
-// written, `Conv<shared A>`, and for an `impl` block's trait.)
+// written, `Conv<shared view A>`, and for an `impl` block's trait.)
 TEST(Generics, AnAnnotationThatNamesAFailingInstanceTwiceIsOneError) {
   struct Bound {
     const char *Text;

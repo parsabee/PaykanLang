@@ -4,7 +4,7 @@ A program can run work on more than one thread. Calling an `async fn` starts a *
 which runs on a pool of worker threads while the caller goes on, and `parallel for` runs the
 iterations of a loop on that pool. What keeps this safe is that every reference says how its
 object is held and whether it is written: by one owner, which writes through it (the bare
-type, the default), by aliases on one thread (`shared`, `shared mutable`), or by handles that any
+type, the default), by aliases on one thread (`shared view`, `shared`), or by handles that any
 thread may use (`mutex` and `atomic`). A reference reaches another
 thread only by `move` or as a handle, and the compiler checks every crossing, so two threads
 never count or change one object at once. This chapter shows the qualifiers, `move`, tasks,
@@ -20,11 +20,11 @@ each word of it buys one thing at a cost. The bare type, written with no qualifi
 cheapest: `T` is a **unique** reference, its object has one owner, the variable, field or
 element that holds it, and that owner writes through it, assigning the fields and calling
 any method; no other name of the object sees the write, so the writes cost nothing.
-`shared T` is a reference that may be copied freely, so several variables alias one object
-on one thread, and none of them writes it; `shared mutable T` is the aliased form with the
-writes, which is the word `shared` buys back. The
+`shared view T` is a reference that may be copied freely, so several variables alias one object
+on one thread, and none of them writes it; `shared T` is the aliased form with the
+writes. The
 qualifier is part of the type of a variable, a parameter, a field or a result, and a part
-of a type takes one too, as `List<shared Node>` ([Qualifiers in a
+of a type takes one too, as `List<shared view Node>` ([Qualifiers in a
 type](#qualifiers-in-a-type)):
 
 ```pkn
@@ -41,12 +41,12 @@ fn describe(n: view Node) -> Str {
 
 fn main() -> int {
   let a = Node(1, "a");                      // the bare type: unique, written through its owner
-  let c: shared Node = move a;               // shared: aliases on this thread, none writing
+  let c: shared view Node = move a;               // shared: aliases on this thread, none writing
   let d = c;                                 // d is shared too
   let m = Node(2, "m");
   m.name = "s";                              // the one owner writes it
-  let s: shared mutable Node = move m;       // shared mutable: aliases that write
-  let t = s;                                 // t is shared mutable too
+  let s: shared Node = move m;       // shared: aliases that write
+  let t = s;                                 // t is shared too
   t.id = 22;
   io::println(describe(c) + ", " + describe(d) + ", " + describe(s));
   return 0;
@@ -60,14 +60,14 @@ a #1, a #1, s #22
 ```
 
 A unique reference converts into every other form, since nothing else holds its object:
-`move a`, or a new object (`Node(2, "m")`, unique until it is stored), into a `shared`,
-`shared mutable`, `atomic` or `mutex` slot. A reference read from a place is moved into an
+`move a`, or a new object (`Node(2, "m")`, unique until it is stored), into a `shared view`,
+`shared`, `atomic` or `mutex` slot. A reference read from a place is moved into an
 owning slot whatever the slot's form, which is [the copy
 rule](16-memory.md#ownership-transfers); and a
 `mutex` cell is reached in a `lock` block, while the name it was read from reaches the
 object outside one, so a reference becomes a cell only by `move`. A `shared` reference
 stays what it is, since other aliases hold the object under the form it was given:
-`shared T` and `shared mutable T` never convert into each other, and nothing converts back
+`shared view T` and `shared T` never convert into each other, and nothing converts back
 to unique:
 
 ```pkn
@@ -76,12 +76,12 @@ class Node {
 }
 
 fn main() -> int {
-  let s: shared Node = Node(1);
+  let s: shared view Node = Node(1);
   let u: Node = s;
   let a = Node(2);
   let m: Node = a;
-  let w: shared mutable Node = Node(3);
-  let r: shared Node = w;
+  let w: shared Node = Node(3);
+  let r: shared view Node = w;
   let b = Node(4);
   let c: mutex Node = b;
   return 0;
@@ -91,28 +91,28 @@ fn main() -> int {
 Error:
 
 ```
-cannot store a 'shared Node' in variable 'u', a unique reference: a 'shared' reference is stored only as 'shared'
+cannot store a 'shared view Node' in variable 'u', a unique reference: a 'shared view' reference is stored only as 'shared view'
 cannot copy 'a' (a unique 'Node'); write 'move a' to transfer it, or declare it 'shared Node'
-cannot store a 'shared mutable Node' in variable 'r', a 'shared' reference: a 'shared mutable' reference is stored only as 'shared mutable'
+cannot store a 'shared Node' in variable 'r', a 'shared view' reference: a 'shared' reference is stored only as 'shared'
 cannot store a 'Node' in variable 'c', a 'mutex' cell: a reference becomes a 'mutex' only by 'move'
 ```
 
-A qualifier can stand alone where the type is inferred: `let s: shared = Node(2, "s");`,
-`n: shared mutable = Node(3, "n");`. `let` and the qualifiers are different things: `let`
+A qualifier can stand alone where the type is inferred: `let s: shared view = Node(2, "s");`,
+`n: shared = Node(3, "n");`. `let` and the qualifiers are different things: `let`
 fixes the storage the variable names, a qualifier describes the object. A
-`let s: shared mutable Node` can still have `s.id = 5`, and an `n: Node` that is not `let`
+`let s: shared Node` can still have `s.id = 5`, and an `n: Node` that is not `let`
 can be assigned another object, which leaves both objects as they were; a
 `let n = Node(1)` is never reassigned, and the object it names is still written through it.
 
 ### Borrows take no qualifier
 
-A `view` or `inout` parameter borrows the caller's object for the call
-([Parameter modes](03-functions.md#parameter-modes-view-and-inout)), and it is written
+A `view` or `edit` parameter borrows the caller's object for the call
+([Parameter modes](03-functions.md#parameter-modes-view-and-edit)), and it is written
 without a qualifier. A `view T` takes every form of the object, since it only reads it; an
-`inout T` takes one that is written through its owner, a unique or a `shared mutable` one, and
+`edit T` takes one that is written through its owner, a unique or a `shared` one, and
 writes it; a plain `T` takes ownership, so its argument is a new object or a `move`. Neither
-borrow retains or releases the object. A borrow carries no qualifier at all: an `inout`
-parameter, an `inout` local and an `inout` match binding write what they name by their mode,
+borrow retains or releases the object. A borrow carries no qualifier at all: an `edit`
+parameter, an `edit` local and an `edit` match binding write what they name by their mode,
 and a `view` reads.
 
 ```pkn
@@ -124,12 +124,12 @@ class Node {
 }
 
 fn show(n: view Node) -> Str { return n.name + " #" + Str(n.id); }   // every form
-fn mark(n: inout Node) { n.name = n.name + "!"; }                   // a mutable or shared mutable one
+fn mark(n: edit Node) { n.name = n.name + "!"; }                   // a unique or shared one
 fn keep(n: Node) -> int { return n.id; }                            // takes ownership
 
 fn main() -> int {
   let c = Node(1, "c");
-  s: shared mutable Node = Node(2, "s");
+  s: shared Node = Node(2, "s");
   mark(s);
   io::println(show(c) + ", " + show(s) + ", " + Str(keep(Node(3, "t"))));
   u = Node(4, "u");
@@ -146,24 +146,24 @@ c #1, s! #2, 3
 u! #4 4
 ```
 
-`view shared Node`, `inout shared Node` and the like are errors: `parameter 'n' is 'inout
+`view shared view Node`, `edit shared view Node` and the like are errors: `parameter 'n' is 'edit
 shared': a borrow carries no qualifier; a 'view' takes every form of the object (read-only
-through it) and an 'inout' a unique or a 'shared mutable' one; write it without 'shared'`. An
-immutable reference is not passed to an `inout` parameter: `mark(c)` with `c` a
-`shared Node` is `'c' is immutable (a 'shared Node'; write 'shared mutable Node' to change
-it); it cannot be passed to 'inout' parameter 'n'`
+through it) and an 'edit' a unique or a 'shared' one; write it without 'shared view'`. An
+immutable reference is not passed to an `edit` parameter: `mark(c)` with `c` a
+`shared view Node` is `'c' is immutable (a 'shared view Node'; write 'shared Node' to change
+it); it cannot be passed to 'edit' parameter 'n'`
 ([below](#writing-through-a-reference)), and a `let` variable is still `'c' is declared with
-'let' and cannot be passed to 'inout' parameter 'n'`.
+'let' and cannot be passed to 'edit' parameter 'n'`.
 
 ## Writing through a reference
 
 A unique reference is written through: its fields are assigned, any method is called on it,
-and it is passed to an `inout` parameter, since its object has one owner and no other name
+and it is passed to an `edit` parameter, since its object has one owner and no other name
 of the object sees the write. What it holds through a unique field is written the same way:
-a unique field follows its root. `shared T` is the form that gives up the writes, in
-exchange for the copies: through a `shared` reference no field is assigned and only
+a unique field follows its root. `shared view T` is the form that gives up the writes, in
+exchange for the copies: through a `shared view` reference no field is assigned and only
 `view fn`s are called, since the object's other aliases hold it as read-only too, and
-`shared mutable T` buys the writes back. `self` is written in every method but a `view fn`
+`shared T` buys the writes back. `self` is written in every method but a `view fn`
 (`__init__` builds it), so a method that writes needs no spelling of its own; what the call
 needs is a receiver that is written through.
 
@@ -183,7 +183,7 @@ class Config {
 }
 
 fn main() -> int {
-  let base: shared Config = Config("demo", Limits(0, 100));   // shared: read-only
+  let base: shared view Config = Config("demo", Limits(0, 100));   // shared: read-only
   let cfg = Config("x", Limits(0, 1));
   cfg.rename(base.name.clone());                  // written through its one owner
   cfg.limits.hi = base.limits.hi;                 // and so is its unique field
@@ -210,15 +210,15 @@ class Config {
   fn rename(n: Str) { self.name = move n; }
 }
 
-fn grow(l: inout Limits) { l.hi += 1; }
+fn grow(l: edit Limits) { l.hi += 1; }
 
 fn main() -> int {
-  let cfg: shared Config = Config("demo", Limits(0, 100));
+  let cfg: shared view Config = Config("demo", Limits(0, 100));
   cfg.name = "x";
   cfg.rename("y");
   grow(cfg.limits);
   cfg.limits.hi = 5;
-  let s: shared Str = "a";
+  let s: shared view Str = "a";
   s.concat("b");
   return 0;
 }
@@ -227,27 +227,27 @@ fn main() -> int {
 Error:
 
 ```
-'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); cannot assign to its field 'name'
-'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); 'rename' is not a 'view fn'
-'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); it cannot be passed to 'inout' parameter 'l'
-'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); cannot assign to 'cfg.limits.hi'
-'s' is immutable (a 'shared Str'; write 'shared mutable Str' to change it); 'concat' is not a 'view fn'
+'cfg' is immutable (a 'shared view Config'; write 'shared Config' to change it); cannot assign to its field 'name'
+'cfg' is immutable (a 'shared view Config'; write 'shared Config' to change it); 'rename' is not a 'view fn'
+'cfg' is immutable (a 'shared view Config'; write 'shared Config' to change it); it cannot be passed to 'edit' parameter 'l'
+'cfg' is immutable (a 'shared view Config'; write 'shared Config' to change it); cannot assign to 'cfg.limits.hi'
+'s' is immutable (a 'shared view Str'; write 'shared Str' to change it); 'concat' is not a 'view fn'
 ```
 
 `Str` is an object like any other: `concat` writes the string it is called on, so it needs a
 string that is written through, while `s + "b"` makes a new string and reads `s` only. A
-`shared mutable` field is the object's own form and keeps its writes through any root, and a
-`shared` field is never written through its object: `field 'cache' is immutable (a 'shared
-Cache'; write 'shared mutable Cache' to change it); cannot assign to its field 'hits'`. A
+`shared` field is the object's own form and keeps its writes through any root, and a
+`shared view` field is never written through its object: `field 'cache' is immutable (a 'shared
+Cache'; write 'shared Cache' to change it); cannot assign to its field 'hits'`. A
 unique field carries no word of its own, since it follows its root. A `match` binding is in
 its subject's form, and a qualifier written on its arm must be that form
 ([A qualified subject](08-match.md#a-qualified-subject)):
 - On a variable or a field, an arm binding a move-only part says how it binds: `view` or
-  `inout` borrows it, and under a `shared` subject `shared` (or `shared mutable`) copies
+  `edit` borrows it, and under a `shared` or `shared view` subject its form copies
   the reference.
 - `match move x` binds owned parts in the subject's form, which write under a unique or
-  `shared mutable` subject and read under a `shared` one.
-- An `inout` binding on a unique or `shared mutable` place writes what it names in place.
+  `shared` subject and read under a `shared view` one.
+- An `edit` binding on a unique or `shared` place writes what it names in place.
 
 ## Values take no qualifier: `mem::Box`
 
@@ -257,7 +257,7 @@ assignment when its parts are Copyable, and moved when one is move-only
 there is no object for a qualifier to describe, and `shared Point` is an error; `let` alone
 decides whether a value's storage is rewritten. What a value holds keeps its own
 qualifiers: a struct with a
-`shared Node` field, or a tuple or an array of `shared Node` elements ([Qualifiers in a
+`shared view Node` field, or a tuple or an array of `shared view Node` elements ([Qualifiers in a
 type](#qualifiers-in-a-type)), is copied, and the copies alias the node; an object it holds
 through a unique field or element is reached through the value, whose `let` fixes its own
 storage (no field or element of it is assigned), not the object's fields.
@@ -289,7 +289,7 @@ Error:
 To share or freeze the value itself, put it in a `mem::Box<T>`, an object holding one value
 ([`Box`](../stdlib/memory.md)): the box takes the qualifier. `b.get()` is the value's
 storage, read or assigned through it; it is not a `view fn`, so it needs a box that is
-written through, a unique or a `shared mutable` one. `b.value()` is a `view fn` that only
+written through, a unique or a `shared` one. `b.value()` is a `view fn` that only
 reads the value, and is the way into an immutable box:
 
 ```pkn
@@ -304,10 +304,10 @@ struct Point {
 fn main() -> int {
   let p = Point(1, 2);
   let q = p;                                           // a struct is a value: a copy
-  let b: shared mutable mem::Box<Point> = mem::Box(p); // the box is an object: shared, and written
+  let b: shared mem::Box<Point> = mem::Box(p); // the box is an object: shared, and written
   let alias = b;
   alias.get().x = 10;                              // get() is the value's storage
-  let ro: shared mem::Box<Point> = mem::Box(q);    // a shared box: read through value()
+  let ro: shared view mem::Box<Point> = mem::Box(q);    // a shared box: read through value()
   io::println(Str(b.get().x) + " " + Str(q.x) + " " + Str(ro.value().y));
   return 0;
 }
@@ -328,7 +328,7 @@ struct Point {
 }
 
 fn main() -> int {
-  let ro: shared mem::Box<Point> = mem::Box(Point(1, 2));
+  let ro: shared view mem::Box<Point> = mem::Box(Point(1, 2));
   ro.get().x = 3;
   return 0;
 }
@@ -337,17 +337,17 @@ fn main() -> int {
 Error:
 
 ```
-'ro' is immutable (a 'shared Box<Point>'; write 'shared mutable Box<Point>' to change it); 'get' is not a 'view fn'
+'ro' is immutable (a 'shared view Box<Point>'; write 'shared Box<Point>' to change it); 'get' is not a 'view fn'
 ```
 
 ### Qualifiers in a type
 
-A part of a type takes a qualifier too (#368): a type argument (`List<shared Node>`), a
-tuple's element (`(Str, shared Node)`), an array's elements (`[shared Node; 4]`) and a
-function type's parameter or result (`(shared Node) -> shared mutable Node`). The qualifier is
-part of the type, so `List<shared Node>` is an instance of its own beside `List<Node>`, a
-tuple of `shared` references is Copyable, and `(Node) -> int` is not `(shared Node) -> int`.
-`shared` and `shared mutable` bind to the primary type: `[shared Node; 4]` is four shared
+A part of a type takes a qualifier too (#368): a type argument (`List<shared view Node>`), a
+tuple's element (`(Str, shared view Node)`), an array's elements (`[shared view Node; 4]`) and a
+function type's parameter or result (`(shared view Node) -> shared Node`). The qualifier is
+part of the type, so `List<shared view Node>` is an instance of its own beside `List<Node>`, a
+tuple of `shared` references is Copyable, and `(Node) -> int` is not `(shared view Node) -> int`.
+`shared view` and `shared` bind to the primary type: `[shared view Node; 4]` is four shared
 references.
 
 ```pkn
@@ -359,13 +359,13 @@ class Node { id: int; }
 fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 
 fn main() -> int {
-  let s: shared mutable Node = Node(1);
-  let pair = ("a", s);                    // a (Str, shared mutable Node)
-  let ends: [shared mutable Node; 2] = [s, Node(2)];
-  l = cl::List<shared mutable Node>();
+  let s: shared Node = Node(1);
+  let pair = ("a", s);                    // a (Str, shared Node)
+  let ends: [shared Node; 2] = [s, Node(2)];
+  l = cl::List<shared Node>();
   l.push(s);
   l.get(0).id = 5;                        // the list's element is `s`
-  let both = twice(s);                    // twice<shared mutable Node>
+  let both = twice(s);                    // twice<shared Node>
   let copy = ends;                        // two elements, the same nodes
   io::println(Str(pair.1.id + copy[0].id + both.1.id) + " " + Str(copy[1].id));
   return 0;
@@ -382,36 +382,36 @@ Output:
   reached in a `lock` block, which a template's code does not write. A tuple's element takes
   every form a variable takes: `(mutex Node, int)` holds a cell, reached in `lock t.0 as x:
   view { }`, and `(m, 1)` with `m: mutex Node` is one. An array's element takes the bare
-  type, `shared` or `shared mutable`; a frozen object or a cell as an array's element is not
+  type, `shared view` or `shared`; a frozen object or a cell as an array's element is not
   in this version (a tuple's element or a struct's field holds one). A function type's
   parameter or result takes every form a function's does, and the type is what a caller
   sees: `read` with `fn read(n: mutex Node) -> int` is a `(mutex Node) -> int`. A `view` or
-  `inout` parameter takes none, as a function's does.
+  `edit` parameter takes none, as a function's does.
 - **Values** of the same type but for their parts' forms are distinct types: a tuple's or an
   array's unique elements convert into `shared` ones only out of a fresh value (a literal, a
   result by value, `move t`), never under a borrow or from a place, and nothing converts
   back; they still compare (`(1, s) == (1, Node(1))`).
 - **A qualifier written on `T`** in a template joins T's own, as `T?` joins T's None: `T`
-  with T = `shared mutable Node` is `shared mutable Node`, and `T?` with T = `shared Node` is
-  `shared Node?`. A join that is no form is an error (`shared T` with T = `shared mutable
+  with T = `shared Node` is `shared Node`, and `T?` with T = `shared view Node` is
+  `shared view Node?`. A join that is no form is an error (`shared view T` with T = `shared
   Node`: a type takes one qualifier). A value argument stays the value.
-- **Inference** binds a by-value or `inout` `T` (or `T?`) parameter to a `shared`
-  argument's form: `twice(s)` above is `twice<shared mutable Node>`, a unique argument beside it
-  joins that form (`pick(s, Node(2))`), and `mem::replace(m, Node(4))` with `m: shared mutable
-  Node` gives back a `shared mutable Node`. A `view` parameter binds the plain type, but in a
+- **Inference** binds a by-value or `edit` `T` (or `T?`) parameter to a `shared`
+  argument's form: `twice(s)` above is `twice<shared Node>`, a unique argument beside it
+  joins that form (`pick(s, Node(2))`), and `mem::replace(m, Node(4))` with `m: shared
+  Node` gives back a `shared Node`. A `view` parameter binds the plain type, but in a
   template's code a type argument's form, which the template passes on as its `T`. Through a
   slice, a tuple or a function type, a part's form is the part's: `view [T]` against a
-  `[shared Node; 2]` binds `T` to `shared Node`. A tuple or an array literal's elements take
-  its slot's forms, or with none their own `shared` one: `("a", s)` is a `(Str, shared mutable
+  `[shared view Node; 2]` binds `T` to `shared view Node`. A tuple or an array literal's elements take
+  its slot's forms, or with none their own `shared` one: `("a", s)` is a `(Str, shared
   Node)`, and an array literal's elements agree on it. An inferred result is held as its
-  value is (`fn(n: shared Node) => n` gives a `shared Node`), and a constructor's type
-  arguments also come from the slot's type (`h: Box<shared Node> = Box(Node(1))`). A cell
+  value is (`fn(n: shared view Node) => n` gives a `shared view Node`), and a constructor's type
+  arguments also come from the slot's type (`h: Box<shared view Node> = Box(Node(1))`). A cell
   gives `T` as its written instance takes it: `atomic T` and `[atomic T; 2]` bind what the cell
   holds, `[atomic T; 2]` an array value's elements too, and a declared cell's slot gives an
   `atomic` result's (`s: atomic float = mkS()`). A cell a place names, given to a bare `T`,
   is its contents unless the slot or another argument makes `T` the cell's type
   ([Inference](13-generics.md#inference)).
-- **A borrow of a type argument's form** (`view T`, `inout T` with T = `shared Node`) reads as
+- **A borrow of a type argument's form** (`view T`, `edit T` with T = `shared view Node`) reads as
   that form, so the template's code may keep a copy of it or trade it for another
   (`mem::replace`). Under `T is Copyable` the copy is the reference itself: a `view fn`'s
   field returned, a `view T` stored or returned, and its clone are the same object
@@ -420,32 +420,32 @@ Output:
   result, `move u`), which becomes that form, frozen for `atomic`. A local borrow
   (`v: view T = n`) takes it as a parameter does. A `view` result of a type argument's
   shared form or cell lends exactly that form (`a 'view' result of a type argument's form is
-  held as 'shared mutable Node', but what it returns is held as 'Node'`). An `inout` result names
-  storage of exactly its own form, or for a plain `-> inout C` a unique or `shared mutable` slot, as an `inout`
-  parameter takes. `cl::HashSet<shared Key>.contains(b)` with `b:
-  shared mutable Key` is `cannot pass 'b' (a 'shared mutable Key') to parameter 'k' of 'contains', a
-  'view shared Key': a borrow of a type argument's form takes that form, which the callee may
+  held as 'shared Node', but what it returns is held as 'Node'`). An `edit` result names
+  storage of exactly its own form, or for a plain `-> edit C` a unique or `shared` slot, as an `edit`
+  parameter takes. `cl::HashSet<shared view Key>.contains(b)` with `b:
+  shared Key` is `cannot pass 'b' (a 'shared Key') to parameter 'k' of 'contains', a
+  'view shared view Key': a borrow of a type argument's form takes that form, which the callee may
   keep a copy of`.
 - **In a template's code, a reference whose Copyable form a type argument gave** (a `T` with
-  T = `shared Node`, an element of a `[T]`) is cloned and moved as its copy, the same object,
-  as a Copyable value is: `List<shared mutable Node>.get(i)` gives the element itself, and a
-  `LinkedList<shared Node>` moves its values out of its nodes, which keep them until they go.
-  A form written in the code, the template's own or the program's (`s: shared Node`, `item:
-  shared T`), is cloned by its class, into a new unique object
+  T = `shared view Node`, an element of a `[T]`) is cloned and moved as its copy, the same object,
+  as a Copyable value is: `List<shared Node>.get(i)` gives the element itself, and a
+  `LinkedList<shared view Node>` moves its values out of its nodes, which keep them until they go.
+  A form written in the code, the template's own or the program's (`s: shared view Node`, `item:
+  shared view T`), is cloned by its class, into a new unique object
   ([Cloneable](06-traits.md#cloneable)), and a `shared` field is not moved out of. A
   lambda's borrow takes no form (its function type has none), so in a template its `view T`
   is a view of the plain type.
 - **An override** takes and gives the forms its base does, its borrows' included: a call
   through the base hands its arguments and holds its result as the base declares them (`fn
-  make() -> shared mutable Node` cannot override `fn make() -> Node`, nor `view T` with T =
-  `shared mutable Node` a `view Node`). A plain `view` parameter takes what any `view`
-  parameter takes, and keeps no copy, so `view Node` overrides `view T` with T = `shared
-  Node` or `shared mutable Node`, but not with T = `mutex Node`, whose contents only a `lock`
+  make() -> shared Node` cannot override `fn make() -> Node`, nor `view T` with T =
+  `shared Node` a `view Node`). A plain `view` parameter takes what any `view`
+  parameter takes, and keeps no copy, so `view Node` overrides `view T` with T = `shared view
+  Node` or `shared Node`, but not with T = `mutex Node`, whose contents only a `lock`
   reaches. A method that meets a trait's requirement takes and gives its forms the same way.
-- **An element declared `shared`** is its object's own form through any root, as a `shared`
-  field is: an element of a `[shared Node; 2]` is read-only, one of a `[shared mutable Node; 2]` is
-  written through, and what a call gives held `shared` is read-only too. Changing what an
-  object's field holds, by an assignment or an `inout`, writes the object, whatever the
+- **An element declared `shared view`** is its object's own form through any root, as a `shared view`
+  field is: an element of a `[shared view Node; 2]` is read-only, one of a `[shared Node; 2]` is
+  written through, and what a call gives held `shared view` is read-only too. Changing what an
+  object's field holds, by an assignment or an `edit`, writes the object, whatever the
   field's own form.
 - A `shared` part never crosses to another task ([What crosses to a task: the send
   check](#what-crosses-to-a-task-the-send-check)).
@@ -454,8 +454,8 @@ Output:
 class Node { id: int; }
 
 fn main() -> int {
-  let s: shared Node = Node(1);
-  let xs: [shared Node; 2] = [s, s];
+  let s: shared view Node = Node(1);
+  let xs: [shared view Node; 2] = [s, s];
   xs[0].id = 2;
   let t: (int, Node) = (1, s);
   return 0;
@@ -465,8 +465,8 @@ fn main() -> int {
 Error:
 
 ```
-element 'xs[0]' is immutable (a 'shared Node'; write 'shared mutable Node' to change it); cannot assign to 'xs[0].id'
-cannot store a 'shared Node' in an element of the tuple, a unique reference: a 'shared' reference is stored only as 'shared'
+element 'xs[0]' is immutable (a 'shared view Node'; write 'shared Node' to change it); cannot assign to 'xs[0].id'
+cannot store a 'shared view Node' in an element of the tuple, a unique reference: a 'shared view' reference is stored only as 'shared view'
 ```
 
 ## `move`: an explicit transfer
@@ -475,7 +475,7 @@ cannot store a 'shared Node' in an element of the tuple, a unique reference: a '
 and `x` cannot be read again. It is how a move-only value read from a variable reaches an
 owning slot, a unique object, a `Str` or a value holding one ([Ownership
 transfers](16-memory.md#ownership-transfers)): another variable, a field, a plain parameter,
-a task, a reference of another form (`let s: shared Job = move a`), or a `mutex` cell
+a task, a reference of another form (`let s: shared view Job = move a`), or a `mutex` cell
 (`let c: mutex Job = move a`). A `return` of a variable moves it with no `move` written.
 
 ```pkn
@@ -558,7 +558,7 @@ Error:
 An assignment revives a moved variable. `move h.job` moves a unique reference field out of
 a variable the function owns and ends the whole variable; a `shared` or `weak` field, a
 value field and a field of a borrow cannot be moved out (`cannot move 'h.other': it is
-'shared Job', not a unique part of 'h'`). `move` before a temporary (`move Job("tmp")`)
+'shared view Job', not a unique part of 'h'`). `move` before a temporary (`move Job("tmp")`)
 does nothing: a temporary is owned already. A move is a write, so a variable that a `view`
 local reads cannot be moved until the local's last use (`'n' is viewed by 'view' local 'r'
 until 'r' is last used; it cannot be moved`), and one call cannot both borrow a variable and
@@ -568,7 +568,7 @@ move it (`'f' is passed to 'view' parameter 'j'; it cannot also be moved into pa
 ### A move out of borrowed storage
 
 Storage the function does not own may be reached another way at the same time. `view Job`
-accepts a `Job` that sits in a list a `shared mutable` reference also reaches, so the compiler
+accepts a `Job` that sits in a list a `shared` reference also reaches, so the compiler
 cannot see whether a `pop` takes the very object a borrow names:
 
 ```pkn
@@ -577,13 +577,13 @@ import ::collections as cl;
 class Job { id: int; }
 class Queue { jobs: cl::List<Job>; }
 
-fn look(j: view Job, q: shared mutable Queue) -> int {
+fn look(j: view Job, q: shared Queue) -> int {
   let t = q.jobs.pop(); // the Job that 'j' names
   return j.id + t.id;
 }
 
 fn main() -> int {
-  let q: shared mutable Queue = Queue(cl::List<Job>());
+  let q: shared Queue = Queue(cl::List<Job>());
   q.jobs.push(Job(7));
   return look(q.jobs.at(0), q);
 }
@@ -600,26 +600,26 @@ finds to be 1. It stops at a `shared`, `atomic`, `mutex` or `weak` link and at a
 function value, whose other holders are expected, and costs one load per object moved.
 
 - It runs on `mem::replace`, `mem::take`, a `List`'s `pop` and `removeAt`, a `LinkedList`'s
-  `popFront` and `popBack`, a call that may exchange a borrowed `inout` place with an owned
+  `popFront` and `popBack`, a call that may exchange a borrowed `edit` place with an owned
   one (`mem::swap`), and any other function that moves a value out of what its caller named.
 - A slot on an **owned path** needs none: a local, a by-value parameter or an owned `match`
   binding, followed only by unique fields and fixed-size array elements. Nothing else can
   reach what that path names.
-- A function that returns the value it moved out of its `self` or an `inout` parameter,
+- A function that returns the value it moved out of its `self` or an `edit` parameter,
   through unique fields only, leaves the check to its caller, so the check names the
-  caller's place, `q.jobs` here. Past a handle (`self.q.jobs` with `q: shared mutable Q`) the
+  caller's place, `q.jobs` here. Past a handle (`self.q.jobs` with `q: shared Q`) the
   function checks it itself: the caller's own path may be owned while other handles reach
   the value.
 - A call of a function value, of a virtual method other code may override and of another
   module's function counts as such a move: the check passes when nothing else holds the value.
-- A borrow holds what it names for as long as it is live: a `view` or `inout` local until
+- A borrow holds what it names for as long as it is live: a `view` or `edit` local until
   the last statement of its block that uses it, a `view` parameter until the call returns, a
-  `match` arm's binding until the arm ends, an `inout` arm's too, so `mem::replace(n, v)` of
-  an `n: inout T` arm stops the program. An arm that binds nothing lets go of the subject as
+  `match` arm's binding until the arm ends, an `edit` arm's too, so `mem::replace(n, v)` of
+  an `n: edit T` arm stops the program. An arm that binds nothing lets go of the subject as
   it begins.
 
 `move h.f` never takes a field through a handle: others could read it after, and find it
-empty (`cannot move 'h.n': 'h' is a 'shared mutable H', which other references reach; write
+empty (`cannot move 'h.n': 'h' is a 'shared H', which other references reach; write
 'mem::replace(h.n, v)'`).
 
 ## Tasks: `async fn` and `await`
@@ -777,8 +777,8 @@ on, an `int` or a `Node`. In an expression, `await t` gives the value on: a
 (`label(move b)`), returned, or moved to another variable (`let u = move t;`).
 
 A future has one owner, the variable, parameter or result that holds it, and one awaiter. It is
-never borrowed (`t: view future int` is an error) and takes no qualifier (`shared future
-Node`), and what it holds is owned: `future shared Node`, `future mutex Node` and `future atomic
+never borrowed (`t: view future int` is an error) and takes no qualifier (`shared view future
+Node`), and what it holds is owned: `future shared view Node`, `future mutex Node` and `future atomic
 int` are errors, as the task's result is the awaiter's alone, and the awaiter makes it `shared`
 once it is awaited. A future of a result or an optional is awaited into that result or
 optional: `future int ! E` gives an `int ! E`, and `future Node?` a `Node?`. An `async fn`
@@ -870,10 +870,10 @@ warmed 2
 
 ### Borrows across an `await`
 
-Other tasks run while a task waits. An `inout` local, or an `inout` binding of a `match` arm,
+Other tasks run while a task waits. An `edit` local, or an `edit` binding of a `match` arm,
 stays live across an `await` only when it names storage the waiting function owns: a variable
 of its own or a by-value parameter, followed by unique fields and elements (an owned path), or
-its own `inout` parameter, which its caller checked. Storage reached through `self`, a
+its own `edit` parameter, which its caller checked. Storage reached through `self`, a
 `shared` reference or a `view` parameter may change while the task waits, and what the borrow
 writes afterwards would undo it:
 
@@ -888,7 +888,7 @@ async fn tick(k: int) -> int {
 
 impl Counter {
   async fn add(k: int) -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     let e = await tick(10);
     c = c + k;
     return e;
@@ -903,7 +903,7 @@ fn main() -> int {
 Error:
 
 ```
-'self.n' is reached through 'self'; it cannot be borrowed 'inout' across an 'await': another task may change it there
+'self.n' is reached through 'self'; it cannot be borrowed 'edit' across an 'await': another task may change it there
 ```
 
 Take the borrow after the `await`, or read and write the field itself. The borrow counts
@@ -913,21 +913,21 @@ earlier statement of its branch, in the branch not taken, a number read on the l
 operator or in a condition (`c + await tick(1)`), and behind a `return`, or a `break` or
 `continue` of the loop the borrow is declared in. A loop around the `await` makes every use
 in the loop one after it, and so does `[v; n]`, which may run `v` for each element. A place
-that waits itself (`x: inout = self.arr[await pick()];`) is borrowed across its own `await`.
+that waits itself (`x: edit = self.arr[await pick()];`) is borrowed across its own `await`.
 
-An `inout` arm's binding is a copy of the subject that goes back to it after the binding's
+An `edit` arm's binding is a copy of the subject that goes back to it after the binding's
 last use, or on the way out of the arm. So an `await` anywhere in the arm up to that use is
 across the borrow, whatever the binding does after it; one after the last use is not.
 
 How a place is reached is read from the place as written. The slot a place names is the
-function's when the place is on an owned path, whatever reference the slot holds (`x: inout =
-s;` with `s` a `shared mutable` parameter borrows the parameter). A part of what a `shared`
+function's when the place is on an owned path, whatever reference the slot holds (`x: edit =
+s;` with `s` a `shared` parameter borrows the parameter). A part of what a `shared`
 reference names is in that object (`s.n`), and so is one reached through a call's borrowed
 result when anything that call borrowed is (`o.slot().sh.n`).
 
 A struct's async method is given its receiver's storage, which its task uses while the caller
 waits, so the same holds for the receiver. A method that changes `self` takes storage the
-caller owns (`await p.bump()` with `p` a local, a by-value or an `inout` parameter, or the
+caller owns (`await p.bump()` with `p` a local, a by-value or an `edit` parameter, or the
 `self` of a struct's own method), and `await self.pos.bump()` in a class's method is the
 error above. A `view fn` reads its receiver: one in storage the caller does not own (a `view`
 local or a `match` binding is in what it views) is lent a
@@ -936,7 +936,7 @@ reached through 'self' and is not Copyable; it cannot be lent to an awaited call
 task may change it there`). Storage nothing writes, a frozen object's (`atomic`) or a
 `shared` one's, is lent where it is.
 
-A call of an ordinary function that waits is not followed in this version: an `inout`
+A call of an ordinary function that waits is not followed in this version: an `edit`
 argument, or a struct receiver, given to a function that awaits inside is not checked at the
 call.
 
@@ -965,7 +965,7 @@ class Cache {
 
 class Job {
   name: Str;
-  cache: shared Cache;
+  cache: shared view Cache;
 }
 
 class Node {
@@ -978,7 +978,7 @@ async fn run(j: Job) -> int { return j.name.len(); }
 fn main() -> int {
   let a = Node(1);
   let t1 = consume(a);
-  let s: shared Node = Node(3);
+  let s: shared view Node = Node(3);
   let t2 = consume(move s);
   let j = Job("j", Cache(0));
   let t3 = run(move j);
@@ -990,22 +990,22 @@ Error:
 
 ```
 cannot copy 'a' (a unique 'Node') into a task: write 'move a' to transfer it
-'s' is 'shared Node': it never crosses to a task (a 'shared' reference is aliased on its own thread)
-cannot send 'j' (a 'Job'): field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread
+'s' is 'shared view Node': it never crosses to a task (a 'shared' reference is aliased on its own thread)
+cannot send 'j' (a 'Job'): field 'cache' is 'shared view Cache': a 'shared' reference is aliased on its own thread
 ```
 
-A deeper part is named by its path (`field 'job.cache' is 'shared Cache'`). A struct, a tuple
+A deeper part is named by its path (`field 'job.cache' is 'shared view Cache'`). A struct, a tuple
 or an array goes to a task as a number does, by value, under the same check, and a function
 value cannot (`cannot send ... : it is a function value, whose captures are not known`). A
-`shared` result cannot come back either (`the result of 'async fn' 'give' (a 'shared Node')
+`shared` result cannot come back either (`the result of 'async fn' 'give' (a 'shared view Node')
 cannot cross to the task's awaiter`).
 
 An object sent as a class may be of a class derived from it, so every class derived from one
-that is sent has to cross too (`cannot send 's' (a 'Shape'): field 'cache' is 'shared Cache':
+that is sent has to cross too (`cannot send 's' (a 'Shape'): field 'cache' is 'shared view Cache':
 ... (of class 'Doubled', derived from 'Shape')`). A module says in its interface which
 classes its code sends, and a class of an importing module derived from one of them is
 checked where it is declared (`class 'Doubled' extends 'Shape', which is sent to another
-thread: field 'cache' is 'shared mutable Cache': ...`).
+thread: field 'cache' is 'shared Cache': ...`).
 
 A method can be `async` too: a class's, an `impl` block's (of a class or a struct), a trait's
 requirement, and a `static fn` (`static async fn`). Its receiver crosses to the task like an
@@ -1055,7 +1055,7 @@ cannot be `async`, nor can a `shared fn`.
 `parallel for` runs the iterations of a `for` loop on the worker pool, and the loop ends
 before the next statement runs. The compiler checks that the iterations are independent: a
 variable of the enclosing function changes only by a **reduction**, `s += e`, `s -= e` or
-`s *= e`, and an `inout` array is written at the loop's index only, so no two iterations
+`s *= e`, and an `edit` array is written at the loop's index only, so no two iterations
 touch one element:
 
 ```pkn
@@ -1069,7 +1069,7 @@ fn dot(xs: view [float], ys: view [float]) -> float {
   return s;
 }
 
-fn saxpy(a: float, xs: view [float], ys: inout [float]) {
+fn saxpy(a: float, xs: view [float], ys: edit [float]) {
   parallel for i in 0..xs.len() {
     ys[i] = a * xs[i] + ys[i];         // written at the loop's index only
   }
@@ -1098,14 +1098,14 @@ ys[7] = 15
 
 A body may read values of the enclosing function (numbers, `bool`, `char`, enums, results
 whose success and errors are such values ([Errors](20-errors.md#results-are-values)), and
-arrays of them, `view` or `inout`), its cells, the cells a struct or a tuple of such values
+arrays of them, `view` or `edit`), its cells, the cells a struct or a tuple of such values
 holds (`cs[i].hits += 1` with `cs` an array of structs with a `hits: atomic int` field,
 `t.0 += 1` with `t` an `(atomic int, int)`), each reached where it stands by its atomic
 operations as a cell variable is, and frozen objects (`atomic`, `mutex` and
 `atomic` variables; a `mutex Node ! E` or an `atomic Node ! E` result when its errors are
 such values too, since each iteration copies its error: `'z' (an 'atomic Node ! E') cannot be
 used in a 'parallel for' body: its error 'E' is no value of plain parts: its field 's' is a
-'shared Node'`); a reference, a `Str` or a function value of the enclosing function
+'shared view Node'`); a reference, a `Str` or a function value of the enclosing function
 cannot be used, since reading one would count its object from several threads. A reduction
 variable is only accumulated: an iteration sees just its own part of it, so reading it in the
 body is an error (`'s' is a reduction of this 'parallel for' and cannot be read in its body`),
@@ -1154,7 +1154,7 @@ Error:
 An array is written only at the loop's variable, which keeps two iterations from writing one
 element, and read only at the place the body writes: `ys[i] = ys[i - 1] + 1` could read what
 another iteration is writing. With loops nested, the array is written at the variable of each
-loop it is outside of, as in `y[i][j]`. The same goes for passing an element `inout`, or calling
+loop it is outside of, as in `y[i][j]`. The same goes for passing an element `edit`, or calling
 a method of a struct that changes it. Anything else the enclosing function holds, a field, a whole
 array or a scalar, changes only by a reduction.
 
@@ -1198,7 +1198,7 @@ loop may be heavy however short the range, and always runs on the pool. The cost
 measured in [benchmarks/README.md](../../benchmarks/README.md).
 
 A body also uses a `mem::Buffer<T>` of numbers that the enclosing function owns, as it uses
-an `inout` array: it reads it at any index (`at`, `get`, `len`) and writes it at the loop's
+an `edit` array: it reads it at any index (`at`, `get`, `len`) and writes it at the loop's
 variable only, with `set(i, v)`, where `i` is the variable or a conversion of it, so no two
 iterations touch one element; `grow`, `reserve` and the other methods that reshape the buffer
 are errors in the body, since they could move its storage under the other iterations:
@@ -1208,7 +1208,7 @@ import ::io;
 import ::error as err;
 import ::memory as mem;
 
-fn fill(xs: inout mem::Buffer<float>, ys: inout mem::Buffer<float>, n: int)
+fn fill(xs: edit mem::Buffer<float>, ys: edit mem::Buffer<float>, n: int)
     -> ! err::Status {
   try xs.grow(unsigned(n));
   try ys.grow(unsigned(n));
@@ -1316,8 +1316,8 @@ is a call like any other. An object dies in the code that made it or in what tha
 it to, so making one counts as a call of its `__deinit__` and of its superclasses' (`a
 'parallel for' body cannot destroy a 'Loud': it runs 'Loud.__deinit__', which calls ...`).
 A body can also destroy what it did not make, where it can write it: what a `mutex`
-cell holds, taken `inout`, and an element of an array of the enclosing function at the
-loop's variable, which it may assign over (`xs[i] = None`) or hand to an `inout` parameter
+cell holds, taken `edit`, and an element of an array of the enclosing function at the
+loop's variable, which it may assign over (`xs[i] = None`) or hand to an `edit` parameter
 (`mem::take(xs[i])`). Each counts for every object that may be there, of the classes the
 type names and, as with a virtual call, of the classes derived from those. A value of a
 struct with a `__deinit__`
@@ -1330,7 +1330,7 @@ State that several threads change goes in a **`mutex` cell**: an object held beh
 mutex. A unique object becomes a cell where it flows into a `mutex` slot (`let counts:
 mutex Counts = Counts(...)`), after the send check of what it holds. The cell's
 **handle** copies anywhere, into tasks included, and its contents are reached only in a
-`lock` block, which takes the mutex, names the contents `inout` or `view`, and releases the
+`lock` block, which takes the mutex, names the contents `edit` or `view`, and releases the
 mutex at its end:
 
 ```pkn
@@ -1344,7 +1344,7 @@ class Counts {
 // The cell crosses as a handle; each task changes the counts under its lock.
 async fn record(counts: mutex Counts, id: int, n: int) -> int {
   for i in 0..n {
-    lock counts as c: inout {
+    lock counts as c: edit {
       c.hits[(id + i) % 4] += 1;
       c.total += 1;
     }
@@ -1372,9 +1372,10 @@ Output:
 total 2000, sum 2000, ids 3
 ```
 
-The lock buys the writes, so a mutex is mutable already and takes no `mutable`: `mutex
-mutable T` and `mutable mutex T` are syntax errors (`'mutex mutable' is spelled 'mutex': a
-mutex is mutable already`). What nothing writes needs no lock: `atomic T`
+The lock buys the writes, and a `lock` block's binding says whether it writes (`as v:
+view` or `as v: edit`), so a mutex takes no `view`: `mutex view T` is a syntax error
+(`'view' follows only 'shared' or 'weak': a 'mutex' object is read in a 'lock' block ('lock
+m as v: view { }')`). What nothing writes needs no lock: `atomic T`
 ([below](#atomic-objects)) reads it from every thread.
 
 A `lock` block holds the mutex for its whole length, so nothing in it may wait for anything
@@ -1399,7 +1400,7 @@ fn main() -> int {
     c.total = 5;
     let p = ping(1);
     let r = await p;
-    lock counts as d: inout { }
+    lock counts as d: edit { }
   }
   let k: mutex int = 1;
   return 0;
@@ -1409,7 +1410,7 @@ fn main() -> int {
 Error:
 
 ```
-'counts' is a 'mutex Counts': reach its contents in 'lock counts as c: view { }' (or 'inout')
+'counts' is a 'mutex Counts': reach its contents in 'lock counts as c: view { }' (or 'edit')
 'c' is a 'view' local; cannot assign to its field 'total'
 'await' cannot be used in a 'lock' block: the task would wait while it holds the lock
 a 'lock' block cannot hold another 'lock'
@@ -1454,7 +1455,7 @@ A `mutex` holds an object: a class's, a `Str`, or the optional of one. A number,
 a `char` is shared as an `atomic` cell ([below](#atomic-cells)) instead, an array of them as
 an [array of cells](#arrays-of-cells), and any other value is locked in a box, an
 object that holds it: `mutex mem::Box<Point>` (`'mutex' holds an object, not 'Point': lock
-a 'mem::Box<Point>'`), its value reached through the box's `get()` in an `inout` block.
+a 'mem::Box<Point>'`), its value reached through the box's `get()` in an `edit` block.
 
 A `lock` block takes a `mutex` variable, field or parameter. A handle may also be used in a
 `parallel for` body, where each iteration takes the lock for its own block.
@@ -1476,7 +1477,7 @@ class Counts {
 }
 
 fn bump(c: mutex Counts) {
-  lock c as v: inout { v.total += 1; }
+  lock c as v: edit { v.total += 1; }
 }
 
 fn record(c: mutex Counts) { bump(c); }
@@ -1486,7 +1487,7 @@ fn double(n: int) -> int { return n * 2; }
 fn main() -> int {
   let counts: mutex Counts = Counts(0);
   let f = fn(n: int) -> int { return n + 1; };
-  lock counts as c: inout {
+  lock counts as c: edit {
     c.total = double(c.total);    // fine: `double` waits for nothing
     io::println(c.total);         // fine: printing waits for no other thread
     record(counts);               // it would take the lock this block holds
@@ -1627,9 +1628,7 @@ included, and a counter declared `let` still counts. A cell
 field of a `let` object is the object's own, and changes
 (`st.served += 2` above). An operation
 that would read the cell and write it separately is an error: a read of the place on the
-right of an assignment to it, and every compound operator but `+=` and `-=`. A cell takes no
-`mutable`, since its operations are its writes, and nor does the object form
-([below](#atomic-objects)). A
+right of an assignment to it, and every compound operator but `+=` and `-=`. A
 value that is no cell's contents and no
 reference either, a struct, a tuple or an enum with fields, takes no `atomic` at all --
 though a struct, a variant and a tuple all hold cells ([below](#cells-in-a-struct-a-variant-or-a-tuple)):
@@ -1781,7 +1780,7 @@ An element's cell stays where it stands, as a field's does: it is not lent by ad
 copy of it is refused:
 
 ```
-'seen[3]' is 'atomic': it has no address and cannot be passed to 'inout' parameter 'b'
+'seen[3]' is 'atomic': it has no address and cannot be passed to 'edit' parameter 'b'
 cannot copy 'seen[3]' (an 'atomic bool'); an element stays its container's: write 'seen[3].clone()' to copy it or 'let v: bool = seen[3]' to take its value
 ```
 
@@ -1914,7 +1913,7 @@ reading it counts nothing, so the threads share no written memory.
 Its ordinary fields are frozen: none is assigned, and only `view fn`s
 are called. Its `atomic` fields are the exception -- those are cells, written by their own
 atomic operations from any thread ([below](#the-cells-change)), which is why `atomic` takes
-no `mutable`: its cells are what it writes.
+no `view`: its cells are what it writes.
 
 ```pkn
 import ::io;
@@ -1965,7 +1964,7 @@ import ::io;
 import ::error as err;
 import ::memory as mem;
 
-fn fill(b: inout mem::Buffer<float>) -> ! err::Status {
+fn fill(b: edit mem::Buffer<float>) -> ! err::Status {
   try b.grow(100000);
   for i in 0..100000 { try b.set(unsigned(i), float(i % 7)); }
 }
@@ -2015,7 +2014,7 @@ class Config {
 }
 
 class Holder {
-  cache: shared Cache;
+  cache: shared view Cache;
 }
 
 fn main() -> int {
@@ -2034,14 +2033,13 @@ Error:
 'cfg' is an 'atomic Config', which changes its 'atomic' fields and nothing else; cannot assign to 'cfg.limits.hi'
 'cfg' is an 'atomic Config', which changes its 'atomic' fields and nothing else; 'rename' is not a 'view fn'
 cannot store an 'atomic Config' in variable 'u', a unique reference: an 'atomic' reference is stored only as 'atomic'
-cannot make 'Holder(...)' (a 'Holder') 'atomic': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread
+cannot make 'Holder(...)' (a 'Holder') 'atomic': field 'cache' is 'shared view Cache': a 'shared' reference is aliased on its own thread
 ```
 
 The word says one thing: the reference crosses threads, its count is atomic, and the
-object's ordinary fields are read there. It takes no `mutable`, since its `atomic` fields
-are what it writes ([below](#the-cells-change)); the other spellings are held to their one
-form the same way, with the writes after the form (`shared mutable`, `mutex`, never
-`mutable shared`) and one qualifier to a type.
+object's ordinary fields are read there. It takes no `view`, since its `atomic` fields
+are all it writes ([below](#the-cells-change)); `view` follows only `shared` (and
+`weak`), and a type takes one qualifier.
 
 ```pkn
 class Node {
@@ -2049,8 +2047,8 @@ class Node {
 }
 
 fn main() -> int {
-  let b: mutable shared Node = Node(2);
-  let d: shared mutable shared Node = Node(4);
+  let b: atomic view Node = Node(2);
+  let d: shared shared Node = Node(4);
   return 0;
 }
 ```
@@ -2058,8 +2056,8 @@ fn main() -> int {
 Error:
 
 ```
-'mutable shared' is spelled 'shared mutable': the form first, then the writes
-a type takes one qualifier: 'shared mutable shared' is two
+'view' follows only 'shared' or 'weak': an 'atomic' object is read-only already, but for its 'atomic' fields
+a type takes one qualifier: 'shared shared' is two
 ```
 
 Those are syntax errors, so nothing past the parser checks such a program. A `shared`
@@ -2074,7 +2072,7 @@ class Node {
 
 fn main() -> int {
   let n: atomic Node = Node(1);
-  let s: shared Node = Node(2);
+  let s: shared view Node = Node(2);
   let f: atomic Node = s;
   return 0;
 }
@@ -2083,7 +2081,7 @@ fn main() -> int {
 Error:
 
 ```
-cannot store a 'shared Node' in variable 'f', an 'atomic' reference: a 'shared' reference is stored only as 'shared'
+cannot store a 'shared view Node' in variable 'f', an 'atomic' reference: a 'shared view' reference is stored only as 'shared view'
 ```
 
 ### The cells change
@@ -2234,7 +2232,7 @@ class Node {
 }
 
 struct Ref {
-  n: shared mutable Node;
+  n: shared Node;
 }
 
 fn twice<T is Copyable>(v: T) -> (T, T) { return (v, v); }
@@ -2242,8 +2240,8 @@ fn twice<T is Copyable>(v: T) -> (T, T) { return (v, v); }
 fn main() -> int {
   let p = twice(Point(1, 2));
   let n = twice(3);
-  let s: shared mutable Node = Node(7);
-  let both = twice(s);                // twice<shared mutable Node>: a shared reference
+  let s: shared Node = Node(7);
+  let both = twice(s);                // twice<shared Node>: a shared reference
   let pair = twice(Ref(s));           // a struct of a shared reference is Copyable
   s.id = 8;                           // the copies alias the node
   io::println(Str(p.0.x + p.1.y) + " " + Str(n.0 + n.1));
@@ -2284,7 +2282,7 @@ Error:
 ```
 
 A qualifier is part of a type argument ([Qualifiers in a type](#qualifiers-in-a-type)), so
-`twice(s)` with `s: shared mutable Node` binds `T` to `shared mutable Node`, which is Copyable: its
+`twice(s)` with `s: shared Node` binds `T` to `shared Node`, which is Copyable: its
 copies are the same node, as the copies of `Ref` are. A value that is not Copyable reaches
 another owner by `move`, a `clone()` or a borrow: the copy rule is the memory model, in
 every module ([Ownership transfers](16-memory.md#ownership-transfers)), and
@@ -2310,27 +2308,27 @@ that the finished feature needs; what `parallel for` costs, and why, is in
 ## Quick Summary
 
 - A reference's **qualifier** says how its object is held, and each word costs something:
-  none (`T`: unique, one owner, who writes through it; the cheapest), `shared T` (aliases on
-  one thread, none writing), `shared mutable T` (aliases that
+  none (`T`: unique, one owner, who writes through it; the cheapest), `shared view T` (aliases on
+  one thread, none writing), `shared T` (aliases that
   write), `atomic T` (over a value, a cell holding a number, `bool` or `char`; over a
   reference, an object counted atomically, whose ordinary fields are read and whose
   `atomic` fields are its cells), `mutex T` (a cell holding an object written under its mutex). A
   struct, a tuple or an array takes none, and so does a number; `mem::Box<T>` does. A part of a type takes one, as part of the type: a type argument
-  (`List<shared Node>`, every form but `mutex`), a tuple's element (every form: `(mutex
-  Node, int)`), an array's element (the bare type, `shared` or `shared mutable`: `shared
-  [Node; 4]` is four shared references) and a function type's parameter or result (every
+  (`List<shared view Node>`, every form but `mutex`), a tuple's element (every form: `(mutex
+  Node, int)`), an array's element (the bare type, `shared view` or `shared`: `[shared
+  Node; 4]` is four shared references) and a function type's parameter or result (every
   form: `(mutex Node) -> int`). A
-  `shared` argument binds a by-value or `inout` `T` to its form, which is Copyable.
+  `shared` argument binds a by-value or `edit` `T` to its form, which is Copyable.
 - A unique reference converts into every form, and becomes a `mutex` cell only by `move` or
   as a temporary; a `shared` reference, an `atomic` object and a cell
-  convert only as they are (`shared T` and `shared mutable T` never into each other). Nothing
+  convert only as they are (`shared view T` and `shared T` never into each other). Nothing
   converts back.
-- Through an immutable reference (`shared T`, `atomic T`) no ordinary field is
+- Through an immutable reference (`shared view T`, `atomic T`) no ordinary field is
   assigned, no method but a `view fn` is called -- plus, on an `atomic T`, an `atomic fn` --
-  and nothing is passed to `inout`; a unique field follows
-  its root, a `shared mutable` field keeps its writes through any root. `self` is written
+  and nothing is passed to `edit`; a unique field follows
+  its root, a `shared` field keeps its writes through any root. `self` is written
   in every method but a `view fn`.
-- A `view T` parameter takes every form of the object, an `inout T` a unique or `shared mutable`
+- A `view T` parameter takes every form of the object, an `edit T` a unique or `shared`
   one; a borrow carries no qualifier at all.
 - `move x` ends `x`; reading it afterwards is an error, after a branch that moved it
   "may have been moved", in a loop it must be assigned again; an assignment revives it;
@@ -2342,25 +2340,24 @@ that the finished feature needs; what `parallel for` costs, and why, is in
   `shared` or `weak` reference, a function value and an `Obj` do not.
 - `parallel for` runs a loop's iterations on the pool: the body reads values, arrays of
   values, cells and handles of the enclosing function, changes its variables only by `+=`, `-=` and
-  `*=` reductions and writes an `inout` array at the loop's index only. A light body under
+  `*=` reductions and writes an `edit` array at the loop's index only. A light body under
   4096 iterations runs inline.
-- `mutex T`: contents reached in `lock c as v: inout { }` or `: view { }`, with no
+- `mutex T`: contents reached in `lock c as v: edit { }` or `: view { }`, with no
   `await`, nested `lock`, `parallel for`, `return`, `break`, `continue`, `raise` or a `try`
   that may pass an error up inside.
 - `atomic T`: a read is a load, `=` a store, `+=` and `-=` atomic over a number; `exchange(v)`
   and `compareExchange(expected, desired) -> bool`. A cell is the storage it names, so it is
   move-only: it is borrowed by `view`, carried by `move`, made new from a value, and read
-  whole by naming the number's type (`let v: int = n`). A cell takes no `mutable`, and `let`
-  stops at it: `let` fixes which cell the name holds, and the operations write what it holds.
+  whole by naming the number's type (`let v: int = n`). `let`
+  stops at a cell: `let` fixes which cell the name holds, and the operations write what it holds.
 - `atomic T` over a reference: counted atomically with everything it holds after the send
   check; its ordinary fields read and never written, its `atomic` fields written by their
   own atomic operations and nothing else of it;
   `atomic mem::Box<mem::Buffer<T>>` is a buffer a `parallel for` reads through `value()`.
   A method that writes one of those cells is an `atomic fn`, which an `atomic` receiver
   calls where a plain `fn` is refused.
-- The parser holds every qualifier to its form: `mutable T` alone (`mutable` is what
-  `shared` takes to buy the writes), `mutable shared T`, `mutex mutable T`, `mutable mutex T`,
-  two qualifiers on one type (`atomic mutable T` among them) and any `const` are syntax
+- The parser holds every qualifier to its form: `view` after anything but `shared` or `weak`
+  (`atomic view T`, `mutex view T`), two qualifiers on one type and any `const` are syntax
   errors.
 - `Copyable` is a built-in, structural trait: numbers, `bool`, `char`, `shared` references,
   `mutex` and `atomic` handles, and values of such parts; an `atomic` cell is move-only.
@@ -2374,31 +2371,28 @@ that the finished feature needs; what `parallel for` costs, and why, is in
 | Written | Holds | Reached by | Written through it | Crosses to a task | Made from |
 |---|---|---|---|---|---|
 | nothing (`T`, unique) | an object | one owner | by the owner | by `move`, or as a temporary | a new object, or `move` of a `T` |
-| `shared T` | an object | aliases on one thread | never | never | a unique reference, moved or new |
-| `shared mutable T` | an object | aliases on one thread | by every alias | never | a unique reference, moved or new |
+| `shared view T` | an object | aliases on one thread | never | never | a unique reference, moved or new |
+| `shared T` | an object | aliases on one thread | by every alias | never | a unique reference, moved or new |
 | `atomic T` | a cell of a number, `bool` or `char` | its owner, and `view` borrows | by its atomic operations, through a `view` included | by `move`, or as a temporary | a value (a new cell), or `move` of a cell |
-| `mutex T` | a cell of an object behind a mutex | handles on any thread | in `lock ... as v: inout` blocks | as a handle | `move` of a `T`, or a new object, after the send check |
+| `mutex T` | a cell of an object behind a mutex | handles on any thread | in `lock ... as v: edit` blocks | as a handle | `move` of a `T`, or a new object, after the send check |
 | `atomic T` | an object counted atomically | handles on any thread | by the `atomic` fields' operations, and no other way | as a handle | a unique reference, moved or new, after the send check |
 
-A qualifier is written before the type of a variable (`let n: shared Node = ...`, or alone,
-`let n: shared = ...`), a parameter (`cfg: atomic Config`), a field (`hits: atomic
-int`, `cache: shared Cache`, `next: shared mutable Node`) and a result (`-> shared Node`), and
+A qualifier is written before the type of a variable (`let n: shared view Node = ...`, or alone,
+`let n: shared view = ...`), a parameter (`cfg: atomic Config`), a field (`hits: atomic
+int`, `cache: shared view Cache`, `next: shared Node`) and a result (`-> shared view Node`), and
 before a part of a type: a type argument, a tuple's element, an array's elements and a
-function type's parameter or result (`List<shared Node>`, `(int, shared Node)`, `shared
-[Node; 4]`, `(shared Node) -> int`, [Qualifiers in a type](#qualifiers-in-a-type)). Each
-word buys one thing: `shared`, several owners; `mutable` after it, the writes back through
-any of them; `atomic`, a reference that crosses threads, counted atomically, whose ordinary
-fields are read there and whose `atomic` fields are its cells; `mutex`, an
-object written under a lock, which is mutable already (`'mutex mutable' is spelled 'mutex': a
-mutex is mutable already`). `mutable` alone is no form: a reference with one owner is
-written through it (`'mutable' is what 'shared' takes to buy the writes ('shared mutable
-T'): a reference with one owner is written through it`). A type takes one qualifier (`a type
-takes one qualifier: 'shared mutable shared' is two`), and the writes are written after the
-form (`'mutable shared' is spelled 'shared mutable': the form first, then the writes`).
-`atomic` takes no `mutable` either, since its cells are what it writes (`a type takes one
-qualifier: 'atomic mutable' is two`). Those are syntax errors. `shared`,
-`shared mutable` and `atomic` qualify a reference: on a value
-(`shared int`, `shared mutable Point`, `shared [int; 2]`, `atomic Pair`) each is an error.
+function type's parameter or result (`List<shared view Node>`, `(int, shared view Node)`, `[shared
+Node; 4]`, `(shared view Node) -> int`, [Qualifiers in a type](#qualifiers-in-a-type)). Each
+word buys one thing: `shared`, several owners, each of which writes through it; `view` after
+it, a reference that only reads; `atomic`, a reference that crosses threads, counted atomically,
+whose ordinary fields are read there and whose `atomic` fields are its cells; `mutex`, an
+object written under a lock. A type takes one qualifier (`a type takes one qualifier: 'shared
+shared' is two`), and `view` follows only `shared` and `weak`: an `atomic` object writes its
+cells and nothing else, and a `mutex` one is read or written in a `lock` block (`'view' follows
+only 'shared' or 'weak': an 'atomic' object is read-only already, but for its 'atomic'
+fields`). Those are syntax errors. `shared`,
+`shared view` and `atomic` qualify a reference: on a value
+(`shared int`, `shared view Point`, `shared [int; 2]`, `atomic Pair`) each is an error.
 Over a value `atomic` is the cell, which takes a number, `bool` or `char`.
 `mutex` holds an object in this version (`mutex int` is
 an error: wrap the value in a class).
@@ -2408,11 +2402,11 @@ an error: wrap the value in a class).
 The declared type of the destination converts, in every declaration, assignment, argument,
 return and store:
 
-| Into \ from | a new object, or `move` of a `T` | `shared` | `shared mutable` | `atomic` | a cell, `mutex` |
+| Into \ from | a new object, or `move` of a `T` | `shared view` | `shared` | `atomic` | a cell, `mutex` |
 |---|---|---|---|---|---|
 | `T` | moves | error | error | error | error |
-| `shared` | converts | copies | error | error | error |
-| `shared mutable` | converts | error | copies | error | error |
+| `shared view` | converts | copies | error | error | error |
+| `shared` | converts | error | copies | error | error |
 | `atomic` | send check, then counted atomically | error | error | copies | error |
 | `mutex` | send check, then a new cell | error | error | error | copies, the same form |
 
@@ -2422,22 +2416,22 @@ a temporary (`cannot store a 'Node' in variable 'm', a 'mutex' cell: a reference
 read from reaches the object outside one. A `T` read from a place (a variable, a parameter,
 a field) without `move` converts into nothing: it would be a second owner of the object,
 which is the copy rule's error (`cannot copy 'a' (a unique 'Node'); write 'move a' to
-transfer it, or declare it 'shared Node'`,
+transfer it, or declare it 'shared view Node'`,
 [Ownership transfers](16-memory.md#ownership-transfers)). Every other form is stored only as
-it is: `cannot store a 'shared mutable Node' in variable 'r', a 'shared' reference: a
-'shared mutable' reference is stored only as 'shared mutable'`, and the same for a `shared
+it is: `cannot store a 'shared Node' in variable 'r', a 'shared view' reference: a
+'shared' reference is stored only as 'shared'`, and the same for a `shared view
 Node` into a `Node` or an `atomic Node`, an `atomic Config` into a `Config`, a `mutex Node`
 into a `Node`.
-A `view T` parameter takes every form of `T`; an `inout T` takes a unique or `shared mutable`
+A `view T` parameter takes every form of `T`; an `edit T` takes a unique or `shared`
 one.
 
 ## Moves
 
 - `move x` takes a local variable (a `let` one too) or a by-value parameter, and `move x.f`
-  a unique reference field of one, through unique fields only. `move` of a `shared` or
+  a unique reference field of one, through unique fields only. `move` of a `shared view` or
   `weak` field, of a value, or of a field of a borrow is an error (`cannot move 'h.other':
-  it is 'shared Job', not a unique part of 'h'`). Nor can the root be a handle: `move h.f`
-  with `h: shared mutable H` is an error.
+  it is 'shared view Job', not a unique part of 'h'`). Nor can the root be a handle: `move h.f`
+  with `h: shared H` is an error.
 - `move` is also how a reference becomes a cell: `let c: mutex Node = move n` with `n` a
   `Node`.
 - A read after a move is an error naming the move (`'a' was moved at 11:16; it cannot be
@@ -2461,7 +2455,7 @@ one.
 - `async fn f(...) -> T` declares a function that runs as a task: a module's, a class's, an
   `impl` block's (of a class or a struct), a trait's requirement, or a `static async fn`. Its
   parameters are by value, and its result is a
-  value that passes the send check (`the result of 'async fn' 'give' (a 'shared Job') cannot
+  value that passes the send check (`the result of 'async fn' 'give' (a 'shared view Job') cannot
   cross to the task's awaiter`). A struct, a tuple, an array or an optional crosses as a number
   does; a function value does not.
 - An async method's receiver crosses to the task. A receiver that is no handle (`atomic`)
@@ -2477,7 +2471,7 @@ one.
   result, `future T` ([Futures](#futures-future-t)): written on a local, a parameter or a
   result, by value, or inferred (`let t: future = f();`, `let t = f();`); a field, a tuple's
   element, an array's, a type argument, a borrow (`'view' local 'u' cannot name a future: ...`)
-  and a qualifier on either side (`shared future N`, `future shared N`) are errors. It is bound
+  and a qualifier on either side (`shared view future N`, `future shared view N`) are errors. It is bound
   by `let` (`a future is bound by 'let': ...`), and nothing assigns it (`'t' is a future, which
   nothing assigns: its 'await' makes it its value`).
   `await t;` waits for the task and makes `t` its value; `await t` in an expression gives the
@@ -2494,10 +2488,10 @@ one.
   branch of `if ... then ... else`, the right of `and` or `or`) cannot spend one (`future 't'
   would be awaited on some paths only: 'await' it before the condition`, `future 't' would be
   moved on some paths only: move it before the condition`).
-- An `inout` local or `match` binding live across an `await` names storage the function owns
-  (an owned path, or its own `inout` parameter): `'self.n' is reached through 'self'; it cannot
-  be borrowed 'inout' across an 'await': another task may change it there` (`through 'shared
-  mutable' reference 's'`, `through 'view' parameter 'h'`). The receiver of a struct's async method
+- An `edit` local or `match` binding live across an `await` names storage the function owns
+  (an owned path, or its own `edit` parameter): `'self.n' is reached through 'self'; it cannot
+  be borrowed 'edit' across an 'await': another task may change it there` (`through 'shared'
+  reference 's'`, `through 'view' parameter 'h'`). The receiver of a struct's async method
   that changes `self` goes by the same rule; a `view fn`'s in storage the function does not own
   is lent a copy, and is an error when it is not Copyable, unless nothing writes that storage
   (an `atomic` or a `shared` object's). A read in use across an `await` takes a
@@ -2519,7 +2513,7 @@ one.
   payloads, all cross. A unique object and a cell cross by `move` or as a temporary; copying
   one into a task is an error (`cannot copy 'a' (a unique 'Node') into a task: write 'move a'
   to transfer it`). A `shared` or `weak` part, a function value and an `Obj` do not cross, and
-  the error names the field (`cannot send 'j' (a 'Job'): field 'cache' is 'shared Cache'`; a
+  the error names the field (`cannot send 'j' (a 'Job'): field 'cache' is 'shared view Cache'`; a
   deeper one by its path, `field 'job.cache'`).
 
 ## `parallel for`
@@ -2527,7 +2521,7 @@ one.
 - `parallel for i in a..b { }` runs the iterations on the pool and finishes before the next
   statement. `..=` and `step` are allowed; the range is evaluated once, as for `for`.
 - A body uses, of the enclosing function: values (numbers, `bool`, `char`, enums, and arrays
-  of them, a `view` or `inout` slice too), read only unless a reduction; `atomic`, `mutex`
+  of them, a `view` or `edit` slice too), read only unless a reduction; `atomic`, `mutex`
   and `atomic` variables and parameters; and the cells of structs and tuples of such values,
   arrays of them too, by their atomic operations (`cs[i].hits += 1`). A
   reference, a `Str`, a function value or an array of references is an error (`'nodes' (a
@@ -2541,12 +2535,12 @@ one.
   variable by its operations)`). A reduction is mentioned nowhere else
   in the body (`'s' is a reduction of this 'parallel for' and cannot be read in its body: an
   iteration sees only part of it`), in a nested loop too.
-- What the enclosing function holds changes in no other way. An array, of a value or an `inout`
-  one, is written, passed `inout` or changed by a struct's method only at the variable of each
+- What the enclosing function holds changes in no other way. An array, of a value or an `edit`
+  one, is written, passed `edit` or changed by a struct's method only at the variable of each
   `parallel for` it is outside of (`y[i][j]` under loops on `i` and `j`; `'ys' is written in a
   'parallel for' body at an index other than the loop's variable 'i': two iterations could
   write one element`), and is read only at the place written. A field, a whole array or a
-  scalar is not written, passed `inout`, bound `inout`, moved or changed by a struct's method
+  scalar is not written, passed `edit`, bound `edit`, moved or changed by a struct's method
   (`'p' is written in a 'parallel for' body: what the enclosing function holds changes only by
   a reduction of a variable, or at the loop's variable in an array`).
 - `continue` ends the iteration, and a loop inside the body has its own `break` and
@@ -2582,10 +2576,10 @@ one.
 
 - **`mutex T`.** A unique object flowing into a `mutex` slot becomes a cell, after
   the send check of what it holds; the handle copies into tasks and parallel bodies. `lock x
-  as c: inout { }` and `lock x as c: view { }` take the mutex for the block, where `x` is a
+  as c: edit { }` and `lock x as c: view { }` take the mutex for the block, where `x` is a
   `mutex` variable, field or parameter (`'n' is not a 'mutex': a 'lock' block takes a
   'mutex' variable, field or parameter`). Outside a block the contents cannot be reached
-  (`'counts' is a 'mutex Counts': reach its contents in 'lock counts as c: view { }' (or 'inout')`).
+  (`'counts' is a 'mutex Counts': reach its contents in 'lock counts as c: view { }' (or 'edit')`).
   A `mutex Node?` or a `mutex Node ! E` holds a cell only once a `match` has taken it out:
   its arm binds the cell, which the block then locks (`'m' may hold an error: 'match' it,
   and lock the cell its success arm binds`; reaching into it, `'m' is a 'mutex Node ! Status':
@@ -2595,8 +2589,7 @@ one.
   the compiler cannot resolve ([What a `lock` block calls](#what-a-lock-block-calls)).
 - **`atomic T`, the cell.** Over a value, `T` is a number type, `bool`, `char` or a fixed
   array of them; any other value takes no `atomic` at all (`'atomic' qualifies a reference;
-  '(int, int)' is a value`). A cell takes no `mutable`, since its operations are its writes
-  (`a type takes one qualifier: 'atomic mutable' is two`). A read is an atomic load, `=` an atomic store,
+  '(int, int)' is a value`). A read is an atomic load, `=` an atomic store,
   `+=` and `-=` one atomic operation (integers wrap; `f32` and `f16` round on every store;
   narrow integers wrap on reads); `x.exchange(v)` returns the value found;
   `x.compareExchange(expected, desired)
@@ -2615,7 +2608,7 @@ one.
 - **`atomic T`, the object.** Over a reference, `atomic` says the reference crosses
   threads and its count is atomic. A unique object flowing into an `atomic` slot is
   send-checked (`cannot make 'Holder(...)'
-  (a 'Holder') 'atomic': field 'cache' is 'shared Cache'`) and converted: a walk visits
+  (a 'Holder') 'atomic': field 'cache' is 'shared view Cache'`) and converted: a walk visits
   every object it holds through its fields, arrays and buffers; a `shared` reference does
   not convert into the slot. The handle copies anywhere, and reads through it count nothing.
   Its ordinary fields are immutable (`'cfg' is an 'atomic Config', which changes its
@@ -2623,8 +2616,9 @@ one.
   `'rename' is not a 'view fn'`); its `atomic` fields are cells, written by their own atomic
   operations from any thread. A method that writes one is an `atomic fn`, which an `atomic`
   receiver calls where a plain `fn` is refused; the marker is in the class's signature, so
-  an importer knows it without the body. It takes no `mutable` (`a type takes
-  one qualifier: 'atomic mutable' is two`, a syntax error), and it is stored only as itself
+  an importer knows it without the body. It takes no `view` (`'view' follows only 'shared' or
+  'weak': an 'atomic' object is read-only already, but for its 'atomic' fields`, a syntax
+  error), and it is stored only as itself
   (`cannot store an 'atomic Cache' in variable 'c', a unique reference: an 'atomic'
   reference is stored only as 'atomic'`). `atomic` of a value that is no cell's contents is
   an error (`'atomic' qualifies a reference; 'Pair' is a value: box it ('mem::Box<Pair>') to
@@ -2652,9 +2646,9 @@ one.
 - `mutex` holds an object, not a value: wrap a value in a class.
 - An object held in a struct, a tuple or an array is reached through the value, which takes
   no qualifier: the variable's `let` fixes the value's own storage (`'p' is declared with
-  'let'; its fields are part of its value and cannot be assigned`) and what `inout` may
+  'let'; its fields are part of its value and cannot be assigned`) and what `edit` may
   rebind of it, while the objects it holds are their own and their fields are written
-  through it either way. A `shared mutable` field keeps
+  through it either way. A `shared` field keeps
   its writes through a struct too.
 - The wording of the diagnostics is not final.
 
@@ -2662,24 +2656,24 @@ one.
 
 | Error | Trigger |
 |-------|---------|
-| Conversion refused | `let u: Node = s` with `s: shared Node`; `let l: mutex Node = a` with `a` a `Node` read from a place (`a reference becomes a 'mutex' only by 'move'`); a `shared mutable` into a `shared` slot or back; a `shared` into an `atomic` slot; an `atomic` into anything but `atomic`; a `mutex` into anything but `mutex` |
-| Qualifier on a value | `shared int`, `shared mutable Point`, `shared [int; 2]`, `atomic Pair` |
-| Qualifier on a part of a type | `(int, atomic Node)`, `List<mutex Node>`, `(atomic Node) -> int`; `(view shared Node) -> int` (a borrow); `shared T` with T = `shared mutable Node`; a `shared Node` into a `Node` element (`let t: (int, Node) = (1, s)`); an array literal of `shared` and `shared mutable` elements |
-| Qualifier on a borrow | `n: view atomic Node`, `n: inout shared Node` |
-| Spelling (syntax errors) | `mutable N`; `mutable shared N`; `mutex mutable N`, `mutable mutex N`; `atomic mutable N`, `mutable atomic N`, `atomic mutable int`; `shared mutable shared N` and any second qualifier; `atomic P` with `P` a struct (Sema's) |
-| Write through an immutable reference | `cfg.name = "x"` with `cfg` a `shared Config` (`'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); cannot assign to its field 'name'`); `c.xs[0] = 1` (`cannot assign to its elements`); through a `shared` field (`field 'cache' is immutable (a 'shared Cache'; write 'shared mutable Cache' to change it)`), a frozen object (`'cfg' is frozen (an 'atomic Config')`); `mark(cfg)` to an `inout` parameter (`it cannot be passed to 'inout' parameter 'n'`); a `match` binding |
-| Non-`view` method on an immutable reference | `cfg.rename("y")`, `ro.get()`, `s.concat("b")` with `s` a `shared Str` (`'s' is immutable (a 'shared Str'; write 'shared mutable Str' to change it); 'concat' is not a 'view fn'`) |
+| Conversion refused | `let u: Node = s` with `s: shared view Node`; `let l: mutex Node = a` with `a` a `Node` read from a place (`a reference becomes a 'mutex' only by 'move'`); a `shared` into a `shared view` slot or back; a `shared view` into an `atomic` slot; an `atomic` into anything but `atomic`; a `mutex` into anything but `mutex` |
+| Qualifier on a value | `shared view int`, `shared Point`, `shared view [int; 2]`, `atomic Pair` |
+| Qualifier on a part of a type | `(int, atomic Node)`, `List<mutex Node>`, `(atomic Node) -> int`; `(view shared view Node) -> int` (a borrow); `shared view T` with T = `shared Node`; a `shared view Node` into a `Node` element (`let t: (int, Node) = (1, s)`); an array literal of `shared view` and `shared` elements |
+| Qualifier on a borrow | `n: view atomic Node`, `n: edit shared view Node` |
+| Spelling (syntax errors) | `atomic view N`, `mutex view N`; `shared shared N` and any second qualifier; `atomic P` with `P` a struct (Sema's) |
+| Write through an immutable reference | `cfg.name = "x"` with `cfg` a `shared view Config` (`'cfg' is immutable (a 'shared view Config'; write 'shared Config' to change it); cannot assign to its field 'name'`); `c.xs[0] = 1` (`cannot assign to its elements`); through a `shared view` field (`field 'cache' is immutable (a 'shared view Cache'; write 'shared Cache' to change it)`), a frozen object (`'cfg' is frozen (an 'atomic Config')`); `mark(cfg)` to an `edit` parameter (`it cannot be passed to 'edit' parameter 'n'`); a `match` binding |
+| Non-`view` method on an immutable reference | `cfg.rename("y")`, `ro.get()`, `s.concat("b")` with `s` a `shared view Str` (`'s' is immutable (a 'shared view Str'; write 'shared Str' to change it); 'concat' is not a 'view fn'`) |
 | Copy into a task | `consume(a)` with `a` a unique `Node` |
-| Future | `let t = fib(5);` with no `await` before the scope ends, a `return`, a `raise` or a `try` that may pass an error up; `await t` twice; `await t` in one branch only, then a read of `t`; `t.id` before `await t`; `let n = await t;` of a move-only value, then a read of `t`; `t = fib(4)`; `t = fib(4);` with no `let`; `t: view future int`; `future shared Node`, `shared future Node`, `future atomic int`; a field, tuple element, array element or type argument of `future T`; `async fn f() -> future int` |
+| Future | `let t = fib(5);` with no `await` before the scope ends, a `return`, a `raise` or a `try` that may pass an error up; `await t` twice; `await t` in one branch only, then a read of `t`; `t.id` before `await t`; `let n = await t;` of a move-only value, then a read of `t`; `t = fib(4)`; `t = fib(4);` with no `let`; `t: view future int`; `future shared view Node`, `shared view future Node`, `future atomic int`; a field, tuple element, array element or type argument of `future T`; `async fn f() -> future int` |
 | Part that cannot cross | `move j` with a `shared`, `weak`, function-value or `Obj` part; a `shared` result of an `async fn` |
-| Async method | `let t = c.read();` with `c` a unique `Counter` (not awaited where it is called); an override of the other colour; `async fn __init__`; a `view` or `inout` parameter of an `async fn` |
-| Borrow across an `await` | `c: inout = self.n;` used after an `await`; an `inout` arm of `match self.s` with an `await` in it; `await self.pos.bump()` with `pos` a struct field; `await self.nm.size()` with `nm` a struct that is not Copyable |
+| Async method | `let t = c.read();` with `c` a unique `Counter` (not awaited where it is called); an override of the other colour; `async fn __init__`; a `view` or `edit` parameter of an `async fn` |
+| Borrow across an `await` | `c: edit = self.n;` used after an `await`; an `edit` arm of `match self.s` with an `await` in it; `await self.pos.bump()` with `pos` a struct field; `await self.nm.size()` with `nm` a struct that is not Copyable |
 | Use after move | `move a` then `a.name`; a move in one branch; a move in a loop with no assignment before the next iteration |
-| Move of what is not a unique part | `move h.other` with `other: shared Job`; a move of a viewed variable; a move beside a borrow in one call |
-| Body of a `parallel for` | a reference, a `Str` or a function value of the enclosing function; a write that is not a reduction; an `inout` array written at another index; `break`, `continue`, `return`, `await`, a task started; `raise`, or a `try` that may pass an error up |
+| Move of what is not a unique part | `move h.other` with `other: shared view Job`; a move of a viewed variable; a move beside a borrow in one call |
+| Body of a `parallel for` | a reference, a `Str` or a function value of the enclosing function; a write that is not a reduction; an `edit` array written at another index; `break`, `continue`, `return`, `await`, a task started; `raise`, or a `try` that may pass an error up |
 | Buffer in a `parallel for` body | `ys.set(unsigned(i + 1), v)` with `ys` a `mem::Buffer<float>` of the enclosing function; `ys.reserve(32)` or `ys.grow(1)` in the body |
 | Atomic read and write | `hits = hits * 2 + 1`, `hits *= 2`, `hits.load()`, an `atomic` field in a struct, `hits += 1.5` on an `atomic int`; a cell of a frozen object written (`its cell 'st.served' is read, not written`), or a method that writes one called on it |
 | A mutex's contents | `counts.total` outside a `lock`; `await` or a `lock` in a `lock` block; `raise`, or a `try` that may pass an error up, in a `lock` block; `lock n` of what is not a `mutex`; `mutex int` |
 | Calls in a `lock` block | `record(counts)` where `record` takes a lock, runs a `parallel for`, awaits or reads input, itself or through its calls; `f(1)` with `f` a function value; `b.size()` on a class another module may extend |
 | `Copyable` | `impl Copyable for X`; `twice(Node(2))` with `twice<T is Copyable>` |
-| Copy rule ([Ownership transfers](16-memory.md#ownership-transfers)) | `let b = a` with `a` a unique `Node`; `take(a)`; `let s: shared Node = a`; `[Node(1); 3]` |
+| Copy rule ([Ownership transfers](16-memory.md#ownership-transfers)) | `let b = a` with `a` a unique `Node`; `take(a)`; `let s: shared view Node = a`; `[Node(1); 3]` |

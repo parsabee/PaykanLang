@@ -29,7 +29,7 @@ class Node {
 }
 
 class Watch {
-  target: weak Node?;
+  target: weak view Node?;
 }
 
 /// What @p w refers to: "alive" or "gone".
@@ -41,13 +41,13 @@ fn state(w: view Watch) -> Str {
 }
 
 struct Pair {
-  node: shared Node;
+  node: shared view Node;
   n: int;
 }
 
 enum Slot {
   Empty,
-  Full(node: shared Node)
+  Full(node: shared view Node)
 }
 
 class Holder {
@@ -55,7 +55,7 @@ class Holder {
 }
 
 /// A function value whose closure holds the only reference to @p n.
-fn closureOver(n: shared Node) -> () -> Str {
+fn closureOver(n: shared view Node) -> () -> Str {
   return fn() -> Str { return n.name.clone(); };
 }
 
@@ -67,7 +67,7 @@ fn makePair(name: Str) -> Pair {
 
 fn main() -> int {
   // A tuple: `q = t` is t's last use, so q holds the node now.
-  let tn: shared = Node("t");
+  let tn: shared view = Node("t");
   let wt = Watch(tn);
   let t = (Pair(tn, 0), 1);
   q = t;
@@ -76,7 +76,7 @@ fn main() -> int {
   io::println(" | replaced: " + state(wt));
 
   // A struct.
-  let sn: shared = Node("s");
+  let sn: shared view = Node("s");
   let ws = Watch(sn);
   let p = Pair(sn, 1);
   r = p;
@@ -85,7 +85,7 @@ fn main() -> int {
   io::println(" | replaced: " + state(ws));
 
   // A tagged union holding a node.
-  let en: shared = Node("e");
+  let en: shared view = Node("e");
   let we = Watch(en);
   let e = Slot::Full(en);
   e2 = e;
@@ -94,7 +94,7 @@ fn main() -> int {
   io::println(" | replaced: " + state(we));
 
   // A function value: its closure holds the node.
-  let fnode: shared = Node("f");
+  let fnode: shared view = Node("f");
   let wf = Watch(fnode);
   let g = closureOver(fnode);
   h = move g;
@@ -103,7 +103,7 @@ fn main() -> int {
   io::println(" | replaced: " + state(wf));
 
   // An optional tuple.
-  let on: shared = Node("o");
+  let on: shared view = Node("o");
   let wo = Watch(on);
   let o: (Pair, int)? = (Pair(on, 0), 1);
   o2 = o;
@@ -112,8 +112,8 @@ fn main() -> int {
   io::println(" | replaced: " + state(wo));
 
   // A fixed-size array of structs holding references.
-  let a0: shared = Node("a");
-  let a1: shared = Node("b");
+  let a0: shared view = Node("a");
+  let a1: shared view = Node("b");
   let wa0 = Watch(a0);
   let wa1 = Watch(a1);
   let arr = [Pair(a0, 0), Pair(a1, 1)];
@@ -130,7 +130,7 @@ fn main() -> int {
   io::print(" | replaced: " + state(wm));
 
   // Assigned to a field at its last use: the field holds the node now.
-  let hn: shared = Node("h");
+  let hn: shared view = Node("h");
   let wh = Watch(hn);
   holder = Holder((Pair(Node("z"), 0), 0));
   let held = (Pair(hn, 0), 1);
@@ -141,13 +141,13 @@ fn main() -> int {
 
   // Read after the copy: the copy is one of its own.  An element copied
   // out of a value stays a copy too.
-  let cn: shared = Node("c");
+  let cn: shared view = Node("c");
   let wc = Watch(cn);
   let kept = (Pair(cn, 0), 1);
   copy = kept;
   copy = (Pair(Node("w"), 0), 0);
   io::print("read after: " + kept.0.node.name + " | " + state(wc));
-  let ek: shared = Node("e");
+  let ek: shared view = Node("e");
   let wek = Watch(ek);
   let outer = ((Pair(ek, 0), 1), 2);
   inner = outer.0;

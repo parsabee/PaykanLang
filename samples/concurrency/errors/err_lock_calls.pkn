@@ -12,12 +12,12 @@ class Counts {
 
 async fn work(n: int) -> int { return n + 1; }
 async fn poke(c: mutex Counts) -> int {
-  lock c as v: inout { v.total += 1; }
+  lock c as v: edit { v.total += 1; }
   return 1;
 }
 
 fn bump(c: mutex Counts) {
-  lock c as v: inout { v.total += 1; }
+  lock c as v: edit { v.total += 1; }
 }
 fn record(c: mutex Counts) {
   bump(c);
@@ -45,7 +45,7 @@ fn main() -> int {
   let t = work(0);
   await t;
   n = t;
-  lock counts as c: inout {
+  lock counts as c: edit {
     bump(counts);                 // error: it takes a lock
     record(counts);               // error: it takes a lock, through 'bump'
     c.total = sum(4);             // error: it runs a 'parallel for'

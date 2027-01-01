@@ -66,13 +66,13 @@ TEST(Struct, EveryFieldTypeAndCopiesShareReferences) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Node { n: int; view fn toString() -> Str { return "N" + Str(self.n); } }
-    struct Rec { name: Str; node: shared Node; maybe: shared Node?; t: (int, Str); oi: int?; }
+    struct Rec { name: Str; node: shared view Node; maybe: shared view Node?; t: (int, Str); oi: int?; }
     struct Outer { r: Rec; k: int; }
     class Holder { r: Rec; rs: [Rec; 2]; }
     fn mk(i: int) -> Rec { return Rec("r" + Str(i), Node(i), None, (i, "t"), None); }
     fn first(xs: view [Rec]) -> view Rec { return xs[0]; }
     fn label(r: view Rec) -> view Str { return r.name; }
-    fn bump(r: inout Rec) { r.name = r.name + "!"; r.t = (r.t.0 + 1, r.t.1.clone()); }
+    fn bump(r: edit Rec) { r.name = r.name + "!"; r.t = (r.t.0 + 1, r.t.1.clone()); }
     fn main() -> int {
       r = mk(1);
       s = r.clone();              // a copy: shares the objects
@@ -165,14 +165,14 @@ TEST(Struct, MethodsChangeTheReceiverInPlace) {
       view fn label() -> view Str { return self.name; }
       fn rename(s: Str) { self.name = move s; }
       view fn copyWith(n: int) -> Counter { c = Counter("copy"); c.n = n; return c; }
-      fn slot() -> inout int { return self.n; }
+      fn slot() -> edit int { return self.n; }
       static fn named(s: Str) -> Counter { return Counter(move s); }
       view fn same(other: view Counter) -> bool { return self.n == other.n; }
       fn tickTwice() { self.tick(); self.tick(); }
     }
     class Box { c: Counter; }
     fn mk() -> Counter { return Counter("tmp"); }
-    fn addOne(n: inout int) { n = n + 1; }
+    fn addOne(n: edit int) { n = n + 1; }
     fn main() -> int {
       c = Counter::named("a");
       c.tick();
@@ -183,7 +183,7 @@ TEST(Struct, MethodsChangeTheReceiverInPlace) {
       cs[1].tick();
       cs[1].rename("second");
       addOne(c.slot());
-      k: inout int = b.c.slot();
+      k: edit int = b.c.slot();
       k = k + 10;
       mk().tick();                // a temporary: changed, then dropped
       io::println(Str(c.get()) + " " + Str(b.c.get()) + " " + Str(cs[0].get()) + " " +
@@ -254,8 +254,8 @@ TEST(Struct, ParameterModesAndLet) {
     struct P { x: int; s: Str; }
     fn byValue(p: P) -> int { p.x = 100; return p.x; }
     fn byView(p: view P) -> int { return p.x + p.s.len(); }
-    fn byInout(p: inout P) { p.x = p.x + 1; p.s = p.s + "!"; }
-    fn replace(p: inout P) { p = P(0, "new"); }
+    fn byInout(p: edit P) { p.x = p.x + 1; p.s = p.s + "!"; }
+    fn replace(p: edit P) { p = P(0, "new"); }
     fn main() -> int {
       p = P(1, "a");
       let k = P(7, "k");
@@ -309,7 +309,7 @@ TEST(Struct, GenericStructsInstantiateLikeClasses) {
     struct Pair<A, B> { a: A; b: B; }
     impl Pair<A, B> {
       view fn first() -> view A { return self.a; }
-      fn swapWith(other: inout Pair<A, B>) { mem::swap(self.a, other.a); }
+      fn swapWith(other: edit Pair<A, B>) { mem::swap(self.a, other.a); }
       fn flipped() -> Pair<B, A> { return Pair<B, A>(self.b.clone(), self.a.clone()); }
     }
     struct Box<T> { v: T; }
@@ -618,7 +618,7 @@ fn main() -> int {
   g.expectNoLeaks("DeinitOrderIsTheReverseOfDeclaration");
 }
 
-// An `inout` arm's binding is the value while the arm uses it: changing it
+// An `edit` arm's binding is the value while the arm uses it: changing it
 // destroys nothing, assigning it destroys the value it replaces there, and
 // the place has it again after.  A binding that only reads is a look at
 // the value where it is.
@@ -630,16 +630,16 @@ struct Guard { id: int; }
 impl Guard { fn __deinit__() { io::println("release " + Str(self.id)); } }
 class Holder { o: Guard?; }
 enum Slot { Empty, Full(g: Guard, n: int) }
-fn bump(g: inout Guard) { g.id = g.id + 100; }
+fn bump(g: edit Guard) { g.id = g.id + 100; }
 fn main() -> int {
   h = Holder(Guard(1));
   match h.o {
-    g: inout Guard { g.id = g.id + 1; bump(g); }
+    g: edit Guard { g.id = g.id + 1; bump(g); }
     None { }
   }
   io::println("changed");
   match h.o {
-    g: inout Guard { g = Guard(2); io::println("assigned"); }
+    g: edit Guard { g = Guard(2); io::println("assigned"); }
     None { }
   }
   match h.o {
@@ -648,7 +648,7 @@ fn main() -> int {
   }
   s = Slot::Full(Guard(3), 1);
   match s {
-    f: inout Full { f.n = f.n + 1; f.g.id = f.g.id + 1; }
+    f: edit Full { f.n = f.n + 1; f.g.id = f.g.id + 1; }
     Empty { }
   }
   match s {
@@ -674,12 +674,12 @@ TEST(Struct, DeinitClonesAndWhatItReaches) {
   auto r = compileAndRun(R"(
 import ::io;
 class Board { top: Str; }
-struct Guard { id: int; b: shared mutable Board?; }
+struct Guard { id: int; b: shared Board?; }
 impl Guard {
   fn __deinit__() {
     io::println("release " + Str(self.id));
     match self.b {
-      b: shared mutable Board { b.top = "replaced by " + Str(self.id); }
+      b: shared Board { b.top = "replaced by " + Str(self.id); }
       None { }
     }
   }
@@ -691,14 +691,14 @@ class Owner { g: Guard; gs: (Guard, int); }
 impl Cloneable for Owner;
 fn show(s: view Str, n: int) -> int { io::println(s + " / " + Str(n)); return n; }
 fn eat(g: Guard) -> int { return g.id; }
-fn mk(b: shared mutable Board, i: int) -> Guard { return Guard(i, b); }
+fn mk(b: shared Board, i: int) -> Guard { return Guard(i, b); }
 fn main() -> int {
   {
     let o = Owner(Guard(1, None), (Guard(2, None), 0));
     let c = o.clone();
     io::println("cloned " + Str(c.g.id) + " " + Str(c.gs.0.id));
   }
-  let board: shared mutable Board = Board("a board text long enough for the heap");
+  let board: shared Board = Board("a board text long enough for the heap");
   let g = mk(board, 7);
   show(board.top, eat(move g));
   show(board.top, mk(board, 8).id);
@@ -768,7 +768,7 @@ fn main() -> int {
 // A value that is replaced is destroyed once the new one is in its place,
 // from a slot of its own: its `__deinit__` is the program's code, and may
 // reach the storage the value was in through another reference, to clear
-// it, to store there or to take what is there.  An `inout` arm's
+// it, to store there or to take what is there.  An `edit` arm's
 // write-back does the same with what an alias stored meanwhile.
 TEST(Struct, DeinitMayReachTheStorageItsValueWasIn) {
   LeakGuard g;
@@ -776,7 +776,7 @@ TEST(Struct, DeinitMayReachTheStorageItsValueWasIn) {
 import ::io;
 import ::memory as mem;
 class Reg { slot: G?; spare: G?; }
-struct G { r: shared mutable Reg; id: int; }
+struct G { r: shared Reg; id: int; }
 impl G {
   fn __deinit__() {
     io::println("deinit " + Str(self.id));
@@ -795,7 +795,7 @@ impl G {
   }
 }
 fn main() -> int {
-  let r: shared mutable = Reg(None, None);
+  let r: shared = Reg(None, None);
   r.slot = G(r, 1);
   r.slot = None;
   io::println("cleared");
@@ -809,7 +809,7 @@ fn main() -> int {
   r.slot = G(r, 5);
   let other = r;
   match r.slot {
-    g: inout G {
+    g: edit G {
       other.slot = G(other, 6);
       io::println("in the arm");
       g.id = 50;
@@ -845,7 +845,7 @@ struct H { o: Lock?; n: int; }
 class Session { held: Lock?; }
 impl Session { view fn me() -> view Session { return self; } }
 fn mkh(s: Str) -> H { return H(Lock(move s), 0); }
-fn mks(s: Str) -> shared mutable Session { return Session(Lock(move s)); }
+fn mks(s: Str) -> shared Session { return Session(Lock(move s)); }
 fn part(h: view H) -> view Lock? { return h.o; }
 fn main() -> int {
   let s = Session(Lock("a"));
@@ -924,7 +924,7 @@ fn must(r: ! err::Status) {
 // file from then on (C keeps a short write in its buffer until the stream
 // is closed): at the end of its variable's scope, where it is assigned
 // over, and with the object that holds it.  A function that writes a file
-// it does not keep takes it `inout`.
+// it does not keep takes it `edit`.
 TEST(Struct, AFileIsClosedWhereItIsDestroyed) {
   LeakGuard g;
   auto r = runWithScratchFiles(std::string(kFileText) + R"(
@@ -933,7 +933,7 @@ impl Log {
   fn add(s: view Str) { must(self.out.write(s)); self.lines = self.lines + 1; }
 }
 
-fn append(f: inout io::File, s: view Str) { must(f.write(s)); }
+fn append(f: edit io::File, s: view Str) { must(f.write(s)); }
 
 fn main() -> int {
   let a = "PATH_A";
@@ -942,7 +942,7 @@ fn main() -> int {
     w: io::File {
       f = move w;
       must(f.write("scope"));
-      append(f, "+inout");
+      append(f, "+edit");
       io::println("in scope: " + text(a));
     }
     e: _ { return 1; }
@@ -979,14 +979,14 @@ fn main() -> int {
 )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.ExitCode, 0);
-  EXPECT_EQ(r.StdOut, "in scope: (empty)\nafter scope: scope+inout\n"
+  EXPECT_EQ(r.StdOut, "in scope: (empty)\nafter scope: scope+edit\n"
                       "assigned over: first\nthen: second\n"
                       "lines 2: (empty)\nobject gone: one,two\n");
   g.expectNoLeaks("AFileIsClosedWhereItIsDestroyed");
 }
 
 // A file under several names is in a `mem::Box`, written through `get()` of
-// a `shared mutable` box and closed when the box goes; one moved into a task
+// a `shared` box and closed when the box goes; one moved into a task
 // is written and closed there.
 TEST(Struct, AFileIsSharedInABoxAndMovesIntoATask) {
   LeakGuard g;
@@ -1001,7 +1001,7 @@ fn main() -> int {
   match io::open(a, io::Mode::Write) {
     w: io::File {
       {
-        let box: shared mutable = mem::Box(move w);
+        let box: shared = mem::Box(move w);
         let other = box;
         must(other.get().write("boxed"));
         must(box.get().write(" twice"));

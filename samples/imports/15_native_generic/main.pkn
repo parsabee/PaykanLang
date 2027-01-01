@@ -3,7 +3,7 @@
 // An instance (`describe<float>`) passes C a PaykanType describing each type
 // argument: its size, alignment, kind and references.  A `T` crosses by
 // address, so the C code in values.c handles a value of any size: it borrows
-// a `view` one and changes an `inout` one in place (a tuple is its elements
+// a `view` one and changes an `edit` one in place (a tuple is its elements
 // in place, at the offsets C struct layout gives them).  Build the object
 // yourself and link it with --object (the sample harnesses do this):
 //
@@ -14,7 +14,7 @@ import ::io;
 
 native fn describe<T>(x: view T) -> Str = "sample_describe";
 native fn pick<T>(first: bool, a: view T, b: view T) -> T = "sample_pick";
-native fn swap<T>(a: inout T, b: inout T) = "sample_swap";
+native fn swap<T>(a: edit T, b: edit T) = "sample_swap";
 
 class Point {
   x: int;

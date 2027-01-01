@@ -465,13 +465,13 @@ TEST(Optional, BreakContinueReturnInsideOptionalMatch) {
   auto r = compileAndRun(R"pkn(import ::io;
     class Link {
       v: int;
-      next: shared Link?;
+      next: shared view Link?;
     }
-    fn firstOver(head: shared Link?, limit: int) -> int {
-      cur: weak = head;
+    fn firstOver(head: shared view Link?, limit: int) -> int {
+      cur: weak view = head;
       while (True) {
         match cur {
-          n: shared Link {
+          n: shared view Link {
             cur = n.next;
             if (n.v <= limit) { continue; }
             return n.v;
@@ -482,7 +482,7 @@ TEST(Optional, BreakContinueReturnInsideOptionalMatch) {
       return -1;
     }
     fn main() -> int {
-      a: shared = Link(1, Link(5, Link(9, None)));
+      a: shared view = Link(1, Link(5, Link(9, None)));
       io::println(Str<int>(firstOver(a, 4)));
       io::println(Str<int>(firstOver(a, 20)));
       io::println(Str<int>(firstOver(None, 0)));
@@ -552,9 +552,9 @@ TEST(Optional, NoneOfTheOptionalWritten) {
   auto r = compileAndRun(R"pkn(import ::io;
     class Node { key: int; }
     impl Node { fn __init__(k: int) { self.key = k; } }
-    class Kid { key: int; parent: weak Kid?; }
+    class Kid { key: int; parent: weak view Kid?; }
     class Ctr { n: int; }
-    fn tick(c: inout Ctr) -> bool { c.n = c.n + 1; return c.n > 100; }
+    fn tick(c: edit Ctr) -> bool { c.n = c.n + 1; return c.n > 100; }
     fn main() -> int {
       c = True;
       t = Ctr(0);
@@ -896,7 +896,7 @@ TEST(Optional, NoneOfAStructWithReferencesInABuffer) {
   g.expectNoLeaks("NoneOfAStructWithReferencesInABuffer");
 }
 
-// An `inout` arm on an optional tuple or struct binds the subject's storage,
+// An `edit` arm on an optional tuple or struct binds the subject's storage,
 // the value after the presence flag: a write through it changes the subject.
 TEST(Optional, InoutArmOnAnOptionalStruct) {
   LeakGuard g;
@@ -906,13 +906,13 @@ TEST(Optional, InoutArmOnAnOptionalStruct) {
     impl Box { fn __init__() { self.p = P(1, "a"); } }
     fn main() -> int {
       po: P? = P(2, "z");
-      match po { p: inout P { p.x = 9; p.s = "w"; } None { } }
+      match po { p: edit P { p.x = 9; p.s = "w"; } None { } }
       io::println(po);
       t: (int, Str)? = (1, "b");
-      match t { u: inout (int, Str) { u = (3, "c"); } None { } }
+      match t { u: edit (int, Str) { u = (3, "c"); } None { } }
       io::println(t);
       b = Box();
-      match b.p { p: inout P { p = P(7, "q"); } None { } }
+      match b.p { p: edit P { p = P(7, "q"); } None { } }
       io::println(b.p);
       return 0;
     }
@@ -995,10 +995,10 @@ fn main() -> int {
   g.expectNoLeaks("AValueOfAnySizeIsHeldInPlace");
 }
 
-// An `inout` arm changes the value inside an optional in place: a
+// An `edit` arm changes the value inside an optional in place: a
 // primitive's and an enum's, held as a value, are put back wrapped, a
 // tagged union's, held in memory, after its presence flag; in a variable,
-// a field and an array element, and through an `inout` parameter.  A None
+// a field and an array element, and through an `edit` parameter.  A None
 // subject runs its None arm and stays None.
 TEST(Optional, AnInoutArmChangesTheValueInsideAnOptional) {
   LeakGuard g;
@@ -1006,34 +1006,34 @@ TEST(Optional, AnInoutArmChangesTheValueInsideAnOptional) {
 enum Color { Red, Green, Blue }
 enum Sh { E, L(s: Str), N(n: int) }
 class Holder { c: Color?; s: Sh?; n: int?; }
-fn grow(x: inout int) { x *= 10; }
+fn grow(x: edit int) { x *= 10; }
 fn main() -> int {
   n: int? = 1;
-  match n { k: inout int { k += 4; } None { } }
+  match n { k: edit int { k += 4; } None { } }
   f: float? = 1.5;
-  match f { k: inout float { k *= 2.0; } None { } }
+  match f { k: edit float { k *= 2.0; } None { } }
   b: bool? = False;
-  match b { k: inout bool { k = not k; } None { } }
+  match b { k: edit bool { k = not k; } None { } }
   c: char? = 'a';
-  match c { k: inout char { k = 'z'; } None { } }
+  match c { k: edit char { k = 'z'; } None { } }
   col: Color? = Color::Red;
-  match col { k: inout Color { k = Color::Blue; } None { } }
+  match col { k: edit Color { k = Color::Blue; } None { } }
   s: Sh? = Sh::L("x" + "y");
-  match s { k: inout Sh { k = Sh::L("q" + "r"); } None { } }
+  match s { k: edit Sh { k = Sh::L("q" + "r"); } None { } }
   m: int? = 3;
-  match m { k: inout int { grow(k); } None { } }
+  match m { k: edit int { grow(k); } None { } }
   e: int? = None;
-  match e { k: inout int { k = 99; } None { io::println("none"); } }
+  match e { k: edit int { k = 99; } None { io::println("none"); } }
   io::println(n.toString() + " " + f.toString() + " " + b.toString() + " " +
               c.toString() + " " + col.toString() + " " + s.toString() + " " +
               m.toString() + " " + e.toString());
   h = Holder(Color::Green, Sh::L("w" + ""), 7);
-  match h.c { k: inout Color { k = Color::Red; } None { } }
-  match h.s { k: inout Sh { k = Sh::N(8); } None { } }
-  match h.n { k: inout int { k -= 2; } None { } }
+  match h.c { k: edit Color { k = Color::Red; } None { } }
+  match h.s { k: edit Sh { k = Sh::N(8); } None { } }
+  match h.n { k: edit int { k -= 2; } None { } }
   io::println(h.c.toString() + " " + h.s.toString() + " " + h.n.toString());
   arr: [int?; 3] = [1, None, 3];
-  match arr[2] { k: inout int { k = 30; } None { } }
+  match arr[2] { k: edit int { k = 30; } None { } }
   io::println(arr[0].toString() + " " + arr[1].toString() + " " + arr[2].toString());
   return 0;
 }
@@ -1044,8 +1044,8 @@ fn main() -> int {
   g.expectNoLeaks("AnInoutArmChangesTheValueInsideAnOptional");
 }
 
-// `match s as p: inout P { }`: one arm, written after `as`.  It runs the
-// block for what it names and passes over the rest, an `inout` binding
+// `match s as p: edit P { }`: one arm, written after `as`.  It runs the
+// block for what it names and passes over the rest, an `edit` binding
 // written back to the subject as in the braces, and an object the arm does
 // not take is released as the match leaves it.
 TEST(Optional, OneArmAfterAs) {
@@ -1058,7 +1058,7 @@ TEST(Optional, OneArmAfterAs) {
     fn mk(v: int) -> Base { if v > 0 { return Node(v, v * 2); } return Base(v); }
     fn main() -> int {
       po: P? = P(2, "z");
-      match po as p: inout P { p.x = 9; p.s = "w"; }
+      match po as p: edit P { p.x = 9; p.s = "w"; }
       match po as p: view P { io::println(p); }
       none: P? = None;
       match none as p: view P { io::println("not printed"); }

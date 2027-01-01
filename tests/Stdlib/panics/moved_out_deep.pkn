@@ -12,12 +12,12 @@ class H {
 }
 
 // What the moved value holds uniquely is walked too.
-fn g(h: shared mutable H, l: view Leaf) -> int {
+fn g(h: shared H, l: view Leaf) -> int {
   let o = mem::replace(h.n, Node(Leaf(2)));
   return o.leaf.v + l.v;
 }
 
 fn main() -> int {
-  h: shared mutable H = H(Node(Leaf(1)));
+  h: shared H = H(Node(Leaf(1)));
   return g(h, h.n.leaf);
 }

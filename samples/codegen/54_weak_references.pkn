@@ -1,11 +1,11 @@
-// 54 — weak references: `weak` and `weak mutable` locals and fields
-// Exercises: `y: weak mutable Node? = x;` (a local that refers to a `shared mutable`
-//            object without keeping it alive, inferred `u: weak mutable = x;`,
-//            and one starting as None), `parent: weak mutable Node?;` (a class
+// 54 — weak references: `weak view` and `weak` locals and fields
+// Exercises: `y: weak Node? = x;` (a local that refers to a `shared`
+//            object without keeping it alive, inferred `u: weak = x;`,
+//            and one starting as None), `parent: weak Node?;` (a class
 //            field: the back link of a tree that breaks the parent <-> child
-//            cycle, stored by a `shared fn`, whose `self` is `shared mutable`),
-//            a `weak` local of a `shared` object, whose read is kept as a
-//            `shared` reference, reading a weak reference with `match` and
+//            cycle, stored by a `shared fn`, whose `self` is `shared`),
+//            a `weak view` local of a `shared view` object, whose read is kept as a
+//            `shared view` reference, reading a weak reference with `match` and
 //            `== None`, assigning and copying it (a strong copy keeps the
 //            object), a lambda capturing a weak variable weakly (a closure
 //            stored in the object it refers to forms no cycle), and the
@@ -13,18 +13,18 @@
 // Every object is freed with its last strong reference: the tree, the
 // buttons and the closures all go, so the program leaks nothing.  A weak
 // reference names a shared object (a unique one has one reference, its
-// owner's): the tree's nodes and the buttons are `shared mutable`, since a
+// owner's): the tree's nodes and the buttons are `shared`, since a
 // parent and a local of `main` both hold a child and a method stores
-// `self`, the label `shared`; a strong copy taken from a weak reference
+// `self`, the label `shared view`; a strong copy taken from a weak reference
 // holds one too.
 
 import ::io;
 
 class Node {
   name: Str;
-  parent: weak mutable Node?;
-  first: shared mutable Node?;
-  next: shared mutable Node?;
+  parent: weak Node?;
+  first: shared Node?;
+  next: shared Node?;
 }
 
 impl Node {
@@ -34,7 +34,7 @@ impl Node {
     self.first = None;
     self.next = None;
   }
-  shared fn add(child: shared mutable Node) {
+  shared fn add(child: shared Node) {
     child.parent = self;
     child.next = self.first;
     self.first = child;
@@ -62,7 +62,7 @@ impl Button {
     };
   }
   shared fn wire() {
-    me: weak mutable Button? = self;
+    me: weak Button? = self;
     self.onClick = fn() -> Str {
       match me {
         b: view Button {
@@ -88,17 +88,17 @@ fn show(w: view Node?) -> Str {
 
 fn main() -> int {
   // A tree whose children point back at their parent weakly.
-  root: shared mutable = Node("root");
-  a: shared mutable = Node("a");
-  let b: shared mutable = Node("b");
+  root: shared = Node("root");
+  a: shared = Node("a");
+  let b: shared = Node("b");
   root.add(a);
   a.add(b);
   io::println(b.path());
 
   // A weak local reads as the object while something holds it.
-  w: weak mutable Node? = root;
-  u: weak mutable = a;
-  e: weak Node?;
+  w: weak Node? = root;
+  u: weak = a;
+  e: weak view Node?;
   io::println(show(w) + " " + show(u) + " " + show(e) + " " + Str(e == None));
 
   // Dropping the root frees it: the children lose their parent, and the
@@ -107,19 +107,19 @@ fn main() -> int {
   io::println(b.path() + " " + show(w) + " " + Str(w == None));
 
   // A strong copy taken from a weak reference keeps the object.
-  keep: shared mutable Node? = u;
+  keep: shared Node? = u;
   a = Node("c");
   io::println(show(u) + " " + show(keep));
   keep = None;
   io::println(show(u));
 
-  // A `weak` local names a `shared` object, and reads as a `shared Label?`:
+  // A `weak` local names a `shared view` object, and reads as a `shared view Label?`:
   // what a `match` binds may be kept.
-  let l: shared = Label("read-only");
-  t: weak = l;
+  let l: shared view = Label("read-only");
+  t: weak view = l;
   match t {
-    x: shared Label {
-      let s: shared Label = x;
+    x: shared view Label {
+      let s: shared view Label = x;
       io::println(s.text);
     }
     None { }
@@ -127,7 +127,7 @@ fn main() -> int {
 
   // A closure stored in the object it refers to, through a weak capture; it
   // is copied out of the button, which then dies.
-  btn: shared mutable = Button("ok");
+  btn: shared = Button("ok");
   io::println(btn.click());
   btn.wire();
   io::println(btn.click());

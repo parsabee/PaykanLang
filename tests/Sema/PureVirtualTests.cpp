@@ -442,7 +442,7 @@ TEST(PureVirtual, ImplementationKeepsTheSignature) {
 class A { view fn f(x: int) -> int; }
 class B extn A { view fn f(x: float) -> int { return 1; } }
 class C extn A { fn f(x: int) -> int { return x; } }
-class D extn A { view fn f(x: inout int) -> int { return x; } }
+class D extn A { view fn f(x: edit int) -> int { return x; } }
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);

@@ -30,7 +30,7 @@ fn main() -> int {
   a: (int, float) -> bool = f;
   b: (int) -> (bool, int) = g;
   c: () -> void = h;
-  d: (view Str, inout int) -> Str = k;
+  d: (view Str, edit int) -> Str = k;
   e: (int) -> (int) -> int = m;
   return 0;
 }
@@ -46,7 +46,7 @@ fn main() -> int {
   EXPECT_NE(dump.find("FunctionType <5:6-5:16> 0 params ->"), std::string::npos)
       << dump;
   // The modes, by parameter index.
-  EXPECT_NE(dump.find("FunctionType <6:6-6:34> 2 params view 0 inout 1 ->"),
+  EXPECT_NE(dump.find("FunctionType <6:6-6:33> 2 params view 0 edit 1 ->"),
             std::string::npos)
       << dump;
   // `->` is right-associative: a function returning a function.
@@ -171,13 +171,13 @@ TEST(FunctionType, Rejections) {
        "expected ',' (a tuple type needs at least two element types; there "
        "are no parenthesised types)"},
       {"fn main() -> int { x: (view int, int) = (1, 2); return 0; }",
-       "a tuple element has no mode: 'view' and 'inout' go on a function "
+       "a tuple element has no mode: 'view' and 'edit' go on a function "
        "type's parameters ('(view Str) -> int')"},
       {"fn main() -> int { f: (int) -> view Str = g; return 0; }",
        "a function type's result is a copy: '-> view T' is not supported in "
        "a function type"},
-      {"fn main() -> int { f: (int) -> inout int = g; return 0; }",
-       "a function type's result is a copy: '-> inout T' is not supported "
+      {"fn main() -> int { f: (int) -> edit int = g; return 0; }",
+       "a function type's result is a copy: '-> edit T' is not supported "
        "in a function type"},
       {"fn main() -> int { f = fn(x: int) -> view Str { return x; }; "
        "return 0; }",

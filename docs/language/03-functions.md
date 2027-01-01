@@ -1,7 +1,7 @@
 # Functions
 
 This chapter covers declaring and calling functions: parameters and how each kind of
-argument is passed, the `view` and `inout` parameter modes, return values and borrowed
+argument is passed, the `view` and `edit` parameter modes, return values and borrowed
 results, recursion, and native functions written in C. Using a function as a value (function
 types and lambdas) has its own chapter, [Function types](14-function-types.md).
 
@@ -98,13 +98,13 @@ A free function, a method of an `impl` block and a `static fn` may also leave th
 and a parameter that is never used may be named `_` (see
 [Unnamed parameters](#unnamed-parameters-_-int)).
 
-How an argument is passed depends on its type, and a [mode](#parameter-modes-view-and-inout)
+How an argument is passed depends on its type, and a [mode](#parameter-modes-view-and-edit)
 can change it. Without a mode, the parameter is the function's own: a value type is copied
 in, and an object or a string is handed over, so the caller writes `move s` for a variable
 it gives up, `s.clone()` for a copy, or passes a temporary; a `shared` reference copies
 ([Ownership transfers](16-memory.md#ownership-transfers)). The function writes through
 the parameter, and the caller sees the change where it still holds the object, through a
-`shared mutable` parameter:
+`shared` parameter:
 
 ```pkn
 import ::io;
@@ -117,7 +117,7 @@ impl P {
   fn __init__() { self.x = 0; }
 }
 
-fn f(n: int, s: Str, p: shared mutable P) {
+fn f(n: int, s: Str, p: shared P) {
   n = 5;        // the function's own copy
   p.x = 7;      // the caller's object
   p = P();      // the function's own reference, now to another object
@@ -128,7 +128,7 @@ fn f(n: int, s: Str, p: shared mutable P) {
 fn main() -> int {
   let n = 1;
   let s = "mine";
-  let p: shared mutable P = P();    // shared: main and f both hold the object
+  let p: shared P = P();    // shared: main and f both hold the object
   f(n, s.clone(), p);
   io::println(Str(n) + " " + s + " " + Str(p.x));
   return 0;
@@ -190,13 +190,13 @@ Strings and objects are passed by reference, and a plain parameter owns what it 
 the caller hands the object over (`move p`, or a temporary such as `P()`), gives a
 `p.clone()`, or passes a `shared` reference, which the caller and the function then both
 hold. A function that only reads an argument takes it as a `view` instead, and one that
-changes it in place as an `inout` ([Parameter modes](#parameter-modes-view-and-inout)), so
+changes it in place as an `edit` ([Parameter modes](#parameter-modes-view-and-edit)), so
 the caller keeps it. A plain `p: P` parameter owns the object, so it assigns the fields and calls the methods;
-the caller handed the object over, so it sees none of that. A `p: shared mutable P`
+the caller handed the object over, so it sees none of that. A `p: shared P`
 parameter writes an object the caller keeps, and a field it assigns or a method that
-changes the object is seen there; its argument is a `shared mutable P` too, or a temporary
+changes the object is seen there; its argument is a `shared P` too, or a temporary
 such as `P()` (`cannot copy 'a' (a unique 'P'); write 'move a' to transfer it, or declare
-it 'shared P'`; [Variables](02-basics.md#variables--declarations)). A caller that keeps a
+it 'shared view P'`; [Variables](02-basics.md#variables--declarations)). A caller that keeps a
 `shared` object alive for the whole call lends it, and the function changes no reference
 count unless it keeps the object (see [Borrowed parameters](16-memory.md#borrowed-parameters)).
 Assigning to the parameter makes it refer to another object; the caller's variable is
@@ -206,15 +206,15 @@ More in [Classes](05-classes.md) and [Memory](16-memory.md).
 ### Array parameters (`a: [int; 3]`, `xs: view [int]`)
 
 A fixed-size array is a value: a plain `a: [int; 3]` parameter is the function's own copy.
-A `view [int]` or `inout [int]` parameter is a slice, which reaches the caller's array of
+A `view [int]` or `edit [int]` parameter is a slice, which reaches the caller's array of
 any length in place (see [Slices](09-arrays.md#slices)).
 
 ---
 
-## Parameter modes: view and inout
+## Parameter modes: view and edit
 
-A parameter of any type may have a mode, `view` or `inout`, written where the type goes:
-`n: inout int`, `c: view Counter`. An `inout` parameter is the caller's variable (or a field
+A parameter of any type may have a mode, `view` or `edit`, written where the type goes:
+`n: edit int`, `c: view Counter`. An `edit` parameter is the caller's variable (or a field
 of an object): the function changes it in place, and assigning an object to it gives the
 caller that object. A `view` parameter is read-only: the function cannot assign to it, nor
 change the object, string or array it holds. A parameter without a mode is passed as
@@ -223,7 +223,7 @@ change the object, string or array it holds. A parameter without a mode is passe
 ```pkn
 import ::io;
 
-fn addTax(price: inout float, rate: view float) {
+fn addTax(price: edit float, rate: view float) {
   price = price + price * rate;
 }
 
@@ -241,17 +241,17 @@ Output:
 price = 30
 ```
 
-An `inout` argument is written as just the variable, and a `view` parameter takes any
+An `edit` argument is written as just the variable, and a `view` parameter takes any
 argument of its type, a literal included:
 
 ```pkn
 import ::io;
 
-fn bump(n: inout int) {
+fn bump(n: edit int) {
   n = n + 1;
 }
 
-fn scale(x: inout float, by: view float) {
+fn scale(x: edit float, by: view float) {
   x = x * by;
 }
 
@@ -277,8 +277,8 @@ implicit `self`, which never takes a mode.
 ### `view`: read-only
 
 A `view` parameter cannot be changed: it cannot be assigned or be a destructuring target
-(`cannot assign to 'view' parameter 'x'`), and it cannot be passed to an `inout`
-parameter (`'x' is a 'view' parameter; it cannot be passed to 'inout' parameter 'n'`).
+(`cannot assign to 'view' parameter 'x'`), and it cannot be passed to an `edit`
+parameter (`'x' is a 'view' parameter; it cannot be passed to 'edit' parameter 'n'`).
 It is passed like a parameter without a mode, so any argument of its type will do: a
 literal, an expression, a `let` local, a `mutable` object or an immutable one, an object of a
 subclass.
@@ -287,7 +287,7 @@ A `view` parameter of a value type is a copy, which may be assigned to a variabl
 returned. One of an object, string, array, tuple or optional shares what the caller
 passed, but the function cannot change it through the parameter: no assignment to a field
 or an element (`'c' is a 'view' parameter; cannot assign to its field 'n'`), no field or
-element passed to an `inout` parameter, and only a `view fn` can be called on it
+element passed to an `edit` parameter, and only a `view fn` can be called on it
 (`toString`, `equals`, `len`, or a method of its class declared `view fn`, see
 [Methods that don't change `self`](05-classes.md#methods-that-dont-change-self); `'c' is a
 'view' parameter; 'tick' is not a 'view fn'`). A conditional's object is what one of its
@@ -370,9 +370,9 @@ bare `k: Fast` is the owning spelling, which a `view` has nothing to give (`'k' 
 of 'v', which the 'match' reads: write 'k: view Fast' to read it`;
 [Bindings](08-match.md#bindings)).
 
-### `inout`: the caller's storage
+### `edit`: the caller's storage
 
-An `inout` parameter refers to its caller's storage: every write to it changes the
+An `edit` parameter refers to its caller's storage: every write to it changes the
 caller's variable or field at once, not when the call returns. For an object, string,
 array, tuple or optional, the parameter is the caller's variable itself, not another
 reference to what it holds: passing it shares nothing, and assigning to it replaces what
@@ -382,7 +382,7 @@ the caller's variable holds.
 import ::io;
 import ::memory as mem;
 
-fn swap(a: inout Str, b: inout Str) {
+fn swap(a: edit Str, b: edit Str) {
   let t = mem::replace(a, "");   // a's string; a holds "" for now
   a = mem::replace(b, move t);   // b's string; b takes a's
 }
@@ -404,38 +404,38 @@ right left
 
 A string is move-only, so it leaves the caller's storage only in exchange for another:
 `mem::replace(a, v)` returns what `a` held and stores `v` there, and `let t = a;` is an
-error (`cannot copy 'a' (a unique 'Str'); it is an 'inout' borrow, and what it names stays with its owner: write 'a.clone()' to copy it`). The standard library's `mem::swap` does what this
+error (`cannot copy 'a' (a unique 'Str'); it is an 'edit' borrow, and what it names stays with its owner: write 'a.clone()' to copy it`). The standard library's `mem::swap` does what this
 `swap` does, for any type ([::memory](../stdlib/memory.md)).
 
 The argument must be one of:
 
 - a local variable (not a `let` one: `'k' is declared with 'let' and cannot be passed to
-  'inout' parameter 'n'`);
+  'edit' parameter 'n'`);
 - a plain (by-value) parameter;
-- another `inout` parameter, whose address is passed on;
-- a field of an object its owner writes through, or of a `shared mutable` one: `obj.f`,
+- another `edit` parameter, whose address is passed on;
+- a field of an object its owner writes through, or of a `shared` one: `obj.f`,
   `self.f`, or a chain such as `a.b.f`;
 - an element of a fixed-size array that is one of these, or a field of one: `xs[i]`,
   `self.grid[i][j]`, `ps[1].n`. The element is in the array's own bytes, so its address is
   passed, after the index's bounds check;
-- an element of an `inout` slice, or a field of one: `xs[i]`, `ps[0].n`. The element is in
+- an element of an `edit` slice, or a field of one: `xs[i]`, `ps[0].n`. The element is in
   the array the caller lent for the call, so its address is passed the same way, and an
   element of a `view` slice is refused as the `view` parameter is.
 
 It must have exactly the parameter's type: an `int` variable does not go to an
-`x: inout float` (`argument 1 of 'scale' has type 'int', but 'inout' parameter 'x' has
-type 'float'`), and a `Fast` variable does not go to a `c: inout Counter` even when `Fast`
+`x: edit float` (`argument 1 of 'scale' has type 'int', but 'edit' parameter 'x' has
+type 'float'`), and a `Fast` variable does not go to a `c: edit Counter` even when `Fast`
 is a subclass of `Counter`, since the function could store another kind of `Counter` in
 it. Anything else is an error:
 
 | Argument | Error |
 |---|---|
-| a literal or another expression (`bump(3)`, `bump(k + 1)`) | `argument 1 of 'bump' must be a variable or a field: parameter 'n' is 'inout'` |
-| a `view` parameter | `'v' is a 'view' parameter; it cannot be passed to 'inout' parameter 'n'` |
-| a variable holding an object or a string that is not `mutable`, or a field of such an object (`swap(x, y)` with `x = "left";`, `hit(c.hits, c)` with `let c = Counter();`) | `'x' is immutable (a 'Str'; write 'mutable Str' to change it); it cannot be passed to 'inout' parameter 'a'`, `'c' is immutable (a 'Counter'; write 'mutable Counter' to change it); it cannot be passed to 'inout' parameter 'n'` |
-| an element of an array that is a temporary (`bump(make()[0])`) | `an element of an array that is not a variable or a field (a temporary, which dies with the statement) cannot be passed to 'inout' parameter 'n'` |
-| a character of a string (`next(s[0])`) | `a character of a string cannot be passed to 'inout' parameter 'c'` |
-| `self` (`reset(self)`) | `'self' cannot be passed to 'inout' parameter 'c': the method would no longer know its object` |
+| a literal or another expression (`bump(3)`, `bump(k + 1)`) | `argument 1 of 'bump' must be a variable or a field: parameter 'n' is 'edit'` |
+| a `view` parameter | `'v' is a 'view' parameter; it cannot be passed to 'edit' parameter 'n'` |
+| a variable holding an object or a string that is not `mutable`, or a field of such an object (`swap(x, y)` with `x = "left";`, `hit(c.hits, c)` with `let c = Counter();`) | `'x' is immutable (a 'Str'; write 'mutable Str' to change it); it cannot be passed to 'edit' parameter 'a'`, `'c' is immutable (a 'Counter'; write 'mutable Counter' to change it); it cannot be passed to 'edit' parameter 'n'` |
+| an element of an array that is a temporary (`bump(make()[0])`) | `an element of an array that is not a variable or a field (a temporary, which dies with the statement) cannot be passed to 'edit' parameter 'n'` |
+| a character of a string (`next(s[0])`) | `a character of a string cannot be passed to 'edit' parameter 'c'` |
+| `self` (`reset(self)`) | `'self' cannot be passed to 'edit' parameter 'c': the method would no longer know its object` |
 
 A field is passed by its real address, never copied in and out, so the callee's writes
 are visible through every reference to the object during the call. The caller keeps the
@@ -453,13 +453,13 @@ impl Counter {
   fn __init__() { self.hits = 0; }
 }
 
-fn hit(n: inout int, c: shared mutable Counter) {
+fn hit(n: edit int, c: shared Counter) {
   n = n + 1;
   io::println("seen " + Str(c.hits));  // the write is already visible
 }
 
 fn main() -> int {
-  let c: shared mutable Counter = Counter();
+  let c: shared Counter = Counter();
   hit(c.hits, c);
   io::println(Str(c.hits));
   return 0;
@@ -475,17 +475,17 @@ seen 1
 
 ### Exclusivity
 
-What one call passes to an `inout` parameter shares no storage with anything else the
-call borrows: another `inout` argument, a `view` argument, or the receiver, when the
+What one call passes to an `edit` parameter shares no storage with anything else the
+call borrows: another `edit` argument, a `view` argument, or the receiver, when the
 method may change it or is a `view fn`. A variable and a chain of fields on it share
 storage (`p` and `p.x`, `self` and `self.n`); two fields of one variable don't (`p.x` and
 `p.y`). An element shares its array's storage; two elements at different literal indexes
 don't (`mem::swap(xs[0], xs[1])` is fine), and an element at any other index may be any of
-them (`mem::swap(xs[i], xs[j])` is `'xs' is passed to two 'inout' parameters ('a' and
+them (`mem::swap(xs[i], xs[j])` is `'xs' is passed to two 'edit' parameters ('a' and
 'b')`), so one leaves its slot for another by `xs[j] = mem::replace(xs[i], v)`.
 
 ```pkn
-fn swap(a: inout int, b: inout int) {
+fn swap(a: edit int, b: edit int) {
   let t = a;
   a = b;
   b = t;
@@ -501,21 +501,21 @@ fn main() -> int {
 Error:
 
 ```
-error: 'k' is passed to two 'inout' parameters ('a' and 'b')
+error: 'k' is passed to two 'edit' parameters ('a' and 'b')
 ```
 
 The other overlaps are errors the same way:
 
 | Call | Error |
 |---|---|
-| `both(k, k)` with `fn both(a: view int, b: inout int)` | `'k' is passed to 'view' parameter 'a'; it cannot also be passed to 'inout' parameter 'b'` |
-| `two(p, p.x)` with `fn two(a: inout P, b: inout int)` | `'p.x' is part of 'p', passed to 'inout' parameter 'a'; it cannot also be passed to 'inout' parameter 'b'` |
-| `p.take(p.x)`, `take` a method that may change `self` | `'p.x' is part of 'p', the receiver of 'take' (not a 'view fn'); it cannot also be passed to 'inout' parameter 'm'` |
-| `p.look(p.x)`, `look` a `view fn` | `'p.x' is part of 'p', the receiver of 'view fn look'; it cannot also be passed to 'inout' parameter 'm'` |
+| `both(k, k)` with `fn both(a: view int, b: edit int)` | `'k' is passed to 'view' parameter 'a'; it cannot also be passed to 'edit' parameter 'b'` |
+| `two(p, p.x)` with `fn two(a: edit P, b: edit int)` | `'p.x' is part of 'p', passed to 'edit' parameter 'a'; it cannot also be passed to 'edit' parameter 'b'` |
+| `p.take(p.x)`, `take` a method that may change `self` | `'p.x' is part of 'p', the receiver of 'take' (not a 'view fn'); it cannot also be passed to 'edit' parameter 'm'` |
+| `p.look(p.x)`, `look` a `view fn` | `'p.x' is part of 'p', the receiver of 'view fn look'; it cannot also be passed to 'edit' parameter 'm'` |
 | `p.merge(p)`, `merge` a method that may change `self` and takes `o: view P` | `'p' is the receiver of 'merge' (not a 'view fn'); it cannot also be passed to 'view' parameter 'o'` |
 
-A plain parameter is a copy, so it may name the same storage as an `inout` one:
-`three(k, j, k)` with `fn three(a: inout int, b: inout int, c: int)` is fine.
+A plain parameter is a copy, so it may name the same storage as an `edit` one:
+`three(k, j, k)` with `fn three(a: edit int, b: edit int, c: int)` is fine.
 
 The check is conservative: it compares how the arguments are written. Two different
 paths that reach the same object at run time (`a.n` and `b.n` after `b = a`) are
@@ -525,7 +525,7 @@ A borrow lasts until its call runs. The callee reads what is passed to a `view` 
 (a slice parameter, `view [T]`, among them), and the receiver of a struct's `view fn`, where
 it is, and it runs only once its later arguments are evaluated. So a call anywhere in a
 later argument cannot write it either: pass it, what holds it or a part of it to an
-`inout` parameter, or call a method on it that may change `self`. This holds for every
+`edit` parameter, or call a method on it that may change `self`. This holds for every
 call, as the one that borrows and as the one that writes: a function's, a method's, a
 constructor's, `__super__`'s and a function value's (whose parameters are named by
 number). A lambda's body is not part of it, since it runs only when the lambda is called.
@@ -537,7 +537,7 @@ struct P {
 
 fn look(p: view P, x: int) -> int => p.a;
 
-fn bump(p: inout P) -> int {
+fn bump(p: edit P) -> int {
   p = P(9);
   return 0;
 }
@@ -551,31 +551,31 @@ fn main() -> int {
 Error:
 
 ```
-error: 'p' is passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot pass it to 'inout' parameter 'p' of 'bump'
+error: 'p' is passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot pass it to 'edit' parameter 'p' of 'bump'
 ```
 
 The other forms, with `look` and `bump` as above, are errors the same way:
 
 | Call | Error |
 |---|---|
-| `sum(arr, bumpA(arr))` with `fn sum(xs: view [int], k: int)` and `fn bumpA(a: inout [int; 3])` | `'arr' is passed to 'view' parameter 'xs' of 'sum'; a later argument of 'sum' cannot pass it to 'inout' parameter 'a' of 'bumpA'` |
-| `sum(xs, clear(xs))` in `fn e4(xs: inout [int])`, with `fn clear(xs: inout [int])` | `'xs' is passed to 'view' parameter 'xs' of 'sum'; a later argument of 'sum' cannot pass it to 'inout' parameter 'xs' of 'clear'` |
-| `p.show(bump(p))`, `show` a `view fn` of `P` | `'p' is the receiver of 'view fn show'; an argument of 'show' cannot pass it to 'inout' parameter 'p' of 'bump'` |
+| `sum(arr, bumpA(arr))` with `fn sum(xs: view [int], k: int)` and `fn bumpA(a: edit [int; 3])` | `'arr' is passed to 'view' parameter 'xs' of 'sum'; a later argument of 'sum' cannot pass it to 'edit' parameter 'a' of 'bumpA'` |
+| `sum(xs, clear(xs))` in `fn e4(xs: edit [int])`, with `fn clear(xs: edit [int])` | `'xs' is passed to 'view' parameter 'xs' of 'sum'; a later argument of 'sum' cannot pass it to 'edit' parameter 'xs' of 'clear'` |
+| `p.show(bump(p))`, `show` a `view fn` of `P` | `'p' is the receiver of 'view fn show'; an argument of 'show' cannot pass it to 'edit' parameter 'p' of 'bump'` |
 | `look(p, p.reset())`, `reset` a method of `P` that may change `self` | `'p' is passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot call 'reset' on it (not a 'view fn')` |
-| `look(h.p, bumpH(h))` with `fn bumpH(h: inout H)` | `'h' contains 'h.p', passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot pass it to 'inout' parameter 'h' of 'bumpH'` |
-| `look(p, bumpN(p.a))` with `fn bumpN(n: inout int)` | `'p.a' is part of 'p', passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot pass it to 'inout' parameter 'n' of 'bumpN'` |
+| `look(h.p, bumpH(h))` with `fn bumpH(h: edit H)` | `'h' contains 'h.p', passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot pass it to 'edit' parameter 'h' of 'bumpH'` |
+| `look(p, bumpN(p.a))` with `fn bumpN(n: edit int)` | `'p.a' is part of 'p', passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot pass it to 'edit' parameter 'n' of 'bumpN'` |
 | `look(c.p, c.change())`, `change` a method of `c`'s class that may change `self` | `'c' contains 'c.p', passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot call 'change' on it (not a 'view fn')` |
-| `Shown(p, bump(p))`, the `__init__` of `Shown` taking `p: view P` (and `__super__(p, bump(p))` likewise) | `'p' is passed to 'view' parameter 'p' of 'Shown'; a later argument of 'Shown' cannot pass it to 'inout' parameter 'p' of 'bump'` |
-| `g(p, bump(p))` with `let g = look;`, and `look(p, b(p))` with `let b = bump;` | `'p' is passed to 'view' parameter '1' of 'g'; a later argument of 'g' cannot pass it to 'inout' parameter 'p' of 'bump'`, `'p' is passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot pass it to 'inout' parameter '1' of 'b'` |
+| `Shown(p, bump(p))`, the `__init__` of `Shown` taking `p: view P` (and `__super__(p, bump(p))` likewise) | `'p' is passed to 'view' parameter 'p' of 'Shown'; a later argument of 'Shown' cannot pass it to 'edit' parameter 'p' of 'bump'` |
+| `g(p, bump(p))` with `let g = look;`, and `look(p, b(p))` with `let b = bump;` | `'p' is passed to 'view' parameter '1' of 'g'; a later argument of 'g' cannot pass it to 'edit' parameter 'p' of 'bump'`, `'p' is passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot pass it to 'edit' parameter '1' of 'b'` |
 | `look(p, id(bump(p)))`, `look(p, if k == 0 then bump(p) else 0)`: deeper in the argument | the error of `look(p, bump(p))` |
-| `look(h.p, bump(h.slot()))`, `slot` a method of `H` returning `inout P` | `'h' contains 'h.p', passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot call 'slot' on it (not a 'view fn')`: the call returning an `inout` result is what writes it, not the call it is passed to |
+| `look(h.p, bump(h.slot()))`, `slot` a method of `H` returning `edit P` | `'h' contains 'h.p', passed to 'view' parameter 'p' of 'look'; a later argument of 'look' cannot call 'slot' on it (not a 'view fn')`: the call returning an `edit` result is what writes it, not the call it is passed to |
 
 Each write is one error, given by the innermost call that borrows what it writes, and none
 when the call making it reports it already, as sharing storage with another of its own
-arguments. `look(p, two(p, p.a))` with `fn two(p: inout P, n: inout int)` is two errors:
-`'p.a' is part of 'p', passed to 'inout' parameter 'p'; it cannot also be passed to 'inout'
+arguments. `look(p, two(p, p.a))` with `fn two(p: edit P, n: edit int)` is two errors:
+`'p.a' is part of 'p', passed to 'edit' parameter 'p'; it cannot also be passed to 'edit'
 parameter 'n'`, at `p.a`, and `'p' is passed to 'view' parameter 'p' of 'look'; a later
-argument of 'look' cannot pass it to 'inout' parameter 'p' of 'two'`, at `two`'s `p`.
+argument of 'look' cannot pass it to 'edit' parameter 'p' of 'two'`, at `two`'s `p`.
 
 What this does not see is accepted, and the callee is then given the value read where the
 argument was evaluated, which the caller copies when a later argument may write it
@@ -597,14 +597,14 @@ The copy of a slice's elements is made on the heap, and the compiler warns where
 `'reset' in a later argument may write the elements of slice 'xs': they are copied to the
 heap before the call to 'total'` ([Evaluation order](02-basics.md#evaluation-order)).
 
-Outside a borrow, an expression may read a variable and also pass it to an `inout`
+Outside a borrow, an expression may read a variable and also pass it to an `edit`
 parameter of a call inside it. Its operands are evaluated left to right, and a value read
 before the call is the one used, even when the call replaces what the variable holds:
 
 ```pkn
 import ::io;
 
-fn shout(s: inout Str) -> Str {
+fn shout(s: edit Str) -> Str {
   s = s + "!";
   return s.clone();             // a copy: s is the caller's
 }
@@ -639,7 +639,7 @@ class Shelf {
   box: Box;
 }
 
-fn swap(s: inout Shelf) -> Str {
+fn swap(s: edit Shelf) -> Str {
   s.box = Box("new");
   return "!";
 }
@@ -665,21 +665,21 @@ compared with `==`, as the value read too, whether it is a variable's or a field
 ### Where modes apply
 
 - To a parameter of any type: value types, strings, arrays, tuples, optionals, objects,
-  `Obj`, and type parameters (`fn swap<T>(a: inout T, b: inout T)`).
-- An override keeps every parameter's mode (`override of 'add' must keep 'inout' on
+  `Obj`, and type parameters (`fn swap<T>(a: edit T, b: edit T)`).
+- An override keeps every parameter's mode (`override of 'add' must keep 'edit' on
   parameter 'to'`, `override of 'add' must not add 'view' to parameter 'k'`).
 - Across modules: a module's exported functions, constructors and methods keep their
   modes, whether the module is imported from source or from a `.pkm` file, and calls into
   it are checked the same way.
-- A function value's type carries its parameters' modes (`(inout int) -> void`), so a
+- A function value's type carries its parameters' modes (`(edit int) -> void`), so a
   mode is always known where a function is called, by name or through a value
   ([Function types](14-function-types.md)).
 
-`view` and `inout` are reserved words. They go where a type goes: a parameter's, a
+`view` and `edit` are reserved words. They go where a type goes: a parameter's, a
 [local borrow's](02-basics.md#local-borrows), a `match` arm's or a result's
-([Borrowed results](#borrowed-results)). Written before the name, as in `inout n: int`,
-they are a syntax error that shows the fix: `'inout' goes after the colon, before the
-type: write 'n: inout int'`.
+([Borrowed results](#borrowed-results)). Written before the name, as in `edit n: int`,
+they are a syntax error that shows the fix: `'edit' goes after the colon, before the
+type: write 'n: edit int'`.
 
 ---
 
@@ -713,7 +713,7 @@ fn nothing() {
 ### Borrowed results
 
 A function or method can return a borrow instead of a copy, with the mode where the result's
-type goes: `-> view T` or `-> inout T`. The result is part of what the function was given as
+type goes: `-> view T` or `-> edit T`. The result is part of what the function was given as
 a borrow, so it needs no annotation saying where it comes from:
 
 ```pkn
@@ -755,14 +755,14 @@ Output:
 hello 4
 ```
 
-- What a `-> view T` function returns must be part of `self` or of a `view` or `inout`
+- What a `-> view T` function returns must be part of `self` or of a `view` or `edit`
   parameter: the parameter itself, a field or an element reached from it, a `match` arm's
   name for a `view` of one (`match self.head { n: view Node { return n.v; } ... }`), or the
   borrowed result of another call that borrows only those. A conditional is one when each
   branch is, and a field of a conditional's object when it is one on each branch
   (`return (if c then a else b).name;` with `a` and `b` `view` parameters). A new value, a
   copy parameter or a local is an error: `'d' is a copy: a 'view' result must be part of
-  'self' or of a 'view' or 'inout' parameter`.
+  'self' or of a 'view' or 'edit' parameter`.
 - The caller sees the result as a `view` ([A `view` stays a `view`](#a-view-of-a-reference-stays-a-view)):
   it can be read, passed on to a `view` parameter or bound to a `view` local, and a value
   type can be copied out (`k = b.num();`); nothing changes through it and one that shares
@@ -774,7 +774,7 @@ hello 4
   write '-> view Str'` ([Methods that don't change
   self](05-classes.md#methods-that-dont-change-self)).
 - A borrowed result borrows what its call borrowed: the receiver and every argument passed
-  to a `view` or `inout` parameter. While a `view` local of it (or a `match` arm's
+  to a `view` or `edit` parameter. While a `view` local of it (or a `match` arm's
   `n: view T`) is live, those variables cannot change, as for any
   [local borrow](02-basics.md#local-borrows): with `w: view = longer(s, t);`,
   `t = "bye";` is `'t' is viewed by 'view' local 'w' until 'w' is last used; it cannot be
@@ -785,7 +785,7 @@ hello 4
 - `main` returns a copy. An override returns its result the way the method it overrides
   does.
 
-`-> inout T` returns the storage of part of `self` or of an `inout` parameter, as an `inout`
+`-> edit T` returns the storage of part of `self` or of an `edit` parameter, as an `edit`
 local names it: the caller writes through it.
 
 ```pkn
@@ -793,27 +793,27 @@ import ::io;
 
 class Box {
   k: int;
-  fn num() -> inout int { return self.k; }
+  fn num() -> edit int { return self.k; }
 }
 
 impl Box {
   fn __init__() { self.k = 3; }
 }
 
-fn pick(a: inout int, b: inout int, first: bool) -> inout int {
+fn pick(a: edit int, b: edit int, first: bool) -> edit int {
   return if first then a else b;
 }
 
-fn bump(n: inout int) { n = n + 1; }
+fn bump(n: edit int) { n = n + 1; }
 
 fn main() -> int {
   let b = Box();
-  x: inout = b.num();
+  x: edit = b.num();
   x = x + 10;      // writes b.k
   bump(b.num());   // passed on as b.k's storage
   i = 1;
   j = 2;
-  p: inout = pick(i, j, False);
+  p: edit = pick(i, j, False);
   p = 20;          // writes j
   io::println(Str(b.k) + " " + Str(i) + " " + Str(j));
   return 0;
@@ -826,54 +826,54 @@ Output:
 14 1 20
 ```
 
-- What it returns is a place an `inout` argument could be: part of `self` (not `self`
-  itself) or of an `inout` parameter, not a `view`, a copy or a local, not an array element
+- What it returns is a place an `edit` argument could be: part of `self` (not `self`
+  itself) or of an `edit` parameter, not a `view`, a copy or a local, not an array element
   yet, not an element of a tuple or a field of a struct held in one (`an element of a tuple
-  cannot be returned 'inout': tuples are immutable`), of exactly the result's type (`an
-  'inout' result has type 'Animal', but what it returns has type 'Dog'`). A `view fn`
+  cannot be returned 'edit': tuples are immutable`), of exactly the result's type (`an
+  'edit' result has type 'Animal', but what it returns has type 'Dog'`). A `view fn`
   cannot return one.
 - A conditional of two such places is one (`return if first then a else b;`), and so is a
   field of a conditional's object when it is one on each branch (`return (if c then a else
-  b).n;` with `a` and `b` `inout` parameters of a class): it is in what the chosen branch
+  b).n;` with `a` and `b` `edit` parameters of a class): it is in what the chosen branch
   holds. A conditional's struct or tuple is a temporary, whose field or element is not (`a
   field of a struct that is not a variable or a field (a temporary, which dies with the
-  statement) cannot be returned 'inout'`).
-- The caller binds it to an `inout` local, passes it on to an `inout` parameter, calls a
+  statement) cannot be returned 'edit'`).
+- The caller binds it to an `edit` local, passes it on to an `edit` parameter, calls a
   method on it or reads it (`y = b.num() + 1;` copies). It borrows the receiver and the
-  arguments to the call's `inout` parameters, as an `inout` local of them would: while a
-  local of it is live, they cannot be used (`'b' is borrowed by 'inout' local 'x' until 'x' is last used; it cannot be used before
+  arguments to the call's `edit` parameters, as an `edit` local of them would: while a
+  local of it is live, they cannot be used (`'b' is borrowed by 'edit' local 'x' until 'x' is last used; it cannot be used before
   then`).
-- The receiver of a method returning `inout` is a variable or a field, which outlives the
+- The receiver of a method returning `edit` is a variable or a field, which outlives the
   call: `Box().num()` is an error (`the receiver of 'num' must be a variable or a field:
-  its 'inout' result is part of it`). The method is not a `view fn`, so the receiver is a
+  its 'edit' result is part of it`). The method is not a `view fn`, so the receiver is a
   `mutable` object (`b` above; `'b' is immutable (a 'Box'; write 'mutable Box' to change it); 'num'
   is not a 'view fn'`).
 - While the result is used, its caller keeps alive what it is part of: the receiver, the
-  objects holding the `inout` arguments, and the objects those arguments hold
-  (`return b.k;` with `b: inout B`). So the result must be in that storage, as the next
+  objects holding the `edit` arguments, and the objects those arguments hold
+  (`return b.k;` with `b: edit B`). So the result must be in that storage, as the next
   section says.
 
-#### Where an `inout` result can point
+#### Where an `edit` result can point
 
-An `inout` result can only point into storage its caller keeps alive while the result is
+An `edit` result can only point into storage its caller keeps alive while the result is
 used:
 
 - Into `self`: a field of a class's `self`, or a field of a struct held in it, at any depth
   (`return self.k;`, `return self.pos.x;`). A struct's `self` is the receiver's storage, as
-  an `inout` parameter's is.
-- Into what an `inout` parameter names: its storage (`return n;`, `return s.x;`), and the
+  an `edit` parameter's is.
+- Into what an `edit` parameter names: its storage (`return n;`, `return s.x;`), and the
   object a reference held there refers to: the object of a class-typed one (`return n.k;`
-  with `n: inout Node`), or one that a struct, a tuple or a fixed-size array holds
-  (`return s.b.k;` with `s: inout S` and `b` a class-typed field, `return a[5].k;` with
-  `a: inout [B; 6]`). Not an object in a slice (`a: inout [B]`): its caller keeps none of
+  with `n: edit Node`), or one that a struct, a tuple or a fixed-size array holds
+  (`return s.b.k;` with `s: edit S` and `b` a class-typed field, `return a[5].k;` with
+  `a: edit [B; 6]`). Not an object in a slice (`a: edit [B]`): its caller keeps none of
   them alive.
 - Wherever both branches of a conditional can point, for a field of its object: `return
   (if c then n else self.c).k;` is an error, as `return self.c.k;` is (below).
-- Wherever another call's `inout` result can point, when all of it is allowed here: the
-  storage of the call's receiver and of each of its `inout` arguments, and the object a
+- Wherever another call's `edit` result can point, when all of it is allowed here: the
+  storage of the call's receiver and of each of its `edit` arguments, and the object a
   reference held there refers to when that object can hold the result (the receiver's
   object, for a class's method): `return self.key();`, `return pick(n);` with
-  `n: inout Node`.
+  `n: edit Node`.
 
 A reference reached past that leads to a separate object. Another reference could replace
 it while the result is in use, freeing the storage the result names, so following one is an
@@ -884,7 +884,7 @@ class C { k: Str; }
 
 class H {
   c: C;
-  fn e() -> inout Str { return self.c.k; }
+  fn e() -> edit Str { return self.c.k; }
 }
 
 fn main() -> int { return 0; }
@@ -893,26 +893,26 @@ fn main() -> int { return 0; }
 Error:
 
 ```
-error: 'e' returns an 'inout' reference into 'self.c', a separate object: an 'inout' result can only point into 'self' or into an 'inout' parameter's storage; return a copy, or call an accessor on 'self.c' directly
+error: 'e' returns an 'edit' reference into 'self.c', a separate object: an 'edit' result can only point into 'self' or into an 'edit' parameter's storage; return a copy, or call an accessor on 'self.c' directly
 ```
 
 So are `return self.c.p.x;`, `return self.arr[0].k;` when the elements are objects,
-`return n.c.k;` with `n: inout Node`, and a call's result in such an object: `return
-self.c.slot();` is `'e' returns the 'inout' result of 'slot', which can point into
+`return n.c.k;` with `n: edit Node`, and a call's result in such an object: `return
+self.c.slot();` is `'e' returns the 'edit' result of 'slot', which can point into
 'self.c', a separate object: ...`. A reference followed from a call's result is named by
-the call: `return deep(n).k;`, with `deep(n: inout Node) -> inout C` and `Node` holding a
-`C`, is `'f' returns an 'inout' reference into a separate object, the one referred to by the
-'inout' result of 'deep', which can point into 'n': ...`.
+the call: `return deep(n).k;`, with `deep(n: edit Node) -> edit C` and `Node` holding a
+`C`, is `'f' returns an 'edit' reference into a separate object, the one referred to by the
+'edit' result of 'deep', which can point into 'n': ...`.
 
 A call's result counts as pointing wherever its signature lets it point, whatever its body
 returns. Past the storage it borrowed, that is an object held there that can hold a place
 of the result's type: one with a field of that type, or of a struct, a tuple or a
-fixed-size array holding one, or with a method whose `inout` result is or holds one (an
+fixed-size array holding one, or with a method whose `edit` result is or holds one (an
 override in a subclass can return a field of its own). With `struct S { c: C; n: int; }`,
-`return self.s.num();` for a method `num() -> inout int` of `S` is an error when `C` has an
+`return self.s.num();` for a method `num() -> edit int` of `S` is an error when `C` has an
 `int` field, even if `num` returns `self.n` (`return self.s.n;` is not). When `C` holds no
-`C`, `return self.s.ref();` for `ref() -> inout C` is in `self.s`, and `return s.ref().k;`
-with `s: inout S` is in the object `s` holds, as `return s.c.k;` is.
+`C`, `return self.s.ref();` for `ref() -> edit C` is in `self.s`, and `return s.ref().k;`
+with `s: edit S` is in the object `s` holds, as `return s.c.k;` is.
 
 Return a copy instead (`-> Str`), or let the caller call the accessor of the object itself:
 its receiver is then what the caller keeps alive.
@@ -922,19 +922,19 @@ import ::io;
 
 class Counter {
   n: int;
-  fn count() -> inout int { return self.n; }
+  fn count() -> edit int { return self.n; }
 }
 
 class Panel {
   c: Counter;
   hits: int;
-  fn total() -> inout int { return self.hits; }
+  fn total() -> edit int { return self.hits; }
   view fn seen() -> int { return self.c.n; }   // a copy of a separate object's field
 }
 
-fn countOf(c: inout Counter) -> inout int { return c.n; }
+fn countOf(c: edit Counter) -> edit int { return c.n; }
 
-fn bump(n: inout int) { n = n + 1; }
+fn bump(n: edit int) { n = n + 1; }
 
 fn main() -> int {
   let p = Panel(Counter(1), 10);
@@ -953,7 +953,7 @@ Output:
 ```
 
 The rule is checked where the function is defined, in every module, and for a generic one
-in each instantiation, with its type arguments: `self.v.x` in a `-> inout int` method of
+in each instantiation, with its type arguments: `self.v.x` in a `-> edit int` method of
 `Wrap<T>` is part of `self` in `Wrap<P>` for a struct `P`, and in a separate object in
 `Wrap<D>` for a class `D`.
 
@@ -1218,9 +1218,9 @@ bind it.
 
 Only `int`, `float`, `bool`, `char`, a sized numeric type and an enum
 without fields cross into C by value.  Any other parameter is a `view`,
-which C borrows for the call, or an `inout`, which C changes in place: a
+which C borrows for the call, or an `edit`, which C changes in place: a
 call never shares a reference with C, so it costs no reference counting
-(`parameter 's' must be 'view' or 'inout' ('s: view Str'); only int, float,
+(`parameter 's' must be 'view' or 'edit' ('s: view Str'); only int, float,
 bool, char, a sized numeric type and an enum without fields cross into C by
 value`).  Only these
 types cross, with the runtime's own convention (an enum whose variants have
@@ -1232,18 +1232,18 @@ argument of a [generic native function](#generic-native-functions)):
 | `int`, `float`, `bool`, `char` | `int64_t`, `double`, `bool`, `int8_t` | by value, or a `view` |
 | an enum without fields | `int64_t` | its variant's ordinal (`0` for the first), by value: `native fn f(d: Dir) -> Dir` |
 | a sized numeric type (`u8`, `i32`, `unsigned`, `f32`, …) | `int64_t` (an integer, in its canonical sign- or zero-extended form; an `unsigned` as its bits), `double` (a float) | as `int` and `float`: the 8-byte slot of [sized numeric types](02-basics.md#sized-numeric-types) |
-| `inout int`, ... | `int64_t *`, `double *`, `bool *`, `int8_t *` | the caller's variable |
+| `edit int`, ... | `int64_t *`, `double *`, `bool *`, `int8_t *` | the caller's variable |
 | `view Str`, `view Obj` | `PaykanObject *` | lent for the call only: C must not retain it or keep it past the call (see below) |
-| `inout Str`, `inout Obj` | `PaykanShared **` | the caller's box: to replace it, release it and store an owned box (never `NULL`) |
+| `edit Str`, `edit Obj` | `PaykanShared **` | the caller's box: to replace it, release it and store an owned box (never `NULL`) |
 | `Str`, `Obj` result | `PaykanShared *` | owned (+1); never `NULL` |
 | `Str?`, `Obj?` result | `PaykanShared *` | owned (+1); `NULL` is `None` |
 
 Nothing C is given outlives the call.  A `view` argument is lent for the call
 only: C must not retain it, store it, or keep any pointer into it, and once the
-call returns it must assume the value has been deallocated.  An `inout`
+call returns it must assume the value has been deallocated.  An `edit`
 argument is the caller's storage for the call only.  So a native function keeps
 no Paykan value between calls: what it hands back is its owned result.  The
-compiler relies on this: a native call given no `inout` argument cannot free
+compiler relies on this: a native call given no `edit` argument cannot free
 anything its caller holds ([PIR §7](../pir.md)).
 
 Any other type, a tuple or a struct for one, crosses only as a type parameter's
@@ -1266,9 +1266,9 @@ it in a C function that returns an `int64_t`, and bind that one
 int64_t paykan_rand(void) { return rand(); }
 ```
 
-The result can be a `view` of a `view` or `inout` parameter (`-> view T`);
+The result can be a `view` of a `view` or `edit` parameter (`-> view T`);
 it is returned owned, like a copy.  A native function cannot be a method,
-cannot return `inout`, and cannot be `main`.
+cannot return `edit`, and cannot be `main`.
 
 A call in the module that declares the function calls C directly, lending
 the caller's own references (a temporary argument is released after the
@@ -1277,7 +1277,7 @@ which only reads its parameters: it is lent what the caller keeps, and
 releases after the call only what it was handed (a temporary or a moved
 variable; see [Borrowed parameters](16-memory.md#borrowed-parameters)).
 The module's interface says the function is native, so the caller knows
-the call changes nothing but its `inout` arguments, and lends it a field
+the call changes nothing but its `edit` arguments, and lends it a field
 read that nothing else in the call may replace, as it would a variable.
 
 ### Generic native functions
@@ -1289,7 +1289,7 @@ and size crosses (a tuple as the address of its elements):
 
 ```pkn
 native fn pick<T>(first: bool, a: view T, b: view T) -> T = "sample_pick";
-native fn swap<T>(a: inout T, b: inout T) = "sample_swap";
+native fn swap<T>(a: edit T, b: edit T) = "sample_swap";
 native fn get<T>(b: view Obj, i: int) -> view T = "sample_get";
 ```
 
@@ -1304,7 +1304,7 @@ const void *sample_get(const PaykanType *t, PaykanObject *b, int64_t i);
 |--------|---|
 | a type argument | `const PaykanType *`, ahead of the arguments |
 | `x: view T` | `const void *`: the value's address, lent for the call only (C must not keep it or the references in it) |
-| `x: inout T` | `void *`: the caller's storage, which C may change (`PaykanType_drop` the old value, then store an owned one) |
+| `x: edit T` | `void *`: the caller's storage, which C may change (`PaykanType_drop` the old value, then store an owned one) |
 | `-> T` | `void *out`, after the `PaykanType`s: storage C fills, owning the references it writes |
 | `-> view T` | `const void *` returned: the address of a value in a `view` argument, which the caller copies |
 | anything else | as in a non-generic native function |
@@ -1327,7 +1327,7 @@ elements in place, laid out as a C struct of them (kind `PAYKAN_KIND_TUPLE`,
 each reference it holds, nested tuples' included, at its offset).
 `PaykanType_copy` copies a value, retaining its references, and
 `PaykanType_drop` releases them.  A parameter typed by a type parameter is a
-`view` or an `inout` (`x: T` is rejected whatever `T` will be).  See
+`view` or an `edit` (`x: T` is rejected whatever `T` will be).  See
 `samples/imports/15_native_generic`.
 
 `paykan` does not build native code: you compile it however you like (any
@@ -1385,9 +1385,9 @@ backend](../c-backend.md)).
 | Bad entry point | `main` that does not return `int`, or takes anything but `args: view [Str]` |
 | Write to a `view` parameter | Assigning or destructuring into it |
 | A `view` changed, passed on or kept | Writing a field or element of what it holds, calling a method on it that is not a `view fn`, passing it to a parameter that is not `view`, or storing or returning one that shares what it holds |
-| Bad `inout` argument | Not a variable or field, not exactly the parameter's type, a `view` parameter or `let` local, an array element, a string's character, or the same place twice in one call |
-| A borrow written by a later argument | A `view` or slice argument, or the receiver of a struct's `view fn`, that a call in a later argument passes (or what holds it, or a part of it) to an `inout` parameter, or calls a method on that may change `self`: `look(p, bump(p))` (see [Exclusivity](#exclusivity)) |
-| Override changes a mode | An override that drops, adds or changes a parameter's `view`/`inout`, or returns a borrow where the method it overrides returns a copy (or the other way) |
-| A `view` result of something else | A `-> view T` function returns a new value, a copy parameter or a local, not part of `self` or of a `view` / `inout` parameter |
-| An `inout` result of something else | A `-> inout T` function returns what an `inout` argument could not be, or what is not part of `self` or of an `inout` parameter, or another type; it returns storage in a separate object, reached through a field of `self` or past the object an `inout` parameter refers to (see [Where an `inout` result can point](#where-an-inout-result-can-point)); a `view fn` returns `inout`; the receiver of a method returning `inout` is not a variable or a field |
+| Bad `edit` argument | Not a variable or field, not exactly the parameter's type, a `view` parameter or `let` local, an array element, a string's character, or the same place twice in one call |
+| A borrow written by a later argument | A `view` or slice argument, or the receiver of a struct's `view fn`, that a call in a later argument passes (or what holds it, or a part of it) to an `edit` parameter, or calls a method on that may change `self`: `look(p, bump(p))` (see [Exclusivity](#exclusivity)) |
+| Override changes a mode | An override that drops, adds or changes a parameter's `view`/`edit`, or returns a borrow where the method it overrides returns a copy (or the other way) |
+| A `view` result of something else | A `-> view T` function returns a new value, a copy parameter or a local, not part of `self` or of a `view` / `edit` parameter |
+| An `edit` result of something else | A `-> edit T` function returns what an `edit` argument could not be, or what is not part of `self` or of an `edit` parameter, or another type; it returns storage in a separate object, reached through a field of `self` or past the object an `edit` parameter refers to (see [Where an `edit` result can point](#where-an-edit-result-can-point)); a `view fn` returns `edit`; the receiver of a method returning `edit` is not a variable or a field |
 | A function value misused | A builtin, a constructor, a generic function or a function returning a borrow used as a value; a call through a variable that is not a function; wrong arguments to a function value; a lambda capturing a borrow or assigning a captured name (see [Function types](14-function-types.md)) |

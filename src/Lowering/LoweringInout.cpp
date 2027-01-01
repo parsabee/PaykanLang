@@ -1,26 +1,26 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 //
-// AST -> PIR lowering: `inout` parameters and locals
+// AST -> PIR lowering: `edit` parameters and locals
 // (docs/language/03-functions.md, "Parameter modes";
 // docs/language/02-basics.md, "Local borrows").
 //
-// An `inout` parameter is a PIR `ptr`: the address of its caller's storage.
+// An `edit` parameter is a PIR `ptr`: the address of its caller's storage.
 // The callee keeps the address in the parameter's local and reads and writes
 // through it (ptr.load / ptr.store), so every write reaches the caller at
 // once.  A caller passes a variable's `local.addr`, for one of its own
-// `inout` parameters or locals the address it holds, and for a field of an
+// `edit` parameters or locals the address it holds, and for a field of an
 // object the field's real address (`field.addr`, never a copy).  Objects do
 // not move, so a field's address is valid as long as its object lives, and
 // the caller keeps the object alive for the call.  Sema has checked that
 // each argument is such a place, of exactly the parameter's type, and that
 // no place is passed twice.
 //
-// An `inout` local (`x: inout = k;`) is a `ptr` local holding the address of
+// An `edit` local (`x: edit = k;`) is a `ptr` local holding the address of
 // what it names, the same way; a hidden owned local keeps a field's object
 // alive for as long as the local can be used.
 //
-// A `match` arm's `n: inout T` (docs/language/08-match.md, "Borrowing the
+// A `match` arm's `n: edit T` (docs/language/08-match.md, "Borrowing the
 // subject") narrows the subject to T: a variant of a tagged union, the
 // value of an optional, a subclass.  Another reference to the subject's
 // object (`g = h`, a parameter that is `self`) can change what it holds
@@ -32,10 +32,10 @@
 // subject cannot be used but through n (Sema), so a program sees the
 // subject change as n does.  The storage is found once, when the match
 // starts, and the matched value is read there (emitMatchPlace): a call on
-// the way to it (`b.slot().s`, with an `inout` result) runs once, and n
+// the way to it (`b.slot().s`, with an `edit` result) runs once, and n
 // goes back where its value came from.
 //
-// For a reference type the storage holds a box, and the `inout` is a mutable
+// For a reference type the storage holds a box, and the `edit` is a mutable
 // reference to it, not a share of it: it retains nothing and releases
 // nothing at its end.  Reading it borrows the box, as reading a variable
 // does; assigning it replaces the box like an assignment to the variable
@@ -375,7 +375,7 @@ size_t ModuleLowering::declareParam(const std::string &name,
                                     ast::ParamMode mode, ast::Qualifier qual) {
   const pir::Value &arg = params[at];
   if (auto *st = ast::dyn_cast<ast::SliceType>(astTy)) {
-    // The address of the elements, reached as an `inout` array's, and their
+    // The address of the elements, reached as an `edit` array's, and their
     // number in `<name>.len`.
     pir::LocalId addr = B.addLocal(name, Type::Ptr);
     B.store(addr, Val(pir::Operand::value(arg), Type::Ptr));
@@ -494,7 +494,7 @@ void ModuleLowering::storeVarBox(const std::string &name, const Val &newBox) {
 
 Val ModuleLowering::emitInoutArg(ast::Expr *arg, std::vector<Val> &keep,
                                  bool keepObject) {
-  // A call's `inout` result: the address it returns (Sema allows no other
+  // A call's `edit` result: the address it returns (Sema allows no other
   // call here).
   if (ast::isa<ast::CallExpr>(arg) || ast::isa<ast::MethodCallExpr>(arg))
     return emitCallAddress(arg);
@@ -516,7 +516,7 @@ Val ModuleLowering::emitInoutArg(ast::Expr *arg, std::vector<Val> &keep,
     }
     ast::ClassType *ct = getExprClassType(recvExpr);
     if (!ct) {
-      reportInternalError("an 'inout' field of a non-class receiver");
+      reportInternalError("an 'edit' field of a non-class receiver");
       return Val();
     }
     Val obj;
@@ -553,7 +553,7 @@ Val ModuleLowering::emitInoutArg(ast::Expr *arg, std::vector<Val> &keep,
   }
   auto *id = ast::dyn_cast<ast::Identifier>(arg);
   if (!id || !CurrentScope->hasLocal(id->getName())) {
-    reportInternalError("an 'inout' argument is not a variable or a field");
+    reportInternalError("an 'edit' argument is not a variable or a field");
     return Val();
   }
   pir::LocalId local = CurrentScope->lookup(id->getName());
@@ -570,7 +570,7 @@ Val ModuleLowering::emitInoutLocal(ast::VarDecl *node) {
 
 void ModuleLowering::holdObjects(const std::string &name, std::vector<Val> keep,
                                  size_t mark) {
-  // The objects of a struct's field and of an `inout` result's storage
+  // The objects of a struct's field and of an `edit` result's storage
   // (noteBorrowedReads, takeInoutResult) come in MemTemps past @p mark and
   // are held the same way; a copy of a value held in memory there
   // (holdObjectsIn) moves into a hidden local of its own.  A copy of a
@@ -639,7 +639,7 @@ Val ModuleLowering::emitPlaceAddress(ast::Expr *place) {
     B.leave();
     return B.load(addr, "res.addr");
   }
-  // The objects on the way belong to `self` or to an `inout` parameter,
+  // The objects on the way belong to `self` or to an `edit` parameter,
   // which the caller holds: nothing needs keeping past the address.
   std::vector<Val> keep;
   const size_t mark = MemTemps.size();
@@ -654,7 +654,7 @@ Val ModuleLowering::emitCallAddress(ast::Expr *call) {
   Val addr = Emitter.visit(call);
   Emitter.WantAddress = false;
   if (addr && addr.Ty != Type::Ptr) {
-    reportInternalError("an 'inout' place is a call without an 'inout' result");
+    reportInternalError("an 'edit' place is a call without an 'edit' result");
     return Val();
   }
   return addr;
@@ -677,8 +677,8 @@ Val ModuleLowering::takeInoutResult(const Val &addr, ast::Expr *call,
                                     const std::vector<Val> &keep, size_t mark,
                                     const InoutPlaces &places,
                                     const ExprValue &recv) {
-  // The storage is the receiver's, or an `inout` argument's, or in an
-  // object such storage holds (`b.k` of `b: inout B`): what holds the object
+  // The storage is the receiver's, or an `edit` argument's, or in an
+  // object such storage holds (`b.k` of `b: edit B`): what holds the object
   // it is in (a field reached through objects, a held receiver) and what
   // those places hold now stay held while the address is used.
   if (wantAddress || ast::isMemType(call->getResolvedType())) {

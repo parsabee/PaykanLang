@@ -886,7 +886,7 @@ TEST(GrammarEdge, ErrorSetFormsOfOtherLanguagesAreRejected) {
     EXPECT_FALSE(parse(std::string("fn f() { match g() { ") + arm + " } }").Ok)
         << arm;
   // A `_` binding takes a mode, as a named type's arm does.
-  for (const char *arm : {"e: view _ { }", "e: inout _ { }"})
+  for (const char *arm : {"e: view _ { }", "e: edit _ { }"})
     EXPECT_TRUE(parse(std::string("fn f() { match g() { ") + arm + " } }").Ok)
         << arm;
   // `raise` is a statement; its error is required.

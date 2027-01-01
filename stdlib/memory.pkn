@@ -4,7 +4,7 @@
 //
 // A Buffer is a struct over its storage, which the runtime holds, and it
 // owns the values in its slots.  It is move-only: assigning or passing a
-// buffer moves it (`c = move b`), a `view` or `inout` parameter borrows it,
+// buffer moves it (`c = move b`), a `view` or `edit` parameter borrows it,
 // and clone() makes a new buffer of clones of its values, when they are
 // Cloneable (docs/language/06-traits.md).  The storage goes with the buffer.
 //
@@ -48,15 +48,14 @@ native fn _isSet<T>(b: view Obj, i: unsigned) -> int = "PaykanBuffer_isSet";
 native fn _get<T>(b: view Obj, i: unsigned) -> view T = "PaykanBuffer_get";
 // The value of the last slot, which moves out with what it owns, and the
 // slot goes.  It panics on an unset slot, as _get does.
-native fn _pop<T>(b: inout Obj) -> T = "PaykanBuffer_pop";
+native fn _pop<T>(b: edit Obj) -> T = "PaykanBuffer_pop";
 // Slots `i` and `j` trade values, each with what it owns.
-native fn _swap<T>(b: inout Obj, i: unsigned, j: unsigned)
-                   = "PaykanBuffer_swap";
-native fn _set<T>(b: inout Obj, i: unsigned, v: view T) = "PaykanBuffer_set";
-native fn _reserve<T>(b: inout Obj, n: unsigned)
+native fn _swap<T>(b: edit Obj, i: unsigned, j: unsigned) = "PaykanBuffer_swap";
+native fn _set<T>(b: edit Obj, i: unsigned, v: view T) = "PaykanBuffer_set";
+native fn _reserve<T>(b: edit Obj, n: unsigned)
                       -> int = "PaykanBuffer_tryReserve";
-native fn _grow<T>(b: inout Obj, by: unsigned) -> int = "PaykanBuffer_tryGrow";
-native fn _shrink<T>(b: inout Obj, by: unsigned) = "PaykanBuffer_shrink";
+native fn _grow<T>(b: edit Obj, by: unsigned) -> int = "PaykanBuffer_tryGrow";
+native fn _shrink<T>(b: edit Obj, by: unsigned) = "PaykanBuffer_shrink";
 
 struct Buffer<T> {
   __data: Obj;
@@ -183,17 +182,17 @@ impl Cloneable for Buffer<T is Cloneable> {
 
 /// Swaps the values of @p a and @p b: each takes the other's, with what it
 /// owns, and nothing is copied.
-native fn swap<T>(a: inout T, b: inout T) = "Paykan_mem_swap";
+native fn swap<T>(a: edit T, b: edit T) = "Paykan_mem_swap";
 
 /// The value of @p slot, which takes @p v in its place.
-fn replace<T>(slot: inout T, v: T) -> T {
+fn replace<T>(slot: edit T, v: T) -> T {
   out: T = move v;
   swap(slot, out);
   return out;
 }
 
 /// The value of @p slot, which becomes None.
-fn take<T>(slot: inout T?) -> T? {
+fn take<T>(slot: edit T?) -> T? {
   out: T? = None;
   swap(slot, out);
   return out;
@@ -201,18 +200,18 @@ fn take<T>(slot: inout T?) -> T? {
 
 // One value of a ValueType (int, float, bool, char, an enum or a tuple) in
 // an object of its own.  A Box is a unique object: assigning or passing one
-// moves it (`c = move b`).  To share one, declare it `shared mutable`
-// (`b: shared mutable = mem::Box(0)`): then every name of it is the same
+// moves it (`c = move b`).  To share one, declare it `shared`
+// (`b: shared = mem::Box(0)`): then every name of it is the same
 // box, and a change through one shows through every other.  get() is the value's storage,
-// which the caller reads, assigns through an `inout` local or passes to an
-// `inout` parameter.
+// which the caller reads, assigns through an `edit` local or passes to an
+// `edit` parameter.
 final class Box<T is ValueType> {
   __data: T;
 }
 
 impl Box<T> {
   fn __init__(v: T)         { self.__data = move v; }
-  fn get() -> inout T       { return self.__data; }
+  fn get() -> edit T        { return self.__data; }
   /// The value, read only: what a `const` or `atomic` box gives
   /// (`get()` is not a `view fn`, since its result may be assigned).
   view fn value() -> view T { return self.__data; }

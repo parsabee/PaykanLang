@@ -225,14 +225,14 @@ fn main() -> int {
 
 // Assigning a variant releases the references of the one it replaces; a
 // `move` hands them over (a variant holding a unique `Tag` has no copy); an
-// `inout` binding changes the subject's fields.
+// `edit` binding changes the subject's fields.
 TEST(EnumCodeGen, VariantOwnership) {
   LeakGuard g;
   auto r = compileAndRun(std::string(kShape) + R"(
-fn grow(s: inout Shape) {
+fn grow(s: edit Shape) {
   match s {
-    r: inout Rect { r.w *= 10; }
-    n: inout Named { n.name = n.name + "!"; }
+    r: edit Rect { r.w *= 10; }
+    n: edit Named { n.name = n.name + "!"; }
     _ { }
   }
 }
@@ -440,7 +440,7 @@ fn main() -> int {
   g.expectNoLeaks("GenericCallsTakeTheOtherSideEitherWay");
 }
 
-// An `inout` arm's binding goes back to the subject after its last use,
+// An `edit` arm's binding goes back to the subject after its last use,
 // and a local that borrows the binding keeps it in use: a write through
 // the local is the binding's.  (It was written back before that write.)
 TEST(EnumCodeGen, ABorrowOfAnInoutBindingKeepsItInUse) {
@@ -448,12 +448,12 @@ TEST(EnumCodeGen, ABorrowOfAnInoutBindingKeepsItInUse) {
   auto r = compileAndRun(R"(
 import ::io;
 enum Account { Closed, Open(owner: int, balance: int) }
-fn dep(a: inout Account) {
+fn dep(a: edit Account) {
   match a {
-    o: inout Open {
-      x: inout = o.balance;
+    o: edit Open {
+      x: edit = o.balance;
       x = x + 5;
-      y: inout = x;
+      y: edit = x;
       y = y * 2;
     }
     Closed { }
@@ -601,7 +601,7 @@ class Box { t: Tag; }
 
 fn give() -> Tag { return Tag::B; }
 fn take(x: view Tag) -> int { return x.n(); }
-fn change(x: inout Tag) -> int { x.flip(); return x.n(); }
+fn change(x: edit Tag) -> int { x.flip(); return x.n(); }
 fn second(xs: view [Tag]) -> int { return xs[1].n(); }
 
 fn main() -> int {
@@ -666,8 +666,8 @@ fn show(i: view Item) -> Str {
     N { return "N"; }
   }
 }
-fn bump(i: inout Item) {
-  match i { o: inout Of { o.t.k = o.t.k + 10; o.n = 0; } Name { } N { } }
+fn bump(i: edit Item) {
+  match i { o: edit Of { o.t.k = o.t.k + 10; o.n = 0; } Name { } N { } }
 }
 fn twice<T is Cloneable>(x: view T) -> (T, T) { return (x.clone(), x.clone()); }
 fn main() -> int {
@@ -689,7 +689,7 @@ fn main() -> int {
   io::println(show(u) + " " + show(w));
   m = Maybe::Just(Tag(4));
   n = m.clone();
-  match n { j: inout Just { j.v.k = 40; } Nothing { } }
+  match n { j: edit Just { j.v.k = 40; } Nothing { } }
   match m { j: view Just { io::println(Str(j.v.k)); } Nothing { } }
   o: Item? = Item::Of(Tag(6), 6);
   p = o.clone();

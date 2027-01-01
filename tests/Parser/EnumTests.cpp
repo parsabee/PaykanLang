@@ -65,13 +65,13 @@ TEST(EnumParse, VariantCallAndBindingArms) {
                       "fn main() -> int {\n"
                       "  e = E::B(1);\n"
                       "  match e { A {} b: B {} _ {} }\n"
-                      "  match e { b: inout B {} _ {} }\n"
+                      "  match e { b: edit B {} _ {} }\n"
                       "  return 0;\n"
                       "}\n");
   ASSERT_FALSE(dump.empty());
   EXPECT_NE(dump.find("CallExpr <3:7-3:14> 'E::B'"), std::string::npos) << dump;
   EXPECT_NE(dump.find("MatchArm binding='b'\n"), std::string::npos) << dump;
-  EXPECT_NE(dump.find("MatchArm binding='b' inout"), std::string::npos) << dump;
+  EXPECT_NE(dump.find("MatchArm binding='b' edit"), std::string::npos) << dump;
 }
 
 TEST(EnumParse, MalformedVariantsRejected) {

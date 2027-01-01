@@ -53,7 +53,7 @@ None
   `HashSet`, or the heap), and a `LinkedList` is that object itself. A container is never
   copied ([Ownership transfers](../language/16-memory.md#ownership-transfers)): assigning
   one, passing it to a plain parameter or storing it in a field moves it (`ys = move xs;`),
-  and `ys = xs;` is an error; a `view` or `inout` parameter borrows it.
+  and `ys = xs;` is an error; a `view` or `edit` parameter borrows it.
 - **`xs.clone()` copies a container** whose elements are
   [Cloneable](../language/06-traits.md#cloneable) (a number, a `Str`, a struct or a tuple
   of Cloneable parts, a class declared Cloneable, `class Node is Cloneable`): a new
@@ -63,7 +63,7 @@ None
   Cloneable. (`List`'s `copy()` is gone: `clone()` replaces it.)
 - **A container is a struct**, so the rules of [structs](../language/11-structs.md) apply:
   through a `let` variable only its `view fn`s can be called (`'xs' is declared with 'let';
-  its value cannot change, and 'push' is not a 'view fn'`), and an `inout` parameter
+  its value cannot change, and 'push' is not a 'view fn'`), and an `edit` parameter
   changes the caller's in place; a `view` of one calls only its `view fn`s; and it is not
   an `Obj`: where one is needed, put the container in a
   [`Box`](memory.md) (with `import ::memory as mem;`, `let b = mem::Box(move xs);`), an
@@ -76,7 +76,7 @@ None
   `push(v: T, priority: int)`. A temporary or a Copyable value is passed as it is; a
   move-only one read from a variable is moved (`xs.push(move s)`) or cloned to keep it
   (`xs.push(s.clone())`), and `xs.push(s)` is `cannot copy 's' (a unique 'Str'); write
-  'move s' to transfer it, 's.clone()' to copy it, or declare it 'shared Str'`. The lookups
+  'move s' to transfer it, 's.clone()' to copy it, or declare it 'shared view Str'`. The lookups
   (`contains`, `indexOf`, `remove`, `containsKey`, and a map's `at`, `get` and their kin)
   borrow their argument, a `view`.
 - **An element comes out three ways.**
@@ -233,8 +233,8 @@ linear in its length: a list of 400,000 ints takes a tenth of a second.
 
 A doubly linked list: both ends are O(1) to reach, add to and remove from. `contains` and
 `remove` walk the list. Its nodes are objects of its own, each owning the next one and
-reaching the one before it by a `weak mutable` reference, as the list reaches its last node; a
-node is `shared mutable`, so it is changed through either link. So a `LinkedList` has `shared`
+reaching the one before it by a `weak` reference, as the list reaches its last node; a
+node is `shared`, so it is changed through either link. So a `LinkedList` has `shared`
 and `weak` parts, and is not one of the values that cross to another task
 ([Concurrency](../language/19-concurrency.md)).
 
@@ -258,9 +258,9 @@ and `weak` parts, and is not one of the values that cross to another task
 | `view fn clone() -> LinkedList<T>` | A new list of clones of the elements (Cloneable `T` only) | |
 
 Every node and element is the list's alone: the list owns the first node and each node the
-next, and only `weak mutable` references, which own nothing, lead back, so two neighbours form
-no reference cycle and dropping the list drops every node and element. A `weak mutable`
-reference names a `shared mutable` node and changes it ([Weak
+next, and only `weak` references, which own nothing, lead back, so two neighbours form
+no reference cycle and dropping the list drops every node and element. A `weak`
+reference names a `shared` node and changes it ([Weak
 references](../language/16-memory.md#weak-references)), so the list adds and removes at its
 back through its link to the last node as it does at its front. Taking an element out, at
 an end or by `remove`, unlinks its node from both of its neighbours and moves the element
@@ -293,7 +293,7 @@ table keeps at most three entries for every four buckets, and doubles when it wo
 more. The order of `keys()` is the table's, not the insertion order.
 
 The table chains its entries: each bucket holds the first entry of its chain, and each
-entry its key, its value, its key's hash and the next entry. The entries are `shared mutable`
+entry its key, its value, its key's hash and the next entry. The entries are `shared`
 objects of the table's own, each owning the next as a `LinkedList`'s nodes do (with no link
 back), so a lookup changes the entry it reaches; every key and value is still the table's
 alone. A rehash links the

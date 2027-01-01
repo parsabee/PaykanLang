@@ -49,7 +49,7 @@ void expectAll(const SemaResult &r, std::initializer_list<const char *> diags) {
 
 // In a `view fn`, `self` and everything reached through it is read-only: no
 // field or element write, no call of a method that is not a `view fn`, no
-// `inout` argument, and a `view` of it stays one, also when returned
+// `edit` argument, and a `view` of it stays one, also when returned
 // (`-> view T`).  Other objects can change.
 TEST(ViewFn, SelfIsReadOnly) {
   auto r = semaCheck(R"(class Child {
@@ -71,7 +71,7 @@ class Counter {
   view fn f() { self.xs[0] = 2; }
   view fn g() { keep(self.c); }
   view fn h() { o = self.c; }
-  view fn i() { t: inout = self.n; }
+  view fn i() { t: edit = self.n; }
   view fn child() -> Child { return self.c; }
   view fn ok() -> int {
     o = Child();
@@ -83,8 +83,8 @@ class Counter {
 impl Counter {
   fn __init__() { self.n = 0; self.c = Child(); self.xs = [1]; }
 }
-fn bump(n: inout int) { n = n + 1; }
-fn fill(xs: inout [int]) { }
+fn bump(n: edit int) { n = n + 1; }
+fn fill(xs: edit [int]) { }
 fn keep(c: Child) { }
 fn main() -> int { return 0; }
 )");
@@ -95,11 +95,11 @@ fn main() -> int { return 0; }
                    ":13:17: error: 'self' is read-only in 'view fn b'; 'tick' "
                    "is not a 'view fn'",
                    ":14:23: error: 'self' is read-only in 'view fn c2'; it "
-                   "cannot be passed to 'inout' parameter 'n'",
+                   "cannot be passed to 'edit' parameter 'n'",
                    ":15:17: error: 'self' is read-only in 'view fn d'; 'tick' "
                    "is not a 'view fn'",
                    ":16:22: error: 'self' is read-only in 'view fn e'; it "
-                   "cannot be passed to 'inout' parameter 'xs'",
+                   "cannot be passed to 'edit' parameter 'xs'",
                    ":17:17: error: 'self' is read-only in 'view fn f'; cannot "
                    "assign to its elements",
                    ":18:22: error: 'self' is read-only in 'view fn g'; it can "
@@ -108,8 +108,8 @@ fn main() -> int { return 0; }
                    ":19:21: error: 'self' is read-only in 'view fn h'; it "
                    "cannot be stored, only read or passed to a 'view' "
                    "parameter",
-                   ":20:28: error: 'self' is read-only in 'view fn i'; it "
-                   "cannot be named by 'inout' local 't'",
+                   ":20:27: error: 'self' is read-only in 'view fn i'; it "
+                   "cannot be named by 'edit' local 't'",
                    ":21:37: error: 'self' is read-only in 'view fn child', so "
                    "part of it can only be returned as a 'view': write '-> "
                    "view Child'",
@@ -150,7 +150,7 @@ fn main() -> int { return 0; }
             });
 }
 
-// `let` only fixes the variable: any method can be called on what a `mutable`
+// `let` only fixes the variable: any method can be called on what a unique
 // reference it holds names, its own and the builtins', `view fn` or not.
 TEST(ViewFn, LetCanCallAnyMethod) {
   auto r = semaCheck(R"(import ::io; class Counter {
@@ -301,8 +301,8 @@ fn main() -> int {
 // warned about only when it could be a `view fn` in every one.  `get`, which
 // returns a copy of `self.v` (so `Box` declares `T is Copyable`), is not warned
 // about: a copy of a type argument's value is a `view fn`'s to hand out only
-// while the argument is a value (`int`, `Pt`); one that is a `shared mutable`
-// reference (`Box<shared mutable Node>`, #368) is Copyable too, but could be
+// while the argument is a value (`int`, `Pt`); one that is a `shared`
+// reference (`Box<shared Node>`, #368) is Copyable too, but could be
 // changed through the copy.  So it is not warned about with
 // `Box<int>` alone either, which another file, an importer of the module, may
 // instantiate otherwise; nor is `first`, which calls it.  A method every
@@ -688,33 +688,33 @@ fn main() -> int {
 // -- `shared fn` (#369): a method that hands on `self`
 //
 // A method borrows its receiver, so it cannot return, pass, store or capture
-// `self`.  A `shared fn`'s `self` is a `shared mutable` reference (a `shared
+// `self`.  A `shared fn`'s `self` is a `shared` reference (a `shared
 // view fn`'s a `shared` one), Copyable: the body hands it on, and it is called
 // on a receiver held in that form, or on a temporary nothing else holds.
 TEST(ViewFn, ASharedFnHandsOnSelf) {
   auto r = semaCheck(R"(class Counter {
   n: int;
-  shared fn add(by: int) -> shared mutable Counter { self.n = self.n + by; return self; }
-  shared view fn same() -> shared Counter { return self; }
+  shared fn add(by: int) -> shared Counter { self.n = self.n + by; return self; }
+  shared view fn same() -> shared view Counter { return self; }
   shared view fn kept() -> int { let me = self; return look(me) + me.n; }
-  shared fn twice() -> shared mutable Counter { return self.add(1).add(1); }
+  shared fn twice() -> shared Counter { return self.add(1).add(1); }
   shared fn later() -> () -> int { return fn() -> int => self.n; }
-  shared fn post(b: inout Board) { b.keep(self); }
+  shared fn post(b: edit Board) { b.keep(self); }
   view fn value() -> int { return self.n; }
 }
-class Board { last: shared mutable Counter?; fn keep(c: shared mutable Counter) { self.last = c; } }
-fn look(c: shared Counter) -> int { return c.n; }
-trait Giver { shared fn give() -> shared mutable Counter; }
-impl Giver for Counter { shared fn give() -> shared mutable Counter { return self; } }
-class Fast extn Counter { shared fn add(by: int) -> shared mutable Counter { self.n = self.n + 2 * by; return self; } }
+class Board { last: shared Counter?; fn keep(c: shared Counter) { self.last = c; } }
+fn look(c: shared view Counter) -> int { return c.n; }
+trait Giver { shared fn give() -> shared Counter; }
+impl Giver for Counter { shared fn give() -> shared Counter { return self; } }
+class Fast extn Counter { shared fn add(by: int) -> shared Counter { self.n = self.n + 2 * by; return self; } }
 fn main() -> int {
-  let c: shared mutable = Counter(1);
+  let c: shared = Counter(1);
   c.add(2).twice();
   let t = Counter(10).add(5);
   b = Board(None);
   c.post(b);
   let f = c.later();
-  let k: shared = Counter(3);
+  let k: shared view = Counter(3);
   let k2 = k.same();
   return c.value() + t.value() + f() + k2.value() + c.give().value() + k.kept();
 })");
@@ -725,8 +725,8 @@ fn main() -> int {
 TEST(ViewFn, ASharedFnTakesASharedReceiver) {
   auto calls = semaCheck(R"(class Counter {
   n: int;
-  shared fn add() -> shared mutable Counter { self.n = self.n + 1; return self; }
-  shared view fn same() -> shared Counter { return self; }
+  shared fn add() -> shared Counter { self.n = self.n + 1; return self; }
+  shared view fn same() -> shared view Counter { return self; }
   fn plain() -> Counter { return self; }
   fn reset() { self.add(); }
   shared fn wrong() -> Counter { return self; }
@@ -735,37 +735,36 @@ TEST(ViewFn, ASharedFnTakesASharedReceiver) {
 fn main() -> int {
   let u = Counter(1);
   u.add();
-  let m: shared mutable = Counter(2);
+  let m: shared = Counter(2);
   m.same();
   return 0;
 })");
   EXPECT_FALSE(calls.Ok);
-  expectAll(
-      calls,
-      {":5:27: error: cannot copy 'self' (a unique 'Counter'); a "
-       "method borrows its receiver (a 'shared fn' hands on a shared "
-       "one)",
-       ":6:16: error: 'add' is a 'shared fn', which takes its receiver "
-       "as a 'shared mutable Counter'; 'self' is borrowed in 'reset': make "
-       "it a 'shared fn' too",
-       ":7:34: error: cannot store a 'shared mutable Counter' in the result, "
-       "a unique reference: a 'shared mutable' reference is stored only as "
-       "'shared mutable'",
-       ":8:52: error: cannot capture 'self': a method borrows its "
-       "receiver",
-       ":12:3: error: 'add' is a 'shared fn', which takes its receiver "
-       "as a 'shared mutable Counter'; 'u' is a 'Counter': declare it "
-       "'shared mutable Counter'",
-       ":14:3: error: 'same' is a 'shared view fn', which takes its "
-       "receiver as a 'shared Counter'; 'm' is a 'shared mutable Counter': "
-       "declare it 'shared Counter'"});
+  expectAll(calls,
+            {":5:27: error: cannot copy 'self' (a unique 'Counter'); a "
+             "method borrows its receiver (a 'shared fn' hands on a shared "
+             "one)",
+             ":6:16: error: 'add' is a 'shared fn', which takes its receiver "
+             "as a 'shared Counter'; 'self' is borrowed in 'reset': make "
+             "it a 'shared fn' too",
+             ":7:34: error: cannot store a 'shared Counter' in the result, "
+             "a unique reference: a 'shared' reference is stored only as "
+             "'shared'",
+             ":8:52: error: cannot capture 'self': a method borrows its "
+             "receiver",
+             ":12:3: error: 'add' is a 'shared fn', which takes its receiver "
+             "as a 'shared Counter'; 'u' is a 'Counter': declare it "
+             "'shared Counter'",
+             ":14:3: error: 'same' is a 'shared view fn', which takes its "
+             "receiver as a 'shared view Counter'; 'm' is a 'shared Counter': "
+             "declare it 'shared view Counter'"});
   EXPECT_EQ(calls.ErrorCount, 6u) << calls.Diagnostics;
 
   // Where a `shared fn` cannot be: an initializer, an override of a method
   // that is not one (or the reverse), a struct's method, a free function.
   auto decls = semaCheck(
-      R"(class C { n: int; shared fn give() -> shared mutable C { return self; } fn plain() {} }
-class D extn C { fn give() -> shared mutable C { return C(1); } shared fn plain() {} }
+      R"(class C { n: int; shared fn give() -> shared C { return self; } fn plain() {} }
+class D extn C { fn give() -> shared C { return C(1); } shared fn plain() {} }
 impl C { shared fn __init__(n: int) { self.n = n; } }
 struct P { x: int; }
 impl P { shared fn s() {} }
@@ -797,13 +796,13 @@ TEST(ViewFn, SharedFnMarkersAcrossModules) {
   std::filesystem::remove_all(dir);
   writeModule(dir, "counter.pkn",
               "class Counter { n: int;\n"
-              "  shared fn add(by: int) -> shared mutable Counter { self.n = "
+              "  shared fn add(by: int) -> shared Counter { self.n = "
               "self.n + by; return self; }\n"
               "  view fn value() -> int { return self.n; } }\n");
   auto r = semaCheckPath(writeModule(dir, "main.pkn", R"(import counter;
-class Slow extn counter::Counter { fn add(by: int) -> shared mutable counter::Counter { return counter::Counter(by); } }
+class Slow extn counter::Counter { fn add(by: int) -> shared counter::Counter { return counter::Counter(by); } }
 fn main() -> int {
-  let c: shared mutable = counter::Counter(1);
+  let c: shared = counter::Counter(1);
   c.add(2).add(3);
   let u = counter::Counter(1);
   u.add(1);
@@ -812,7 +811,7 @@ fn main() -> int {
   EXPECT_FALSE(r.Ok);
   expectAll(r, {":2:36: error: override of 'add' must be a 'shared fn'",
                 ":7:3: error: 'add' is a 'shared fn', which takes its receiver "
-                "as a 'shared mutable Counter'; 'u' is a 'Counter'"});
+                "as a 'shared Counter'; 'u' is a 'Counter'"});
   EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
   std::filesystem::remove_all(dir);
 }

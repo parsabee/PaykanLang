@@ -7,13 +7,13 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
 
 | Program | Shows |
 |---|---|
-| `01_parallel_for.pkn` | `parallel for` with a reduction, an `inout` array written at the loop's index, and an `atomic int` counter |
+| `01_parallel_for.pkn` | `parallel for` with a reduction, an `edit` array written at the loop's index, and an `atomic int` counter |
 | `02_async_await.pkn` | `async fn`, `await`, tasks started by calling an async function, `move` of a reference into a task, `async fn main` |
 | `11_async_methods.pkn` | `async` methods, virtual and on a handle; a tuple or struct going to a task and coming back |
 | `12_generic_async_methods.pkn` | a generic method that is `async`: each instantiation is a task of its own, and its own type parameter is what it bounds `Sendable` |
 | `err_03_first_checks.pkn` | the first checks: copying a unique reference into a task, use after `move`, sending a `shared` reference, writing anything but a reduction in a parallel body |
-| `04_qualifiers.pkn` | the qualifiers on places: the bare type (unique, immutable), `mutable`, `shared`, `shared mutable`; the conversions between them; a `view` parameter taking every form |
-| `05_mutex.pkn` | a `mutex` cell shared by tasks, written in `lock c as v: inout { }` and read in `: view` blocks |
+| `04_qualifiers.pkn` | the qualifiers on places: the bare type (unique), `shared`, `shared view`; the conversions between them; a `view` parameter taking every form |
+| `05_mutex.pkn` | a `mutex` cell shared by tasks, written in `lock c as v: edit { }` and read in `: view` blocks |
 | `06_atomic_frozen.pkn` | an `atomic` object frozen with everything it holds, read by every task without a count |
 | `../imports/31_atomic_fn/` | an `atomic fn` of another module's class: the marker rides in the interface, so a frozen receiver refuses it across an import |
 | `07_atomic.pkn` | `atomic` on every number type, `bool` and `char`; the `atomic` fields of an `atomic` object; `exchange` and `compareExchange`; handles |
@@ -24,14 +24,14 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
 | `14_async_errors.pkn` | error results in tasks: an `async fn` returning `T ! E`, `raise` and `try await` in it, its awaiter matching the result; tasks awaited before a `try`, or in the error arm before a `raise` |
 | `15_cells_in_values.pkn` | cells in values: a struct, a variant, a tuple and an optional holding an `atomic` cell, the value moving with it, and `clone` making new cells |
 | `16_cells_in_containers.pkn` | cells in containers: a `mem::Buffer`, a `cl::List` and a `cl::HashMap` whose slots are the cells themselves, borrowed by `at` and cloned by `get` |
-| `errors/err_qualifiers.pkn` | the conversions a qualifier refuses (`shared` into unique, `mutable` gained without `move`, `shared mutable` into `shared`), writes through an immutable reference and an immutable field, `mutable` on a value |
+| `errors/err_qualifiers.pkn` | the conversions a qualifier refuses (`shared view` into unique, a unique reference copied, `shared` into `shared view` and back), writes through an immutable reference and an immutable field, a qualifier on a value |
 | `errors/err_strict_copies.pkn` | the copy rule: a unique value read from a place moves, `[v; n]` copies |
 | `errors/err_mutex.pkn` | reaching a `mutex` cell outside a `lock` block or lending it as a borrow, writing through a `view` binding, `await` and nested `lock` inside a block, a `lock` of what is no mutex, a mutex of a value, a mutex made from a place without `move` |
 | `errors/err_lock_calls.pkn` | what a `lock` block cannot call: a function that takes a lock, runs a `parallel for`, awaits or reads input, directly or through what it calls, a task whose body waits, and a function value |
 | `errors/err_deinit_waits.pkn` | a `__deinit__` is held to a `lock` block's rule: no lock, no call of what takes one, no function value; an `atomic` count and printing are fine |
 | `errors/err_atomic_frozen.pkn` | writing through a frozen `atomic` object, its cells included, calling an `atomic fn` on one, converting it back, qualifying a value |
 | `errors/err_atomic.pkn` | operations that would read and write a cell separately, `atomic` of a tuple, a cell copied or captured |
-| `errors/err_atomic_spellings.pkn` | the spellings the parser rejects: `mutable atomic`, `mutable shared`, `mutable mutex` and `mutex mutable`, a second qualifier |
+| `errors/err_atomic_spellings.pkn` | the spellings the parser rejects: `atomic view`, `mutex view`, a second qualifier |
 | `errors/err_moves.pkn` | "may have been moved" after an `if` or `match`, a loop that does not assign again, moving a viewed variable, a move beside a borrow in one call, a partial move of a `shared` field |
 | `errors/err_buffers.pkn` | a buffer written at another index than the loop's variable, or reshaped, in a parallel body |
 | `errors/err_parsafe.pkn` | what a `parallel for` body cannot call, directly or through what it calls |
@@ -40,34 +40,33 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
 ## What is in the prototype
 
 * **Syntax**: keywords `move`, `async`, `await`, `parallel`, `atomic`,
-  `shared`, `mutable`, `mutex` and `lock`.  `async fn f(...) -> T`, `await
+  `shared`, `mutex` and `lock`.  `async fn f(...) -> T`, `await
   e`, `move x`, `move x.f`, `parallel for i in a..b { }`, the qualifiers
-  on any place's type (`let m: shared Node`, `p: shared mutable Node` as a
+  on any place's type (`let m: shared view Node`, `p: shared Node` as a
   parameter, `hits: atomic int` and `cfg: atomic Config` as a field, `->
   mutex Counts` as a result;
-  `x: shared = e` and `c: atomic = e` with the type inferred), and `lock cell
-  as c: inout|view { }`.
+  `x: shared view = e` and `c: atomic = e` with the type inferred), and `lock cell
+  as c: edit|view { }`.
 * **Qualifiers** (Sema): the bare type (unique, written through its one
-  owner), `shared`, `shared mutable`, `atomic` and `mutex` on
+  owner), `shared view`, `shared`, `atomic` and `mutex` on
   variables, parameters, fields and results, and on the parts of a type
-  (#368: `List<shared Node>`, `(int, shared Node)`, `[shared Node; 3]`,
-  `(shared Node) -> int`).  Every word added buys
+  (#368: `List<shared view Node>`, `(int, shared view Node)`, `[shared view Node; 3]`,
+  `(shared view Node) -> int`).  Every word added buys
   one thing, and the bare type costs nothing: its object has one owner, so a
   write through it is seen by no other name of the object, and its fields are
-  assigned, its methods called and it goes to `inout` (a unique field follows
-  its root; a `shared mutable` field keeps its writes through any root).  A
-  `shared` reference reads only, until `shared mutable` buys the writes.
+  assigned, its methods called and it goes to `edit` (a unique field follows
+  its root; a `shared` field keeps its writes through any root).  A
+  `shared view` reference reads only, until `shared` buys the writes.
   `self` is written through in every method but a `view fn`; a `match`
-  binding of a place is a borrow of it (a `view`, or an `inout` arm), and
+  binding of a place is a borrow of it (a `view`, or an `edit` arm), and
   `match move x` owns the parts; an object held in a struct,
   tuple or array follows the variable's `let`.  A unique reference flows into
   every other form, and becomes a `mutex` cell only by `move` or straight from
-  a temporary; it moves into `atomic T`, frozen then; `shared` and `shared
-  mutable`, a frozen object and a cell convert only as they are.  `const` is
+  a temporary; it moves into `atomic T`, frozen then; `shared view` and `shared`, a frozen object and a cell convert only as they are.  `const` is
   gone, and a qualifier goes on no value (`let` alone decides whether a number,
   struct, tuple or array is rewritten) and on no borrow.
   A borrow is written with no qualifier: a `view` parameter takes every
-  form of the object, an `inout` a unique or a `shared mutable` one, neither
+  form of the object, an `edit` a unique or a `shared` one, neither
   counting it, and no borrow reaches a mutex.  The copy rule holds: a move-only value read from a place (a
   unique reference, a `Str`, a container, or a struct, tuple or array
   holding one) flows into an owning slot only by `move` (or as a
@@ -81,10 +80,10 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
   the waiting ones (`'record' may wait (it takes a lock, through 'bump');
   a 'lock' block cannot call it`) or that the compiler cannot resolve, a
   function value or a method another module may override.  The verdict on
-  each function is in its module's interface.  A mutex is mutable already:
-  `mutex mutable T` and `mutable mutex T` are the parse error `'mutex
-  mutable' is spelled 'mutex': a mutex is mutable already` (`'mutable
-  mutex'` for the second).
+  each function is in its module's interface.  A mutex is read or written
+  in a `lock` block, so `mutex view T` is the parse error `'view' follows
+  only 'shared' or 'weak': a 'mutex' object is read in a 'lock' block
+  ('lock m as v: view { }')`.
 * **`atomic T` over a reference**: a unique value flowing into such a slot is
   counted atomically with everything it holds (a vtable walk, `__walk`, visits
   every class's reference fields and every buffer's elements), after the send
@@ -97,14 +96,14 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
   which an `atomic` receiver calls where a plain `fn` is refused.  The
   marker is in the signature, so it holds for an imported class as for one
   at hand; a `view fn` writes nothing of its object, its cells included, and
-  no method is both.  `atomic` takes no `mutable` after it, so
-  `atomic mutable N` is the parse error `a type takes
-  one qualifier`, and a value
+  no method is both.  `atomic` takes no `view` after it, so
+  `atomic view N` is the parse error `'view' follows only 'shared' or
+  'weak'`, and a value
   that is no cell's contents takes no `atomic` at all (`'atomic' qualifies a
   reference; 'Pair' is a value: box it ('mem::Box<Pair>') to share what it
   holds`).
   A struct, a tuple or an array is a value wherever it is and
-  takes no qualifier of its own (`[shared Node; 3]` is three shared
+  takes no qualifier of its own (`[shared view Node; 3]` is three shared
   references, its elements' form); to freeze one, box it: `let xs:
   atomic mem::Box<mem::Buffer<float>> = mem::Box(move b)` freezes
   the box, the buffer it holds (`mem::Buffer<T>` crosses when `T` does,
@@ -161,11 +160,11 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
   whose fields (own and inherited, through structs, tuples, arrays,
   optionals and enum payloads) are all crossable cross; a `shared` or
   `weak` part, a function value and an `Obj` do not, and the error names
-  the field (`field 'job.cache' is 'shared Cache'`).  A unique reference
+  the field (`field 'job.cache' is 'shared view Cache'`).  A unique reference
   crosses by `move` or as a temporary; a value holding a
   unique part moves too, one of `shared` parts and handles copies.
 * **`Copyable`**: a built-in, structural trait: numbers, `bool`, `char`,
-  `shared` references (a `T` whose argument is `shared Node` too),
+  `shared` references (a `T` whose argument is `shared view Node` too),
   `atomic` handles, and enums, tuples, structs, fixed arrays and optionals
   of Copyable parts (a struct's `shared` field counts; a unique reference,
   `Str`, a function value or a task does not).  `T is Copyable` bounds a
@@ -245,13 +244,13 @@ and the task-handle typestate beyond `await` (`join`, `cancel` and
 No migration tool: `paykan migrate`, the design's rewriter of v0.3 programs,
 is not built and is not part of v0.4 (docs/design/concurrency.md,
 "Migration"); each error names its fix (`write 'move a' to transfer it, or
-declare it 'shared Node'`).  The diagnostics' wording is settled: the
+declare it 'shared view Node'`).  The diagnostics' wording is settled: the
 design's table, "Diagnostics", lists the messages of each of its situations
 that the language has, and tests/Sema/DiagnosticsTableTests.cpp has a
 program for each.
 
 A `mutex` type argument and an `atomic` or `mutex` tuple or array element are
-errors (`List<shared Node>` and `(int, shared Node)` are there).
+errors (`List<shared view Node>` and `(int, shared view Node)` are there).
 Non-atomic
 reference counts are only safe because the checks keep references on one
 thread; a program that calls into non-thread-safe runtime pieces from a

@@ -372,15 +372,15 @@ TEST(OptionalPrimitive, TernaryCopyAndReassignment) {
   g.expectNoLeaks("TernaryCopyAndReassignment");
 }
 
-// `inout` optional values: a parameter, a local borrow and a field, written
+// `edit` optional values: a parameter, a local borrow and a field, written
 // through (None included); a `view` parameter and an override's.
 TEST(OptionalPrimitive, InoutAndViewOptionals) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
-    fn bump(o: inout int?) {
+    fn bump(o: edit int?) {
       match o { n: int { o = n + 1; } None { o = 0; } }
     }
-    fn clear(o: inout float?) { o = None; }
+    fn clear(o: edit float?) { o = None; }
     fn show(o: view int?) -> Str {
       match o { n: view int { return Str<int>(n); } None { return "None"; } }
     }
@@ -407,7 +407,7 @@ TEST(OptionalPrimitive, InoutAndViewOptionals) {
       b = Box2();
       bump(b.n);
       io::println(show(b.n));
-      y: inout = b.n;
+      y: edit = b.n;
       bump(y);
       io::println(b.n);
       b.f = 1.5;

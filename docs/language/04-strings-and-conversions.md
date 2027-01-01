@@ -110,8 +110,8 @@ Besides `len()`, a string has the methods every object has, `toString()` and `eq
 `s.toBool()` ([Parsing a string](#parsing-a-string)). One more method, `s.concat(t)`,
 appends `t` to `s` in place. A string is an object with one owner, as every object is:
 `let t = s;` is an error (`cannot copy 's' (a unique 'Str'); write 'move s' to transfer
-it, 's.clone()' to copy it, or declare it 'shared mutable Str'`), so a change through `s` is
-seen through no other name. A `shared mutable Str` is one string that several names hold, and
+it, 's.clone()' to copy it, or declare it 'shared Str'`), so a change through `s` is
+seen through no other name. A `shared Str` is one string that several names hold, and
 the change is seen through all of them, while `+` leaves its operands alone; `concat` cannot
 be called through a `view` (`'s' is a 'view' parameter; 'concat' is not a 'view fn'`):
 
@@ -119,7 +119,7 @@ be called through a `view` (`'s' is a 'view' parameter; 'concat' is not a 'view 
 import ::io;
 
 fn main() -> int {
-  let s: shared mutable Str = "to";  // `concat` writes the string, which s and t share
+  let s: shared Str = "to";  // `concat` writes the string, which s and t share
   let t = s;                         // t and s name one string
   s.concat("do");                    // changes that string in place
   let u = s + "!";                   // a new string; s is unchanged

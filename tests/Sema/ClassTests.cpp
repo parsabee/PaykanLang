@@ -776,7 +776,7 @@ TEST(Class, MatchBindingInScope) {
     class Dog { name: Str; }
     fn main() -> int {
       x: Obj = Dog("");
-      match x { d: inout Dog { d.name = "Rex"; } _ {} }
+      match x { d: edit Dog { d.name = "Rex"; } _ {} }
       return 0;
     }
   )");
@@ -1339,7 +1339,7 @@ TEST(Class, DefaultInitNeedsEveryField) {
 
 // A subclass's default `__init__` takes the superclass constructor's
 // parameters by the names they are declared with (finding 84: `arg1`,
-// `arg2`, ... when none was `view` or `inout`), up a chain of default ones
+// `arg2`, ... when none was `view` or `edit`), up a chain of default ones
 // and from a written `__init__`; one a field also names gets a `_`.
 TEST(Class, DefaultInitNamesTheSuperclassParameters) {
   auto r = semaCheck(R"(
@@ -1826,15 +1826,15 @@ TEST(Class, SelfParameterNameInInitRejected) {
 // -- `self` cannot be bound in a method
 
 // In a method's body `self` names the object the method was called on: no
-// declaration (one in a nested block too), `inout` local, `for` loop
+// declaration (one in a nested block too), `edit` local, `for` loop
 // variable, `match` binding or destructuring target can give the name to
 // another value, so `self.f = v` always assigns the method's own object.
 TEST(Class, SelfCannotBeBoundInAMethod) {
   const char *const bodies[] = {
       "match other { self: A { self.n = 1; } None { } }",
-      "match other { self: inout A { self.n = 1; } None { } }",
+      "match other { self: edit A { self.n = 1; } None { } }",
       "if self.n > 0 { self: A = A(); }",
-      "if self.n > 0 { x = A(); self: inout = x; }",
+      "if self.n > 0 { x = A(); self: edit = x; }",
       "for self in 0..3 { }",
       "self, k = (A(), 2);",
   };
@@ -2141,7 +2141,7 @@ class Child { v: int; }
 class Node {
   id: int;
   kid: Child;
-  reg: shared mutable Reg;
+  reg: shared Reg;
   fn __deinit__() {
     self.reg.last = self;
     let me = self;
@@ -2153,7 +2153,7 @@ class Node {
     self.id = 3;
   }
   fn touch() { self.id = self.id + 1; }
-  shared fn share() -> shared mutable Node { return self; }
+  shared fn share() -> shared Node { return self; }
 }
 fn keep(n: Node) -> int { return n.id; }
 async fn tick() -> int { return 1; }
@@ -2185,7 +2185,7 @@ fn main() -> int {
         ":11:34: error: cannot capture 'self'",
         ":12:13: error: cannot move 'self.kid'",
         ":13:13: error: 'share' is a 'shared fn', which takes its receiver as "
-        "a 'shared mutable Node'; 'self' is borrowed in '__deinit__', where "
+        "a 'shared Node'; 'self' is borrowed in '__deinit__', where "
         "the "
         "object is being destroyed",
         ":22:19: error: '__deinit__' cannot be 'async': an object is "
@@ -2219,7 +2219,7 @@ struct S { n: int; }
 fn need<T is Deinitializable>(x: view T) -> int { return 1; }
 fn main() -> int {
   let a = A(1);
-  let b: shared B = B(2);
+  let b: shared view B = B(2);
   let s = S(3);
   return need(a) + need(b) + need("text") + need(s) + need(3);
 }
@@ -2490,7 +2490,7 @@ fn main() -> int { return 0; }
 }
 
 // What a `parallel for` body writes of the enclosing function was made
-// anywhere: an assignment over it, or what it is handed to `inout`, may
+// anywhere: an assignment over it, or what it is handed to `edit`, may
 // destroy it, so its `__deinit__` is the body's to be par-safe for.
 TEST(Deinit, AParallelBodyDestroysWhatItWritesOver) {
   auto r = semaCheck(R"pkn(import ::io;
@@ -2499,7 +2499,7 @@ struct Loud { id: int; }
 impl Loud { fn __deinit__() { io::println("gone " + Str(self.id)); } }
 struct Calm { id: int; }
 impl Calm { fn __deinit__() { self.id = 0; } }
-fn clear(o: inout Loud?) { o = None; }
+fn clear(o: edit Loud?) { o = None; }
 fn main() -> int {
   xs: [Loud?; 8] = [None; 8];
   ys: [Calm?; 8] = [None; 8];
@@ -2525,34 +2525,34 @@ fn main() -> int {
 }
 
 // What a method of a struct with a `__deinit__` is called on stays the
-// value it is: `self` is not lent `inout` whole, to a parameter or a local,
+// value it is: `self` is not lent `edit` whole, to a parameter or a local,
 // which could put another value there (in `__deinit__`, the one being
 // destroyed would be handed on, and the new one never destroyed).
 TEST(Deinit, SelfStaysTheValueItIs) {
   auto r = semaCheck(R"pkn(import ::memory as mem;
 struct Lock { name: Str; n: int; }
-fn bump(l: inout Lock) { l.n = l.n + 1; }
-fn rename(s: inout Str) { s = "x"; }
+fn bump(l: edit Lock) { l.n = l.n + 1; }
+fn rename(s: edit Str) { s = "x"; }
 impl Lock {
   fn __deinit__() {
     rename(self.name);
     let old = mem::replace(self, Lock("b", 1));
-    x: inout = self;
+    x: edit = self;
   }
   fn helper() { bump(self); }
   fn fields() { rename(self.name); }
 }
 struct Plain { n: int; }
-impl Plain { fn swapWith(other: inout Plain) { mem::swap(self, other); } }
+impl Plain { fn swapWith(other: edit Plain) { mem::swap(self, other); } }
 fn main() -> int { return 0; }
 )pkn");
   for (const char *want :
-       {":8:28: error: 'self' cannot be passed to 'inout' parameter 'slot': "
+       {":8:28: error: 'self' cannot be passed to 'edit' parameter 'slot': "
         "a 'Lock' has a '__deinit__', and what a method is called on stays "
         "the value it is (lend its fields)",
-        ":9:5: error: 'self' cannot be bound 'inout': a 'Lock' has a "
+        ":9:5: error: 'self' cannot be bound 'edit': a 'Lock' has a "
         "'__deinit__'",
-        ":11:22: error: 'self' cannot be passed to 'inout' parameter 'l'"})
+        ":11:22: error: 'self' cannot be passed to 'edit' parameter 'l'"})
     EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
                                                            << r.Diagnostics;
   // Its fields are lent, and a struct without one swaps as it did.
@@ -2563,7 +2563,7 @@ fn main() -> int { return 0; }
 
 // A `match` binding of a value that runs a `__deinit__` looks at the value
 // where it is, and nothing counts a value: what it reads is not assigned,
-// written or lent `inout` until its arm ends.  Another field of the object
+// written or lent `edit` until its arm ends.  Another field of the object
 // is, and so is the subject in an arm that binds nothing or owns its value.
 TEST(Deinit, WhatAMatchBindingReadsIsNotReplaced) {
   auto r = semaCheck(R"pkn(import ::memory as mem;
@@ -2571,7 +2571,7 @@ struct Lock { name: Str; }
 impl Lock { fn __deinit__() { } }
 class Desk { o: Lock?; n: int; }
 enum Slot { Empty, Full(l: Lock, n: int) }
-fn clear(o: inout Lock?) { o = None; }
+fn clear(o: edit Lock?) { o = None; }
 fn main() -> int {
   o: Lock? = Lock("a");
   match o {
@@ -2611,7 +2611,7 @@ fn main() -> int {
        {":10:20: error: 'o' cannot be assigned here: 'match' binding 'l' "
         "reads a value of it that runs a '__deinit__' where it is replaced, "
         "until its arm ends",
-        ":14:26: error: 'o' cannot be passed 'inout' here: 'match' binding "
+        ":14:26: error: 'o' cannot be passed 'edit' here: 'match' binding "
         "'l'",
         ":19:20: error: 'd.o' cannot be written here: 'match' binding 'l'",
         ":28:20: error: 's' cannot be assigned here: 'match' binding 'f'"})
@@ -2625,7 +2625,7 @@ fn main() -> int {
 
 // The ways round the rules above that go through a holder or a temporary:
 // a method that changes the object holding what a binding reads, a subject
-// that is in what a call lent, `self` returned `inout`, a `view` of a part
+// that is in what a call lent, `self` returned `edit`, a `view` of a part
 // of a temporary, a conditional subject's branch reading a temporary it
 // does not leave, and a part leaving a temporary object that runs a
 // `__deinit__` of its own.  A write of another field is none of them.
@@ -2635,7 +2635,7 @@ import ::memory as mem;
 struct Lock { name: Str; }
 impl Lock {
   fn __deinit__() { }
-  fn me() -> inout Lock { return self; }
+  fn me() -> edit Lock { return self; }
 }
 struct H { o: Lock?; n: int; }
 class Session { held: Lock?; n: int; }
@@ -2643,9 +2643,9 @@ impl Session { fn release() { self.held = None; } }
 class Pool { s: Session; }
 impl Pool { fn reset() { self.s = Session(None, 0); } }
 class Loud { g: Lock; fn __deinit__() { } }
-fn pin(s: inout Session) -> inout Session { return s; }
+fn pin(s: edit Session) -> edit Session { return s; }
 fn mkh(s: Str) -> H { return H(Lock(move s), 0); }
-fn mks(s: Str) -> shared mutable Session { return Session(Lock(move s), 0); }
+fn mks(s: Str) -> shared Session { return Session(Lock(move s), 0); }
 fn mkl(s: Str) -> Loud { return Loud(Lock(move s)); }
 fn main() -> int {
   s = Session(Lock("a"), 0);
@@ -2664,7 +2664,7 @@ fn main() -> int {
 }
 )pkn");
   for (const char *want :
-       {":6:34: error: 'self' cannot be returned 'inout': a 'Lock' has a "
+       {":6:33: error: 'self' cannot be returned 'edit': a 'Lock' has a "
         "'__deinit__', and what a method is called on stays the value it is",
         ":20:33: error: 's' cannot be changed by 'release' here: 'match' "
         "binding 'l' reads a value of it that runs a '__deinit__' where it "
@@ -2698,7 +2698,7 @@ import ::memory as mem;
 fn peek(f: view io::File) -> int {
   match f.readln() { l: Str { return 1; } _ { return 0; } }
 }
-fn drain(f: inout io::File) -> int {
+fn drain(f: edit io::File) -> int {
   match f.readln() { l: Str { return 1; } _ { return 0; } }
 }
 async fn send(f: io::File) -> int { return drain(f); }
@@ -2712,7 +2712,7 @@ fn main() -> int {
   let frozen: atomic = mem::Box(io::stdin());
   match frozen.get().readln() { _ { } }
   match frozen.value().readln() { _ { } }
-  let sh: shared mutable = mem::Box(io::stdin());
+  let sh: shared = mem::Box(io::stdin());
   match sh.get().readln() { _ { } }
   let n = drain(a) + need(a) + copies(a);
   let t = await send(move a);
@@ -2734,7 +2734,7 @@ fn main() -> int {
         "move-only"})
     EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
                                                            << r.Diagnostics;
-  // Through a `shared mutable` box, an `inout` parameter, the bounds it meets
+  // Through a `shared` box, an `edit` parameter, the bounds it meets
   // and a move into a task.
   for (const char *line : {".pkn:7:", ".pkn:9:", ".pkn:21:", ".pkn:22:17:",
                            ".pkn:22:27:", ".pkn:23:"})
@@ -2771,7 +2771,7 @@ TEST(Deinit, DestroyingAFileIsNotParSafe) {
 class Desk { f: io::File?; n: int; }
 fn main() -> int {
   let cell: mutex Desk = Desk(None, 0);
-  parallel for i in 0..4 { lock cell as d: inout { d.n = i; } }
+  parallel for i in 0..4 { lock cell as d: edit { d.n = i; } }
   parallel for i in 0..4 { lock cell as d: view { let n = d.n; } }
   return 0;
 }
@@ -2861,7 +2861,7 @@ fn main() -> int { return 0; }
 
 // Destroying an object runs its `__deinit__`.  An object dies in the code
 // that made it or in what that code hands it to, so making one is a call
-// of its `__deinit__`s in the par-safe check; and so is taking `inout` the
+// of its `__deinit__`s in the par-safe check; and so is taking `edit` the
 // contents of a `mutex` cell, which were made anywhere.
 TEST(Deinit, IsACallOfTheParSafeCheck) {
   auto r = semaCheck(R"(native fn shout(n: int) = "pk_test_shout";
@@ -2879,7 +2879,7 @@ fn mk(i: int) -> Base { return Base(i); }
 fn quiet(i: int) -> int { let q = Quiet(i); return q.n; }
 fn loud(i: int) -> int { let l = Loud(i); return l.n; }
 fn held(i: int) -> int { let h = Holder(Loud(i)); return h.l.n; }
-fn clear(s: inout Slot) { s.l = None; }
+fn clear(s: edit Slot) { s.l = None; }
 fn main() -> int {
   total: atomic int = 0;
   let cell: mutex Slot = Slot(Loud(1), Noisy(2));
@@ -2889,7 +2889,7 @@ fn main() -> int {
   parallel for i in 0..4 { total += held(i); }
   parallel for i in 0..4 { let b = mk(i); total += b.n; }
   parallel for i in 0..4 { s = Slot(None, Base(i)); clear(s); }
-  parallel for i in 0..4 { lock cell as c: inout { c.b = Base(i); } }
+  parallel for i in 0..4 { lock cell as c: edit { c.b = Base(i); } }
   parallel for i in 0..4 { lock cell as c: view { total += c.b.n; } }
   parallel for i in 0..4 { let g = Guard(i); total += g.n; }
   parallel for i in 0..4 { let c = Calm(i); total += c.n; }

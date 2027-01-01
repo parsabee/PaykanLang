@@ -144,7 +144,7 @@ fn main() -> int {
 TEST(Moves, ASwapBoundAnotherWayIsTheRuntimes) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
-native fn sw<T>(a: inout T, b: inout T) -> int = "Paykan_mem_swap";
+native fn sw<T>(a: edit T, b: edit T) -> int = "Paykan_mem_swap";
 fn main() -> int {
   x = 1;
   y = 2;
@@ -173,10 +173,10 @@ TEST(Moves, ACaptureMadeBeforeAMoveStillReadsTheObject) {
 class Job {
   n: int;
 }
-fn keep(j: shared Job) -> int { return j.n; }
+fn keep(j: shared view Job) -> int { return j.n; }
 fn apply(f: () -> int) -> int { return f(); }
 fn main() -> int {
-  s: shared Job = Job(7);
+  s: shared view Job = Job(7);
   f = fn() -> int { return s.n; };
   n = keep(move s);
   io::println(Str(n + f()));

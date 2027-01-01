@@ -3,7 +3,7 @@
 // Sema tests: structs (docs/language/11-structs.md) — declarations and their
 // fields, nominal typing, construction, field access and assignment, `impl`
 // blocks (methods, `__init__`, `static fn`, traits), `self` in a method, the
-// `view` / `inout` / `let` rules, and what is not supported yet.
+// `view` / `edit` / `let` rules, and what is not supported yet.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -73,12 +73,12 @@ TEST(Struct, FieldsOfLetOrCapturedStructsAreNotInoutPlaces) {
   auto r = semaCheck(R"(
 struct P { x: int; y: int; }
 struct L { a: P; name: Str; }
-fn bump(n: inout int) { n = n + 1; }
-fn bumpP(p: inout P) { p.x = p.x + 1; }
+fn bump(n: edit int) { n = n + 1; }
+fn bumpP(p: edit P) { p.x = p.x + 1; }
 fn main() -> int {
   let p = P(1, 2);
   bump(p.x);
-  k: inout int = p.y;
+  k: edit int = p.y;
   let l = L(P(1, 2), "n");
   bumpP(l.a);
   bump(l.a.x);
@@ -90,15 +90,15 @@ fn main() -> int {
 }
 )");
   EXPECT_FALSE(r.Ok);
-  expectAll(r, {"'p' is declared with 'let' and cannot be passed to 'inout' "
+  expectAll(r, {"'p' is declared with 'let' and cannot be passed to 'edit' "
                 "parameter 'n'",
                 "'p' is declared with 'let' and cannot be named by",
-                "'l' is declared with 'let' and cannot be passed to 'inout' "
+                "'l' is declared with 'let' and cannot be passed to 'edit' "
                 "parameter 'p'",
-                "'l' is declared with 'let' and cannot be passed to 'inout' "
+                "'l' is declared with 'let' and cannot be passed to 'edit' "
                 "parameter 'n'",
                 "'m' is captured by copy by the function, and the copy is "
-                "read-only; it cannot be passed to 'inout' parameter 'n'"});
+                "read-only; it cannot be passed to 'edit' parameter 'n'"});
   EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
 }
 
@@ -155,14 +155,14 @@ fn main() -> int {
   bump(m.nested.1.1.a);
   return m.i + m.in.a + m.t.0 + m.nested.0.a + m.box.v;
 }
-fn bump(n: inout int) { n = n + 1; }
+fn bump(n: edit int) { n = n + 1; }
 )");
   EXPECT_FALSE(r.Ok); // a struct in a tuple is part of the tuple's value
   expectAll(r, {"cannot assign to field 'a' of a struct in element '.1' of "
                 "type '(int, Inner)': tuples are immutable; build a new tuple "
                 "instead",
                 "a field of a struct held in a tuple cannot be passed to "
-                "'inout' parameter 'n': tuples are immutable"});
+                "'edit' parameter 'n': tuples are immutable"});
   EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
 }
 
@@ -172,7 +172,7 @@ struct P { x: int; }
 class Holder { p: P; ps: [P; 2]; view fn get() -> P { return self.p; } }
 class Box<T> { v: T; }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
-fn f(a: P, b: view P, c: inout P) -> P { c.x = b.x; return a; }
+fn f(a: P, b: view P, c: edit P) -> P { c.x = b.x; return a; }
 fn g() -> (P, int) { return (P(1), 2); }
 fn h(xs: view [P]) -> int { return xs[0].x + xs.len(); }
 fn main() -> int {
@@ -366,7 +366,7 @@ impl Point {
   view fn sum() -> int { return self.x + self.y; }
   fn shift(d: int) { self.x = self.x + d; self.y = self.y + d; }
   view fn moved(d: int) -> Point { q = self; q.shift(d); return q; }
-  fn slot() -> inout int { return self.x; }
+  fn slot() -> edit int { return self.x; }
   view fn same(other: view Self) -> bool { return self.x == other.x; }
 }
 impl Point { fn reset() { self.shift(-self.x); } }
@@ -379,12 +379,12 @@ fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
 fn twice<T is ValueType & Copyable>(x: T) -> (T, T) { return (x, x); }
 fn hashOf<T is Hashable>(x: view T) -> int { return x.hash(); }
 fn greet<T is Named>(x: view T) -> Str { return x.name(); }
-fn bump(n: inout int) { n = n + 1; }
+fn bump(n: edit int) { n = n + 1; }
 fn main() -> int {
   p = Point::origin();
   p.shift(2);
   bump(p.slot());
-  k: inout int = p.slot();
+  k: edit int = p.slot();
   k = 7;
   m = p.moved(1);
   pair = twice(p);
@@ -481,7 +481,7 @@ impl A {
   view fn callsOk() { self.ok(); }
   view fn vgo() { bump(self); }
 }
-fn bump(a: inout A) { a.x = a.x + 1; }
+fn bump(a: edit A) { a.x = a.x + 1; }
 fn g(a: view A) { a.ok(); }
 fn h(a: view A) -> A { b = a; return b; }
 fn main() -> int { return 0; }
@@ -496,7 +496,7 @@ fn main() -> int { return 0; }
                 "'self' is read-only in 'view fn callsOk'; 'ok' is not a 'view "
                 "fn'",
                 "'self' is read-only in 'view fn vgo'; it cannot be passed to "
-                "'inout' parameter 'a'",
+                "'edit' parameter 'a'",
                 "'a' is a 'view' parameter; 'ok' is not a 'view fn'",
                 "'a' is a 'view' parameter; it cannot be stored, only read or "
                 "passed to a 'view' parameter"});
@@ -518,11 +518,11 @@ fn main() -> int { p = P(1, 2); return p.moved(1).x + p.itself().y; }
 TEST(Struct, SelfInAMethodIsTheReceiversStorage) {
   auto r = semaCheck(R"(
 struct A { x: int; }
-fn bump(a: inout A) { a.x = a.x + 1; }
-fn bumpi(n: inout int) { n = n + 1; }
+fn bump(a: edit A) { a.x = a.x + 1; }
+fn bumpi(n: edit int) { n = n + 1; }
 impl A {
   fn go() { bump(self); bumpi(self.x); }
-  fn take(m: inout int) { self.x = m; }
+  fn take(m: edit int) { self.x = m; }
 }
 fn main() -> int {
   a = A(1);
@@ -533,7 +533,7 @@ fn main() -> int {
 )");
   EXPECT_FALSE(r.Ok);
   expectAll(r, {"'a.x' is part of 'a', the receiver of 'take' (not a 'view "
-                "fn'); it cannot also be passed to 'inout' parameter 'm'"});
+                "fn'); it cannot also be passed to 'edit' parameter 'm'"});
   EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
 }
 
@@ -547,7 +547,7 @@ fn main() -> int { return A(1).get(); }
   expectAll(r, {"'get' never changes 'self': make it a 'view fn'"});
 }
 
-// -- let, view and inout places
+// -- let, view and edit places
 
 TEST(Struct, LetAndViewFieldsCannotBeAssigned) {
   auto r = semaCheck(R"(
@@ -580,16 +580,16 @@ TEST(Struct, InoutPlaces) {
 struct A { x: int; s: Str; }
 class H { a: A; }
 fn mk() -> A { return A(1, "a"); }
-fn bump(n: inout int) { n = n + 1; }
+fn bump(n: edit int) { n = n + 1; }
 fn main() -> int {
   a = mk();
   bump(a.x);
   h = H(a.clone());
   bump(h.a.x);
-  m: inout = h.a.s;
+  m: edit = h.a.s;
   m = "b";
   bump(mk().x);
-  k: inout int = mk().x;
+  k: edit int = mk().x;
   xs: [A; 2] = [mk(), mk()];
   bump(xs[0].x);
   return a.x;
@@ -598,27 +598,27 @@ fn main() -> int {
   EXPECT_FALSE(r.Ok);
   expectAll(r, {"a field of a struct that is not a variable or a field (a "
                 "temporary, which dies with the statement) cannot be passed "
-                "to 'inout' parameter 'n'",
+                "to 'edit' parameter 'n'",
                 "a field of a struct that is not a variable or a field (a "
                 "temporary, which dies with the statement) cannot be named by "
-                "'inout' local 'k'"});
+                "'edit' local 'k'"});
   EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
 }
 
-// A conditional's struct is a temporary too, so its field is no `inout`
+// A conditional's struct is a temporary too, so its field is no `edit`
 // place; a conditional's object is an object either branch holds, whose
 // field is one, as a call's is.
 TEST(Struct, InoutPlaceOfAConditional) {
   auto r = semaCheck(R"(
 struct A { x: int; }
 class C { x: int; }
-fn bump(n: inout int) { n = n + 1; }
+fn bump(n: edit int) { n = n + 1; }
 fn main() -> int {
   a = A(1); b = A(2); c = C(1); d = C(2);
   bump((if a.x == 1 then a else b).x);
-  k: inout = (if a.x == 1 then a else b).x;
+  k: edit = (if a.x == 1 then a else b).x;
   bump((if c.x == 1 then c else d).x);
-  m: inout = (if c.x == 1 then c else d).x;
+  m: edit = (if c.x == 1 then c else d).x;
   m = 3;
   return a.x;
 }
@@ -626,10 +626,10 @@ fn main() -> int {
   EXPECT_FALSE(r.Ok);
   expectAll(r, {"a field of a struct that is not a variable or a field (a "
                 "temporary, which dies with the statement) cannot be passed "
-                "to 'inout' parameter 'n'",
+                "to 'edit' parameter 'n'",
                 "a field of a struct that is not a variable or a field (a "
                 "temporary, which dies with the statement) cannot be named by "
-                "'inout' local 'k'"});
+                "'edit' local 'k'"});
   EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
 }
 

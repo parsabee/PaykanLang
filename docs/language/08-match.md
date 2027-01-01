@@ -220,7 +220,7 @@ after
 The arm after `as` is written exactly as it is written in the braces, and means the same
 thing: a binding and its type (`text: view Str`), a type or a variant alone (`match shape as
 Circle { }`, `match st as Waiting { }`), or an error arm (`! e: Bad { }`). The binding is in
-scope in the block alone, an `inout` one is written back to the subject there, and `match
+scope in the block alone, an `edit` one is written back to the subject there, and `match
 move x as p: P { }` moves the subject as it does in the full form.
 
 A subject whose every case must be taken is the one this form does not shorten. A result is
@@ -317,7 +317,7 @@ The rest of this chapter gives the precise rules.
     spelling, so where the `match` reads its subject — a variable, a parameter, a field —
     an arm binding a move-only part says how it binds instead, and `match move x { … }`
     moves `x` and binds owned parts ([Bindings](#bindings)).
-  - `name: view TypeName { … }` / `name: inout TypeName { … }`: the binding borrows the
+  - `name: view TypeName { … }` / `name: edit TypeName { … }`: the binding borrows the
     subject, read-only or as its storage ([Borrowing the subject](#borrowing-the-subject)).
   - `literal { … }`: value pattern (`int`, `float`, `bool`, `char`, or `Str` literal, or
     a negative number, `-1 { … }`; a numeric literal takes a sized subject's type, `match
@@ -497,7 +497,7 @@ match x {
 ```
 
 What a binding may do with what it names depends on what is matched. Where the `match`
-**reads** its subject — a variable, a parameter or a field, a call's `inout` result, or a
+**reads** its subject — a variable, a parameter or a field, a call's `edit` result, or a
 conditional with a branch that is one of these — an arm that binds a move-only part (an
 object, a `Str`, a value holding one) says how it binds:
 
@@ -505,9 +505,9 @@ object, a `Str`, a value holding one) says how it binds:
   reads it, calls its `view fn` methods and is passed on to `view` parameters, but is not
   stored, moved, returned or written through (the errors are below). A copy of it is made
   with `clone()` when its type is [Cloneable](06-traits.md#cloneable).
-- `d: inout Dog` borrows it to change the object in place
+- `d: edit Dog` borrows it to change the object in place
   ([Borrowing the subject](#borrowing-the-subject)).
-- `d: shared Dog`, `d: shared mutable Dog` copy the reference the subject holds, which
+- `d: shared view Dog`, `d: shared Dog` copy the reference the subject holds, which
   asks the subject for that form ([A qualified subject](#a-qualified-subject)).
 
 The bare spelling, `d: Dog`, is the **owning** one, so the subject must be one the `match`
@@ -539,14 +539,14 @@ fn main() -> int {
 Error:
 
 ```
-'d' binds part of 'a', which the 'match' reads: write 'd: view Dog' to read it, or 'd: inout Dog' to change it
+'d' binds part of 'a', which the 'match' reads: write 'd: view Dog' to read it, or 'd: edit Dog' to change it
 ```
 
 An owned binding is in the subject's form ([A qualified subject](#a-qualified-subject)):
-under a `shared` subject it reads the object and calls its `view fn` methods (`'d' is
-immutable (a 'shared Dog'; write 'shared mutable Dog' to change it); cannot assign to its
+under a `shared view` subject it reads the object and calls its `view fn` methods (`'d' is
+immutable (a 'shared view Dog'; write 'shared Dog' to change it); cannot assign to its
 field 'n'`). To change a borrowed subject's object in place, match on a variable or field
-with an `inout` binding ([Borrowing the subject](#borrowing-the-subject)).
+with an `edit` binding ([Borrowing the subject](#borrowing-the-subject)).
 
 ```pkn
 import ::io;
@@ -625,14 +625,14 @@ variant without fields and `_` do not bind.
 ### A qualified subject
 
 A binding holds its subject's [form](19-concurrency.md#who-holds-an-object-the-qualifiers),
-as a part of it does. A downcast of a `shared Animal` binds a `shared Dog`: like any
+as a part of it does. A downcast of a `shared view Animal` binds a `shared view Dog`: like any
 `shared` reference it is Copyable, so the arm may store it or hand it on, and it reads the
-object. On a `shared mutable Animal`, the binding writes the object too.
+object. On a `shared Animal`, the binding writes the object too.
 
-You may write the form on the arm, `d: shared Dog`. It must then be the subject's, the
-writes included: `d: shared mutable Dog` takes a `shared mutable` subject, and a unique
+You may write the form on the arm, `d: shared view Dog`. It must then be the subject's, the
+writes included: `d: shared Dog` takes a `shared` subject, and a unique
 subject's binding is written plain. An arm with no binding follows the same rule
-(`the arm matches part of a 'shared Animal': its type is 'shared Dog', not 'atomic
+(`the arm matches part of a 'shared view Animal': its type is 'shared view Dog', not 'atomic
 Dog'`).
 
 ```pkn
@@ -642,15 +642,15 @@ class Animal { n: int; }
 class Dog extn Animal;
 
 fn main() -> int {
-  let s: shared Animal = Dog(1);
-  let m: shared mutable Animal = Dog(2);
-  kept: shared Dog? = None;
+  let s: shared view Animal = Dog(1);
+  let m: shared Animal = Dog(2);
+  kept: shared view Dog? = None;
   match s {
-    d: shared Dog { kept = d; }           // a 'shared Dog', copied out
+    d: shared view Dog { kept = d; }           // a 'shared view Dog', copied out
     _ { }
   }
   match m {
-    d: shared mutable Dog { d.n = 3; }   // the form, written
+    d: shared Dog { d.n = 3; }   // the form, written
     _ { }
   }
   match kept { d: view Dog { io::println(Str(d.n)); } None { } }
@@ -671,14 +671,14 @@ class Animal { n: int; }
 class Dog extn Animal;
 
 fn main() -> int {
-  let s: shared Animal = Dog(1);
+  let s: shared view Animal = Dog(1);
   match s {
-    d: shared mutable Dog { }
+    d: shared Dog { }
     _ { }
   }
   let a: Animal = Dog(2);
   match a {
-    d: shared Dog { }
+    d: shared view Dog { }
     _ { }
   }
   return 0;
@@ -688,32 +688,32 @@ fn main() -> int {
 Error:
 
 ```
-'d' binds part of a 'shared Animal': its type is 'shared Dog', not 'shared mutable Dog'
-'d' binds part of an 'Animal': its type is 'Dog', not 'shared Dog'
+'d' binds part of a 'shared view Animal': its type is 'shared view Dog', not 'shared Dog'
+'d' binds part of an 'Animal': its type is 'Dog', not 'shared view Dog'
 ```
 
 A [borrowing](#borrowing-the-subject) binding is in the subject's form too:
 - A `view` arm reads the subject in its form.
-- An `inout` arm of a `shared mutable` subject names `shared mutable` storage, so what
-  `mem::replace` takes out through it is a `shared mutable` reference, never a unique one.
+- An `edit` arm of a `shared` subject names `shared` storage, so what
+  `mem::replace` takes out through it is a `shared` reference, never a unique one.
 
-A borrowing arm takes no written qualifier: `'view' arm 'd' takes no qualifier ('shared
-mutable'): a borrow binds the subject whatever its form`. In a template's code, a binding keeps
+A borrowing arm takes no written qualifier: `'view' arm 'd' takes no qualifier ('shared'):
+a borrow binds the subject whatever its form`. In a template's code, a binding keeps
 the form a type argument gave. For example, `v: T` on a `view T?` subject, with T =
-`shared mutable Node`, is a `shared mutable Node`, and its `clone()` is a copy of the reference
+`shared Node`, is a `shared Node`, and its `clone()` is a copy of the reference
 ([Qualifiers in a type](19-concurrency.md#qualifiers-in-a-type)).
 
 A conditional subject is held in one form, so each of its branches must have it. A
 `None` branch is allowed, and so is a new object becoming `shared`:
 
 ```
-'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic Base': a binding holds one
+'n' binds part of a conditional whose branches have two forms, 'shared Base' and 'atomic Base': a binding holds one
 ```
 
 A `mutex` subject's class is its contents' class, and only a `lock` block reaches the
 contents ([`mutex` cells](19-concurrency.md#mutex-cells-and-lock-blocks)). So a
 type arm on a cell is an error, and so is a value-mode `match` on a `mutex Str`: `'c' is a
-'mutex Str': reach its contents in 'lock c as c: view { }' (or 'inout')`. Match the block's binding instead, `lock c as v: view { match v { … }
+'mutex Str': reach its contents in 'lock c as c: view { }' (or 'edit')`. Match the block's binding instead, `lock c as v: view { match v { … }
 }`. On an optional cell, `mutex Node?`, the arm naming `Node` binds the cell, a handle
 that a `lock` block opens.
 
@@ -721,11 +721,11 @@ that a `lock` block opens.
 
 A binding may borrow the subject instead, written with a mode where the type goes, as for a
 [local borrow](02-basics.md#local-borrows): `name: view TypeName { … }` or
-`name: inout TypeName { … }`.
+`name: edit TypeName { … }`.
 
 With `view`, the binding is a `view` local of the subject, whatever the subject is:
 
-- nothing changes through it: no field or element write, only `view fn` calls, no `inout`
+- nothing changes through it: no field or element write, only `view fn` calls, no `edit`
   argument (`'d' is a 'view' local; 'tick' is not a 'view fn'`);
 - it can only be passed on to a `view` parameter, and if it shares what it holds (an
   object or a string) it is never stored or returned;
@@ -743,8 +743,8 @@ fn describe(a: Animal) -> Str {
 }
 ```
 
-With `inout`, the binding stands for the subject, narrowed to the arm's type, like an
-`inout` local of it: assigning to it, or to its fields, changes the matched variable or
+With `edit`, the binding stands for the subject, narrowed to the arm's type, like an
+`edit` local of it: assigning to it, or to its fields, changes the matched variable or
 field. The binding holds the matched value, which goes back into the subject after the
 binding's last use in the arm, or when the arm ends before then, whichever way it ends:
 `return`, `break` or `continue`.
@@ -760,7 +760,7 @@ impl Dog { fn __init__(n: int) { __super__(n); } }
 fn main() -> int {
   a: Animal = Dog(1);
   match a {
-    d: inout Dog { d = Dog(d.n + 1); }   // a now holds the new Dog
+    d: edit Dog { d = Dog(d.n + 1); }   // a now holds the new Dog
     _ { }
   }
   io::println(Str(a.n));
@@ -774,14 +774,14 @@ Output:
 2
 ```
 
-- The subject must be a place an `inout` argument could be: a variable, a field or a call's
-  `inout` result (`match b.slot() { … }`, with `slot` returning `inout`), holding an object
+- The subject must be a place an `edit` argument could be: a variable, a field or a call's
+  `edit` result (`match b.slot() { … }`, with `slot` returning `edit`), holding an object
   it is written through when it holds one (`a: Animal` above), not another expression
-  (`'inout' arm 'd' needs a variable or a field to match on`), `self`, a
-  `shared` object (`'a' is immutable (a 'shared Animal'; write 'shared mutable Animal' to
-  change it); it cannot be bound by 'inout' arm 'd'`) or a `view` (`'v' is a 'view'
-  parameter; it cannot be bound by 'inout' arm 'd'`).
-  While the binding is live, what the call borrowed (its receiver, its `inout` arguments)
+  (`'edit' arm 'd' needs a variable or a field to match on`), `self`, a
+  `shared view` object (`'a' is immutable (a 'shared view Animal'; write 'shared Animal' to
+  change it); it cannot be bound by 'edit' arm 'd'`) or a `view` (`'v' is a 'view'
+  parameter; it cannot be bound by 'edit' arm 'd'`).
+  While the binding is live, what the call borrowed (its receiver, its `edit` arguments)
   is borrowed by it.
 - A `let` subject lends its storage to the arm as a `let` of its own: the objects it holds
   are their own and the arm writes them (`a.c.sent = 1` where the payload holds a `Conn`),
@@ -791,7 +791,7 @@ Output:
   binding). Nothing is reassigned through a binding that is read-only itself, so the `let`
   travels with it rather than refusing it; an arm's body is right here, unlike a parameter's,
   which is compiled apart and can carry no such restriction (so passing a `let`'s field to an
-  `inout` parameter is still refused).
+  `edit` parameter is still refused).
 - The subject's storage is found once, when the `match` starts, and the binding's value is
   read there: a call on the way to it (`b.slot().a`, or `mk().a`), or the subject's own call
   (`b.slot()`), runs once, and the binding goes back to that storage, wherever another
@@ -799,11 +799,11 @@ Output:
 - What is assigned to the binding has its type, `Dog`, which the subject's storage can
   hold: `d = Animal(1)` is an error.
 - While the binding is live, from the start of the arm to its last use there, the variable
-  the subject starts from cannot be used except through it (`'a' is borrowed by 'inout' local 'd' until 'd' is last used; it cannot be used before
+  the subject starts from cannot be used except through it (`'a' is borrowed by 'edit' local 'd' until 'd' is last used; it cannot be used before
   then`).
 - Another reference to the subject's object can still reach it: `g` after `g = h` in an arm
   of `match h.s`, a parameter that is the same object as `self`, or a variable `h` passed
-  next to `h.s` to a function whose `inout` parameter is matched. What it writes there
+  next to `h.s` to a function whose `edit` parameter is matched. What it writes there
   before the binding's last use does not change the binding, which keeps the arm's type
   (the variant, the present value, the subclass), and the binding's value replaces it at
   that last use; what it writes after stays, as does an assignment of the subject's
@@ -812,8 +812,8 @@ Output:
   (`g.h = H(...)` with `g = o`), the binding's value goes back to that object, which
   nothing else reaches any more.
 - The `match` keeps the object it matched until it ends, so the arm can replace it.
-- A value inside an optional (`p: inout Point` on a `Point?`, `n: inout int` on an
-  `int?`, `k: inout Suit` on a `Suit?`) is the present value, put back as one, so a write
+- A value inside an optional (`p: edit Point` on a `Point?`, `n: edit int` on an
+  `int?`, `k: edit Suit` on a `Suit?`) is the present value, put back as one, so a write
   through the binding changes the subject.
 
 The mode goes after the colon: `view d: Dog { }` is a syntax error that shows the fix,
@@ -847,7 +847,7 @@ for the full enum treatment.
 On a tagged union, an arm `name: Variant { … }` binds the fields of a variant that has them
 ([Variants With Fields](07-enums.md#variants-with-fields)): a copy when they are Copyable, a
 borrow of a variable's or a field's move-only fields ([Bindings](#bindings)), or with
-`view` or `inout` a borrow of the subject's own
+`view` or `edit` a borrow of the subject's own
 ([Borrowing the subject](#borrowing-the-subject)):
 
 ```pkn
@@ -1005,7 +1005,7 @@ match parse(text) {
   `int ! Dog | Cat | Rock`, takes each of them the arms above left, as an object of that
   class, and counts for them: an arm after it for `Dog`, `Cat` or a subclass of either is
   unreachable (`unreachable arm: the 'Animal' arm above already matches it`). It cannot be
-  `inout`, since an `Animal` written through it need not be a `Dog`.
+  `edit`, since an `Animal` written through it need not be a `Dog`.
 - **`e: _ { … }`** binds what the arms above leave: one error as itself, several as an error
   set's value (`A | B`), the success alone as the success type, the success and some errors as
   a smaller result. **`_ { … }`** drops it. Either is the last arm. On a subject of another
@@ -1016,9 +1016,9 @@ match parse(text) {
   'e: _' or '_' arm`. A `match` on an error set's value need not be exhaustive.
 - **Bindings** follow variant mode ([Bindings](#bindings)): on a variable, a parameter or a
   field, a move-only part is borrowed; on a temporary, or with `match move r`, the arm owns
-  it. An `inout` arm on a result goes back into its subject as the case it binds, whatever
+  it. An `edit` arm on a result goes back into its subject as the case it binds, whatever
   that is, as in variant mode. A reference success is changed through it as the success's
-  form allows, as an optional's value is, so a `shared K ! E` reads it only; an error, which
+  form allows, as an optional's value is, so a `shared view K ! E` reads it only; an error, which
   takes no qualifier, always changes
   ([Errors](20-errors.md#matching-a-result-result-mode)).
 
@@ -1045,7 +1045,7 @@ is rejected with "does not always return a value".
 
 On a result or an error set, `_` may bind what the arms above leave
 ([Errors](20-errors.md)), and such a binding says how it binds it as a named type's arm does:
-`e: view _` reads it, `e: inout _` changes it in place.
+`e: view _` reads it, `e: edit _` changes it in place.
 
 ---
 
@@ -1161,24 +1161,24 @@ match f.readln() {
 | Binding redeclaration | An arm body redeclares the arm's binding name |
 | Binding named `self` | In a method's body, an arm's binding is named `self`, which names the method's object or receiver (`'self' cannot be used as a variable name in method 'm' of class 'C'; it is the implicit receiver`) |
 | `view` binding changed or passed on | A `name: view T` binding is assigned, written through, passed to a parameter that is not `view`, or stored; or the subject's variable changes while it is live |
-| Bare arm of a subject the `match` reads | An arm binding a move-only part of a variable, a parameter, a field or a call's `inout` result is written bare, which is the owning spelling: `'d' binds part of 'a', which the 'match' reads: write 'd: view Dog' to read it, or 'd: inout Dog' to change it` (under a `shared` subject, `or 'd: shared Dog' to copy it`; through a `view`, only `'m: view Str'`) |
-| Arm qualifier not the subject's form | A qualifier written on a type arm, with a binding or without, is not the subject's form, `mutable` included (`'d' binds part of a 'shared Animal': its type is 'shared Dog', not 'shared mutable Dog'`, `the arm matches part of ...`) |
-| Qualifier on a borrowing arm | A `view` or `inout` arm is written with a qualifier (`'view' arm 'd' takes no qualifier ('shared mutable'): a borrow binds the subject whatever its form`) |
-| Conditional subject of two forms | A binding's subject is a conditional whose branches are held in two forms (`'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic Base': a binding holds one`) |
-| Cell's contents outside a `lock` | A type arm tests the class of a `mutex` subject, or a value-mode `match` compares one (`'c' is a 'mutex Str': reach its contents in 'lock c as c: view { }' (or 'inout')`) |
-| `inout` binding of something else | A `name: inout T` arm's subject is not a variable, a field or a call's `inout` result, is `self`, a `let` local, a `view` or a `weak` reference, or is an optional primitive or enum; or the subject's variable is used while the binding is live |
+| Bare arm of a subject the `match` reads | An arm binding a move-only part of a variable, a parameter, a field or a call's `edit` result is written bare, which is the owning spelling: `'d' binds part of 'a', which the 'match' reads: write 'd: view Dog' to read it, or 'd: edit Dog' to change it` (under a `shared` subject, `or 'd: shared view Dog' to copy it`; through a `view`, only `'m: view Str'`) |
+| Arm qualifier not the subject's form | A qualifier written on a type arm, with a binding or without, is not the subject's form, `view` included (`'d' binds part of a 'shared view Animal': its type is 'shared view Dog', not 'shared Dog'`, `the arm matches part of ...`) |
+| Qualifier on a borrowing arm | A `view` or `edit` arm is written with a qualifier (`'view' arm 'd' takes no qualifier ('shared'): a borrow binds the subject whatever its form`) |
+| Conditional subject of two forms | A binding's subject is a conditional whose branches are held in two forms (`'n' binds part of a conditional whose branches have two forms, 'shared Base' and 'atomic Base': a binding holds one`) |
+| Cell's contents outside a `lock` | A type arm tests the class of a `mutex` subject, or a value-mode `match` compares one (`'c' is a 'mutex Str': reach its contents in 'lock c as c: view { }' (or 'edit')`) |
+| `edit` binding of something else | A `name: edit T` arm's subject is not a variable, a field or a call's `edit` result, is `self`, a `let` local, a `view` or a `weak` reference, or is an optional primitive or enum; or the subject's variable is used while the binding is live |
 | Arm body type error | Any type error inside an arm body |
 | Wildcard not last | A `_` arm is followed by another arm |
 | Non-exhaustive match | A `match` leaves cases uncovered where every path must produce a value |
 | `None` arm outside optional mode | A `None` literal arm on a non-optional subject |
 | Unreachable arm after the `T` arm | A type arm follows the `T` arm of an optional-mode `match` |
 | Not an error of the result | An unmarked result-mode arm names a type that is neither the success nor an error of the set: `'C' is neither the value nor an error of 'int ! A \| B': an unmarked arm names the value type ('int'), and a '!' arm one of its errors`; so does one naming a result that is not the value (`'Str ! B' is neither ...`), and for the subject's own type `'int ! A' is the whole result, not its value or an error: ...`; on an error set's value, `'int' is not an error of 'A \| B'` |
-| Error arm without its mark | An unmarked arm on a result names an error of the set, a set of them (a type parameter that stands for a set value), a strict subclass of a class error or a superclass of some, not the value: `'NotFound' is an error of 'int ! NotFound', and an error arm starts with '!': write '! e: NotFound'` (`'A \| B' is a set of errors of ...`, `'Sub' is a subclass of 'Base', an error of ...`, `'Animal' is a superclass of 'Cat' and 'Dog', errors of ...`). An arm that has an error of its own marked (unreachable, `inout` on a call) has that error instead |
+| Error arm without its mark | An unmarked arm on a result names an error of the set, a set of them (a type parameter that stands for a set value), a strict subclass of a class error or a superclass of some, not the value: `'NotFound' is an error of 'int ! NotFound', and an error arm starts with '!': write '! e: NotFound'` (`'A \| B' is a set of errors of ...`, `'Sub' is a subclass of 'Base', an error of ...`, `'Animal' is a superclass of 'Cat' and 'Dog', errors of ...`). An arm that has an error of its own marked (unreachable, `edit` on a call) has that error instead |
 | Unhandled case of a result | A result-mode `match` leaves the success or an error to no arm: `the 'match' on 'int ! A \| B' does not handle 'B': add a '! B' arm, or an 'e: _' or '_' arm` (several: `add their arms ('int' and '! B'), ...`) |
 | Error arm for the value | On a result whose value is also an error (`A ! A`), an unmarked arm takes the value, so a second one is `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the error` (on a `T ! A \| B` whose `T` is an `A \| B`, while errors of the set are left, `write '! w: T' for the error`), and an unhandled error is `the 'match' on 'A ! A' does not handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm` |
 | `!` on the value's arm | A `!` arm names the success, which is not an error: `'int' is the value of 'int ! A', not an error: drop the '!'` (or `'void' is the success of '! A', ...`) |
 | `!` on an arm that is no error | A `!` arm names a type that is not an error of the set: `'B' is not an error of 'int ! A': a '!' arm names one of its errors` |
-| `inout` superclass error arm | A `!` arm naming a superclass of errors of the set is `inout`: `'inout' arm 'a' cannot bind 'Cat' and 'Dog' as their superclass 'Animal': an object of 'Animal' written through it need not be one of them; bind it without 'inout'` |
+| `edit` superclass error arm | A `!` arm naming a superclass of errors of the set is `edit`: `'edit' arm 'a' cannot bind 'Cat' and 'Dog' as their superclass 'Animal': an object of 'Animal' written through it need not be one of them; bind it without 'edit'` |
 | `!` on a subject that is not a result | A `!` arm on a subject that is not a result, an error set's value included: `a '!' arm takes an error of a result; on an 'Animal' drop the '!'` (`on an 'A \| B' drop the '!'`) |
 | `void` arm with a binding | `v: void { … }` on a `! E`: `a 'void' arm binds nothing: write the arm as 'void'` |
 | `e: _` with nothing to bind | `e: _` where only the success of a `! E` is left (`'e' would bind the success of '! A', which has no value: write the arm as '_'`), or on a subject that is not a result or an error set's value |

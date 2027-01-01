@@ -14,7 +14,7 @@ import ::collections as cl;
 import ::error as err;
 import ::memory as mem;
 
-fn fill(b: inout mem::Buffer<Str>) -> ! err::Status {
+fn fill(b: edit mem::Buffer<Str>) -> ! err::Status {
   try b.grow(2);
   try b.set(1, cl::substring("abc", 1, 2));
   try b.reserve(3);

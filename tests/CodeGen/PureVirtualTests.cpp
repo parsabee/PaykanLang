@@ -233,17 +233,17 @@ fn main() -> int {
 // `__init__` has not yet assigned the fields of its own.
 TEST(PureVirtual, AnInitCannotGiveSelfAway) {
   auto weak = compileAndRun(R"(
-class Panel { kid: weak Widget?; }
+class Panel { kid: weak view Widget?; }
 class Widget { id: int; }
 impl Widget {
-  fn __init__(p: shared mutable Panel) { self.id = 1; p.kid = self; }
+  fn __init__(p: shared Panel) { self.id = 1; p.kid = self; }
 }
-fn main() -> int { p: shared mutable = Panel(None); w = Widget(p); return 0; }
+fn main() -> int { p: shared = Panel(None); w = Widget(p); return 0; }
 )");
   EXPECT_FALSE(weak.CompileOk);
   EXPECT_NE(weak.StdErr.find("cannot store 'self' (a 'Widget') in field "
-                             "'kid', a 'weak Widget?': a 'weak' reference "
-                             "names a 'shared' object"),
+                             "'kid', a 'weak view Widget?': a 'weak view' "
+                             "reference names a 'shared view' object"),
             std::string::npos)
       << weak.StdErr;
   auto r = compileAndRun(R"(
@@ -251,9 +251,9 @@ class Panel { kid: Widget?; }
 impl Panel { fn add(w: Widget) { self.kid = move w; } }
 class Widget { id: int; }
 impl Widget {
-  fn __init__(p: shared mutable Panel) { self.id = 1; p.add(self); }
+  fn __init__(p: shared Panel) { self.id = 1; p.add(self); }
 }
-fn main() -> int { p: shared mutable = Panel(None); w = Widget(p); return 0; }
+fn main() -> int { p: shared = Panel(None); w = Widget(p); return 0; }
 )");
   EXPECT_FALSE(r.CompileOk);
   EXPECT_NE(r.StdErr.find("cannot copy 'self' (a unique 'Widget'); a "
@@ -310,7 +310,7 @@ class Shape {
   view fn sides() -> int;
 }
 impl Shape {
-  fn __init__(b: shared mutable Board) { self.n = 0; b.s = self; }
+  fn __init__(b: shared Board) { self.n = 0; b.s = self; }
 }
 fn main() -> int { return 0; }
 )");

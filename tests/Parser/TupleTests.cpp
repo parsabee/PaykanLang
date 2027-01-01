@@ -305,8 +305,8 @@ TEST(Tuple, DestructureTyped) {
 TEST(Tuple, DestructureWeakTargets) {
   auto dump = dumpAST(R"(
     fn main() -> int {
-      w: weak Node?, k = (a, 1);
-      j, v: weak mutable, _ = (2, b, 3);
+      w: weak view Node?, k = (a, 1);
+      j, v: weak, _ = (2, b, 3);
       return 0;
     }
   )");

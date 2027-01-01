@@ -9,13 +9,13 @@ class Registry {
 }
 
 fn close(r: mutex Registry) {
-  lock r as v: inout { v.open -= 1; }
+  lock r as v: edit { v.open -= 1; }
 }
 
 class Session {
   registry: mutex Registry;
   fn __deinit__() {
-    lock self.registry as r: inout { r.open -= 1; }   // error: it takes a lock
+    lock self.registry as r: edit { r.open -= 1; }   // error: it takes a lock
   }
 }
 

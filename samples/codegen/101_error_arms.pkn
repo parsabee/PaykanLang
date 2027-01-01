@@ -3,7 +3,7 @@
 //            20-errors.md, "Matching a result: result mode"); where one
 //            type is both the value and an error (`Note ! Note`,
 //            `Note ! Note | Gone`) an unmarked arm takes the value and a
-//            `!` arm the error, each written back through `inout`; a
+//            `!` arm the error, each written back through `edit`; a
 //            `Buffer<err::Status>`'s `copy` returns a status as value or
 //            error; a template's arm keeps its side in an instance that
 //            makes the two the same.
@@ -42,10 +42,10 @@ fn make(k: int) -> Note ! Note | Gone {
 }
 
 // The value and the error of `Note ! Note` both grow, each in its own arm.
-fn bump(r: inout Note ! Note) {
+fn bump(r: edit Note ! Note) {
   match r {
-    v: inout Note { v = Note(v.n + 10); }
-    ! e: inout Note { e = Note(e.n * 100); }
+    v: edit Note { v = Note(v.n + 10); }
+    ! e: edit Note { e = Note(e.n * 100); }
   }
 }
 

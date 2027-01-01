@@ -78,8 +78,8 @@ makeImportList(ASTContext &C, SourceLocation loc, const std::string &base,
 /// tuple type's elements, a function type's parameters and its result, and
 /// one for each type suffix around the type it wraps.  A qualifier, `atomic`
 /// and a task's type are no level of their own: the levels are the type's
-/// they qualify (`List<shared B<int>>` is two deep).  Recursion over a type
-/// the parser built within the nesting limit.
+/// they qualify (`List<shared view B<int>>` is two deep).  Recursion over a
+/// type the parser built within the nesting limit.
 unsigned typeLevels(const Type *ty) {
   auto deepest = [](const std::vector<Type *> &types) {
     unsigned d = 0;
@@ -344,13 +344,15 @@ bool Parser::errorAtCurrent(const std::string &expected) {
   else if (t.Kind == Tok::Greater && glued == Tok::GreaterEq)
     found = "'>>='";
   std::string hint;
-  if (t.Kind == Tok::KwView || t.Kind == Tok::KwInout)
+  if (t.Kind == Tok::KwView || t.Kind == Tok::KwEdit)
     hint = " (" + found +
            " only marks the type of a parameter or a local: 'fn f(x: " +
            std::string(t.Text) + " int)', 'y: " + std::string(t.Text) +
            " = x;'" +
            (t.Kind == Tok::KwView
-                ? "; or a method that does not change 'self': 'view fn len()'"
+                ? "; a 'shared' or 'weak' reference that only reads: 'shared "
+                  "view Node'; or a method that does not change 'self': "
+                  "'view fn len()'"
                 : "") +
            ")";
   else if (t.Kind == Tok::KwLet)
@@ -932,18 +934,17 @@ VarDecl *Parser::parseVarDecl(const char *notWeak) {
 }
 
 // `weak T` is a `shared` reference that owns nothing: it names a `shared`
-// object, and reads it; `weak mutable T` names a `shared mutable` object, and
-// may change it.  Its type is the `shared` (`shared mutable`) form, marked weak
-// on the declaration.  The type is inferred when an initializer follows (a
+// object, and may change it; `weak view T` names a `shared view` object, and
+// reads it.  Its type is the `shared` (`shared view`) form, marked weak on
+// the declaration.  The type is inferred when an initializer follows (a
 // local's).
 bool Parser::parseWeakAnnotation(Type *&ty) {
   SourceLocation start = consume().Loc; // "weak"
-  const bool isMutable = accept(Tok::KwMutable);
-  if (at(Tok::KwMutable) || at(Tok::KwShared) || at(Tok::KwMutex) ||
+  const bool isMutable = !accept(Tok::KwView);
+  if (at(Tok::KwView) || at(Tok::KwShared) || at(Tok::KwMutex) ||
       at(Tok::KwAtomic) || at(Tok::KwWeak)) {
-    error(cur().Loc,
-          "'weak' takes 'mutable' or nothing: 'weak Node?' names a "
-          "'shared' object, 'weak mutable Node?' a 'shared mutable' one");
+    error(cur().Loc, "'weak' takes 'view' or nothing: 'weak Node?' names a "
+                     "'shared' object, 'weak view Node?' a 'shared view' one");
     return false;
   }
   Type *inner = nullptr;
@@ -969,8 +970,8 @@ std::string Parser::sourceText(size_t from, size_t to) {
 }
 
 void Parser::weakPrefixError() {
-  // `weak NAME: TYPE` or `weak NAME = e`: `NAME: weak TYPE`, `weak mutable`
-  // for a `shared mutable` type.
+  // `weak NAME: TYPE` or `weak NAME = e`: `NAME: weak TYPE`, `weak view`
+  // for a `shared view` type.
   const std::string name(peek(1).Text);
   std::string fix = name + ": weak";
   if (kind(2) == Tok::Colon) {
@@ -980,10 +981,10 @@ void Parser::weakPrefixError() {
       ++k;
     if (k > 3) {
       std::string type = sourceText(3, k - 1);
-      constexpr std::string_view kSharedMutable = "shared mutable ";
+      constexpr std::string_view kSharedView = "shared view ";
       constexpr std::string_view kShared = "shared ";
-      if (type.rfind(kSharedMutable, 0) == 0)
-        fix += " mutable " + type.substr(kSharedMutable.size());
+      if (type.rfind(kSharedView, 0) == 0)
+        fix += " view " + type.substr(kSharedView.size());
       else if (type.rfind(kShared, 0) == 0)
         fix += " " + type.substr(kShared.size());
       else
@@ -995,7 +996,7 @@ void Parser::weakPrefixError() {
   error(cur().Loc, "'weak' goes after the colon, before the type: write '" +
                        fix +
                        "' (a weak reference names a 'shared' object, 'weak "
-                       "mutable' a 'shared mutable' one)");
+                       "view' a 'shared view' one)");
 }
 
 ClassDecl *Parser::parseClassDecl() {
@@ -1375,7 +1376,7 @@ EnumDecl *Parser::parseEnumDecl() {
         if (!expect(Tok::Colon, "after the field name (a variant's field "
                                 "needs a type)"))
           return false;
-        if (at(Tok::KwView) || at(Tok::KwInout)) {
+        if (at(Tok::KwView) || at(Tok::KwEdit)) {
           errorAtCurrent("a variant's field is a value: write '" + fname +
                          ": T'");
           return false;
@@ -1624,7 +1625,7 @@ ImplDecl *Parser::parseImplDecl() {
 // A trait with no methods (a marker) is written `trait Tag;`; an empty body
 // is an error.
 // traitMember ::= "shared"? "view"? "fn" IDENT "(" paramList ")"
-//                 ( "->" ( "view" | "inout" )? typeAnnotation )? ";"
+//                 ( "->" ( "view" | "edit" )? typeAnnotation )? ";"
 TraitDecl *Parser::parseTraitDecl() {
   SourceLocation start = consume().Loc; // "trait"
   if (!at(Tok::Ident)) {
@@ -1688,17 +1689,17 @@ TraitDecl *Parser::parseTraitDecl() {
 //
 // funcDecl ::= "shared"? "view"? "fn" IDENT ( "<" typeParamList ">" )? "("
 // paramList ")"
-//              ( "->" ( "view" | "inout" )? typeAnnotation )? block
+//              ( "->" ( "view" | "edit" )? typeAnnotation )? block
 //              -- or ";" in a class body: a pure virtual method
 // paramList ::= ( param ( "," param )* )?
-// param ::= IDENT ":" ( "view" | "inout" )? typeAnnotation | IDENT
+// param ::= IDENT ":" ( "view" | "edit" )? typeAnnotation | IDENT
 //           -- IDENT alone: a named function's, see parseFuncDecl
 
 bool Parser::parseParamList(std::vector<Param> &out, const char *untyped) {
   if (at(Tok::RParen))
     return true;
   do {
-    if (at(Tok::KwView) || at(Tok::KwInout)) {
+    if (at(Tok::KwView) || at(Tok::KwEdit)) {
       prefixModeError();
       return false;
     }
@@ -1738,7 +1739,7 @@ bool Parser::parseParamList(std::vector<Param> &out, const char *untyped) {
     ParamMode mode = ParamMode::Value;
     if (accept(Tok::KwView))
       mode = ParamMode::View;
-    else if (accept(Tok::KwInout))
+    else if (accept(Tok::KwEdit))
       mode = ParamMode::Inout;
     Type *ty = parseTypeAnnotation();
     if (!ty)
@@ -1748,7 +1749,7 @@ bool Parser::parseParamList(std::vector<Param> &out, const char *untyped) {
   return true;
 }
 
-// `inout n: int`, with the mode before the name: say where it goes.  Reads
+// `edit n: int`, with the mode before the name: say where it goes.  Reads
 // the rest of the parameter when it can, to show the whole fix.
 void Parser::prefixModeError() {
   Token modeTok = consume();
@@ -1879,7 +1880,7 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
   ParamMode resultMode = ParamMode::Value;
   if (accept(Tok::Arrow)) {
     // `-> view T`: a borrowed result (whether it may be one is Sema's).
-    if (at(Tok::KwView) || at(Tok::KwInout))
+    if (at(Tok::KwView) || at(Tok::KwEdit))
       resultMode =
           consume().Kind == Tok::KwView ? ParamMode::View : ParamMode::Inout;
     retTy = parseTypeAnnotation();
@@ -2207,7 +2208,7 @@ bool Parser::parseStatement(Stmt *&out) {
     return parseWeakDecl(out);
 
   case Tok::KwView:
-  case Tok::KwInout:
+  case Tok::KwEdit:
     // `view x = e;`, with the mode before the name.
     if (kind(1) == Tok::Ident &&
         (kind(2) == Tok::Assign || kind(2) == Tok::Colon)) {
@@ -2219,7 +2220,7 @@ bool Parser::parseStatement(Stmt *&out) {
   case Tok::Ident: {
     // After a leading name the next token decides: `,` starts a
     // destructuring statement, `:` a typed declaration (which may itself be
-    // the first destructuring target) or, with `view` / `inout` after it, a
+    // the first destructuring target) or, with `view` / `edit` after it, a
     // local borrow, anything else an expression.  A block's `impl`
     // (after a body left unclosed) is a declaration, as `class` is.
     if (atWordImpl(true)) {
@@ -2229,7 +2230,7 @@ bool Parser::parseStatement(Stmt *&out) {
     if (kind(1) == Tok::Comma)
       return parseDestructureStatement(start, {}, out);
     if (kind(1) == Tok::Colon &&
-        (kind(2) == Tok::KwView || kind(2) == Tok::KwInout))
+        (kind(2) == Tok::KwView || kind(2) == Tok::KwEdit))
       return parseBorrowDecl(out);
     if (kind(1) == Tok::Colon)
       return parseTypedDecl(out);
@@ -2282,7 +2283,8 @@ bool Parser::parseTypedDecl(Stmt *&out) {
   if (!decl)
     return false;
   if (decl->isWeak() && !at(Tok::Comma)) {
-    // `y: weak T? = x;`, `y: weak = x;`, or `y: weak T?;` (None).
+    // `y: weak view T? = x;`, `y: weak view = x;`, or `y: weak view T?;`
+    // (None).
     Expr *init = nullptr;
     if (accept(Tok::Assign)) {
       init = parseExpression();
@@ -2292,9 +2294,11 @@ bool Parser::parseTypedDecl(Stmt *&out) {
     const auto *qt =
         decl->getType() ? dyn_cast<QualifiedType>(decl->getType()) : nullptr;
     if (!init && (!decl->getType() || (qt && !qt->getInnerType()))) {
+      const bool view = qt && !qt->getQualifier().Mutable;
       error(start, "a 'weak' declaration needs a type or an initial value: "
                    "'" +
-                       decl->getName() + ": weak Point? = x;'");
+                       decl->getName() + (view ? ": weak view" : ": weak") +
+                       " Point? = x;'");
       return false;
     }
     auto *vd =
@@ -2330,7 +2334,7 @@ bool Parser::parseTypedDecl(Stmt *&out) {
   return true;
 }
 
-// borrowDecl ::= IDENT ":" ( "view" | "inout" ) typeAnnotation? "="
+// borrowDecl ::= IDENT ":" ( "view" | "edit" ) typeAnnotation? "="
 //                expression ";"
 bool Parser::parseBorrowDecl(Stmt *&out) {
   SourceLocation start = cur().Loc;
@@ -2365,7 +2369,7 @@ bool Parser::parseBorrowDecl(Stmt *&out) {
   return true;
 }
 
-// `view x = e;` or `inout x: int = e;`, with the mode before the name: say
+// `view x = e;` or `edit x: int = e;`, with the mode before the name: say
 // where it goes.
 void Parser::prefixBorrowError() {
   Token modeTok = consume();
@@ -2412,10 +2416,12 @@ bool Parser::parseLetDecl(Stmt *&out) {
       error(cur().Loc, "a 'weak' local cannot be 'let': it reads None once "
                        "its object is gone, and is assigned as it walks; "
                        "write '" +
-                           std::string(name) + ": weak = ...'");
+                           std::string(name) +
+                           (kind(1) == Tok::KwView ? ": weak view = ...'"
+                                                   : ": weak = ...'"));
       return false;
     }
-    if (at(Tok::KwView) || at(Tok::KwInout)) {
+    if (at(Tok::KwView) || at(Tok::KwEdit)) {
       error(cur().Loc, "a local borrow cannot be 'let': a '" +
                            std::string(cur().Text) +
                            "' local always names what it was given");
@@ -2480,7 +2486,7 @@ bool Parser::parseWeakDecl(Stmt *&out) {
   const std::string &name = intern(consume().Text);
   Type *ty = nullptr;
   if (accept(Tok::Colon)) {
-    if (at(Tok::KwView) || at(Tok::KwInout)) {
+    if (at(Tok::KwView) || at(Tok::KwEdit)) {
       error(cur().Loc, "a 'weak' local is not a borrow: it holds a weak "
                        "reference of its own, so it cannot be '" +
                            std::string(cur().Text) + "'");
@@ -2650,7 +2656,7 @@ bool Parser::parseDestructureTarget(DestructureStmt::Target &out) {
   Type *ty = nullptr;
   bool weak = false;
   if (accept(Tok::Colon)) {
-    // `w: weak Node?` (or `w: weak`, its type the element's).
+    // `w: weak view Node?` (or `w: weak view`, its type the element's).
     weak = at(Tok::KwWeak);
     if (weak) {
       if (!parseWeakAnnotation(ty))
@@ -2877,7 +2883,7 @@ Stmt *Parser::parseForStmt() {
                            body);
 }
 
-// lockStmt ::= "lock" expression "as" IDENT ":" ( "view" | "inout" ) block
+// lockStmt ::= "lock" expression "as" IDENT ":" ( "view" | "edit" ) block
 // (the concurrency prototype)
 Stmt *Parser::parseLockStmt() {
   SourceLocation start = consume().Loc; // "lock"
@@ -2894,10 +2900,10 @@ Stmt *Parser::parseLockStmt() {
   if (!expect(Tok::Colon, "after the name"))
     return nullptr;
   ParamMode mode = ParamMode::View;
-  if (accept(Tok::KwInout)) {
+  if (accept(Tok::KwEdit)) {
     mode = ParamMode::Inout;
   } else if (!accept(Tok::KwView)) {
-    errorAtCurrent("expected 'view' or 'inout': how the block reaches the "
+    errorAtCurrent("expected 'view' or 'edit': how the block reaches the "
                    "cell's contents");
     return nullptr;
   }
@@ -2966,7 +2972,7 @@ Stmt *Parser::parseMatchStmt() {
 //            | literal "{" stmts "}" | "-" ( INT | FLOAT ) "{" stmts "}"
 //            | "_" "{" stmts "}"
 // typeArm  ::= typeAnnotation "{" stmts "}"
-//            | IDENT ":" ( "view" | "inout" )? typeAnnotation "{" stmts "}"
+//            | IDENT ":" ( "view" | "edit" )? typeAnnotation "{" stmts "}"
 // The `!` marks an error arm (20-errors.md, "Matching a result").
 MatchArm *Parser::parseMatchArm() {
   SourceLocation start = cur().Loc;
@@ -3052,7 +3058,7 @@ MatchArm *Parser::parseMatchArm() {
     errorAtCurrent("expected a number after '-' in a match pattern");
     return nullptr;
   } else {
-    if ((at(Tok::KwView) || at(Tok::KwInout)) && kind(1) == Tok::Ident &&
+    if ((at(Tok::KwView) || at(Tok::KwEdit)) && kind(1) == Tok::Ident &&
         kind(2) == Tok::Colon) {
       prefixModeError(); // `view n: T`
       return nullptr;
@@ -3060,7 +3066,7 @@ MatchArm *Parser::parseMatchArm() {
     if (at(Tok::Ident) && kind(1) == Tok::Colon) {
       binding = &intern(consume().Text);
       consume(); // ':'
-      if (at(Tok::KwView) || at(Tok::KwInout))
+      if (at(Tok::KwView) || at(Tok::KwEdit))
         mode =
             consume().Kind == Tok::KwView ? ParamMode::View : ParamMode::Inout;
     }
@@ -3128,7 +3134,7 @@ Type *Parser::parsePrimaryType() {
     if (!at(Tok::RParen)) {
       do {
         ParamMode mode = ParamMode::Value;
-        if (at(Tok::KwView) || at(Tok::KwInout)) {
+        if (at(Tok::KwView) || at(Tok::KwEdit)) {
           if (!anyMode)
             firstModeLoc = cur().Loc;
           anyMode = true;
@@ -3152,7 +3158,7 @@ Type *Parser::parsePrimaryType() {
         return nullptr;
       }
       if (anyMode) {
-        error(firstModeLoc, "a tuple element has no mode: 'view' and 'inout' "
+        error(firstModeLoc, "a tuple element has no mode: 'view' and 'edit' "
                             "go on a function type's parameters ('(view Str) "
                             "-> int')");
         return nullptr;
@@ -3173,7 +3179,7 @@ Type *Parser::parsePrimaryType() {
     }
     consume(); // ')'
     consume(); // '->'
-    if (at(Tok::KwView) || at(Tok::KwInout)) {
+    if (at(Tok::KwView) || at(Tok::KwEdit)) {
       error(cur().Loc, "a function type's result is a copy: '-> " +
                            std::string(cur().Text) +
                            " T' is not supported in a function type");
@@ -3193,7 +3199,7 @@ Type *Parser::parsePrimaryType() {
 
   // `[T; n]` is an array of `n` elements, `[T; _]` one whose length its
   // variable's initializer gives, and `[T]` a slice.  The element is any
-  // type, its qualifier included (`[shared Node; 3]`, `[int ! E; 2]`).
+  // type, its qualifier included (`[shared view Node; 3]`, `[int ! E; 2]`).
   if (accept(Tok::LBracket)) {
     if (!enterNesting())
       return nullptr;
@@ -3283,7 +3289,7 @@ Type *Parser::parsePrimaryType() {
 //                  typeArgList ">"
 //
 // A result (docs/language/20-errors.md).  `!` binds loosest: a `?` and a
-// qualifier are the success's (`int? ! E`, `mutable C ! E`), and a result
+// qualifier are the success's (`int? ! E`, `shared C ! E`), and a result
 // is made optional or another result's success in parentheses (`(int !
 // E)?`, `(int ! A) ! B`); an array's brackets hold one (`[int ! E; 3]`).  `|`
 // separates the members only here, after a type's `!`.
@@ -3346,9 +3352,9 @@ Type *Parser::parseErrorMember(const char *after) {
   if (at(Tok::Ident) && cur().Text != names::kTypeVoid)
     return parsePrimaryType();
   // What else starts a type is a type that cannot be a member.
-  if (at(Tok::Ident) || at(Tok::LParen) || at(Tok::KwMutable) ||
-      at(Tok::KwShared) || at(Tok::KwMutex) || at(Tok::KwAtomic) ||
-      at(Tok::KwView) || at(Tok::KwInout)) {
+  if (at(Tok::Ident) || at(Tok::LParen) || at(Tok::KwShared) ||
+      at(Tok::KwMutex) || at(Tok::KwAtomic) || at(Tok::KwView) ||
+      at(Tok::KwEdit)) {
     error(cur().Loc, "an error set's member is the name of an error type, "
                      "not '" +
                          errorMemberText() + "'");
@@ -3466,67 +3472,51 @@ Type *Parser::parseErrorSet(SourceLocation start, Type *success) {
 }
 
 // plainAnnotation ::= qualifier? primaryType suffixes
-// qualifier      ::= "shared" "mutable"?
+// qualifier      ::= "shared" "view"?
 //                  | "atomic"                    -- or a cell of a number
 //                  | "mutex"
 //
 // The bare type is the cheapest form (docs/design/concurrency.md): one
 // owner, which writes through it, since nobody else sees the write.  Each
-// word buys one thing at one cost: `shared`, several owners, read-only
-// through them until `mutable` buys the writes; `atomic`, an object every
+// word buys one thing at one cost: `shared`, several owners, each of which
+// writes through it (`shared view`: reads only); `atomic`, an object every
 // thread holds, counted atomically, whose `atomic` fields are its cells;
-// `mutex`, an object written under a lock, which is mutable already.
-// `atomic` takes no `mutable` (its cells are what it writes), `mutable`
-// alone names no form of its own, and `mutex mutable` and `mutable mutex`
-// are errors naming the forms that exist.
+// `mutex`, an object written under a lock.
 //
 // A qualifier covers the whole type.  In a declaration it may stand alone,
-// with the type inferred (`x: shared = e;`).  A type takes one qualifier.
+// with the type inferred (`x: shared view = e;`).  A type takes one qualifier.
 Type *Parser::parsePlainAnnotation() {
   SourceLocation start = cur().Loc;
   Qualifier qual;
   bool qualified = true;
-  auto mutexIsMutable = [&](const char *spelled) {
-    error(cur().Loc, std::string("'") + spelled +
-                         "' is spelled 'mutex': a mutex is mutable already");
-    return nullptr;
-  };
-  if (accept(Tok::KwMutable)) {
-    if (at(Tok::KwMutex))
-      return mutexIsMutable("mutable mutex");
-    if (at(Tok::KwShared)) {
-      const std::string form(cur().Text);
-      error(cur().Loc, "'mutable " + form + "' is spelled '" + form +
-                           " mutable': the form first, then the writes");
-      return nullptr;
-    }
-    // `mutable` is what `shared` takes to buy the writes, never a form of
-    // its own: a reference with one owner writes through it, since no other
-    // name of the object sees the write.
-    error(start, "'mutable' is what 'shared' takes to buy the writes ('shared "
-                 "mutable T'): a reference with one owner is written through "
-                 "it");
-    return nullptr;
-  } else if (accept(Tok::KwShared)) {
+  if (accept(Tok::KwShared)) {
     qual.Form = QualForm::Shared;
-    qual.Mutable = accept(Tok::KwMutable);
+    qual.Mutable = !accept(Tok::KwView);
   } else if (accept(Tok::KwMutex)) {
-    if (at(Tok::KwMutable))
-      return mutexIsMutable("mutex mutable");
     qual.Form = QualForm::Mutex;
     qual.Mutable = true;
   } else if (accept(Tok::KwAtomic)) {
     // `atomic T`: a cell holding a number, or an object every thread holds,
     // whose ordinary fields are read and whose `atomic` fields are cells.
     // Which of the two it is, the type decides, in Sema
-    // (resolveQualifiedAnnotation).  A trailing `mutable` is two qualifiers,
-    // reported below.
+    // (resolveQualifiedAnnotation).
     qual.Form = QualForm::Atomic;
     qual.Mutable = false; // its cells are what it writes
   } else {
     qualified = false;
   }
   if (qualified) {
+    // `view` makes a `shared` reference read-only; the other forms have
+    // their one way of writing.
+    if (at(Tok::KwView) && qual.Form != QualForm::Shared) {
+      error(cur().Loc,
+            qual.Form == QualForm::Atomic
+                ? "'view' follows only 'shared' or 'weak': an 'atomic' "
+                  "object is read-only already, but for its 'atomic' fields"
+                : "'view' follows only 'shared' or 'weak': a 'mutex' object "
+                  "is read in a 'lock' block ('lock m as v: view { }')");
+      return nullptr;
+    }
     // A future is its one owner's, which awaits it.
     if (at(Tok::KwFuture)) {
       error(start, std::string("a future takes no qualifier: '") +
@@ -3535,8 +3525,7 @@ Type *Parser::parsePlainAnnotation() {
                        "which awaits it");
       return nullptr;
     }
-    if (at(Tok::KwMutable) || at(Tok::KwShared) || at(Tok::KwMutex) ||
-        at(Tok::KwAtomic)) {
+    if (at(Tok::KwShared) || at(Tok::KwMutex) || at(Tok::KwAtomic)) {
       error(cur().Loc, std::string("a type takes one qualifier: '") +
                            qual.spelling() + " " + std::string(cur().Text) +
                            "' is two");
@@ -4189,7 +4178,7 @@ Expr *Parser::parseLambda() {
     return nullptr;
   Type *retTy = nullptr;
   if (accept(Tok::Arrow)) {
-    if (at(Tok::KwView) || at(Tok::KwInout)) {
+    if (at(Tok::KwView) || at(Tok::KwEdit)) {
       error(cur().Loc, "a lambda's result is a copy: '-> " +
                            std::string(cur().Text) + " T' is not supported");
       return nullptr;

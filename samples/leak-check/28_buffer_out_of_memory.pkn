@@ -28,7 +28,7 @@ fn codeName(r: ! err::Status) -> Str {
   }
 }
 
-fn fill(b: inout mem::Buffer<int>) -> ! err::Status {
+fn fill(b: edit mem::Buffer<int>) -> ! err::Status {
   try b.push(7);
   try b.push(8);
 }

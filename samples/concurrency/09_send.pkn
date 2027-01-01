@@ -1,7 +1,7 @@
 // The concurrency prototype: the send check (docs/design/concurrency.md).
 // What a task takes crosses: a class whose fields are a `Str` and a handle,
 // a unique reference by `move` or as a temporary; `Copyable` as a generic
-// bound; a `view` and an `inout` taking the forms they take.
+// bound; a `view` and an `edit` taking the forms they take.
 // expect-stdout: 13 7 hits 2
 // expect-stdout: 3
 // expect-stdout: 2
@@ -37,9 +37,9 @@ fn twice<T is Copyable>(x: T) -> (T, T) {
 fn show(n: view Job) -> int {
   return n.name.len();
 }   // a view takes every form
-fn mark(n: inout Job) {
+fn mark(n: edit Job) {
   n.name = n.name + "!";
-}        // an inout takes a `mutable` or `shared mutable` object
+}        // an edit takes a `mutable` or `shared` object
 
 fn main() -> int {
   let shared_cache: atomic = Cache(0);
@@ -53,8 +53,8 @@ fn main() -> int {
   io::println(Str(pair.0.x + pair.1.y));
   let c = Job("cc", shared_cache);          // a bare Job: a view takes it
   io::println(Str(show(c)));
-  s: shared mutable = Job("s", shared_cache);
-  mark(s);                                   // an inout takes it, with no retain or release
+  s: shared = Job("s", shared_cache);
+  mark(s);                                   // an edit takes it, with no retain or release
   io::println(s.name + " " + Str(show(s)));
   return 0;
 }

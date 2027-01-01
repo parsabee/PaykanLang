@@ -1,5 +1,5 @@
 // The concurrency prototype: `parallel for` (docs/design/concurrency.md).
-// A dot product with a reduction, an element-wise update of an `inout`
+// A dot product with a reduction, an element-wise update of an `edit`
 // array, and an `atomic int` counter bumped from any thread, once in ten
 // iterations (every iteration would bounce its cache line between cores).
 // Every iteration is independent, so the loop runs its chunks on a worker
@@ -21,7 +21,7 @@ fn dot(xs: view [float], ys: view [float]) -> float {
   return s;
 }
 
-fn saxpy(a: float, xs: view [float], ys: inout [float]) {
+fn saxpy(a: float, xs: view [float], ys: edit [float]) {
   parallel for i in 0..xs.len() {
     ys[i] = a * xs[i] + ys[i];
   }

@@ -15,7 +15,7 @@ class ListHolder {
 }
 
 class Watcher {
-  h: shared mutable ListHolder;
+  h: shared ListHolder;
   id: int;
 
   fn __deinit__() {
@@ -95,7 +95,7 @@ fn main() -> int {
   s.push(9);
   s.clear();
   io::println(Str(q.len() + s.len()));
-  let watched: shared mutable = ListHolder(collections::LinkedList<Watcher>());
+  let watched: shared = ListHolder(collections::LinkedList<Watcher>());
   watched.items.pushBack(Watcher(watched, 1));
   watched.items.pushBack(Watcher(watched, 2));
   watched.items.clear();

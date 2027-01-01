@@ -6,14 +6,14 @@ class Node {
   id: int;
 }
 
-fn sw(a: inout Node, b: inout Node) {
+fn sw(a: edit Node, b: edit Node) {
   mem::swap(a, b);
 }
 
 // `t` still holds what the swap puts in the unique `n`.
 fn main() -> int {
-  let t: shared mutable Node = Node(1);
-  q: shared mutable Node = t;
+  let t: shared Node = Node(1);
+  q: shared Node = t;
   n = Node(2);
   sw(q, n);
   let g: mutex Node = move n;

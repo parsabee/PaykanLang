@@ -11,7 +11,7 @@ import ::memory as mem;
 import bench;
 
 // Grows @p a and @p ys to @p n elements, i % 7 and 1.
-fn fill(a: inout mem::Buffer<float>, ys: inout mem::Buffer<float>, n: int)
+fn fill(a: edit mem::Buffer<float>, ys: edit mem::Buffer<float>, n: int)
         -> ! err::Status {
   try a.grow(unsigned(n));
   try ys.grow(unsigned(n));

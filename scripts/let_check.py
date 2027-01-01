@@ -3,7 +3,7 @@
 
 A local declared without `let`, by its first assignment (`x = e;`) or with
 a type (`x: T = e;`), must need it: it is reassigned or compound-assigned,
-passed to an `inout` parameter or arm, or, for a struct, tuple or
+passed to an `edit` parameter or arm, or, for a struct, tuple or
 fixed-size array, has a field or element assigned or a method that may
 change it called on it.  Any other is `let` (docs/language/02-basics.md,
 "Variables").  This holds for the samples (samples/**/*.pkn), the examples
@@ -43,7 +43,7 @@ program of tests/Stdlib, which instantiate its generic code.
 
 Not covered:
 
-- borrows (`r: inout = k`, `v: view = s`), `weak` locals, destructuring,
+- borrows (`r: edit = k`, `v: view = s`), `weak` locals, destructuring,
   `for` variables and declarations without an initializer, which cannot be
   `let`;
 - a declaration in the body of a generic function or type that the program

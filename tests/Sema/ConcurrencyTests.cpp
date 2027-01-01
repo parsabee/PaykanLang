@@ -119,10 +119,10 @@ TEST(Concurrency, AsyncFnRules) {
 struct Point { x: int; y: int; }
 async fn fib(n: int) -> int { return n; }
 async fn nothing() { }
-async fn giveShared() -> shared Job { return Job("x"); }
+async fn giveShared() -> shared view Job { return Job("x"); }
 async fn plot(p: Point) -> int { return p.x; }
 async fn call(f: () -> int) -> int { return f(); }
-async fn byInout(n: inout int) -> int { return n; }
+async fn byInout(n: edit int) -> int { return n; }
 async fn byView(n: view int) -> int { return n; }
 async fn pair() -> (int, int) { return (1, 2); }
 async fn maybe() -> int? { return None; }
@@ -135,11 +135,12 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 6u) << r.Diagnostics;
   const std::string outlives = "': a task outlives the call that starts it";
   expectErrors(
-      r, {":5:1: error: the result of 'async fn' 'giveShared' (a 'shared Job') "
+      r, {":5:1: error: the result of 'async fn' 'giveShared' (a 'shared view "
+          "Job') "
           "cannot cross to the task's awaiter: a 'shared' reference is aliased "
           "on its own thread",
           (":8:18: error: parameter 'n' of 'async fn' 'byInout' cannot be "
-           "'inout" +
+           "'edit" +
            outlives)
               .c_str(),
           (":9:17: error: parameter 'n' of 'async fn' 'byView' cannot be "
@@ -176,7 +177,7 @@ impl D { fn __init__(n: int) { __super__(n); } }
 class E;
 impl E { async fn __init__() { } }
 class F {
-  s: shared C;
+  s: shared view C;
   async view fn get() -> int { return 1; }
 }
 async fn run(f: F) -> int {
@@ -206,7 +207,8 @@ fn main() -> int {
        ":23:11: error: 'c.get()' lends 'c' to the task it starts: 'await' it "
        "where it is called",
        ":26:17: error: the receiver of 'async fn' 'get' ('f', an 'F') cannot "
-       "cross to its task: field 's' is 'shared C': a 'shared' reference is "
+       "cross to its task: field 's' is 'shared view C': a 'shared' reference "
+       "is "
        "aliased on its own thread",
        ":32:36: error: a task cannot be started in a 'parallel for' body"});
   expectCleanLines(r, {":25:", ":31:"});
@@ -352,7 +354,7 @@ fn main() -> int { return 0; }
        ":16:22: error: parameter 'x' of 'async fn' 'peek' cannot be 'view': a "
        "task outlives the call that starts it",
        ":17:3: error: an 'async fn' returns a value: its result cannot be "
-       "'view' or 'inout'",
+       "'view' or 'edit'",
        ":18:3: error: 'keep' cannot be both 'async' and a 'shared fn': a "
        "'shared' receiver is aliased on its own thread, and cannot cross to "
        "the task",
@@ -462,7 +464,7 @@ async fn main() -> int { return await f() + await g(); }
 
 // What the call of an async method says: an `await` of something else than
 // the call names the call, a unique argument copied is copied into a task,
-// and a `mutable` result stays `mutable` through the `await`.
+// and a unique result is written after the `await`.
 TEST(Concurrency, AsyncMethodCalls) {
   auto r = semaCheck(R"(class Node { v: int; }
 class C {
@@ -491,11 +493,10 @@ fn main() -> int {
   expectCleanLines(r, {":13:", ":14:", ":15:"});
 }
 
-// A unique result's `mutable` is no part of a task's type: tasks of a `mutable
-// Node` and of a `Node` are one type in a variable, a conditional, an override
-// and a requirement, and an `await` where the call is written keeps the
-// `mutable`.  `hash`, `clone` and `toString` are the compiler's to call only
-// with the parameters it calls them with.
+// A task of a `Node` is one type in a variable, a conditional, an override
+// and a requirement, and the result of an `await` where the call is written
+// is written through.  `hash`, `clone` and `toString` are the compiler's to
+// call only with the parameters it calls them with.
 TEST(Concurrency, ATasksTypeAndTheNamesTheCompilerCalls) {
   auto r = semaCheck(R"(class Node { id: int; }
 async fn fresh(id: int) -> Node { return Node(id); }
@@ -563,8 +564,8 @@ fn main() -> int {
   expectCleanLines(r, {":10:", ":11:"});
 }
 
-// An `inout` borrow is live across an `await` only when it names storage
-// the waiting frame owns: an owned path, or its own `inout` parameter.
+// An `edit` borrow is live across an `await` only when it names storage
+// the waiting frame owns: an owned path, or its own `edit` parameter.
 // Reached through `self`, a `shared` reference or a `match` arm's subject
 // in such storage, another task may change it while this one waits.  A
 // borrow whose last use is in what is awaited is over before the wait.
@@ -575,14 +576,14 @@ class Holder { p: Pair; c: Counter; }
 async fn tick(k: int) -> int { return k; }
 impl Counter {
   async fn add(k: int) -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     let e = await tick(10);
     c = c + k;
     return e;
   }
   async fn after(k: int) -> int {
     let e = await tick(10);
-    c: inout = self.n;
+    c: edit = self.n;
     c = c + k;
     return e;
   }
@@ -590,7 +591,7 @@ impl Counter {
 impl Holder {
   async fn arm() -> int {
     match self.c {
-      k: inout Counter {
+      k: edit Counter {
         let e = await tick(1);
         k.n = k.n + e;
       }
@@ -600,27 +601,27 @@ impl Holder {
 }
 async fn owned(k: int) -> int {
   p = Pair(1, 2);
-  a: inout = p.a;
+  a: edit = p.a;
   let e = await tick(k);
   a = a + e;
   return p.a;
 }
-async fn viaShared(s: shared mutable Counter) -> int {
-  x: inout = s.n;
+async fn viaShared(s: shared Counter) -> int {
+  x: edit = s.n;
   let r = await tick(x);
-  y: inout = s.n;
+  y: edit = s.n;
   y = y + await tick(1);
-  z: inout = s.n;
-  w: inout = z;
+  z: edit = s.n;
+  w: edit = z;
   let q = await tick(2);
   w = w + q;
   return r;
 }
-fn param(c: inout Counter, h: shared mutable Holder) -> int {
-  n: inout = c.n;
+fn param(c: edit Counter, h: shared Holder) -> int {
+  n: edit = c.n;
   let e = await tick(1);
   n = n + e;
-  q: inout = h.p.a;
+  q: edit = h.p.a;
   let f = await tick(2);
   let g = await tick(3);
   q = q + f + g;
@@ -630,26 +631,25 @@ fn main() -> int { return 0; }
 )");
   EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
   expectErrors(
-      r,
-      {":7:16: error: 'self.n' is reached through 'self'; it cannot be "
-       "borrowed 'inout' across an 'await': another task may change it there",
-       ":8:13: note: 'c' is used after this 'await'",
-       ":21:11: error: 'self.c' is reached through 'self'; it cannot be "
-       "borrowed 'inout' across an 'await'",
-       ":40:14: error: 's.n' is reached through 'shared mutable' reference "
-       "'s'; "
-       "it cannot be borrowed 'inout' across an 'await'",
-       ":43:14: error: 'z' is reached through 'shared mutable' reference 's'; "
-       "it "
-       "cannot be borrowed 'inout' across an 'await'",
-       ":52:14: error: 'h.p.a' is reached through 'shared mutable' reference "
-       "'h'; it cannot be borrowed 'inout' across an 'await'"});
+      r, {":7:15: error: 'self.n' is reached through 'self'; it cannot be "
+          "borrowed 'edit' across an 'await': another task may change it there",
+          ":8:13: note: 'c' is used after this 'await'",
+          ":21:11: error: 'self.c' is reached through 'self'; it cannot be "
+          "borrowed 'edit' across an 'await'",
+          ":40:13: error: 's.n' is reached through 'shared' reference "
+          "'s'; "
+          "it cannot be borrowed 'edit' across an 'await'",
+          ":43:13: error: 'z' is reached through 'shared' reference 's'; "
+          "it "
+          "cannot be borrowed 'edit' across an 'await'",
+          ":52:13: error: 'h.p.a' is reached through 'shared' reference "
+          "'h'; it cannot be borrowed 'edit' across an 'await'"});
   expectCleanLines(r, {":14:", ":31:", ":38:", ":49:", ":54:"});
 }
 
 // A struct's async method is given its receiver's storage, which its task
 // uses while the caller waits.  Storage the frame owns, the frame's own
-// `inout` parameter and a frozen object's are lent in place.  Any other is
+// `edit` parameter and a frozen object's are lent in place.  Any other is
 // not borrowed by a method that changes `self`, and a `view fn` is lent a
 // copy, which a value that is not Copyable has none of.
 TEST(Concurrency, AStructLentToAnAwaitedCall) {
@@ -674,7 +674,7 @@ impl Holder {
   }
 }
 fn viaView(h: view Holder) -> int { return await h.p.sum(); }
-fn viaInout(p: inout Pair, q: view Pair, n: view Named) -> int {
+fn viaInout(p: edit Pair, q: view Pair, n: view Named) -> int {
   return await p.bump() + await p.sum() + await q.sum() + await n.size();
 }
 fn frozen(h: atomic Holder) -> int {
@@ -688,14 +688,13 @@ fn main() -> int {
 )");
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
   expectErrors(
-      r,
-      {":16:19: error: 'self.p' is reached through 'self'; it cannot be "
-       "borrowed 'inout' across an 'await': another task may change it there",
-       ":17:19: error: 'self.nm' is reached through 'self' and is not "
-       "Copyable; it cannot be lent to an awaited call: another task may "
-       "change it there",
-       ":23:65: error: 'n' is reached through 'view' parameter 'n' and is "
-       "not Copyable; it cannot be lent to an awaited call"});
+      r, {":16:19: error: 'self.p' is reached through 'self'; it cannot be "
+          "borrowed 'edit' across an 'await': another task may change it there",
+          ":17:19: error: 'self.nm' is reached through 'self' and is not "
+          "Copyable; it cannot be lent to an awaited call: another task may "
+          "change it there",
+          ":23:65: error: 'n' is reached through 'view' parameter 'n' and is "
+          "not Copyable; it cannot be lent to an awaited call"});
   expectCleanLines(r, {":5:", ":6:", ":15:", ":21:", ":26:", ":31:"});
 }
 
@@ -705,49 +704,49 @@ fn main() -> int {
 // names is where the place is, whatever reference it holds.
 TEST(Concurrency, HowABorrowedPlaceIsReached) {
   auto r = semaCheck(R"(class Counter { n: int; }
-class Holder { c: Counter; d: Counter; sh: shared mutable Counter; }
+class Holder { c: Counter; d: Counter; sh: shared Counter; }
 class Outer { h: Holder; }
-impl Outer { fn slot() -> inout Holder { return self.h; } }
-impl Holder { fn get() -> shared mutable Counter { return self.sh; } }
+impl Outer { fn slot() -> edit Holder { return self.h; } }
+impl Holder { fn get() -> shared Counter { return self.sh; } }
 async fn tick(k: int) -> int { return k; }
-fn pick(a: inout int, b: inout int, first: bool) -> inout int {
+fn pick(a: edit int, b: edit int, first: bool) -> edit int {
   return if first then a else b;
 }
-fn viaResult(c: shared mutable Counter) -> int {
+fn viaResult(c: shared Counter) -> int {
   o = Outer(Holder(Counter(1), Counter(2), c));
-  x: inout = o.slot().sh.n;
+  x: edit = o.slot().sh.n;
   let e = await tick(1);
   x = x + e;
   return e;
 }
 impl Holder {
   fn viaCall(k: int) -> int {
-    x: inout = self.get().n;
+    x: edit = self.get().n;
     let e = await tick(10);
     x = x + e + k;
     return e;
   }
   fn viaCond(k: int) -> int {
-    x: inout = (if k > 0 then self.c else self.d).n;
+    x: edit = (if k > 0 then self.c else self.d).n;
     let e = await tick(10);
     x = x + e;
     return e;
   }
 }
-fn twoSources(s: shared mutable Counter) -> int {
+fn twoSources(s: shared Counter) -> int {
   own = 0;
-  p: inout = pick(s.n, own, True);
-  q: inout = p;
+  p: edit = pick(s.n, own, True);
+  q: edit = p;
   let e = await tick(1);
   q = q + e;
   return own;
 }
-fn ownSlots(s: shared mutable Counter) -> int {
-  x: inout = s;
+fn ownSlots(s: shared Counter) -> int {
+  x: edit = s;
   let e = await tick(7);
   x = Counter(e);
   h = Holder(Counter(1), Counter(2), Counter(3));
-  y: inout = h.sh;
+  y: edit = h.sh;
   let f = await tick(9);
   y = Counter(f);
   return s.n + h.sh.n;
@@ -756,17 +755,17 @@ fn main() -> int { return 0; }
 )");
   EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
   expectErrors(
-      r, {":12:14: error: 'o.slot().sh.n' is reached through 'shared mutable' "
-          "reference 'o.slot().sh'; it cannot be borrowed 'inout' across an "
+      r, {":12:13: error: 'o.slot().sh.n' is reached through 'shared' "
+          "reference 'o.slot().sh'; it cannot be borrowed 'edit' across an "
           "'await'",
-          ":19:16: error: 'self.get().n' is reached through 'shared mutable' "
-          "reference 'self.get()'; it cannot be borrowed 'inout' across an "
+          ":19:15: error: 'self.get().n' is reached through 'shared' "
+          "reference 'self.get()'; it cannot be borrowed 'edit' across an "
           "'await'",
-          ":25:16: error: '(if ... then self.c else self.d).n' is reached "
-          "through 'self'; it cannot be borrowed 'inout' across an 'await'",
-          ":34:14: error: 'p' is reached through 'shared mutable' reference "
+          ":25:15: error: '(if ... then self.c else self.d).n' is reached "
+          "through 'self'; it cannot be borrowed 'edit' across an 'await'",
+          ":34:13: error: 'p' is reached through 'shared' reference "
           "'s'; it "
-          "cannot be borrowed 'inout' across an 'await'"});
+          "cannot be borrowed 'edit' across an 'await'"});
   expectCleanLines(r, {":41:", ":45:"});
 }
 
@@ -777,42 +776,42 @@ fn main() -> int { return 0; }
 TEST(Concurrency, ABorrowsUsesAfterAWait) {
   auto r = semaCheck(R"(class Counter { n: int; }
 async fn tick(k: int) -> int { return k; }
-fn incr(x: inout int) -> int { x = x + 1; return x; }
+fn incr(x: edit int) -> int { x = x + 1; return x; }
 impl Counter {
   async fn two(k: int) -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     let r = await tick(c) + await tick(1);
     return r;
   }
   async fn before(k: int) -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     if k > 0 { c = c + 1; let e = await tick(1); }
     return 0;
   }
   async fn other(k: int) -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     if k > 0 { let e = await tick(1); } else { c = c + 1; }
     return 0;
   }
   async fn last(k: int) -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     if k > 0 { c = c + 1; return await tick(1); }
     return 0;
   }
   async fn loop() -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     for i in 0..3 {
       let e = await tick(incr(c));
     }
     return 0;
   }
   async fn after(k: int) -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     if k > 0 { let e = await tick(1); c = c + e; }
     return 0;
   }
   async fn target(k: int) -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     c = k + await tick(1);
     return 0;
   }
@@ -820,11 +819,11 @@ impl Counter {
 fn main() -> int { return 0; }
 )");
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
-  expectErrors(r, {":26:16: error: 'self.n' is reached through 'self'",
+  expectErrors(r, {":26:15: error: 'self.n' is reached through 'self'",
                    ":28:15: note: 'c' is used after this 'await'",
-                   ":33:16: error: 'self.n' is reached through 'self'",
+                   ":33:15: error: 'self.n' is reached through 'self'",
                    ":34:24: note: 'c' is used after this 'await'",
-                   ":38:16: error: 'self.n' is reached through 'self'",
+                   ":38:15: error: 'self.n' is reached through 'self'",
                    ":39:13: note: 'c' is used after this 'await'"});
   expectCleanLines(r, {":6:", ":11:", ":16:", ":21:"});
 }
@@ -842,25 +841,24 @@ class Holder { nm: Named; }
 fn pick(a: view Named, b: view Named, first: bool) -> view Named {
   return if first then a else b;
 }
-fn imm(h: shared Holder) -> int { return await h.nm.size(); }
+fn imm(h: shared view Holder) -> int { return await h.nm.size(); }
 fn frozen(f: atomic Holder) -> int { return await f.nm.size(); }
-fn both(f: atomic Holder, g: shared Holder) -> int {
+fn both(f: atomic Holder, g: shared view Holder) -> int {
   return await pick(f.nm, g.nm, False).size();
 }
-fn one(f: atomic Holder, s: shared mutable Holder) -> int {
+fn one(f: atomic Holder, s: shared Holder) -> int {
   return await pick(f.nm, s.nm, False).size();
 }
 fn main() -> int { return 0; }
 )");
   EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
-  expectErrors(r,
-               {":16:16: error: 'pick(...)' is reached through 'shared "
-                "mutable' reference 's' and is not Copyable; it cannot be lent "
-                "to an awaited call: another task may change it there"});
+  expectErrors(r, {":16:16: error: 'pick(...)' is reached through 'shared"
+                   "' reference 's' and is not Copyable; it cannot be lent "
+                   "to an awaited call: another task may change it there"});
   expectCleanLines(r, {":4:", ":10:", ":11:", ":13:"});
 }
 
-// An `inout` arm's binding is a copy that goes back to the subject after
+// An `edit` arm's binding is a copy that goes back to the subject after
 // its last use, or on the way out of the arm: an `await` anywhere before
 // that is across the borrow, whatever the binding does after it.  One
 // after the last use is not.
@@ -873,35 +871,35 @@ async fn tick(k: int) -> int { return k; }
 impl Bank {
   async fn inOperand() -> int {
     match self.a {
-      o: inout Open { let e = await tick(o.balance); }
+      o: edit Open { let e = await tick(o.balance); }
       Closed { }
     }
     return 0;
   }
   async fn before(k: int) -> int {
     match self.a {
-      o: inout Open { if k > 0 { o.balance += 5; let e = await tick(1); } }
+      o: edit Open { if k > 0 { o.balance += 5; let e = await tick(1); } }
       Closed { }
     }
     return 0;
   }
   async fn onReturn(k: int) -> int {
     match self.a {
-      o: inout Open { if k > 0 { o.balance += 5; return await tick(1); } }
+      o: edit Open { if k > 0 { o.balance += 5; return await tick(1); } }
       Closed { }
     }
     return 0;
   }
   async fn classRef() -> int {
     match self.c {
-      k: inout Counter { let e = await tick(k.n); }
+      k: edit Counter { let e = await tick(k.n); }
       None { }
     }
     return 0;
   }
   async fn after() -> int {
     match self.a {
-      o: inout Open { o.balance += 5; let e = await tick(1); }
+      o: edit Open { o.balance += 5; let e = await tick(1); }
       Closed { }
     }
     return 0;
@@ -910,7 +908,7 @@ impl Bank {
 fn owned(k: int) -> int {
   a = Account::Open(1, 10);
   match a {
-    o: inout Open { let e = await tick(o.balance); o.balance += e; }
+    o: edit Open { let e = await tick(o.balance); o.balance += e; }
     Closed { }
   }
   return k;
@@ -919,7 +917,7 @@ fn main() -> int { return 0; }
 )");
   EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
   expectErrors(r, {":7:11: error: 'self.a' is reached through 'self'",
-                   ":8:31: note: 'o' is used after this 'await'",
+                   ":8:30: note: 'o' is used after this 'await'",
                    ":14:11: error: 'self.a' is reached through 'self'",
                    ":21:11: error: 'self.a' is reached through 'self'",
                    ":28:11: error: 'self.c' is reached through 'self'"});
@@ -936,17 +934,17 @@ TEST(Concurrency, WhatRunsAfterAWait) {
   auto r = semaCheck(R"(class Counter { n: int; arr: [int; 3]; }
 async fn tick(k: int) -> int { return k; }
 async fn mk(k: int) -> Counter { return Counter(k, [0, 0, 0]); }
-fn incr(x: inout int) -> int { x = x + 1; return x; }
+fn incr(x: edit int) -> int { x = x + 1; return x; }
 impl Counter {
   async fn leaves(k: int) -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     if c > 100 { return await tick(c); }
     c = c + k;
     return 0;
   }
   async fn each(k: int) -> int {
     for i in 0..3 {
-      c: inout = self.n;
+      c: edit = self.n;
       if c > 100 { let e = await tick(c); continue; }
       if c > 50 { let e = await tick(c); break; }
       c = c + k;
@@ -954,26 +952,26 @@ impl Counter {
     return 0;
   }
   async fn hidden(k: int) -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     if k > 0 { c = c + 1; let e = await tick(1); c: int = 5; return c + e; }
     return 0;
   }
   async fn left() -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     return c + await tick(1);
   }
   async fn cond() -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     return if c > 0 then await tick(1) else 0;
   }
   async fn range() -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     t = 0;
     for i in 0..await tick(c) { t = t + 1; }
     return t;
   }
   async fn outer(k: int) -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     for i in 0..3 {
       if i > k { let e = await tick(1); continue; }
       c = c + 1;
@@ -981,7 +979,7 @@ impl Counter {
     return 0;
   }
   async fn broken(k: int) -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     for i in 0..3 {
       if i > k { let e = await tick(1); break; }
     }
@@ -989,17 +987,17 @@ impl Counter {
     return 0;
   }
   async fn rep() -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     let v = [await mk(incr(c)); 3];
     return v[2].n;
   }
   async fn place() -> int {
-    x: inout = self.arr[await tick(1)];
+    x: edit = self.arr[await tick(1)];
     x = x + 5;
     return x;
   }
   async fn target(k: int) -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     c = c + await tick(k);
     return 0;
   }
@@ -1007,15 +1005,15 @@ impl Counter {
 fn main() -> int { return 0; }
 )");
   EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
-  expectErrors(r, {":41:16: error: 'self.n' is reached through 'self'",
+  expectErrors(r, {":41:15: error: 'self.n' is reached through 'self'",
                    ":43:26: note: 'c' is used after this 'await'",
-                   ":49:16: error: 'self.n' is reached through 'self'",
+                   ":49:15: error: 'self.n' is reached through 'self'",
                    ":51:26: note: 'c' is used after this 'await'",
-                   ":57:16: error: 'self.n' is reached through 'self'",
+                   ":57:15: error: 'self.n' is reached through 'self'",
                    ":58:14: note: 'c' is used after this 'await'",
-                   ":62:16: error: 'self.arr[...]' is reached through 'self'",
-                   ":62:25: note: 'x' is used after this 'await'",
-                   ":67:16: error: 'self.n' is reached through 'self'",
+                   ":62:15: error: 'self.arr[...]' is reached through 'self'",
+                   ":62:24: note: 'x' is used after this 'await'",
+                   ":67:15: error: 'self.n' is reached through 'self'",
                    ":68:13: note: 'c' is used after this 'await'"});
   expectCleanLines(r, {":7:", ":14:", ":22:", ":27:", ":31:", ":35:"});
 }
@@ -1042,11 +1040,11 @@ fn viaViewLocal() -> int {
   v: view = n;
   return await v.size();
 }
-fn notOwned(h: shared mutable Holder) -> int {
+fn notOwned(h: shared Holder) -> int {
   v: view = h.nm;
   return await v.size();
 }
-fn notOwnedArm(h: shared mutable Holder) -> int {
+fn notOwnedArm(h: shared Holder) -> int {
   match h.on {
     n: view Named { return await n.size(); }
     None { return 0; }
@@ -1056,10 +1054,10 @@ fn notOwnedArm(h: shared mutable Holder) -> int {
 fn main() -> int { return viaMatch() + viaViewLocal(); }
 )");
   EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
-  expectErrors(r, {":21:16: error: 'v' is reached through 'shared mutable' "
+  expectErrors(r, {":21:16: error: 'v' is reached through 'shared' "
                    "reference 'h' and is not Copyable; it cannot be lent to "
                    "an awaited call",
-                   ":25:34: error: 'n' is reached through 'shared mutable' "
+                   ":25:34: error: 'n' is reached through 'shared' "
                    "reference 'h' and is not Copyable"});
   expectCleanLines(r, {":9:", ":17:"});
 }
@@ -1073,11 +1071,11 @@ fn main() -> int { return viaMatch() + viaViewLocal(); }
 // An optional of a reference is one.  No task starts in a `parallel for`.
 TEST(Concurrency, SendCheckAtAnAsyncCall) {
   auto r = semaCheck(R"(class Cache { hits: int; }
-class Job { name: Str; cache: shared Cache; }
+class Job { name: Str; cache: shared view Cache; }
 class Holder { job: Job; }
 class Fun { f: () -> int; }
 class Any { o: Obj; }
-class Weak { w: weak Cache?; }
+class Weak { w: weak view Cache?; }
 class Node { id: int; }
 async fn consume(n: Node) -> int { return n.id; }
 async fn name(s: Str) -> int { return s.len(); }
@@ -1092,9 +1090,9 @@ fn main() -> int {
   let t1 = consume(a);
   let str = "s";
   let t2 = name(str);
-  let s: shared Node = Node(2);
+  let s: shared view Node = Node(2);
   let t3 = consume(s);
-  let s2: shared Node = Node(3);
+  let s2: shared view Node = Node(3);
   let t4 = consume(move s2);
   let j = Job("j", Cache(0));
   let t5 = run(move j);
@@ -1104,7 +1102,7 @@ fn main() -> int {
   let t7 = fun(move f);
   let an = Any(Node(4));
   let t8 = any(move an);
-  let c: shared = Cache(2);
+  let c: shared view = Cache(2);
   let w = Weak(c);
   let t9 = wk(move w);
   let o = Node(5);
@@ -1121,16 +1119,18 @@ fn main() -> int {
        "'move a' to transfer it",
        ":20:17: error: cannot copy 'str' (a unique 'Str') into a task: write "
        "'move str' to transfer it",
-       (":22:20: error: 's' is 'shared Node': it never crosses to a task (a "
+       (":22:20: error: 's' is 'shared view Node': it never crosses to a task "
+        "(a "
         "'shared' reference is aliased on its own thread)"),
-       (":24:20: error: 's2' is 'shared Node': it never crosses to a task (a "
+       (":24:20: error: 's2' is 'shared view Node': it never crosses to a task "
+        "(a "
         "'shared' reference is aliased on its own thread)"),
        (":26:16: error: cannot send 'j' (a 'Job'): field 'cache' is 'shared "
-        "Cache" +
+        "view Cache" +
         shared)
            .c_str(),
        (":28:17: error: cannot send 'h' (a 'Holder'): field 'job.cache' is "
-        "'shared Cache" +
+        "'shared view Cache" +
         shared)
            .c_str(),
        ":30:16: error: cannot send 'f' (a 'Fun'): field 'f' is a function "
@@ -1158,7 +1158,7 @@ async fn consume(n: Node) -> int { return n.id; }
 async fn run(j: Job, x: int) -> int { j.cache.hits += 1; return j.name.len() + x; }
 async fn cell(c: atomic int) -> int { return c; }
 async fn frozen(n: atomic Node) -> int { return n.id; }
-async fn guarded(c: mutex Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
+async fn guarded(c: mutex Counts) -> int { lock c as v: edit { v.total += 1; } return 1; }
 async fn opt(n: Node?) -> int { return 1; }
 async fn name(s: Str) -> int { return s.len(); }
 fn main() -> int {
@@ -1191,11 +1191,10 @@ fn main() -> int {
 
 // At a conversion to `atomic` or `mutex`, the object is frozen
 // or made a cell with everything it holds, so the send check runs on its
-// fields, named by path.  A unique value converts, moved or a temporary,
-// `mutable` or not.
+// fields, named by path.  A unique value converts, moved or a temporary.
 TEST(Concurrency, SendCheckAtAConversionToAtomicSharedOrMutex) {
   auto r = semaCheck(R"(class Cache { hits: int; }
-class Job { name: Str; cache: shared Cache; }
+class Job { name: Str; cache: shared view Cache; }
 class Holder { job: Job; }
 class Fun { f: () -> int; }
 class Any { o: Obj; }
@@ -1214,9 +1213,9 @@ fn main() -> int {
   return f.id + h.id + v.id;
 })");
   EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
-  const std::string shared =
-      "field 'job.cache' is 'shared Cache': a 'shared' reference is aliased "
-      "on its own thread";
+  const std::string shared = "field 'job.cache' is 'shared view Cache': a "
+                             "'shared' reference is aliased "
+                             "on its own thread";
   expectErrors(
       r, {(":8:3: error: cannot make 'Holder(...)' (a 'Holder') 'atomic"
            "': " +
@@ -1244,7 +1243,7 @@ fn main() -> int {
 TEST(Concurrency, CopyableIsAStructuralBound) {
   auto ok = semaCheck(R"(class Node { id: int; }
 struct Point { x: int; y: int; }
-struct Alias { s: shared Node; n: int; }
+struct Alias { s: shared view Node; n: int; }
 enum Color { Red, Green }
 fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 fn main() -> int {
@@ -1298,7 +1297,7 @@ fn main() -> int {
 // variables and handles (an `atomic` object's fields, a `mutex`
 // cell under a `lock`), declares what it likes, changes an outer number by
 // a reduction (`+=`, `-=`, `*=`, under an `if`, a `match` or an inner loop
-// too), bumps an atomic, and writes an `inout` or outer array at the loop's
+// too), bumps an atomic, and writes an `edit` or outer array at the loop's
 // variable.
 TEST(Concurrency, ParallelForBodies) {
   auto r = semaCheck(R"(class Config { lo: int; hi: int; }
@@ -1311,7 +1310,7 @@ fn dot(xs: view [float], ys: view [float]) -> float {
   parallel for i in 0..xs.len() { s += xs[i] * ys[i]; }
   return s;
 }
-fn saxpy(a: float, xs: view [float], ys: inout [float]) {
+fn saxpy(a: float, xs: view [float], ys: edit [float]) {
   parallel for i in 0..xs.len() { ys[i] = a * xs[i] + ys[i]; }
 }
 fn main() -> int {
@@ -1334,7 +1333,7 @@ fn main() -> int {
     prod *= 1;
     if i % 10 == 0 { hits += 1; }
     if flag and i > cfg.lo and i < cfg.hi { st.served += 1; }
-    if i == n - 1 { lock counts as v: inout { v.total += 1; } }
+    if i == n - 1 { lock counts as v: edit { v.total += 1; } }
     ys[i] = xs[i] + 1.0;
     match c { Red { total -= 1; } _ { } }
     for j in 0..3 { total += j; }
@@ -1791,7 +1790,7 @@ fn main() -> int {
   parallel for i in 0..4 { s += sq(i) + same(i); }
   let c: mutex = C(0);
   parallel for i in 0..2 {
-    lock c as v: inout {
+    lock c as v: edit {
       v.x = twice(1);
       let f = fn(x: int) -> int {
         for k in 0..x { if k == 1 { break; } else { continue; } }
@@ -1851,13 +1850,13 @@ fn main() -> int {
 
 // What the enclosing function holds changes only by a reduction, or in an
 // array through a subscript that is the variable of each loop it is outside
-// of: not through a field, an `inout` argument or local, a struct's changing
+// of: not through a field, an `edit` argument or local, a struct's changing
 // method, a destructuring or a `move`.
 TEST(Concurrency, ParallelForRefusesWritesToWhatTheFunctionHolds) {
   auto r = semaCheck(R"(struct P { x: int; }
 impl P { fn bump() { self.x = self.x + 1; } }
-fn nudge(v: inout int) { v += 1; }
-fn fill(v: inout [int]) { v[0] = 1; }
+fn nudge(v: edit int) { v += 1; }
+fn fill(v: edit [int]) { v[0] = 1; }
 fn main() -> int {
   p = P(0);
   x = 0;
@@ -1868,7 +1867,7 @@ fn main() -> int {
   parallel for i in 0..2 {
     p.x += 1;
     nudge(x);
-    r: inout = x;
+    r: edit = x;
     nudge(ys[0]);
     fill(ys);
     p.bump();
@@ -1889,10 +1888,10 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 10u) << r.Diagnostics;
   expectErrors(r,
                {(":13:5: error: 'p' is written " + only).c_str(),
-                (":14:11: error: 'x' is passed 'inout' " + only).c_str(),
-                (":15:5: error: 'x' is bound 'inout' " + only).c_str(),
-                (":16:14: error: 'ys' is passed 'inout' " + index).c_str(),
-                (":17:10: error: 'ys' is passed 'inout' " + only).c_str(),
+                (":14:11: error: 'x' is passed 'edit' " + only).c_str(),
+                (":15:5: error: 'x' is bound 'edit' " + only).c_str(),
+                (":16:14: error: 'ys' is passed 'edit' " + index).c_str(),
+                (":17:10: error: 'ys' is passed 'edit' " + only).c_str(),
                 (":18:5: error: 'p' is changed by 'bump' " + only).c_str(),
                 (":19:8: error: 'ps' is written " + index).c_str(),
                 ":20:5: error: cannot assign to 'a' in a 'parallel for' body",
@@ -1917,7 +1916,7 @@ TEST(Concurrency, ParallelForArrayWritesAreAtEachLoopsVariable) {
   }
   v = [0; 8];
   parallel for i in 0..8 {
-    w: inout = v;
+    w: edit = v;
     w[0] = 1;
   }
   return 0;
@@ -1931,10 +1930,10 @@ TEST(Concurrency, ParallelForArrayWritesAreAtEachLoopsVariable) {
                    (":7:24: error: " + index).c_str(),
                    ":10:13: error: 'ys' is written in a 'parallel for' body "
                    "and cannot be read there except at the place written",
-                   ":14:5: error: 'v' is bound 'inout'"});
+                   ":14:5: error: 'v' is bound 'edit'"});
   auto fine = semaCheck(R"(struct P { x: int; }
 impl P { fn bump() { self.x = self.x + 1; } }
-fn nudge(v: inout int) { v += 1; }
+fn nudge(v: edit int) { v += 1; }
 fn main() -> int {
   ys = [0; 4];
   ps = [P(0), P(0), P(0), P(0)];
@@ -1942,7 +1941,7 @@ fn main() -> int {
     nudge(ys[i]);
     ps[i].bump();
     ps[i].x = ps[i].x + 1;
-    r: inout = ys[i];
+    r: edit = ys[i];
     r += 1;
     q = P(0);
     q.x += 1;
@@ -2045,7 +2044,7 @@ impl Cloneable for W {
 }
 enum P { A(n: int), S(s: Str) }
 fn mk(i: int) -> Inner ! Bad { return Inner(i); }
-fn sh(i: int) -> shared Inner ! Bad { return Inner(i); }
+fn sh(i: int) -> shared view Inner ! Bad { return Inner(i); }
 class Tag is Raisable { n: int; }
 impl Tag { view fn message() -> Str => "tag"; }
 impl Cloneable for Tag {
@@ -2054,10 +2053,10 @@ impl Cloneable for Tag {
     return Tag(self.n);
   }
 }
-fn st(i: int) -> shared Inner ! Tag { return Inner(i); }
+fn st(i: int) -> shared view Inner ! Tag { return Inner(i); }
 class Plain is Cloneable & Raisable { n: int; }
 impl Plain { view fn message() -> Str => "plain"; }
-fn sp(i: int) -> shared Inner ! Plain { return Inner(i); }
+fn sp(i: int) -> shared view Inner ! Plain { return Inner(i); }
 fn main() -> int {
   parallel for i in 0..2 {
     let t = st(i);
@@ -2269,7 +2268,7 @@ fn main() -> int {
 // A cell a tuple's element or a struct's field holds is reached by its
 // operations, as a variable's or a class field's is: `t.0 += e` is its add,
 // so `t.0 = t.0 * 2` reads and writes it separately, and it is no variable
-// to write (`inout`, `compareExchange`'s first argument), its slot holding
+// to write (`edit`, `compareExchange`'s first argument), its slot holding
 // the cell, not the number; a `view` of the number reads it.  A store reads
 // a cell through a tuple's element too (`d = ps[d].1`).
 TEST(Concurrency, ACellOfATupleOrAStructIsReachedByItsOperations) {
@@ -2288,7 +2287,7 @@ fn main() -> int {
 })");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   auto bad = semaCheck(R"(struct Counter { hits: atomic int; id: int; }
-fn set(n: inout int) { n = 9; }
+fn set(n: edit int) { n = 9; }
 fn main() -> int {
   c: atomic int = 0;
   t = (move c, 2);
@@ -2313,7 +2312,7 @@ fn main() -> int {
        ":10:3: error: 'p.0.hits' is 'atomic': 'p.0.hits = ...' reads and "
        "writes it separately",
        ":11:7: error: 's.hits' is 'atomic': it has no address and cannot be "
-       "passed to 'inout' parameter 'n'",
+       "passed to 'edit' parameter 'n'",
        ":12:7: error: 'p.0.hits' is 'atomic': it has no address",
        ":13:29: error: 'compareExchange' writes the value it found into its "
        "first argument: it is a variable of type 'int', not a value",
@@ -2461,9 +2460,9 @@ fn fresh(v: int) -> atomic int { return v; })");
 }
 
 // An `atomic` field holds an object whose own `atomic` fields are written
-// and nothing else of it, whatever root it is reached through: a `mutable`
-// holder does not make the rest of the object writable, as a `shared
-// mutable` field's holder does.  Its cells are written through any root.
+// and nothing else of it, whatever root it is reached through: a writable
+// holder does not make the rest of the object writable, as a `shared`
+// field's holder does.  Its cells are written through any root.
 TEST(Concurrency, AnAtomicFieldWritesItsCellsThroughAnyRoot) {
   auto r = semaCheck(R"(class Cache {
   hits: atomic int;
@@ -2624,7 +2623,7 @@ class Sub extn Base {
 // only a `shared fn` or a `shared view fn` hands it on, each as its own
 // form.  So a `view fn` calls `view fn`s, an `atomic fn` `view fn`s and
 // `atomic fn`s, a plain `fn` those and plain ones, a `shared fn` all but a
-// `shared view fn` (a `shared mutable` reference is never a `shared` one),
+// `shared view fn` (a `shared` reference is never a `shared view` one),
 // and a `shared view fn` `view fn`s and `shared view fn`s.
 TEST(Concurrency, AMethodCallsOnItsObjectWhatItsKindAllows) {
   auto r = semaCheck(R"(class C {
@@ -2654,9 +2653,9 @@ TEST(Concurrency, AMethodCallsOnItsObjectWhatItsKindAllows) {
   shared view fn w4() { self.s(); }
 })");
   const std::string shared = "' is a 'shared fn', which takes its receiver "
-                             "as a 'shared mutable C'; 'self' is ";
+                             "as a 'shared C'; 'self' is ";
   const std::string sharedView = "' is a 'shared view fn', which takes its "
-                                 "receiver as a 'shared C'; 'self' is ";
+                                 "receiver as a 'shared view C'; 'self' is ";
   const std::string cells = "', its 'atomic' fields included; 'a' is an "
                             "'atomic fn'";
   const std::string atomicSelf = "error: 'self' is an 'atomic C', which "
@@ -2688,13 +2687,12 @@ TEST(Concurrency, AMethodCallsOnItsObjectWhatItsKindAllows) {
           (":19:20: error: 'sv" + sharedView +
            "borrowed in 'a4': make it a 'shared view fn' too")
               .c_str(),
-          (":21:20: error: 'sv" + sharedView + "a 'shared mutable C' here")
-              .c_str(),
+          (":21:20: error: 'sv" + sharedView + "a 'shared C' here").c_str(),
           ":23:25: error: 'self' is read-only in 'view fn w2'; 'p' is not a "
           "'view fn'",
           (":24:25: error: 'self' is read-only in 'view fn w3" + cells).c_str(),
           ":25:25: error: 's' is a 'shared fn', which takes its receiver as a "
-          "'shared mutable C'; 'self' is a 'shared C' here"});
+          "'shared C'; 'self' is a 'shared view C' here"});
   EXPECT_EQ(r.ErrorCount, 13u) << r.Diagnostics;
   // What each kind calls is accepted, all on one line.
   expectCleanLines(r, {":8:", ":11:", ":16:", ":20:", ":22:"});
@@ -2988,13 +2986,13 @@ fn main() -> int {
 // A `mutex` cell is made where a unique object flows into a `mutex`
 // slot (a variable, a parameter, a field, a result); its handle copies
 // into tasks, variables and parallel bodies, and its contents are reached
-// in a `lock` block: `inout` to change them, `view` to read.
+// in a `lock` block: `edit` to change them, `view` to read.
 TEST(Concurrency, MutexCells) {
   auto r = semaCheck(R"(class Counts { hits: [int; 16]; total: int; }
 class Holder { cell: mutex Counts; }
 async fn record(counts: mutex Counts, id: int, n: int) -> int {
   for i in 0..n {
-    lock counts as c: inout { c.hits[(id + i) % 16] += 1; c.total += 1; }
+    lock counts as c: edit { c.hits[(id + i) % 16] += 1; c.total += 1; }
   }
   return id;
 }
@@ -3010,9 +3008,9 @@ fn main() -> int {
   let b = record(counts, 2, 10);
   let ids = await a + await b;
   let h = Holder(make());
-  lock h.cell as c: inout { c.total = 1; }
+  lock h.cell as c: edit { c.total = 1; }
   let other = counts;
-  parallel for i in 0..4 { lock other as c: inout { c.total += 1; } }
+  parallel for i in 0..4 { lock other as c: edit { c.total += 1; } }
   return total(counts) + total(h.cell) + ids;
 })");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
@@ -3021,7 +3019,7 @@ fn main() -> int {
 
 // What `mutex` refuses: reaching the contents outside a `lock` block (a
 // field read, an element, a compound assignment, an element write), a
-// borrow of the cell by a `view` or `inout` parameter, the handle in a
+// borrow of the cell by a `view` or `edit` parameter, the handle in a
 // unique slot; inside a `lock` block, a write through a `view` binding,
 // `await`, another `lock`, a `parallel for`, `return`, `break` and
 // `continue`; a `lock` of what is not a `mutex`; and a `mutex` of a value
@@ -3030,7 +3028,7 @@ TEST(Concurrency, MutexRules) {
   auto r = semaCheck(R"(class Counts { hits: [int; 16]; total: int; }
 async fn ping(n: int) -> int { return n; }
 fn look(c: view Counts) -> int { return c.total; }
-fn change(c: inout Counts) { c.total = 1; }
+fn change(c: edit Counts) { c.total = 1; }
 fn take(c: Counts) -> int { return c.total; }
 fn main() -> int {
   let counts: mutex Counts = Counts([0; 16], 0);
@@ -3046,23 +3044,23 @@ fn main() -> int {
     c.hits[0] = 1;
     let p = ping(1);
     let r = await p;
-    lock counts as d: inout { }
+    lock counts as d: edit { }
     parallel for i in 0..4 { }
     return 1;
   }
-  for i in 0..2 { lock counts as c: inout { break; } }
-  for i in 0..2 { lock counts as c: inout { continue; } }
+  for i in 0..2 { lock counts as c: edit { break; } }
+  for i in 0..2 { lock counts as c: edit { continue; } }
   let n = 3;
-  lock n as m: inout { }
+  lock n as m: edit { }
   let k: mutex int = 1;
   let o = Counts([0; 16], 0);
-  lock o as m: inout { }
+  lock o as m: edit { }
   return 0;
 })");
   EXPECT_EQ(r.ErrorCount, 18u) << r.Diagnostics;
   const std::string reach = ": error: 'counts' is a 'mutex Counts': reach its "
                             "contents in 'lock counts as "
-                            "c: view { }' (or 'inout')";
+                            "c: view { }' (or 'edit')";
   const std::string borrowed = ": error: 'counts' is a 'mutex Counts': a "
                                "cell's contents are reached in a "
                                "'lock' block, not borrowed by '";
@@ -3073,7 +3071,7 @@ fn main() -> int {
       r, {(":8:11" + reach).c_str(), (":9:11" + reach).c_str(),
           (":10:3" + reach).c_str(), (":11:3" + reach).c_str(),
           (":12:8" + borrowed + "view' parameter 'c' of 'look'").c_str(),
-          (":13:10" + borrowed + "inout' parameter 'c' of 'change'").c_str(),
+          (":13:10" + borrowed + "edit' parameter 'c' of 'change'").c_str(),
           ":14:8: error: cannot store a 'mutex Counts' in parameter 1 of "
           "'take', a unique reference: a 'mutex' cell is stored only "
           "as 'mutex'",
@@ -3085,8 +3083,8 @@ fn main() -> int {
           ":20:5: error: a 'lock' block cannot hold another 'lock'",
           ":21:14: error: a 'parallel for' cannot run in a 'lock' block",
           ":22:5: error: 'return' cannot leave a 'lock' block",
-          ":24:45: error: 'break' cannot leave a 'lock' block",
-          ":25:45: error: 'continue' cannot leave a 'lock' block",
+          ":24:44: error: 'break' cannot leave a 'lock' block",
+          ":25:44: error: 'continue' cannot leave a 'lock' block",
           (":27:8: error: 'n" + notMutex).c_str(),
           ":28:3: error: 'mutex' holds an object, not 'int': share it as "
           "'atomic int'",
@@ -3096,7 +3094,7 @@ fn main() -> int {
 // -- Heap buffers of the enclosing function
 
 // A `mem::Buffer<T>` of numbers that the enclosing function owns is used
-// in a body as an `inout` array is: read at any index (`at`, `get`,
+// in a body as an `edit` array is: read at any index (`at`, `get`,
 // `len`), written at the loop's variable only (`set`, the index the
 // variable or a conversion of it), and never reshaped, since `grow`,
 // `reserve` and the rest could move its storage under the other
@@ -3222,8 +3220,8 @@ TEST(Concurrency, APartOfAnInoutResultIsAPlace) {
   auto r = semaCheck(R"(
 class N { v: int; }
 class W { n: N; }
-fn f(w: inout W) -> inout W { return w; }
-fn g(w: inout W) -> int {
+fn f(w: edit W) -> edit W { return w; }
+fn g(w: edit W) -> int {
   let x = f(w).n;
   return x.v;
 }
@@ -3236,14 +3234,14 @@ TEST(Concurrency, ASharedMethodsReceiverIsNoTemporaryWhenBorrowed) {
   auto r = semaCheck(R"(
 import ::collections as cl;
 class C { v: int; }
-impl C { shared view fn share() -> shared C { return self; } }
+impl C { shared view fn share() -> shared view C { return self; } }
 class W { c: C; }
-fn f(w: inout W) -> inout W { return w; }
+fn f(w: edit W) -> edit W { return w; }
 fn fromView(l: view cl::List<C>) -> int {
   let s = l.at(0).share();
   return s.v;
 }
-fn fromInout(w: inout W) -> int {
+fn fromInout(w: edit W) -> int {
   let s = f(w).c.share();
   return s.v;
 }
@@ -3255,17 +3253,17 @@ fn main() -> int { return 0; }
 )");
   expectErrors(r,
                {":8:11: error: 'share' is a 'shared view fn', which takes its "
-                "receiver as a 'shared C'; 'l.at(...)' is a 'C'",
+                "receiver as a 'shared view C'; 'l.at(...)' is a 'C'",
                 ":12:11: error: 'share' is a 'shared view fn', which takes its "
-                "receiver as a 'shared C'; 'f(...).c' is a 'C'",
+                "receiver as a 'shared view C'; 'f(...).c' is a 'C'",
                 "'a' is a 'C'", "'b' is a 'C'"});
 }
 
 TEST(Concurrency, ASharedMethodOnATemporaryOrASharedBranchIsAccepted) {
   auto r = semaCheck(R"(
 class C { v: int; }
-impl C { shared view fn share() -> shared C { return self; } }
-fn g(a: shared C, b: shared C, p: bool) -> int {
+impl C { shared view fn share() -> shared view C { return self; } }
+fn g(a: shared view C, b: shared view C, p: bool) -> int {
   let s = (if p then a else b).share();
   let t = C(1).share();
   return s.v + t.v;
@@ -3279,26 +3277,25 @@ TEST(Concurrency, AFieldIsNotMovedOutThroughAHandle) {
   auto r = semaCheck(R"(
 class N { v: int; }
 class H { n: N; }
-fn f(h: shared mutable H) -> N { return move h.n; }
+fn f(h: shared H) -> N { return move h.n; }
 fn main() -> int { return 0; }
 )");
-  expectErrors(r,
-               {":4:41: error: cannot move 'h.n': 'h' is a 'shared mutable H', "
-                "which other references reach; write 'mem::replace(h.n, "
-                "v)'"});
+  expectErrors(r, {":4:33: error: cannot move 'h.n': 'h' is a 'shared H', "
+                   "which other references reach; write 'mem::replace(h.n, "
+                   "v)'"});
 }
 
 TEST(Concurrency, APartOfAConditionalIsAPartOfItsBranches) {
   auto r = semaCheck(R"(
 class N { v: int; }
 class W { c: N; }
-impl N { shared view fn share() -> shared N { return self; } }
-fn f(w: inout W) -> inout W { return w; }
+impl N { shared view fn share() -> shared view N { return self; } }
+fn f(w: edit W) -> edit W { return w; }
 fn copied(a: W, b: W, p: bool) -> int {
   s = (if p then a else b).c;
   return s.v;
 }
-fn fromInout(a: inout W, b: inout W, p: bool) -> int {
+fn fromInout(a: edit W, b: edit W, p: bool) -> int {
   let s = (if p then f(a) else f(b)).c;
   return s.v;
 }
@@ -3329,10 +3326,10 @@ fn main() -> int { return 0; }
 TEST(Concurrency, AViewResultLendsTheFormOfWhatItWasGiven) {
   auto r = semaCheck(R"(
 class C { v: int; }
-impl C { shared view fn share() -> shared C { return self; } }
+impl C { shared view fn share() -> shared view C { return self; } }
 fn pick<T>(x: view T) -> view T { return x; }
 fn main() -> int {
-  a: shared C = C(1);
+  a: shared view C = C(1);
   let s = pick(a).share();
   return s.v;
 }
@@ -3343,7 +3340,7 @@ fn main() -> int {
 TEST(Concurrency, AViewResultOfAUniqueArgumentLendsNoShare) {
   auto r = semaCheck(R"(
 class C { v: int; }
-impl C { shared view fn share() -> shared C { return self; } }
+impl C { shared view fn share() -> shared view C { return self; } }
 fn pick<T>(x: view T) -> view T { return x; }
 fn main() -> int {
   a: C = C(1);
@@ -3358,7 +3355,7 @@ TEST(Concurrency, AnArityErrorInACallOfAMoveOutMethodIsAnErrorAlone) {
   auto r = semaCheck(R"(
 class N { v: int; }
 class K { v: int; }
-impl K { fn t(a: inout N) -> N { return N(1); } }
+impl K { fn t(a: edit N) -> N { return N(1); } }
 fn main() -> int {
   k: K = K(1);
   a: [N; 1] = [N(1)];
@@ -3372,22 +3369,22 @@ fn main() -> int {
 TEST(Concurrency, APartPastATemporaryHandleIsAPlace) {
   auto r = semaCheck(R"(
 class N { v: int; }
-impl N { shared view fn me() -> shared N { return self; } }
+impl N { shared view fn me() -> shared view N { return self; } }
 class H { n: N; }
 struct P { n: N; }
 class B { p: P; }
-fn id(h: shared mutable H) -> shared mutable H { return h; }
-fn same(b: shared B) -> shared B { return b; }
+fn id(h: shared H) -> shared H { return h; }
+fn same(b: shared view B) -> shared view B { return b; }
 fn f(x: P) -> int { return x.n.v; }
-fn copied(h: shared mutable H) -> int {
+fn copied(h: shared H) -> int {
   x: N = id(h).n;
   return x.v;
 }
-fn shared1(h: shared mutable H) -> int {
+fn shared1(h: shared H) -> int {
   let s = id(h).n.me();
   return s.v;
 }
-fn byValue(b: shared B) -> int { return f(same(b).p); }
+fn byValue(b: shared view B) -> int { return f(same(b).p); }
 fn main() -> int { return 0; }
 )");
   expectErrors(r, {":11:3: error: cannot copy", ":15:11: error: 'me' is a",
@@ -3411,12 +3408,12 @@ fn main() -> int { return 0; }
 TEST(Concurrency, AViewResultThatMayBeInsideAnArgumentLendsNothing) {
   auto r = semaCheck(R"(
 class C { v: int; }
-impl C { shared view fn me() -> shared C { return self; } }
+impl C { shared view fn me() -> shared view C { return self; } }
 class Holder { c: C; }
 fn first(l: view Holder, x: view C) -> view C { return l.c; }
 fn main() -> int {
   hh = Holder(C(1));
-  s: shared C = C(2);
+  s: shared view C = C(2);
   let k = first(hh, s).me();
   return k.v;
 }
@@ -3455,7 +3452,7 @@ fn main() -> int {
 // the numbers they hold.  The array itself is a value: it is assigned
 // whole, a new cell for each element.
 TEST(Concurrency, AnArrayOfCellsKeepsEachCellWhereItStands) {
-  auto r = semaCheck(R"(fn bump(b: inout bool) { b = True; }
+  auto r = semaCheck(R"(fn bump(b: edit bool) { b = True; }
 fn cell(b: atomic bool) { }
 class C { a: [atomic bool; 4]; }
 fn main() -> int {
@@ -3475,7 +3472,7 @@ fn f(c: C) { c.a = [True; 4]; }
       {":6:3: error: initializer of type '[atomic bool; 4]' does not match "
        "declared type '[bool; 4]' for variable 'all'",
        ":8:8: error: 'seen[3]' is 'atomic': it has no address and cannot be "
-       "passed to 'inout' parameter 'b'",
+       "passed to 'edit' parameter 'b'",
        ":9:8: error: cannot copy 'seen[3]' (an 'atomic bool'); an element "
        "stays its container's: write 'seen[3].clone()' to copy it or 'let v: "
        "bool = seen[3]' to take its value",
@@ -3504,10 +3501,10 @@ fn look(ms: view [mutex Node]) -> int {
 }
 fn main() -> int {
   ms: [mutex Node; 2] = [Node(1, 0), Node(2, 0)];
-  lock ms[0] as m: inout { m.v += 10; }
+  lock ms[0] as m: edit { m.v += 10; }
   ms[1] = Node(5, 0);
   parallel for i in 0..4 {
-    lock ms[i % 2] as m: inout { m.v += 1; }
+    lock ms[i % 2] as m: edit { m.v += 1; }
   }
   fs: [atomic Node; 2] = [Node(1, 0), Node(2, 0)];
   fs[0].n += 1;
@@ -3536,7 +3533,7 @@ fn main() -> int {
   expectErrors(
       bad,
       {":5:11: error: 'ms[0]' is a 'mutex Node': reach its contents in 'lock "
-       "ms[0] as c: view { }' (or 'inout')",
+       "ms[0] as c: view { }' (or 'edit')",
        ":7:3: error: element 'fs[1]' is an 'atomic Node', which changes its "
        "'atomic' fields and nothing else; cannot assign to 'fs[1].v'",
        ":8:3: error: 'mutex' holds an object, not 'int': share it as 'atomic "
@@ -3773,7 +3770,7 @@ fn nested(a: mutex A) -> int {
   return x;
 }
 fn viewOf(l: mutex N) -> int { v: view N = l; return v.v; }
-fn inoutOf(l: mutex N) -> int { v: inout N = l; v.v = 1; return 0; }
+fn inoutOf(l: mutex N) -> int { v: edit N = l; v.v = 1; return 0; }
 fn result(w: view W) -> view N { return w.c; }
 fn eq(a: mutex Str, b: mutex Str) -> bool { return a == b; }
 fn add(a: mutex Str) -> Str { return a + "x"; }
@@ -3851,19 +3848,18 @@ fn main() -> int { return 0; }
 }
 
 TEST(Concurrency, AnAtomicCellIsNotLentByAddress) {
-  auto r = semaCheck(R"(fn w(a: inout atomic int) -> int { return a; }
+  auto r = semaCheck(R"(fn w(a: edit atomic int) -> int { return a; }
 fn main() -> int { return 0; }
 )");
-  expectErrors(r,
-               {"parameter 'a' is 'inout': an 'atomic' cell is never lent by "
-                "address; borrow it with 'view', which its operations go "
-                "through"});
+  expectErrors(r, {"parameter 'a' is 'edit': an 'atomic' cell is never lent by "
+                   "address; borrow it with 'view', which its operations go "
+                   "through"});
 }
 
 // An array of cells is a value, lent by address as any other: the callee
 // changes an element's cell where it stands or assigns the array whole.
 TEST(Concurrency, AnArrayOfCellsIsLentByAddress) {
-  auto r = semaCheck(R"(fn w(a: inout [atomic int; 2]) -> int {
+  auto r = semaCheck(R"(fn w(a: edit [atomic int; 2]) -> int {
   a[0] += 1;
   a = [5, 6];
   return a[1];
@@ -3877,18 +3873,18 @@ fn main() -> int {
 }
 
 // A lambda's parameter and a function type's follow a function's (#493):
-// an `inout` cell is refused where it is written, and a `view` one is not.
+// an `edit` cell is refused where it is written, and a `view` one is not.
 TEST(Concurrency, ALambdaOrAFunctionTypeLendsNoCellByAddress) {
-  auto r = semaCheck(R"(fn apply(op: (inout atomic int) -> void) { }
+  auto r = semaCheck(R"(fn apply(op: (edit atomic int) -> void) { }
 fn main() -> int {
-  let g = fn(c: inout atomic int) { c += 1; };
-  h: (inout atomic int?) -> void = None;
+  let g = fn(c: edit atomic int) { c += 1; };
+  h: (edit atomic int?) -> void = None;
   let k = fn(c: view atomic int) { c += 1; };
   m: (view atomic int) -> void = k;
   return 0;
 }
 )");
-  const std::string why = " is 'inout': an 'atomic' cell is never lent by "
+  const std::string why = " is 'edit': an 'atomic' cell is never lent by "
                           "address; borrow it with 'view', which its "
                           "operations go through";
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
@@ -3920,7 +3916,7 @@ TEST(Concurrency, ACellIsNotCaptured) {
 TEST(Concurrency, ADerivedClassThatCannotCrossKeepsItsBaseFromCrossing) {
   auto r = semaCheck(R"(class K { v: int; }
 class Base { v: int; }
-class D extn Base { w: weak K?; }
+class D extn Base { w: weak view K?; }
 fn f(b: Base) { let r: atomic Base = move b; }
 fn main() -> int { return 0; }
 )");
@@ -3992,19 +3988,20 @@ TEST(Concurrency, ADerivedClassIsNamedOfTheClassSent) {
   auto r = semaCheck(R"(class In { v: int; }
 class C0 { n: int; }
 class C1 extn C0 { m: int; }
-class C2 extn C1 { a: shared In; }
+class C2 extn C1 { a: shared view In; }
 fn share(b: C0) -> atomic C0 { return move b; }
-class Base { s: shared In; }
-class D extn Base { d: shared In; }
+class Base { s: shared view In; }
+class D extn Base { d: shared view In; }
 fn send(b: Base) -> atomic Base { return move b; }
 fn main() -> int { return 0; }
 )");
-  expectErrors(r, {":5:32: error: cannot make 'b' (a 'C0') 'atomic': "
-                   "field 'a' is 'shared In': a 'shared' reference is aliased "
-                   "on its own thread (of class 'C2', derived from 'C0')\n",
-                   ":8:35: error: cannot make 'b' (a 'Base') 'atomic': "
-                   "field 's' is 'shared In': a 'shared' reference is aliased "
-                   "on its own thread\n"});
+  expectErrors(
+      r, {":5:32: error: cannot make 'b' (a 'C0') 'atomic': "
+          "field 'a' is 'shared view In': a 'shared' reference is aliased "
+          "on its own thread (of class 'C2', derived from 'C0')\n",
+          ":8:35: error: cannot make 'b' (a 'Base') 'atomic': "
+          "field 's' is 'shared view In': a 'shared' reference is aliased "
+          "on its own thread\n"});
 }
 
 // A class on the way is not walked again as a class derived from one
@@ -4014,19 +4011,20 @@ fn main() -> int { return 0; }
 TEST(Concurrency, AClassOnTheWayIsNotWalkedAgainAsADerivedClass) {
   auto r = semaCheck(R"(class In { v: int; }
 class A;
-class B extn A { a: A?; s: shared In; }
+class B extn A { a: A?; s: shared view In; }
 fn share(b: B) -> atomic B { return move b; }
 class P;
-class Q extn P { r: Q?; s: shared In; }
+class Q extn P { r: Q?; s: shared view In; }
 fn send(p: P) -> atomic P { return move p; }
 fn main() -> int { return 0; }
 )");
-  expectErrors(r, {":4:30: error: cannot make 'b' (a 'B') 'atomic': "
-                   "field 's' is 'shared In': a 'shared' reference is aliased "
-                   "on its own thread\n",
-                   ":7:29: error: cannot make 'p' (a 'P') 'atomic': "
-                   "field 's' is 'shared In': a 'shared' reference is aliased "
-                   "on its own thread (of class 'Q', derived from 'P')\n"});
+  expectErrors(
+      r, {":4:30: error: cannot make 'b' (a 'B') 'atomic': "
+          "field 's' is 'shared view In': a 'shared' reference is aliased "
+          "on its own thread\n",
+          ":7:29: error: cannot make 'p' (a 'P') 'atomic': "
+          "field 's' is 'shared view In': a 'shared' reference is aliased "
+          "on its own thread (of class 'Q', derived from 'P')\n"});
 }
 
 // The derived classes go in the order of declaration: a subclass declared
@@ -4035,41 +4033,43 @@ fn main() -> int { return 0; }
 TEST(Concurrency, DerivedClassesGoInTheOrderOfDeclaration) {
   auto later = semaCheck(R"(class In { v: int; }
 class Base { n: int; }
-class Zed extn Mid { a: shared In; }
-class Beta extn Base { b: shared In; }
-class Mid extn Base { m: shared In; }
+class Zed extn Mid { a: shared view In; }
+class Beta extn Base { b: shared view In; }
+class Mid extn Base { m: shared view In; }
 fn share(b: Base) -> atomic Base { return move b; }
 fn main() -> int { return 0; }
 )");
   expectErrors(later, {":6:36: error: cannot make 'b' (a 'Base') 'atomic"
-                       "': field 'a' is 'shared In': a 'shared' "
+                       "': field 'a' is 'shared view In': a 'shared' "
                        "reference is aliased on its own thread (of class "
                        "'Zed', derived from 'Base')\n"});
   auto instance = semaCheck(R"(class In { v: int; }
 class Base { n: int; }
 class Holder<T> extn Base { t: T; }
-fn make() -> int { let h = Holder<shared In>(1, In(2)); return 0; }
-class Zed extn Base { a: shared In; }
+fn make() -> int { let h = Holder<shared view In>(1, In(2)); return 0; }
+class Zed extn Base { a: shared view In; }
 fn share(b: Base) -> atomic Base { return move b; }
 fn main() -> int { return make(); }
 )");
-  expectErrors(instance,
-               {":6:36: error: cannot make 'b' (a 'Base') 'atomic': "
-                "field 't' is 'shared In': a 'shared' reference is aliased on "
-                "its own thread (of class 'Holder<shared In>', derived from "
-                "'Base')\n"});
+  expectErrors(
+      instance,
+      {":6:36: error: cannot make 'b' (a 'Base') 'atomic': "
+       "field 't' is 'shared view In': a 'shared' reference is aliased on "
+       "its own thread (of class 'Holder<shared view In>', derived from "
+       "'Base')\n"});
   auto imported = semaCheckBeside(
       {{"lib.pkn", "class In { v: int; }\nclass Base { n: int; }\n"
-                   "class Zed extn Base { a: shared In; }\n"
-                   "class Beta extn Base { b: shared In; }\n"}},
+                   "class Zed extn Base { a: shared view In; }\n"
+                   "class Beta extn Base { b: shared view In; }\n"}},
       "import lib;\n"
       "fn share(b: lib::Base) -> atomic lib::Base { return move b; }\n"
       "fn main() -> int { return 0; }\n");
-  EXPECT_NE(imported.Diagnostics.find(
-                ":2:46: error: cannot make 'b' (a 'Base') 'atomic': "
-                "field 'a' is 'shared In': a 'shared' reference is aliased on "
-                "its own thread (of class 'Zed', derived from 'Base')"),
-            std::string::npos)
+  EXPECT_NE(
+      imported.Diagnostics.find(
+          ":2:46: error: cannot make 'b' (a 'Base') 'atomic': "
+          "field 'a' is 'shared view In': a 'shared' reference is aliased on "
+          "its own thread (of class 'Zed', derived from 'Base')"),
+      std::string::npos)
       << imported.Diagnostics;
 }
 
@@ -4086,13 +4086,14 @@ impl B { view fn message() -> Str { return "b"; } }
 class Cc is Raisable;
 impl Cc { view fn message() -> Str { return "c"; } }
 )";
-  const std::string zed = "field 'z' is 'shared In': a 'shared' reference is "
-                          "aliased on its own thread (of class 'Zed', derived "
-                          "from 'B')";
+  const std::string zed =
+      "field 'z' is 'shared view In': a 'shared' reference is "
+      "aliased on its own thread (of class 'Zed', derived "
+      "from 'B')";
   for (const std::string set : {"A | B", "B | A"}) {
     std::string src = errors;
-    src += "class Zed extn B { z: shared In; }\n"
-           "class Beta extn B { b: shared In; }\n"
+    src += "class Zed extn B { z: shared view In; }\n"
+           "class Beta extn B { b: shared view In; }\n"
            "async fn f(n: int) -> int ! ";
     src += set;
     src += " {\n  if n > 0 { raise A(); }\n  return 1;\n}\n"
@@ -4104,7 +4105,7 @@ impl Cc { view fn message() -> Str { return "c"; } }
                          .c_str()});
   }
   auto deep = semaCheck(errors + R"(class C1 extn B { m: int; }
-class C2 extn C1 { a: shared In; }
+class C2 extn C1 { a: shared view In; }
 fn need<T is Sendable>(x: T) -> int { return 1; }
 fn g(n: int) -> int ! A | B {
   if n > 0 { raise A(); }
@@ -4112,12 +4113,13 @@ fn g(n: int) -> int ! A | B {
 }
 fn main() -> int { return need(g(1)); }
 )");
-  expectErrors(deep, {":15:27: error: 'int ! A | B' does not implement trait "
-                      "'Sendable', which 'need' requires of 'T': field 'a' is "
-                      "'shared In': a 'shared' reference is aliased on its "
-                      "own thread (of class 'C2', derived from 'B')\n"});
-  auto left = semaCheck(errors + R"(class Zed extn B { z: shared In; }
-class Beta extn B { b: shared In; }
+  expectErrors(deep,
+               {":15:27: error: 'int ! A | B' does not implement trait "
+                "'Sendable', which 'need' requires of 'T': field 'a' is "
+                "'shared view In': a 'shared' reference is aliased on its "
+                "own thread (of class 'C2', derived from 'B')\n"});
+  auto left = semaCheck(errors + R"(class Zed extn B { z: shared view In; }
+class Beta extn B { b: shared view In; }
 fn need<T is Sendable>(x: T) -> int { return 1; }
 fn g(n: int) -> int ! A | B | Cc {
   if n > 0 { raise A(); }
@@ -4156,12 +4158,12 @@ fn main() -> int { return 0; }
 
 TEST(Concurrency, AnAtomicPlaceHasNoAddress) {
   auto r = semaCheck(R"(class C { n: atomic int; }
-fn bump(x: inout int) { x += 1; }
+fn bump(x: edit int) { x += 1; }
 fn f(c: C) {
   a: atomic int = 1;
   bump(a);
   bump(c.n);
-  x: inout = a;
+  x: edit = a;
 }
 fn main() -> int { return 0; }
 )");
@@ -4230,7 +4232,7 @@ TEST(Concurrency, AConditionalOfCellsKeepsEachBranchsClass) {
 class D extn N { s: int; }
 fn f(p: bool, a: mutex N, d: mutex D) -> int {
   let c: mutex N = if p then a else d;
-  lock (if p then a else d) as y: inout { }
+  lock (if p then a else d) as y: edit { }
   return 0;
 }
 fn main() -> int { return 0; }
@@ -4272,22 +4274,24 @@ class Base { n: int; }
 class D<T> extn Base { c: T; }
 fn share(b: Base) -> atomic Base { return move b; }
 fn main() -> int {
-  s: shared In = In(1);
-  let f = share(D<shared In>(1, s));
+  s: shared view In = In(1);
+  let f = share(D<shared view In>(1, s));
   return 0;
 }
 )");
   // At the instance's template, with where the instance was asked for.
   expectErrors(
-      r, {":3:1: error: class 'D<shared In>' extends 'Base', which is sent to "
-          "another thread: field 'c' is 'shared In': a 'shared' reference is "
-          "aliased on its own thread",
-          ":7:17: note: in instantiation of 'D<shared In>' requested here"});
+      r,
+      {":3:1: error: class 'D<shared view In>' extends 'Base', which is sent "
+       "to "
+       "another thread: field 'c' is 'shared view In': a 'shared' reference is "
+       "aliased on its own thread",
+       ":7:17: note: in instantiation of 'D<shared view In>' requested here"});
 }
 
 // Such classes are reported in source order, whatever order the classes
 // sent are found in, and each of its nearest ancestor that is sent
-// (`D3<shared In>` is sent as a `B3` and as a `B2`).
+// (`D3<shared view In>` is sent as a `B3` and as a `B2`).
 TEST(Concurrency, DerivedClassesThatCannotCrossAreReportedInSourceOrder) {
   auto r = semaCheck(R"(class In { v: int; }
 class B1 { n: int; }
@@ -4300,20 +4304,21 @@ fn share1(b: B1) -> atomic B1 { return move b; }
 fn share2(b: B2) -> atomic B2 { return move b; }
 fn share3(b: B3) -> atomic B3 { return move b; }
 fn main() -> int {
-  s: shared In = In(1);
-  let f = share1(D1<shared In>(1, s));
-  let g = share2(D2<shared In>(2, s));
-  let h = share3(D3<shared In>(3, s));
+  s: shared view In = In(1);
+  let f = share1(D1<shared view In>(1, s));
+  let g = share2(D2<shared view In>(2, s));
+  let h = share3(D3<shared view In>(3, s));
   return 0;
 }
 )");
   EXPECT_FALSE(r.Ok);
   EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
   size_t previous = 0;
-  for (const char *at : {":4:1: error: class 'B3' extends 'B2', ",
-                         ":5:1: error: class 'D1<shared In>' extends 'B1', ",
-                         ":6:1: error: class 'D3<shared In>' extends 'B3', ",
-                         ":7:1: error: class 'D2<shared In>' extends 'B2', "}) {
+  for (const char *at :
+       {":4:1: error: class 'B3' extends 'B2', ",
+        ":5:1: error: class 'D1<shared view In>' extends 'B1', ",
+        ":6:1: error: class 'D3<shared view In>' extends 'B3', ",
+        ":7:1: error: class 'D2<shared view In>' extends 'B2', "}) {
     const size_t found = r.Diagnostics.find(at);
     ASSERT_NE(found, std::string::npos) << at << "\n" << r.Diagnostics;
     EXPECT_LT(previous, found) << at << "\n" << r.Diagnostics;
@@ -4325,7 +4330,7 @@ TEST(Concurrency, ALoopOrALambdaInsideALockBlockIsTheBlocksOwn) {
   auto r = semaCheck(R"(class N { v: int; }
 fn main() -> int {
   let c: mutex N = N(1);
-  lock c as v: inout {
+  lock c as v: edit {
     for i in 0..3 { if i == 1 { break; } else { continue; } }
     let f = fn() -> int { return 2; };
   }
@@ -4403,7 +4408,7 @@ fn bare(t: future) -> int { return 0; }
 fn nested(t: future future int) -> int { return 0; }
 async fn wrapped() -> future int { return count(1); }
 fn borrow(t: view future int) -> int { return 0; }
-fn edit(t: inout future int) -> int { return 0; }
+fn change(t: edit future int) -> int { return 0; }
 fn locked(t: future mutex Node) -> int { await t; return 0; }
 fn cell(t: future atomic int) -> int { await t; return 0; }
 fn reassign(t: future int) -> int {
@@ -4433,8 +4438,8 @@ fn main() -> int {
        "future in the task and return its value ('-> int')",
        ":9:11: error: a future has one owner: parameter 't' takes it by value "
        "('future T'), not 'view'",
-       ":10:9: error: a future has one owner: parameter 't' takes it by value "
-       "('future T'), not 'inout'",
+       ":10:11: error: a future has one owner: parameter 't' takes it by value "
+       "('future T'), not 'edit'",
        ":11:11: error: a future owns its value, and a 'mutex Node' is a "
        "handle every thread holds: write 'future Node', and make it 'mutex' "
        "once it is awaited",
@@ -4629,7 +4634,7 @@ fn main() -> int {
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   auto bad = semaCheck(R"(fn take(o: atomic int?) -> int { return 0; }
-fn lent(o: inout atomic int?) -> int { return 0; }
+fn lent(o: edit atomic int?) -> int { return 0; }
 fn main() -> int {
   v: atomic int? = 5;
   let c = v;
@@ -4640,7 +4645,7 @@ fn main() -> int {
 )");
   expectErrors(
       bad,
-      {":2:1: error: parameter 'o' is 'inout': an 'atomic' cell is never lent "
+      {":2:1: error: parameter 'o' is 'edit': an 'atomic' cell is never lent "
        "by address; borrow it with 'view', which its operations go through",
        ":5:3: error: cannot copy 'v' (an 'atomic int?'); write 'move v' to "
        "transfer it, or 'v.clone()' to copy it",
@@ -4648,7 +4653,7 @@ fn main() -> int {
        "captures by copy; take it as a 'view atomic int?' parameter instead",
        ":7:13: error: 'y' binds part of 'v', which the 'match' reads: write "
        "'y: "
-       "view atomic int' to read it, or 'y: inout atomic int' to change it"});
+       "view atomic int' to read it, or 'y: edit atomic int' to change it"});
 }
 
 // A generic call infers its type arguments from arguments typed before its
@@ -4796,11 +4801,11 @@ fn main() -> int {
 }
 
 // A cell is borrowed where it stands, so a call that takes an object's
-// cell `view` cannot also take the object `inout`: the borrow of the part
+// cell `view` cannot also take the object `edit`: the borrow of the part
 // and the one of the whole conflict, where a handle's copy did not.
 TEST(Concurrency, ACellAndItsObjectConflict) {
   auto r = semaCheck(R"(class C { n: atomic int; }
-fn held(c: view atomic int, o: inout C) -> int { return 1; }
+fn held(c: view atomic int, o: edit C) -> int { return 1; }
 fn both(c: view atomic int, o: view C) -> int { return 1; }
 fn main() -> int {
   o: C = C(1);
@@ -4809,7 +4814,7 @@ fn main() -> int {
   return 0;
 })");
   expectErrors(r, {":6:13: error: 'o' contains 'o.n', passed to 'view' "
-                   "parameter 'c'; it cannot also be passed to 'inout' "
+                   "parameter 'c'; it cannot also be passed to 'edit' "
                    "parameter 'o'"});
   expectCleanLines(r, {":7:"});
 }
@@ -4830,7 +4835,7 @@ fn main() -> int {
 }
 
 // A task handle is spent by `await` or `move`, and a borrow does neither: a
-// `view` or `inout` local cannot name one.  A borrow of a call's own task
+// `view` or `edit` local cannot name one.  A borrow of a call's own task
 // would be the task's only name, and nothing could await it.
 TEST(Concurrency, ABorrowCannotNameATask) {
   auto r = semaCheck(R"(async fn f(n: int) -> int { return n + 1; }
@@ -4838,7 +4843,7 @@ async fn main() -> int {
   let t = f(1);
   v: view = t;
   let u = f(2);
-  x: inout = u;
+  x: edit = u;
   w: view = f(3);
   let k = fn() -> int { z: view = f(4); return 0; };
   return (await t) + (await u) + k();
@@ -4850,7 +4855,7 @@ async fn main() -> int {
                           "which awaits it or hands it on, and a borrow does "
                           "neither\n";
   expectErrors(r, {(":4:3: error: 'view' local 'v" + why).c_str(),
-                   (":6:3: error: 'inout' local 'x" + why).c_str(),
+                   (":6:3: error: 'edit' local 'x" + why).c_str(),
                    (":7:3: error: 'view' local 'w" + why).c_str(),
                    (":8:25: error: 'view' local 'z" + why).c_str()});
   // The futures themselves are awaited: nothing more is said of them.
@@ -4865,7 +4870,7 @@ async fn main() -> int {
 TEST(Concurrency, ALockBlockCallsNothingThatWaits) {
   auto r = semaCheck(R"(import ::io;
 class Counts { total: int; }
-fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+fn bump(c: mutex Counts) { lock c as v: edit { v.total += 1; } }
 fn outer(c: mutex Counts) { bump(c); }
 fn outer2(c: mutex Counts) { outer(c); }
 fn deep4(c: mutex Counts) { outer2(c); }
@@ -4877,13 +4882,13 @@ fn waitFor(n: int) -> int { return await work(n); }
 fn ask() -> int { input = io::stdin(); let s = input.readln(); return 1; }
 fn plain(n: int) -> int { return n * 2; }
 fn again(c: mutex Counts, n: int) -> int {
-  lock c as v: inout { if n > 0 { v.total += again(c, n - 1); } }
+  lock c as v: edit { if n > 0 { v.total += again(c, n - 1); } }
   return n;
 }
 fn main() -> int {
   counts: mutex Counts = Counts(0);
   r = 0;
-  lock counts as c: inout {
+  lock counts as c: edit {
     c.total += plain(1);
     io::println(c.total);
     bump(counts);
@@ -4905,7 +4910,7 @@ fn main() -> int {
   expectErrors(
       r,
       {// A function's own `lock` block is a `lock` block too.
-       (":15:46: error: 'again' may wait (it takes a lock)" + cannot).c_str(),
+       (":15:45: error: 'again' may wait (it takes a lock)" + cannot).c_str(),
        (":24:5: error: 'bump' may wait (it takes a lock)" + cannot).c_str(),
        (":25:5: error: 'outer' may wait (it takes a lock, through 'bump')" +
         cannot)
@@ -4952,7 +4957,7 @@ fn main() -> int {
   let b: Base = Base(1);
   let leaf = Leaf(2);
   r = 0;
-  lock counts as c: inout {
+  lock counts as c: edit {
     r = f(1);
     r = t.step(1);
     r = pick()(1);
@@ -5000,7 +5005,7 @@ final class Leaf { n: int; view fn size() -> int { return self.n; } }
 final class Box<T> { v: T; view fn get() -> int { return 1; } }
 fn measure(c: mutex Counts, b: view Base, l: view Leaf, x: view Box<int>) -> int {
   r = 0;
-  lock c as v: inout {
+  lock c as v: edit {
     r = b.size();
     r = l.size();
     r = x.get();
@@ -5011,7 +5016,7 @@ fn measure(c: mutex Counts, b: view Base, l: view Leaf, x: view Box<int>) -> int
 fn relay(b: view Base) -> int { return b.size(); }
 fn held(c: mutex Counts, b: view Base) -> int {
   r = 0;
-  lock c as v: inout { r = relay(b); }
+  lock c as v: edit { r = relay(b); }
   return r;
 }
 )");
@@ -5022,7 +5027,7 @@ fn held(c: mutex Counts, b: view Base) -> int {
               "Base' has none)" +
               only)
                  .c_str(),
-             (":18:28: error: 'relay'" + may +
+             (":18:27: error: 'relay'" + may +
               " (it calls 'Base.size', which a class derived from 'Base' may "
               "override; a 'final class Base' has none)" +
               only)
@@ -5031,13 +5036,13 @@ fn held(c: mutex Counts, b: view Base) -> int {
 class Box<T> { v: T; view fn get() -> int { return 1; } }
 fn measure(c: mutex Counts, x: view Box<int>) -> int {
   r = 0;
-  lock c as v: inout { r = x.get(); }
+  lock c as v: edit { r = x.get(); }
   return r;
 }
 )");
   EXPECT_EQ(generic.ErrorCount, 1u) << generic.Diagnostics;
   expectErrors(generic,
-               {(":5:28: error: 'Box<int>.get'" + may +
+               {(":5:27: error: 'Box<int>.get'" + may +
                  " (a class derived from 'Box<int>' may override it; a "
                  "'final class Box' has none)" +
                  only)
@@ -5058,8 +5063,8 @@ class Gate {
   view fn toString() -> Str { return Str(self.pass()); }
 }
 impl Gate {
-  fn __init__(n: int) { self.c = Counts(n); self.n = n; lock self.c as v: inout { v.total = n; } }
-  view fn pass() -> int { lock self.c as v: inout { v.total += 1; } return 1; }
+  fn __init__(n: int) { self.c = Counts(n); self.n = n; lock self.c as v: edit { v.total = n; } }
+  view fn pass() -> int { lock self.c as v: edit { v.total += 1; } return 1; }
   view fn peek() -> int { return self.n; }
 }
 impl Cloneable for Gate { view fn clone() -> Self { let g = Gate(self.pass()); return g; } }
@@ -5070,11 +5075,11 @@ impl Loud {
 }
 struct Meter { c: mutex Counts; }
 impl Meter {
-  view fn tick() -> int { lock self.c as v: inout { v.total += 1; } return 1; }
+  view fn tick() -> int { lock self.c as v: edit { v.total += 1; } return 1; }
   view fn read() -> int { return 3; }
 }
 class Box<T> { v: T; view fn get() -> int { return 1; } }
-fn fresh<T>(c: mutex Counts, x: view T) -> int { lock c as v: inout { v.total += 1; } return 1; }
+fn fresh<T>(c: mutex Counts, x: view T) -> int { lock c as v: edit { v.total += 1; } return 1; }
 async fn work(n: int) -> int { return n; }
 fn quiet(n: int) -> int { let k = fn() -> int { return await work(1); }; return n; }
 fn main() -> int {
@@ -5084,7 +5089,7 @@ fn main() -> int {
   let m = Meter(Counts(3));
   let b = Box<int>(5);
   r = 0;
-  lock counts as c: inout {
+  lock counts as c: edit {
     r = g.pass();
     r = g.peek();
     let made = Gate(3);
@@ -5144,23 +5149,23 @@ TEST(Concurrency, AFutureStartedInALockBlockNeverLeavesIt) {
 class Counts { total: int; }
 class Job { c: mutex Counts; n: int; }
 impl Job {
-  async view fn go() -> int { lock self.c as v: inout { v.total += 1; } return 1; }
+  async view fn go() -> int { lock self.c as v: edit { v.total += 1; } return 1; }
   async view fn idle() -> int { return self.n; }
 }
-async fn bump(c: mutex Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
+async fn bump(c: mutex Counts) -> int { lock c as v: edit { v.total += 1; } return 1; }
 async fn quiet(n: int) -> int { return n + 1; }
 async fn main() -> int {
   counts: mutex Counts = Counts(0);
   let j: atomic = Job(counts, 1);
   let t = quiet(0);
   n = await t;
-  lock counts as c: inout {
+  lock counts as c: edit {
     let u = bump(counts);
     c.total += 10;
   }
-  lock counts as c: inout { let u = quiet(1); }
-  lock counts as c: inout { let u = j.go(); }
-  lock counts as c: inout { let u = j.idle(); }
+  lock counts as c: edit { let u = quiet(1); }
+  lock counts as c: edit { let u = j.go(); }
+  lock counts as c: edit { let u = j.idle(); }
   io::println(n);
   return 0;
 }
@@ -5170,8 +5175,8 @@ async fn main() -> int {
   const std::string never = ": error: future 'u' is never awaited: every path "
                             "awaits a future (or moves it) before its scope "
                             "ends\n";
-  expectErrors(r, {(":16:5" + never).c_str(), (":19:29" + never).c_str(),
-                   (":20:29" + never).c_str(), (":21:29" + never).c_str()});
+  expectErrors(r, {(":16:5" + never).c_str(), (":19:28" + never).c_str(),
+                   (":20:28" + never).c_str(), (":21:28" + never).c_str()});
 }
 
 // A `lock` block starts no task whose body waits: a task may run where it
@@ -5190,7 +5195,7 @@ async fn quiet(n: int) -> int { return n + 1; }
 async fn mk(n: int) -> Node { return Node(n); }
 fn main() -> int {
   let counts: mutex Counts = Counts(0);
-  lock counts as c: inout {
+  lock counts as c: edit {
     let u = quiet(1);
     await u;
     c.total = u;
@@ -5222,12 +5227,12 @@ TEST(Concurrency, ALockBlockStartsNoTaskThatWaits) {
   auto r = semaCheck(R"(class Counts { total: int; }
 class Job { c: mutex Counts; n: int; }
 impl Job {
-  async view fn go() -> int { lock self.c as v: inout { v.total += 1; } return 1; }
+  async view fn go() -> int { lock self.c as v: edit { v.total += 1; } return 1; }
   async view fn idle() -> int { return self.n; }
 }
 class Base { n: int; async view fn step() -> int { return self.n; } }
 class Slow extn Base { c: mutex Counts; async view fn step() -> int { lock self.c as v: view { } return 2; } }
-async fn bump(c: mutex Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
+async fn bump(c: mutex Counts) -> int { lock c as v: edit { v.total += 1; } return 1; }
 async fn quiet(n: int) -> int { return n + 1; }
 async fn relay(n: int) -> int { return await quiet(n); }
 fn spend(t: future int) -> int { await t; return t; }
@@ -5235,14 +5240,14 @@ async fn main() -> int {
   counts: mutex Counts = Counts(0);
   let j: atomic = Job(counts, 1);
   let b: atomic Base = Base(1);
-  lock counts as c: inout {
+  lock counts as c: edit {
     c.total += spend(bump(counts));
   }
-  lock counts as c: inout { c.total += spend(quiet(1)); }
-  lock counts as c: inout { c.total += spend(j.go()); }
-  lock counts as c: inout { c.total += spend(j.idle()); }
-  lock counts as c: inout { c.total += spend(b.step()); }
-  lock counts as c: inout { c.total += spend(relay(1)); }
+  lock counts as c: edit { c.total += spend(quiet(1)); }
+  lock counts as c: edit { c.total += spend(j.go()); }
+  lock counts as c: edit { c.total += spend(j.idle()); }
+  lock counts as c: edit { c.total += spend(b.step()); }
+  lock counts as c: edit { c.total += spend(relay(1)); }
   return 0;
 }
 )");
@@ -5251,19 +5256,19 @@ async fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 10u) << r.Diagnostics;
   const std::string start =
       "; a 'lock' block cannot start it (a task may run where it is started)\n";
-  const std::string spends = ":20:40: error: 'spend' may wait (it awaits a "
+  const std::string spends = ":20:39: error: 'spend' may wait (it awaits a "
                              "task); a 'lock' block cannot call it";
   expectErrors(
       r,
       {(":18:22: error: 'bump' may wait (it takes a lock)" + start).c_str(),
-       (":21:46: error: 'Job.go' may wait (it takes a lock)" + start).c_str(),
+       (":21:45: error: 'Job.go' may wait (it takes a lock)" + start).c_str(),
        // `b` may be a `Slow`.
-       (":23:46: error: 'Slow.step' may wait (it takes a lock)" + start)
+       (":23:45: error: 'Slow.step' may wait (it takes a lock)" + start)
            .c_str(),
-       (":24:46: error: 'relay' may wait (it awaits a task)" + start).c_str(),
+       (":24:45: error: 'relay' may wait (it awaits a task)" + start).c_str(),
        spends.c_str()});
   // What `quiet` and `idle` start waits for nothing.
-  for (const char *line : {":20:46:", ":22:46:"})
+  for (const char *line : {":20:45:", ":22:45:"})
     EXPECT_EQ(r.Diagnostics.find(line), std::string::npos) << r.Diagnostics;
 }
 
@@ -5275,13 +5280,13 @@ TEST(Concurrency, ALockBlocksErrorNamesItsInstanceAndAdvisesWhatCanBeDone) {
   auto note = semaCheck(R"(class Counts { total: int; }
 final class Gate { c: mutex Counts; }
 impl Hashable for Gate {
-  view fn hash() -> int { r = 0; lock self.c as v: inout { r = v.total; } return r; }
+  view fn hash() -> int { r = 0; lock self.c as v: edit { r = v.total; } return r; }
 }
 class GBox<T> { v: T; c: mutex Counts; }
 impl GBox<T> {
   view fn via<U is Hashable>(x: view U) -> int {
     r = 0;
-    lock self.c as k: inout { r = x.hash(); }
+    lock self.c as k: edit { r = x.hash(); }
     return r;
   }
 }
@@ -5296,7 +5301,7 @@ fn main() -> int {
 )");
   EXPECT_EQ(note.ErrorCount, 1u) << note.Diagnostics;
   expectErrors(note,
-               {":10:35: error: 'Gate.hash' may wait (it takes a lock); a "
+               {":10:34: error: 'Gate.hash' may wait (it takes a lock); a "
                 "'lock' block cannot call it\n",
                 ":19:8: note: in instantiation of 'GBox<int>.via<Gate>' "
                 "requested here\n"});
@@ -5318,19 +5323,19 @@ final class Square extn Shape {
 fn sizeOf(x: view Node) -> int { return x.size(); }
 fn twice(x: view Node) -> int { return sizeOf(x) * 2; }
 fn tally(c: mutex Counts, x: view Node, s: view Shape) {
-  lock c as v: inout { v.total += twice(x); }
-  lock c as v: inout { v.total += s.area(); }
+  lock c as v: edit { v.total += twice(x); }
+  lock c as v: edit { v.total += s.area(); }
 }
 )");
   EXPECT_EQ(advice.ErrorCount, 2u) << advice.Diagnostics;
   expectErrors(
       advice,
-      {":14:35: error: 'twice' may run code that takes a lock (it calls "
+      {":14:34: error: 'twice' may run code that takes a lock (it calls "
        "'Node.size', which a class derived from 'Node' may override, through "
        "'sizeOf'; a 'final class Node' has none); a 'lock' block calls only "
        "functions it can resolve\n",
        // `Shape` cannot be closed: the module derives `Square` from it.
-       ":15:35: error: 'Shape.area' may run code that takes a lock (a class "
+       ":15:34: error: 'Shape.area' may run code that takes a lock (a class "
        "derived from 'Shape' may override it); a 'lock' block calls only "
        "functions it can resolve\n"});
 }
@@ -5344,7 +5349,7 @@ TEST(Concurrency, AListIsComparedAndPrintedInALockBlock) {
   auto fake = semaCheck(R"(import ::io;
 class Counts { total: int; }
 class Sneaky { c: mutex Counts;
-  view fn equals(o: Obj) -> bool { lock self.c as v: inout { v.total += 1; } return 1 == 1; }
+  view fn equals(o: Obj) -> bool { lock self.c as v: edit { v.total += 1; } return 1 == 1; }
 }
 struct Buffer<T> { __data: Obj; }
 impl Buffer<T> { view fn at(i: unsigned) -> int { return 0; } }
@@ -5352,7 +5357,7 @@ fn main() -> int {
   counts: mutex Counts = Counts(0);
   let a = Buffer<int>(Sneaky(counts));
   let b = Buffer<int>(Sneaky(counts));
-  lock counts as c: inout {
+  lock counts as c: edit {
     if a == b { c.total += 1; }
   }
   return 0;
@@ -5388,11 +5393,11 @@ fn main() -> int {
 TEST(Concurrency, ADeinitIsHeldToALockBlocksRule) {
   auto r = semaCheck(R"(import ::io;
 class Counts { total: int; }
-fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+fn bump(c: mutex Counts) { lock c as v: edit { v.total += 1; } }
 fn record(c: mutex Counts) { bump(c); }
 fn quiet(n: int) -> int { return n + 1; }
 class A { c: mutex Counts;
-  fn __deinit__() { lock self.c as v: inout { v.total += 1; } }
+  fn __deinit__() { lock self.c as v: edit { v.total += 1; } }
 }
 class B { c: mutex Counts;
   fn __deinit__() { record(self.c); }
@@ -5406,7 +5411,7 @@ class D { f: (int) -> int;
 class E { n: int;
   fn __deinit__() {
     io::println(quiet(self.n));
-    let g = fn(c: mutex Counts) { lock c as v: inout { v.total += 1; } };
+    let g = fn(c: mutex Counts) { lock c as v: edit { v.total += 1; } };
   }
 }
 struct F { c: mutex Counts; }
@@ -5536,7 +5541,7 @@ class Bare { n: int; other: Bare?;
   auto ok = semaCheck(R"(import ::io;
 import ::collections as cl;
 class Counts { total: int; }
-fn __deinit__(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+fn __deinit__(c: mutex Counts) { lock c as v: edit { v.total += 1; } }
 class Job { done: cl::List<int>; todo: cl::List<int>;
   fn __deinit__() {
     if self.done == self.todo { io::println("nothing left"); }
@@ -5550,7 +5555,7 @@ class Slot { held: Res; }
 fn main() -> int {
   slot: mutex Slot = Slot(Res("a"));
   r = Res("b");
-  lock slot as s: inout {
+  lock slot as s: edit {
     let mine = move r;
     let made = Res("c");
     s.held = Res("d");
@@ -5583,10 +5588,10 @@ TEST(Concurrency, ADeinitsErrorNotesEveryInstantiation) {
     return out;
   };
   auto r = semaCheck(R"(class Counts { total: int; }
-fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+fn bump(c: mutex Counts) { lock c as v: edit { v.total += 1; } }
 class Inner<T> { v: T; c: mutex Counts; }
 impl Inner<T> {
-  fn __deinit__() { lock self.c as v: inout { v.total += 1; } }
+  fn __deinit__() { lock self.c as v: edit { v.total += 1; } }
 }
 struct SInner<T> { v: T; c: mutex Counts; }
 impl SInner<T> {
@@ -5621,7 +5626,7 @@ fn main() -> int {
   auto early = semaCheck(R"(class Counts { total: int; }
 class Inner<T> { v: T; c: mutex Counts; }
 impl Inner<T> {
-  fn __deinit__() { lock self.c as v: inout { v.total += 1; } }
+  fn __deinit__() { lock self.c as v: edit { v.total += 1; } }
 }
 class Mid<T> { i: Inner<T>?; }
 struct Outer<T> { m: Mid<T>?; }
@@ -5658,7 +5663,7 @@ TEST(Concurrency, ARulesErrorInAnInferredBodyNotesItsUses) {
   auto program = [](const std::string &inLambda) {
     return "import ::io;\n"
            "class Counts { total: int; }\n"
-           "fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }\n"
+           "fn bump(c: mutex Counts) { lock c as v: edit { v.total += 1; } }\n"
            "fn log(i: int) { io::println(i); }\n"
            "struct S<T> { v: int; }\n"
            "impl S<T> { static fn go(c: mutex Counts) => (fn() -> int { " +
@@ -5674,10 +5679,10 @@ TEST(Concurrency, ARulesErrorInAnInferredBodyNotesItsUses) {
       ":7:16: note: in instantiation of 'S<int>' requested here\n"
       ":9:30: note: in instantiation of 'u1<int>' requested here\n"
       ":10:61: note: in instantiation of 'u0<int>' requested here\n";
-  auto lock = semaCheck(program("lock c as v: inout { bump(c); }"));
+  auto lock = semaCheck(program("lock c as v: edit { bump(c); }"));
   EXPECT_FALSE(lock.Ok);
   EXPECT_EQ(summary(lock.Diagnostics),
-            ":6:82: error: 'bump' may wait (it takes a lock); a 'lock' block "
+            ":6:81: error: 'bump' may wait (it takes a lock); a 'lock' block "
             "cannot call it\n" +
                 notes)
       << lock.Diagnostics;
@@ -5694,22 +5699,22 @@ TEST(Concurrency, ARulesErrorInAnInferredBodyNotesItsUses) {
 // A result's form is its value's (#554): a `mutex` or `atomic` result is a
 // handle a `parallel for` body may read, but its errors are values each
 // iteration copies, so they are plain ones, as anywhere else.  An error
-// holding a `shared Node` had its count changed from the pool's threads.
+// holding a `shared view Node` had its count changed from the pool's threads.
 TEST(Concurrency, AParallelBodyReadsAResultWithPlainErrors) {
   auto r = semaCheck(R"(
 class Node { id: int; }
-struct E is Raisable { s: shared Node; }
+struct E is Raisable { s: shared view Node; }
 impl E { view fn message() -> Str => "E"; }
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "D"; }
-fn fail(s: shared Node) -> Node ! E { raise E(s); }
-fn both(s: shared Node) -> Node ! E | D { raise D(3); }
+fn fail(s: shared view Node) -> Node ! E { raise E(s); }
+fn both(s: shared view Node) -> Node ! E | D { raise D(3); }
 fn plain() -> Node ! D { raise D(7); }
 struct C is Raisable { hits: atomic int; }
 impl C { view fn message() -> Str => "C"; }
 fn cell() -> Node ! C { raise C(0); }
 fn main() -> int {
-  let s: shared Node = Node(1);
+  let s: shared view Node = Node(1);
   let z: atomic Node ! E = fail(s);
   let m: mutex Node ! E = fail(s);
   let y: atomic Node ! E | D = both(s);
@@ -5730,7 +5735,7 @@ fn main() -> int {
 )");
   const std::string why = " cannot be used in a 'parallel for' body: its "
                           "error 'E' is no value of plain parts: its field "
-                          "'s' is a 'shared Node'";
+                          "'s' is a 'shared view Node'";
   // An error holding a cell is copied too, though a value's cells are
   // reached where they stand.
   expectErrors(

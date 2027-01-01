@@ -46,7 +46,7 @@ answer = 42
 Each distinct list of type arguments makes a separate, ordinary class: `Pair<Str, int>` and
 `Pair<int, Str>` are different types, and so are `Box<Dog>` and `Box<Animal>` even when
 `Dog` extends `Animal` (there is no variance). A type argument's qualifier is part of it, so
-`List<shared Node>` is an instance of its own beside `List<Node>` ([Qualifiers in a
+`List<shared view Node>` is an instance of its own beside `List<Node>` ([Qualifiers in a
 type](19-concurrency.md#qualifiers-in-a-type)). When the type arguments can be worked out
 from the constructor's arguments, as in `Pair(2.5, True)`, you can leave them out.
 
@@ -305,7 +305,7 @@ whether or not anything calls it.
 
 What a copy needs is the code's own: a method's, its signature's, and a lambda's in it, a
 static fn's, a field's type, an enum's payload. A `T is Copyable` instance copies a `view` of
-its type argument's form as the argument copies: with `T` = `shared Node`, the copy is the
+its type argument's form as the argument copies: with `T` = `shared view Node`, the copy is the
 same object.
 
 An archetype has `Obj`'s methods and a `clone`. Code that needs another method of a bound
@@ -326,7 +326,7 @@ the same way, since reading it would copy it: `pop` takes the top item out by
 [`mem::take`](../stdlib/memory.md#moving-values-out-of-places-swap-replace-and-take), which
 leaves `None` in the slot, and `remove` moves the removed task and the ones after it by
 `mem::replace`, which leaves a blank task in each slot it empties. An array element is an
-`inout` place, as a variable is ([Functions](03-functions.md#inout-the-callers-storage)):
+`edit` place, as a variable is ([Functions](03-functions.md#edit-the-callers-storage)):
 
 ```pkn
 import ::io;
@@ -842,9 +842,9 @@ cells or of numbers; a number gives an `atomic T` nothing, so `k(5, 2.5)` with
 tuples (`(A, B)`, element by element), optionals (`T?` against a `U?` or a
 plain `U`), function types (`(T) -> U`, parameter by parameter and the
 result, see [Function types and lambdas](14-function-types.md)) and instantiations
-(`Box<T>`, or a generic struct's `Pair<A, B>`). A by-value or `inout` `T`, `T?` or `T ! E`
-parameter takes a `shared` argument's form (`twice(s)` with `s: shared Node` is `twice<shared Node>`,
-and `pass(x)` with `fn pass<T>(x: T ! E)` and `x: shared Node ! E` is `pass<shared Node>`,
+(`Box<T>`, or a generic struct's `Pair<A, B>`). A by-value or `edit` `T`, `T?` or `T ! E`
+parameter takes a `shared` argument's form (`twice(s)` with `s: shared view Node` is `twice<shared view Node>`,
+and `pass(x)` with `fn pass<T>(x: T ! E)` and `x: shared view Node ! E` is `pass<shared view Node>`,
 a result's form being its value's), and a `view` one the plain type; a slice's, a tuple's or a function type's part takes the
 part's form ([Qualifiers in a type](19-concurrency.md#qualifiers-in-a-type)). A `None` argument has no type of its own and
 carries no information about `T`: `unwrapOr(None, Node(3))` infers `T = Node` from the

@@ -8,14 +8,14 @@
 // A value read from an object's storage has no reference of its own: a
 // field's (`h.b.s`, `self.child`), or an element's or a field's of a value
 // held in an object's field (`h.a.xs[0]`, `h.a.p.name`).  Nor has one read
-// from what an `inout` parameter or local, a value passed by address (a
+// from what an `edit` parameter or local, a value passed by address (a
 // `view` one, a slice) or a struct method's `self` names, which is the
 // caller's.  The object, or the caller, keeps it.  But a call made while
 // the value is in use may replace it: one given an object reaches whatever
 // the object reaches, and runs whatever a closure in it holds, so it may
 // assign the field the value is in, or the field holding the object it is
 // in, and the value is freed before it is used.  So may a call given such
-// storage to change, as an `inout` argument or as the `self` of a struct's
+// storage to change, as an `edit` argument or as the `self` of a struct's
 // method that may change it.  A call given nothing but values that hold no
 // object (numbers, strings, and arrays, tuples and structs of them) can
 // replace none of it.  One that runs code the module has may let go only of
@@ -35,8 +35,8 @@
 // load and owned like a call's result; for a value held in memory, its
 // address is in use, and the object it is in is held instead (`h.a` of
 // `h.a.xs`), as the object of a call-rooted field is (MemTemps).  An
-// `inout` local holds the object for as long as it can be used, and a
-// `match` with an arm's `n: inout T` until it ends.  A read with no such
+// `edit` local holds the object for as long as it can be used, and a
+// `match` with an arm's `n: edit T` until it ends.  A read with no such
 // call while it is in use is read in place, as it was; one of storage the
 // function never hands on that a call is made across which may let go of
 // references, but not of its slot's, by a `stable` load, which the moves at
@@ -105,13 +105,13 @@ private:
       /// memory), which only a place naming it is written through.
       Own,
       /// What a name for storage the function does not own names (an
-      /// `inout` or `view` parameter or local, a struct method's `self`),
+      /// `edit` or `view` parameter or local, a struct method's `self`),
       /// or a slice's element: storage of the caller's, which may be an
       /// object's field.
       Caller,
       /// A field of an object (or a part of one held in memory).
       Object,
-      /// What a call's `inout` result names: any of these.
+      /// What a call's `edit` result names: any of these.
       Anywhere,
     };
     Kind K = Kind::Anywhere;
@@ -279,10 +279,10 @@ bool ModuleLowering::reachesObject(const ast::Type *ty) {
 }
 
 // Whether a call given @p arg may replace storage the function does not own:
-// the argument reaches an object, or is such storage passed to an `inout`
+// the argument reaches an object, or is such storage passed to an `edit`
 // parameter.  A native function reads where they are the arguments it is not
 // given to change (its `view` ones and the others, which C borrows), so only
-// an `inout` argument lets it replace anything.
+// an `edit` argument lets it replace anything.
 bool ModuleLowering::BorrowedReads::gives(ast::Expr *arg, Callee callee) const {
   if (callee == Callee::Native)
     return arg->isChangedByCall();
@@ -314,12 +314,12 @@ const ast::Identifier *ModuleLowering::rootOf(const ast::Expr *e) {
 // borrows from its slot.  A field of `self` that no code stores into once
 // its object is made keeps it, whatever the call does (isFixedRead).  Not
 // knowing what it does, a call may let go of any other.  A read of
-// storage the function never hands on (its `self`, an `inout`, `view` or
+// storage the function never hands on (its `self`, an `edit`, `view` or
 // slice parameter's) lives while that slot keeps its reference, which only
 // letting go of a reference of the slot's class can take away: storing
 // into the slot, or letting go of what holds it, whose class or value type
-// then holds that class (dropEffect).  An `inout` name's slot may be of a
-// superclass of its type: a `match` arm `n: inout T` names a field of a
+// then holds that class (dropEffect).  An `edit` name's slot may be of a
+// superclass of its type: a `match` arm `n: edit T` names a field of a
 // superclass as a T.  A read rooted in a variable the function may hand on
 // at its last use keeps its reference whenever the call may let go of any
 // (Effect::Releases): MoveAtLastUse keeps another variable's hand-off a
@@ -429,7 +429,7 @@ bool ModuleLowering::isLentRead(const ast::Expr *e) const {
 // slice, a native function's); a struct's `view fn` reads its receiver where
 // it is, and `==` compares two such values where they are.  Each is used
 // only once the operands after it have run, which may write its storage:
-// an `inout` argument naming it or a part of it, a struct method that may
+// an `edit` argument naming it or a part of it, a struct method that may
 // change it, or a call that reaches it through an object (`first(c.p,
 // reset(c))`).  The value used would then be the one written, not the one
 // read, which a box read or a number would be (docs/language/02-basics.md,
@@ -495,7 +495,7 @@ ModuleLowering::BorrowedReads::storageOf(const ast::Expr *place) const {
 
 // Two variables are separate storage, and so are two fields of objects of
 // different names.  A name for the caller's storage may name any other
-// storage of the caller's or any object's field, and an `inout` result
+// storage of the caller's or any object's field, and an `edit` result
 // anything.  In one storage, two parts are separate unless one is in the
 // other: different fields or tuple elements; any two elements of an array
 // may be the same one.
@@ -625,7 +625,7 @@ ModuleLowering::BorrowedReads::variable(ast::Identifier *id) const {
   if (id->isFunctionRef() || L.isHeldRead(id) ||
       !L.CurrentScope->hasLocal(id->getName()))
     return {};
-  // The caller's storage: an `inout` parameter or local, a value passed by
+  // The caller's storage: an `edit` parameter or local, a value passed by
   // address, a struct method's `self`.
   switch (L.CurrentScope->inoutType(id->getName())) {
   case Type::Box:
@@ -764,9 +764,9 @@ void ModuleLowering::BorrowedReads::binary(ast::BinaryExpr *be) {
 // reaches an object; @p self, a struct's receiver it may change, when
 // @p selfBorrowed says it is storage the function does not own), or what an
 // argument gives.  Each argument's holds are in use while the later ones are
-// computed; a reference the callee borrows, the place of an `inout`
+// computed; a reference the callee borrows, the place of an `edit`
 // argument and a value read where it is stay in use through the call.  The
-// result is what the `inout` arguments' storage is held by, which an `inout`
+// result is what the `edit` arguments' storage is held by, which an `edit`
 // result may be part of.
 std::vector<const ast::Expr *> ModuleLowering::BorrowedReads::arguments(
     const ast::Expr *site, const std::vector<ast::Expr *> &args, Callee callee,
@@ -776,7 +776,7 @@ std::vector<const ast::Expr *> ModuleLowering::BorrowedReads::arguments(
   const size_t pending = Pending.size();
   std::vector<const ast::Expr *> through;
   std::vector<const ast::Expr *> places;
-  // What the call is given to change: its `inout` arguments, and the
+  // What the call is given to change: its `edit` arguments, and the
   // receiver of a struct's method that may change `self`; a `view fn`'s
   // receiver is read where it is.
   std::vector<const ast::Expr *> changed;
@@ -849,7 +849,7 @@ std::vector<const ast::Expr *> ModuleLowering::BorrowedReads::arguments(
   return places;
 }
 
-// What a call leaves: nothing borrowed, but for an `inout` result used where
+// What a call leaves: nothing borrowed, but for an `edit` result used where
 // it is (@p place, or a value held in memory), the storage of what it is part
 // of.
 ModuleLowering::BorrowedReads::Use
@@ -938,7 +938,7 @@ ModuleLowering::BorrowedReads::methodCall(ast::MethodCallExpr *mc, bool place) {
   // (below), a receiver a call there may write is the value it had where
   // it is read, its buffer held by a count (pend, SnapshotReads).  The
   // box's field that `bx.value()` and `bx.get()` are read as may be
-  // written by any store, as a call's `inout` result names anything.
+  // written by any store, as a call's `edit` result names anything.
   if (L.isBufferReadInPlace(mc)) {
     Use r = eval(recv);
     const size_t pending = Pending.size();
@@ -962,7 +962,7 @@ ModuleLowering::BorrowedReads::methodCall(ast::MethodCallExpr *mc, bool place) {
     std::vector<const ast::Expr *> owners = r.Owners;
     within(r.Owners, [&] {
       // A `view fn`'s receiver is read where it is through the call, and
-      // one with an `inout` result is the storage that result names.
+      // one with an `edit` result is the storage that result names.
       std::vector<const ast::Expr *> places = arguments(
           mc, mc->getArguments(), Callee::Program, reachesObject(st),
           L.effectOf(L.bodyOf(st->getName() + names::kNameSep + name)),
@@ -1003,7 +1003,7 @@ ModuleLowering::BorrowedReads::methodCall(ast::MethodCallExpr *mc, bool place) {
   return result(mc, place, std::move(owners));
 }
 
-// Evaluate @p e (as a place, when its storage is what is used: an `inout`
+// Evaluate @p e (as a place, when its storage is what is used: an `edit`
 // argument or local, a borrowed `match` subject) and say what it leaves.
 void ModuleLowering::BorrowedReads::evalChainBelow(ast::Expr *e) {
   ast::Expr *operand = ast::chainOperand(e);
@@ -1132,7 +1132,7 @@ void ModuleLowering::BorrowedReads::statement(ast::Stmt *s) {
     eval(x->getEnd());
     eval(x->getStep());
   } else if (auto *x = ast::dyn_cast<ast::MatchStmt>(s)) {
-    // With an `n: inout T` arm, the subject is evaluated as its storage,
+    // With an `n: edit T` arm, the subject is evaluated as its storage,
     // once, and read there (emitMatchPlace).
     if (hasInoutArm(x))
       borrow(x->getSubject());
@@ -1194,17 +1194,17 @@ struct ModuleLowering::EffectScan {
   /// Storage the function does not own, as a store through a name for it
   /// lets go of: a value of type Value (null when not known), from a slot
   /// of type Slot or, for a class, of one of its superclasses (a `match`
-  /// arm `n: inout T` names a field of a superclass as a T).  Names is the
-  /// place an `inout` local or a `match` arm's binding was declared to
-  /// name; null for an `inout` parameter's or a struct method's `self`,
+  /// arm `n: edit T` names a field of a superclass as a T).  Names is the
+  /// place an `edit` local or a `match` arm's binding was declared to
+  /// name; null for an `edit` parameter's or a struct method's `self`,
   /// which is the caller's place, given to the call to change.
   struct Place {
     ast::Type *Value;
     ast::Type *Slot;
     const ast::Expr *Names;
   };
-  /// Its names for such storage: `self` (a struct's), its `inout`
-  /// parameters and locals, its `match` arms' `n: inout T`, each with every
+  /// Its names for such storage: `self` (a struct's), its `edit`
+  /// parameters and locals, its `match` arms' `n: edit T`, each with every
   /// place it stood for (the scan does not follow scopes).
   std::unordered_map<std::string, std::vector<Place>> NotOwned;
   Effect Out;
@@ -1250,7 +1250,7 @@ struct ModuleLowering::EffectScan {
     return self && self->getName() == names::kSelf &&
            Fn->getName() == names::kMethodInit && L.BodyOwners.count(Fn);
   }
-  /// The calls given @p args change what an `inout` argument names.
+  /// The calls given @p args change what an `edit` argument names.
   void changes(const std::vector<ast::Expr *> &args) {
     for (const ast::Expr *a : args)
       if (a->isChangedByCall() && !ownPlace(a)) {
@@ -1334,7 +1334,7 @@ void ModuleLowering::EffectScan::storesInto(const ast::Expr *place,
       e = se->getArray();
       continue;
     }
-    // A slice's element, what a call's `inout` result names.
+    // A slice's element, what a call's `edit` result names.
     Out.StoresElsewhere = true;
     return;
   }
@@ -1794,7 +1794,7 @@ ModuleLowering::effectOf(const ast::FuncDecl *fn) {
 }
 
 // Whether a call given @p args may change what one of them names: it is
-// given to an `inout` parameter.
+// given to an `edit` parameter.
 static bool changesAnArgument(const std::vector<ast::Expr *> &args) {
   return std::any_of(args.begin(), args.end(),
                      [](const ast::Expr *a) { return a->isChangedByCall(); });
@@ -2459,16 +2459,16 @@ void ModuleLowering::BufferUses::expr(ast::Expr *e) {
 // A class's field keeps the reference its object's `__init__` gives it
 // (`self.f = v` in the body of the class's `__init__` or of a derived
 // class's) for as long as the object lives when no other code stores into
-// it: an assignment (a compound one too), an `inout` argument or local, a
-// `match` with an arm's `n: inout T` (which writes its subject back), and an
-// `-> inout` function's result, which its caller may write through, are
+// it: an assignment (a compound one too), an `edit` argument or local, a
+// `match` with an arm's `n: edit T` (which writes its subject back), and an
+// `-> edit` function's result, which its caller may write through, are
 // stores; a lambda's body is code of its own, wherever it is written.  An
 // `__init__` runs once, on an object no one else has yet (`self` names it
 // in all of the body: nothing there may bind the name), and is called by
 // nothing but its constructor and a derived class's `__init__` (Sema), so
 // its stores are made in its own frame, under any code that reads the
 // object, and none is made while a call made by such code runs.  A native
-// function stores only through its `inout` arguments (docs/language/
+// function stores only through its `edit` arguments (docs/language/
 // 03-functions.md), and an object's destructor runs no code of the program.
 //
 // What code may store into a field depends on what may name it.  The main
@@ -2486,11 +2486,11 @@ void ModuleLowering::BufferUses::expr(ast::Expr *e) {
 struct ModuleLowering::FieldStoreScan {
   ModuleLowering &L;
   /// A template's body, whose types are not resolved: a store is known by
-  /// its field's name only, and any argument may be an `inout` one.
+  /// its field's name only, and any argument may be an `edit` one.
   bool Template;
   /// The statements read are an `__init__`'s own (not a lambda's in it).
   bool Init = false;
-  /// The function read returns `-> inout`: its caller may store into what
+  /// The function read returns `-> edit`: its caller may store into what
   /// it returns.
   bool InoutResult = false;
 
@@ -2508,7 +2508,7 @@ struct ModuleLowering::FieldStoreScan {
       expr(e);
   }
   /// The arguments @p args of a call, which may change those passed to its
-  /// `inout` parameters.
+  /// `edit` parameters.
   void arguments(const std::vector<ast::Expr *> &args) {
     for (ast::Expr *a : args)
       if (Template)
@@ -2567,7 +2567,7 @@ void ModuleLowering::FieldStoreScan::place(ast::Expr *e) {
     place(x->getTrueExpr());
     return place(x->getFalseExpr());
   }
-  // A variable, or a call's `inout` result: what its function returns is a
+  // A variable, or a call's `edit` result: what its function returns is a
   // place stored into there.
   parts(e);
 }
@@ -2633,7 +2633,7 @@ void ModuleLowering::FieldStoreScan::stmt(ast::Stmt *s) {
     expr(x->getStep());
     stmt(x->getBody());
   } else if (auto *x = ast::dyn_cast<ast::MatchStmt>(s)) {
-    // An arm's `n: inout T` writes its copy back to the subject.
+    // An arm's `n: edit T` writes its copy back to the subject.
     const std::vector<ast::MatchArm *> &arms = x->getArms();
     if (std::any_of(arms.begin(), arms.end(), [](const ast::MatchArm *a) {
           return a->hasBinding() && a->getMode() == ast::ParamMode::Inout;
@@ -2653,7 +2653,7 @@ void ModuleLowering::FieldStoreScan::stmt(ast::Stmt *s) {
 void ModuleLowering::FieldStoreScan::expr(ast::Expr *e) {
   if (!e || L.StoredFields.Unknown)
     return;
-  // An `inout` argument, or the receiver of a struct's method that may
+  // An `edit` argument, or the receiver of a struct's method that may
   // change `self`.
   if (e->isChangedByCall())
     return place(e);

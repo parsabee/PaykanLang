@@ -25,7 +25,7 @@ class Counter {
 }
 
 class Session {
-  counter: shared Counter;
+  counter: shared view Counter;
   id: int;
 }
 
@@ -37,7 +37,7 @@ async fn fetch(n: int) -> int { return n + 1; }
 
 // It takes a lock: a `lock` block does not call it.
 fn note(tally: mutex Tally) {
-  lock tally as t: inout { t.log += 1; }
+  lock tally as t: edit { t.log += 1; }
 }
 
 fn weight(s: view Session) -> int {
@@ -45,14 +45,14 @@ fn weight(s: view Session) -> int {
 }
 
 async fn main() -> int {
-  let closed: shared Counter = Counter(0);
+  let closed: shared view Counter = Counter(0);
   let tally: mutex Tally = Tally(0, 0);
   let scale = Scale(1);
   let s = Session(closed, 4);
 
   let fetched = await fetch(2);       // the wait, before the block
   note(tally);
-  lock tally as t: inout {
+  lock tally as t: edit {
     let mine = move s;                // let go of at the block's end
     t.total += scale.apply(fetched);  // a `final` class's method
     t.total += weight(mine);

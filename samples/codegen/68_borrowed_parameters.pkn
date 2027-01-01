@@ -13,11 +13,11 @@
 //            replaces, given to every kind of call; a variable at its
 //            last use that something else the caller holds keeps alive:
 //            a match binding counted down a tree, and one whose field the
-//            callee clears.  The `weak mutable` references (the nodes are
-//            `shared mutable`) show when each object dies: where it did before
+//            callee clears.  The `weak` references (the nodes are
+//            `shared`) show when each object dies: where it did before
 //            arguments were lent, when what last held it lets it go.
 // The nodes, the cells and holders handed around with them, and the strings
-// read from them are `shared` (`shared mutable` where something writes them): a
+// read from them are `shared view` (`shared` where something writes them): a
 // unique reference is never lent, since it reaches a by-value parameter only
 // by `move`, so the arguments the compiler lends are copyable references.
 // expect-stdout: inner reads a
@@ -69,11 +69,11 @@
 import ::io;
 
 class Node {
-  name: shared Str;
+  name: shared view Str;
 }
 
 class Watcher {
-  target: weak mutable Node?;
+  target: weak Node?;
 }
 
 fn report(w: view Watcher, tag: view Str) {
@@ -93,52 +93,52 @@ fn state(w: view Watcher) -> Str {
 // -- Lent, handed on, kept: each object dies where it did
 
 // Reads its parameter only.
-fn inner(n: shared mutable Node) {
+fn inner(n: shared Node) {
   io::println("inner reads " + n.name);
 }
 
 // Hands its parameter on at its last use, then does more work.
-fn outer(n: shared mutable Node, w: view Watcher) {
+fn outer(n: shared Node, w: view Watcher) {
   inner(n);
   report(w, "in outer, after inner");
 }
 
 // Reassigns its parameter.
-fn rebind(n: shared mutable Node, w: view Watcher) {
+fn rebind(n: shared Node, w: view Watcher) {
   n = Node("other");
   report(w, "in rebind, after the assignment");
 }
 
 class Holder {
-  n: shared mutable Node?;
+  n: shared Node?;
 }
 
 // Keeps its parameter in a field, then lets the field go.
-fn stash(h: shared mutable Holder, n: shared mutable Node, w: view Watcher) {
+fn stash(h: shared Holder, n: shared Node, w: view Watcher) {
   h.n = n;
   h.n = None;
   report(w, "in stash, after the field let go");
 }
 
 // Keeps its parameter in a field the caller reads afterwards.
-fn keep(h: shared mutable Holder, n: shared mutable Node) {
+fn keep(h: shared Holder, n: shared Node) {
   h.n = n;
 }
 
 fn handOffs() {
-  let a: shared mutable = Node("a");
+  let a: shared = Node("a");
   let wa = Watcher(a);
   outer(a, wa);              // a's last use: handed over
   report(wa, "in main, after outer");
 
-  let b: shared mutable = Node("b");
+  let b: shared = Node("b");
   let wb = Watcher(b);
   rebind(b, wb);
   report(wb, "in main, after rebind");
 
-  let c: shared mutable = Node("c");
+  let c: shared = Node("c");
   let wc = Watcher(c);
-  let h: shared mutable = Holder(None);
+  let h: shared = Holder(None);
   stash(h, c, wc);
   report(wc, "in main, after stash");
 
@@ -147,9 +147,9 @@ fn handOffs() {
   outer(Node("t"), wt);
 
   // Lent to keep, which retains what it keeps.
-  let k: shared mutable = Node("k");
+  let k: shared = Node("k");
   let wk = Watcher(k);
-  let g: shared mutable = Holder(None);
+  let g: shared = Holder(None);
   keep(g, k);
   // Appending copies the name with the runtime's string helper: a `.clone()`
   // or a `Str(...)` is a method call made while the field is read, which may
@@ -165,30 +165,30 @@ fn handOffs() {
 // -- Reads the caller holds
 
 class Pair {
-  n: shared mutable Node?;
-  s: shared Str;
+  n: shared Node?;
+  s: shared view Str;
 }
 
 // The callee replaces the field its argument was read from, then reads
 // the argument: the caller keeps the argument alive (a hold).
-fn clearThenRead(s: shared Str, p: shared mutable Pair) {
+fn clearThenRead(s: shared view Str, p: shared Pair) {
   p.s = "replaced";
   io::println("still have " + s);
 }
 
 // Given a node's name and the node at its last use: the node may die
 // inside, the name must not.
-fn nameAndNode(s: shared Str, n: shared mutable Node, w: view Watcher) {
+fn nameAndNode(s: shared view Str, n: shared Node, w: view Watcher) {
   n = Node("other");
   report(w, "in nameAndNode, after the assignment");
   io::println("name " + s);
 }
 
 fn hazards() {
-  let p: shared mutable = Pair(None, "original " + "string");
+  let p: shared = Pair(None, "original " + "string");
   clearThenRead(p.s, p);
 
-  let x: shared mutable = Node("x" + "name");
+  let x: shared = Node("x" + "name");
   let wx = Watcher(x);
   nameAndNode(x.name, x, wx);   // x's last use
   report(wx, "in main, after nameAndNode");
@@ -196,21 +196,21 @@ fn hazards() {
 
 // -- Every way a callee writes its parameter: it owns it from its entry
 
-fn assign(n: shared mutable Node, w: view Watcher) {
+fn assign(n: shared Node, w: view Watcher) {
   n = Node("b");
   io::println("  assign: old is " + state(w) + ", n = " + n.name);
 }
 
-fn compound(s: shared Str) {
+fn compound(s: shared view Str) {
   s += "!";
   io::println("  compound: s = " + s);
 }
 
-fn bump(n: inout Node) {
+fn bump(n: edit Node) {
   n = Node("c");
 }
 
-fn viaInout(n: shared mutable Node, w: view Watcher) {
+fn viaInout(n: shared Node, w: view Watcher) {
   bump(n);
   io::println("  viaInout: old is " + state(w) + ", n = " + n.name);
 }
@@ -219,31 +219,31 @@ fn pair(a: Node) -> (Node, int) {
   return (move a, 1);
 }
 
-fn destructure(n: shared mutable Node, w: view Watcher) {
+fn destructure(n: shared Node, w: view Watcher) {
   n, k = pair(Node("m"));
   io::println("  destructure: old is " + state(w) + ", n = " + n.name);
 }
 
-fn armInout(n: shared mutable Node, w: view Watcher) {
+fn armInout(n: shared Node, w: view Watcher) {
   match n {
-    s: inout Node { s = Node("arm"); }
+    s: edit Node { s = Node("arm"); }
   }
   io::println("  armInout: old is " + state(w) + ", n = " + n.name);
 }
 
-fn inoutLocal(n: shared mutable Node, w: view Watcher) {
-  r: inout = n;
+fn inoutLocal(n: shared Node, w: view Watcher) {
+  r: edit = n;
   r = Node("loc");
   io::println("  inoutLocal: old is " + state(w) + ", n = " + n.name);
 }
 
-fn toNone(n: shared mutable Node?, w: view Watcher) {
+fn toNone(n: shared Node?, w: view Watcher) {
   n = None;
   io::println("  toNone: old is " + state(w));
 }
 
 fn writes() {
-  let a: shared mutable = Node("a");
+  let a: shared = Node("a");
   let wa = Watcher(a);
   io::println("copies:");
   assign(a, wa);
@@ -255,22 +255,22 @@ fn writes() {
   inoutLocal(a, wa);
   io::println("after copies: a is " + state(wa) + ", a = " + a.name);
   io::println("moves:");
-  let b: shared mutable = Node("b0");
+  let b: shared = Node("b0");
   let wb = Watcher(b);
   assign(b, wb);
-  let c: shared mutable = Node("c0");
+  let c: shared = Node("c0");
   let wc = Watcher(c);
   viaInout(c, wc);
-  let d: shared mutable = Node("d0");
+  let d: shared = Node("d0");
   let wd = Watcher(d);
   toNone(d, wd);
-  let e: shared mutable = Node("e0");
+  let e: shared = Node("e0");
   let we = Watcher(e);
   destructure(e, we);
-  let f: shared mutable = Node("f0");
+  let f: shared = Node("f0");
   let wf = Watcher(f);
   armInout(f, wf);
-  let g: shared mutable = Node("g0");
+  let g: shared = Node("g0");
   let wg = Watcher(g);
   inoutLocal(g, wg);
   io::println("after moves: " + state(wb) + " " + state(wc) + " " + state(wd)
@@ -280,33 +280,31 @@ fn writes() {
 // -- A read the callee replaces, given to every kind of call
 
 class Cell {
-  n: shared mutable Node;
+  n: shared Node;
 }
 
-fn direct(m: shared mutable Node, h: shared mutable Cell) {
+fn direct(m: shared Node, h: shared Cell) {
   h.n = Node("z");
   io::println("direct: " + m.name);
 }
 
 class Base {
-  view fn take(m: shared mutable Node, h: shared mutable Cell) {
-    io::println("base");
-  }
+  view fn take(m: shared Node, h: shared Cell) { io::println("base"); }
 }
 
 class Derived extn Base {
-  view fn take(m: shared mutable Node, h: shared mutable Cell) {
+  view fn take(m: shared Node, h: shared Cell) {
     h.n = Node("z");
     io::println("vcall: " + m.name);
   }
 }
 
 class Keeper {
-  m: shared mutable Node;
+  m: shared Node;
 }
 
 impl Keeper {
-  fn __init__(m: shared mutable Node, h: shared mutable Cell) {
+  fn __init__(m: shared Node, h: shared Cell) {
     h.n = Node("z");
     self.m = m;
     io::println("ctor: " + m.name);
@@ -314,11 +312,11 @@ impl Keeper {
 }
 
 class Parent {
-  m: shared mutable Node;
+  m: shared Node;
 }
 
 impl Parent {
-  fn __init__(m: shared mutable Node, h: shared mutable Cell) {
+  fn __init__(m: shared Node, h: shared Cell) {
     h.n = Node("z");
     self.m = m;
     io::println("super: " + m.name);
@@ -328,7 +326,7 @@ impl Parent {
 class Child extn Parent;
 
 impl Child {
-  fn __init__(h: shared mutable Cell) { __super__(h.n, h); }
+  fn __init__(h: shared Cell) { __super__(h.n, h); }
 }
 
 struct S {
@@ -336,19 +334,19 @@ struct S {
 }
 
 impl S {
-  view fn meth(m: shared mutable Node, h: shared mutable Cell) {
+  view fn meth(m: shared Node, h: shared Cell) {
     h.n = Node("z");
     io::println("struct method: " + m.name);
   }
 }
 
-fn gen<T>(m: shared mutable T, h: shared mutable Cell) -> shared mutable T {
+fn gen<T>(m: shared T, h: shared Cell) -> shared T {
   h.n = Node("z");
   return m;
 }
 
 fn kinds() {
-  let h: shared mutable = Cell(Node("a" + "1"));
+  let h: shared = Cell(Node("a" + "1"));
   direct(h.n, h);
   h.n = Node("a" + "2");
   let b: Base = Derived();
@@ -359,7 +357,7 @@ fn kinds() {
   let s = S(1);
   s.meth(h.n, h);
   h.n = Node("a" + "5");
-  let f = fn(m: shared mutable Node) -> Str {
+  let f = fn(m: shared Node) -> Str {
     h.n = Node("z");
     return m.name.clone();
   };
@@ -374,8 +372,8 @@ fn kinds() {
 // -- Moves lent: a variable at its last use something else keeps alive
 
 class Tree {
-  l: shared Tree?;
-  r: shared Tree?;
+  l: shared view Tree?;
+  r: shared view Tree?;
 }
 
 fn grow(d: int) -> Tree {
@@ -387,26 +385,26 @@ fn grow(d: int) -> Tree {
 
 // Each child is lent to count: the matched value holds it until its match
 // ends.
-fn count(n: shared Tree) -> int {
+fn count(n: shared view Tree) -> int {
   c = 1;
   match n.l {
-    x: shared Tree { c = c + count(x); }
+    x: shared view Tree { c = c + count(x); }
     None { }
   }
   match n.r {
-    x: shared Tree { c = c + count(x); }
+    x: shared view Tree { c = c + count(x); }
     None { }
   }
   return c;
 }
 
 class Slot {
-  n: shared mutable Node?;
+  n: shared Node?;
 }
 
 // Lets go of the field its argument was matched from, then reads the
 // argument: the matched value keeps it alive until the match ends.
-fn dropAndRead(n: shared mutable Node, s: shared mutable Slot, w: view Watcher) {
+fn dropAndRead(n: shared Node, s: shared Slot, w: view Watcher) {
   s.n = None;
   report(w, "in dropAndRead, after the field let go");
   io::println("dropAndRead reads " + n.name);
@@ -415,16 +413,16 @@ fn dropAndRead(n: shared mutable Node, s: shared mutable Slot, w: view Watcher) 
 fn movesLent() {
   io::println("nodes: " + Str(count(grow(3))));
 
-  let m: shared mutable = Node("m");
+  let m: shared = Node("m");
   let wm = Watcher(m);
-  let s: shared mutable = Slot(m);
+  let s: shared = Slot(m);
   match s.n {
-    x: shared Node { dropAndRead(x, s, wm); }   // x's last use
+    x: shared view Node { dropAndRead(x, s, wm); }   // x's last use
     None { }
   }
   report(wm, "after the match");
 
-  let t: shared mutable = Node("t");
+  let t: shared = Node("t");
   let u = t;
   inner(u);                  // u's last use: t keeps the node
   io::println("t still " + t.name);

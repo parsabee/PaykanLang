@@ -87,7 +87,7 @@ public:
     NK_MemberAssignStmt,
     NK_MatchStmt,
     NK_SubscriptAssignStmt,
-    NK_LockStmt,  // `lock c as v: inout { }` (the concurrency prototype)
+    NK_LockStmt,  // `lock c as v: edit { }` (the concurrency prototype)
     NK_RaiseStmt, // `raise e;` (docs/language/20-errors.md)
     NK_DestructureStmt,
     NK_StmtEnd = NK_DestructureStmt,
@@ -127,7 +127,8 @@ public:
     NK_SliceType,
     NK_AtomicCellType, // `atomic int` (the concurrency prototype)
     NK_TaskType,      // the result of an async call (the concurrency prototype)
-    NK_QualifiedType, // `shared T`, `const T`, ... as written (the prototype)
+    NK_QualifiedType, // `shared view T`, `const T`, ... as written (the
+                      // prototype)
     NK_PoisonType,
     NK_NoneType, // a `None` not yet given its optional type (Sema-internal)
     NK_FunctionType,
@@ -208,42 +209,42 @@ public:
 
 /// How a reference is held and shared (the concurrency prototype): unique
 /// (one owner, which writes through it), `shared` (aliases on one thread,
-/// immutable; `shared mutable`, written through any), `atomic` (counted
+/// written through any; `shared view`, read-only), `atomic` (counted
 /// atomically, read by every thread, its ordinary fields immutable and its
 /// `atomic` fields cells) or `mutex` (a cell written in `lock` blocks,
-/// mutable always).  The bare type is the cheapest form; every word buys
+/// writable always).  The bare type is the cheapest form; every word buys
 /// one thing at one cost.  A qualifier belongs to a place (a variable,
 /// parameter, field or result): the type it qualifies stays the plain type.
 enum class QualForm : uint8_t { Unique, Shared, Atomic, Mutex };
 
 /// The form of a reference (docs/design/concurrency.md): the bare type is
 /// unique, the cheapest form, and written through its one owner; `shared`
-/// buys several owners (immutable through them; `shared mutable`, writes
-/// through any of them), `atomic` an object every thread holds, counted
+/// buys several owners (writes through any of them; `shared view`, reads
+/// only), `atomic` an object every thread holds, counted
 /// atomically, whose ordinary fields are read and whose `atomic` fields are
 /// cells, `mutex` an object written under a lock.  A value takes none:
-/// `let` decides its storage.  `atomic` takes no `mutable`: its cells are
-/// what it writes.
+/// `let` decides its storage.  `atomic` is read-only: its cells are what it
+/// writes.
 struct Qualifier {
   QualForm Form = QualForm::Unique;
   /// Writable through a reference of this form: a unique one always (its
-  /// owner is the only one that sees the write), a `shared` one only when
-  /// it is `shared mutable`, a `mutex` always, an `atomic` never.  So the
-  /// bit varies with what the program writes for `shared` alone; on a place
+  /// owner is the only one that sees the write), a `shared` one unless it
+  /// is `shared view`, a `mutex` always, an `atomic` never.  So the bit
+  /// varies with whether the program writes `view` after `shared`; on a place
   /// reached through another (a unique field under a `shared` receiver) it
   /// is what that root allows (qualifierOf).
   bool Mutable = true;
   /// Sema's mark on a declaration's qualifier that a template's type
-  /// argument gave (#368: a `T` with T = `shared Node`), not one written on
-  /// it: a borrow keeps it, and the clone of such a value is its copy (T's
+  /// argument gave (#368: a `T` with T = `shared view Node`), not one written
+  /// on it: a borrow keeps it, and the clone of such a value is its copy (T's
   /// own clone).  No part of the form: equality, codes and spellings ignore
   /// it, and the composite types drop it.
   bool FromArgument = false;
 
   /// The bare type: one owner.
   bool isUnique() const { return Form == QualForm::Unique; }
-  /// Read-only through this reference: a `shared` one that is not `shared
-  /// mutable`, an `atomic` one (which takes no `mutable`), or a place
+  /// Read-only through this reference: a `shared view` one, an `atomic`
+  /// one, or a place
   /// reached through such a root.  No ordinary field is written through a
   /// reference of this form, though an `atomic T`'s own `atomic` fields are
   /// cells, each written by an atomic operation of its own
@@ -254,14 +255,14 @@ struct Qualifier {
   }
   /// The form alone, without Sema's mark.
   Qualifier form() const { return {Form, Mutable}; }
-  /// The spelling: "", "shared", "shared mutable", "atomic" or "mutex".
+  /// The spelling: "", "shared", "shared view", "atomic" or "mutex".
   const char *spelling() const;
   /// A small number naming the form, for the keys that intern the types a
   /// qualified part belongs to (ASTContext).
   uint8_t code() const {
     return static_cast<uint8_t>(static_cast<uint8_t>(Form) << 1 | Mutable);
   }
-  /// `shared`, `shared mutable` or `atomic`: a reference that several owners
+  /// `shared`, `shared view` or `atomic`: a reference that several owners
   /// hold, so its copy is another owner (Copyable).
   bool isSharedForm() const {
     return Form == QualForm::Shared || Form == QualForm::Atomic;
@@ -293,11 +294,11 @@ class Expr : public ASTNode {
   // destination's; the lowering builds the destination's carrier from the
   // value.  nullptr = no such conversion.
   Type *ResultCoercion = nullptr;
-  // Set by Sema on a call of a function or method with an `inout` result
-  // (`-> inout T`): its value is the storage it names, not a temporary.
+  // Set by Sema on a call of a function or method with an `edit` result
+  // (`-> edit T`): its value is the storage it names, not a temporary.
   bool InoutResult = false;
   // Set by Sema on a place a call may change: an argument passed to an
-  // `inout` parameter, and the receiver of a struct's method that is not a
+  // `edit` parameter, and the receiver of a struct's method that is not a
   // `view fn` (its `self` is the receiver's storage).
   bool ChangedByCall = false;
   // Set by Sema on an argument passed to a `view` parameter: the callee
@@ -326,15 +327,15 @@ class Expr : public ASTNode {
   bool LeavesTemporary = false;
   // Set by Sema on a unique `Str` (or the `Obj` one is seen as) where it is
   // stored in a place a string may be changed through or several names hold
-  // (#363): a `mutable` slot, a field, an element or a payload, what an `inout`
+  // (#363): a writable slot, a field, an element or a payload, what an `edit`
   // binding names, a native function's parameter, a slot of any other form
-  // (`shared`, `shared mutable`, `atomic`, `mutex`), and a
+  // (`shared view`, `shared`, `atomic`, `mutex`), and a
   // temporary that is the receiver of `concat`.  Its value is not a literal's
   // shared static object there: the lowering makes a literal a new string, and
-  // any other value its own (PaykanString_owned).  A `mutable` parameter is not
-  // marked by its callers alone: the function makes it its own
+  // any other value its own (PaykanString_owned).  A by-value parameter is
+  // not marked by its callers alone: the function makes it its own
   // (ModuleLowering::declareParam), as a function value's type and an
-  // overridden method's signature do not say `mutable`.
+  // overridden method's signature do not say how the body uses it.
   bool Unshared = false;
   // Set by Sema on an expression whose value is an `atomic` cell that its use
   // reads as the number the cell holds: a cell a place names loads where it
@@ -506,11 +507,11 @@ public:
 // (docs/language/16-memory.md, "Weak references").
 // How a parameter or a local is held
 // (docs/language/03-functions.md, "Parameter modes"): by value (the
-// default), `view` (read-only) or `inout` (another name for the caller's
+// default), `view` (read-only) or `edit` (another name for the caller's
 // storage, or for a place).
 enum class ParamMode : uint8_t { Value, View, Inout };
 
-/// The keyword of @p m: "view" or "inout" ("" for Value).
+/// The keyword of @p m: "view" or "edit" ("" for Value).
 const char *paramModeName(ParamMode m);
 
 class VarDecl : public Decl {
@@ -520,8 +521,8 @@ private:
   Expr *InitExpr;
   bool Let = false;
   bool Weak = false;
-  Qualifier Qual; // `x: shared T = e;` (set by Sema; the prototype)
-  ParamMode Mode = ParamMode::Value; // `x: view = e;`, `x: inout = p;`
+  Qualifier Qual; // `x: shared view T = e;` (set by Sema; the prototype)
+  ParamMode Mode = ParamMode::Value; // `x: view = e;`, `x: edit = p;`
 
 public:
   VarDecl(SourceLocation loc, const std::string &internedName, Type *type,
@@ -554,7 +555,7 @@ public:
   bool isShared() const { return Qual.Form == QualForm::Shared; }
 
   /// A local borrow (docs/language/02-basics.md, "Local borrows"):
-  /// `view` or `inout`; Value for any other declaration.
+  /// `view` or `edit`; Value for any other declaration.
   ParamMode getMode() const { return Mode; }
   void setMode(ParamMode mode) { Mode = mode; }
 
@@ -565,8 +566,8 @@ public:
 struct Param {
   const std::string *Name; // points into ASTContext::StringPool (stable)
   Type *ParamType;
-  ParamMode Mode = ParamMode::Value; // `x: view int`, `x: inout int`
-  Qualifier Qual;                    // `x: shared T` (set by Sema)
+  ParamMode Mode = ParamMode::Value; // `x: view int`, `x: edit int`
+  Qualifier Qual;                    // `x: shared view T` (set by Sema)
   /// Where it is written, `x: int`: its function's location for one the
   /// compiler declares, or one read from an AST without it.
   SourceLocation Loc;
@@ -647,7 +648,7 @@ private:
   // (#369): no Body; the lowering emits it from the class's fields.
   bool DerivedClone = false;
   ParamMode ResultMode = ParamMode::Value; // `-> view T`
-  Qualifier ResultQual;                    // `-> shared T` (set by Sema)
+  Qualifier ResultQual;                    // `-> shared view T` (set by Sema)
 
 public:
   FuncDecl(SourceLocation loc, const std::string &internedName,
@@ -701,7 +702,7 @@ public:
   void setView(bool view) { View = view; }
 
   /// Declared `shared fn` (or `shared view fn`): a method whose `self` is
-  /// `shared mutable T` (`shared T`), a Copyable reference it may return, pass
+  /// `shared T` (`shared view T`), a Copyable reference it may return, pass
   /// or store; called only on a receiver held that way
   /// (docs/language/05-classes.md, "Methods that hand on self").
   bool isShared() const { return Shared; }
@@ -721,11 +722,11 @@ public:
   bool isModulePrivateInit() const { return ModulePrivateInit; }
   void setModulePrivateInit(bool v) { ModulePrivateInit = v; }
 
-  /// `-> view T` (or `-> inout T`): the result is a borrow of what the
+  /// `-> view T` (or `-> edit T`): the result is a borrow of what the
   /// function was given as one; Value for a copy.
   ParamMode getResultMode() const { return ResultMode; }
   void setResultMode(ParamMode mode) { ResultMode = mode; }
-  /// `-> shared T`: the result's qualifier (the concurrency prototype).
+  /// `-> shared view T`: the result's qualifier (the concurrency prototype).
   const Qualifier &getResultQual() const { return ResultQual; }
   void setResultQual(Qualifier q) { ResultQual = q; }
 
@@ -1046,7 +1047,7 @@ public:
 //   TypeName { body }             -- type arm, no variable binding
 //   binding: TypeName { body }    -- type arm, with variable binding
 //   binding: view TypeName { }    -- type arm whose binding borrows the
-//                                    subject (`view` or `inout`)
+//                                    subject (`view` or `edit`)
 //   literal { body }              -- value arm (e.g. "Hi" { ... }, 42 { ... })
 //   _ { body }                    -- wildcard (catch-all)
 //   ! e: TypeName { body }        -- error arm: a type arm marked `!`, which
@@ -1100,20 +1101,20 @@ public:
   void setBindType(Type *t) { BindType = t; }
   Expr *getLiteralPattern() const { return LiteralPattern; }
   CompoundStmt *getBody() const { return Body; }
-  /// `n: view T` or `n: inout T`: how the binding holds the subject
+  /// `n: view T` or `n: edit T`: how the binding holds the subject
   /// (docs/language/08-match.md, "Borrowing the subject").
   ParamMode getMode() const { return Mode; }
   void setMode(ParamMode mode) { Mode = mode; }
   /// Set by Sema for a binding that borrows the subject: how many of the
   /// body's statements, from its first, it is used in (its last use is in
-  /// the last of them; 0 when the body never uses it).  An `inout` one is
+  /// the last of them; 0 when the body never uses it).  An `edit` one is
   /// written back to the subject there.
   size_t bindingUses() const { return BindingUses; }
   void setBindingUses(size_t uses) { BindingUses = uses; }
   /// Set by Sema for a binding that is a `view` of a subject that is a
   /// borrow itself, `self` or a `view` parameter, local or binding (#368):
   /// it names what the subject does without counting it, and is never
-  /// assigned, moved, stored or passed to an `inout` parameter.
+  /// assigned, moved, stored or passed to an `edit` parameter.
   bool bindsUncounted() const { return Uncounted; }
   void setBindsUncounted(bool v) { Uncounted = v; }
   /// `! e: E { }`: a type arm written with the error mark, which takes an
@@ -1288,8 +1289,8 @@ private:
   UnaryOpcode Op;
   Expr *Operand;
   // Set by Sema on `move x.f` in a template's code whose field holds a type
-  // argument's Copyable form (#368: `f: T` with T = `shared Node`): the move
-  // is the copy, and leaves the field as it is.
+  // argument's Copyable form (#368: `f: T` with T = `shared view Node`): the
+  // move is the copy, and leaves the field as it is.
   bool MoveIsCopy = false;
   // Set by Sema on `await t` of a future variable that keeps its value: a
   // statement's, or one whose value is Copyable.  The await stores the value
@@ -1738,7 +1739,7 @@ private:
   Type *ReturnType;
   std::vector<Type *> ParamTypes;
   uint16_t MethodFlags;
-  ParamModes Modes;               // `n: inout int`
+  ParamModes Modes;               // `n: edit int`
   bool ModulePrivateInit = false; // the type's `___init__` (Names.h)
   // An instance's method whose result is a result its template wrote as a
   // type parameter (`-> T` with `T = int ! E`), not with `!`: rule 2 does
@@ -2360,7 +2361,7 @@ public:
   }
 };
 
-// `[T]` as written (e.g. `view [int]`): the type of a `view` or `inout`
+// `[T]` as written (e.g. `view [int]`): the type of a `view` or `edit`
 // parameter that is a slice, which Sema resolves to the canonical SliceType.
 class ArrayType : public Type {
   Type *ElementType;
@@ -2382,7 +2383,7 @@ public:
 class FixedArrayType : public Type {
   Type *ElementType;
   int64_t Length;
-  /// The elements' qualifier (#368): `[shared Node; 4]` is four `shared`
+  /// The elements' qualifier (#368): `[shared view Node; 4]` is four `shared`
   /// references.  Unique unless the canonical type says otherwise.
   Qualifier ElemQual;
 
@@ -2518,15 +2519,15 @@ public:
   static bool classof(const ASTNode *N) { return N->getKind() == NK_TaskType; }
 };
 
-/// A qualified type as written (the concurrency prototype): `mutable T`,
-/// `shared T`, `shared mutable T`, `atomic T`, `mutex T`, or, in a
-/// declaration, the qualifier alone (`x: shared = e;`, Inner null).  Sema
+/// A qualified type as written (the concurrency prototype): `shared view T`,
+/// `shared T`, `atomic T`, `mutex T`, or, in a
+/// declaration, the qualifier alone (`x: shared view = e;`, Inner null).  Sema
 /// resolves it to the inner type and records the qualifier on the place, or
 /// on the part of a type it is (#368: a tuple's element, an array's
 /// elements, a function type's parameter or result).
 ///
 /// The canonical one (ASTContext::getQualifiedType, no location) is a
-/// template's type argument only (`List<shared Node>`'s argument, a Subst
+/// template's type argument only (`List<shared view Node>`'s argument, a Subst
 /// value, what the cloner substitutes for `T`): a resolved type never is
 /// one, so the lowering never sees it.
 class QualifiedType : public Type {
@@ -3211,7 +3212,7 @@ public:
   static bool classof(const ASTNode *N) { return N->getKind() == NK_NoneType; }
 };
 
-// The type of a `view [T]` or `inout [T]` parameter: a slice, the address of
+// The type of a `view [T]` or `edit [T]` parameter: a slice, the address of
 // a fixed-size array's elements and their number (docs/language/09-arrays.md,
 // "Slices").  It is spelled `[T]` with the parameter's mode; Sema gives it to
 // the parameter, so a slice is indexed, measured with `len()` and passed to
@@ -3329,7 +3330,7 @@ public:
 // already in scope — the same implicit-declaration rule as AssignStmt), a
 // name with an explicit type annotation (always a fresh declaration, like
 // VarDecl), or `_` to skip the element.  At least two targets are required.
-/// `lock <cell> as <name>: inout|view { body }` (docs/design/concurrency.md,
+/// `lock <cell> as <name>: edit|view { body }` (docs/design/concurrency.md,
 /// "`mutex` and `lock` blocks", the prototype): the cell, a `mutex` place, is
 /// locked for the block, whose binding names its contents, a local borrow
 /// (`view`: read-only).  The block holds the lock to its end: it cannot be
@@ -3356,8 +3357,8 @@ public:
     const std::string *Name; // interned; empty string == `_` (skip)
     Type *DeclType;          // explicit annotation, or nullptr
     SourceLocation Loc;
-    /// `w: weak Node?` (or `w: weak`): a new weak variable, whose DeclType
-    /// is the `shared` (`shared mutable`) form of its type, as a weak
+    /// `w: weak view Node?` (or `w: weak view`): a new weak variable, whose
+    /// DeclType is the `shared` (`shared`) form of its type, as a weak
     /// VarDecl's is.
     bool Weak = false;
 
@@ -3498,7 +3499,7 @@ inline Type *stripOptional(Type *ty) {
 /// and optionals of them, when it is a reference (`Node` of `Node ! E`,
 /// `Node?` of `(Node? ! A)? ! B`); null for any other type.  Its place's
 /// qualifier is that reference's form (the place keeps the `shared` of
-/// `shared Node ! E`): it converts as the reference does, and a cell or a
+/// `shared view Node ! E`): it converts as the reference does, and a cell or a
 /// frozen object is made of it, in the success.
 inline Type *resultReference(Type *ty) {
   Type *t = ty;

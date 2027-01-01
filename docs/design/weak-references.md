@@ -5,7 +5,7 @@ The design behind the `weak` declarations of `docs/language/16-memory.md`
 reference is, where one may be declared, how it is read and written, and how
 the runtime keeps an object's counts in the object itself.  The decisions fit
 the language as it is (objects behind reference counts, destruction
-deterministic and iterative, `view` / `inout` borrows checked at compile
+deterministic and iterative, `view` / `edit` borrows checked at compile
 time).  The PIR format, the runtime ABI and the `.pkm` format change shape;
 like every format they are versioned by the release (`docs/design/pkm.md`
 §11), and a development build of `paykan` uses only the cache entries it
@@ -16,13 +16,13 @@ implementation takes.
 
 | Topic | Decision |
 |-------|----------|
-| Syntax | `weak` is a qualifier: `y: weak Point? = x;` declares a local, `parent: weak Node?;` a class field, `prev: weak mutable Node?;` one that changes its object; `u: weak = x;` infers `Point?` from `x: shared Point` or `x: shared Point?`; `e: weak Point?;` starts as None.  The spelling before #369's qualifier, `weak y: Point? = x;`, is a syntax error naming the new one |
-| Form | a weak reference is a `shared` reference that owns nothing (the owner's decision, 2026-11-07): `weak T` names a `shared` object, `weak mutable T` a `shared mutable` one, and its type is that form, marked weak.  A unique object has one reference, its owner's, so it is never weakly referenced: a back link to an object needs the object shared (`shared fn`'s `self`, a `shared mutable` node) |
+| Syntax | `weak` is a qualifier: `y: weak Point? = x;` declares a local, `parent: weak Node?;` a class field, `up: weak view Node?;` one that only reads its object; `u: weak = x;` infers `Point?` from `x: shared Point` or `x: shared Point?`; `e: weak Point?;` starts as None.  The spelling before #369's qualifier, `weak y: Point? = x;`, is a syntax error naming the new one |
+| Form | a weak reference is a `shared` reference that owns nothing (the owner's decision, 2026-11-07): `weak T` names a `shared` object, `weak view T` a `shared view` one, and its type is that form, marked weak.  A unique object has one reference, its owner's, so it is never weakly referenced: a back link to an object needs the object shared (`shared fn`'s `self`, a `shared` node) |
 | Type | `T?` of a class `T` (a user class, `Str`, `Obj`), always optional: a weak reference reads as None once its object is destroyed.  Not a plain class, a value, a struct, an enum or a function type |
-| Reading | a `weak` variable or field reads as a `shared T?` (`weak mutable`: a `shared mutable T?`): a strong reference to the object while it is alive (one the expression owns for its own duration), None otherwise; it goes everywhere such a `T?` goes (`match`, `== None`, an argument, a result, a strong variable or field of that form) |
-| Writing | assigning a `shared T` or `shared T?` (`weak mutable`: `shared mutable`) to a `weak` variable or field stores a weak reference to its object (none for None) and drops the one it held; the object's strong count is untouched.  Any other form is an error (`cannot store 'a' (a 'mutable Node') in field 'tail', a 'weak mutable Node?': a 'weak mutable' reference names a 'shared mutable' object`), and so is passing one to a generated `__init__`'s parameter of a weak field |
+| Reading | a `weak` variable or field reads as a `shared T?` (`weak view`: a `shared view T?`): a strong reference to the object while it is alive (one the expression owns for its own duration), None otherwise; it goes everywhere such a `T?` goes (`match`, `== None`, an argument, a result, a strong variable or field of that form) |
+| Writing | assigning a `shared T` or `shared T?` (`weak view`: `shared view`) to a `weak` variable or field stores a weak reference to its object (none for None) and drops the one it held; the object's strong count is untouched.  Any other form is an error (`cannot store 'a' (a 'Node') in field 'tail', a 'weak Node?': a 'weak' reference names a 'shared' object`), and so is passing one to a generated `__init__`'s parameter of a weak field |
 | Lifetime | a weak reference never keeps its object alive; the object is destroyed with its last strong reference, and from then on every weak reference to it reads as None |
-| Places | a weak reference is not a place a strong reference could be written to: no `inout` parameter, local or `match` arm names a `weak` variable or field (`view` is fine: it reads a copy) |
+| Places | a weak reference is not a place a strong reference could be written to: no `edit` parameter, local or `match` arm names a `weak` variable or field (`view` is fine: it reads a copy) |
 | Lambdas | a lambda captures a `weak` variable weakly: the closure holds a weak reference, and a call reads it as the variable reads (held strongly for the call's duration) |
 | Not yet | `weak` on a struct field, a tuple or array element, a parameter or a result; `unowned` (an unchecked weak reference); a weak reference to a function value |
 | Layout | every object is one allocation: `{ vtable, strong count, weak count, fields… }`.  A strong reference and a weak reference are the object's pointer; "boxing" a raw pointer is a strong retain, and unboxing is the identity |
@@ -32,14 +32,14 @@ implementation takes.
 
 ```
 statement   ::= ... | weakDecl
-weakDecl    ::= IDENT ":" "weak" "mutable"? typeAnnotation? ( "=" expression )? ";"
+weakDecl    ::= IDENT ":" "weak" "view"? typeAnnotation? ( "=" expression )? ";"
 classMember ::= fieldDecl ";" | funcDecl
-fieldDecl   ::= varDecl | IDENT ":" "weak" "mutable"? typeAnnotation
+fieldDecl   ::= varDecl | IDENT ":" "weak" "view"? typeAnnotation
 ```
 
-`weak` is a keyword, and a qualifier after the colon: only `mutable` follows it
-(`'weak' takes 'mutable' or nothing`).  A local needs a type or an initializer
-(both are allowed); it cannot be a borrow (`y: weak view Point? = x` is an
+`weak` is a keyword, and a qualifier after the colon: only `view` follows it
+(`'weak' takes 'view' or nothing`).  A local needs a type or an initializer
+(both are allowed); it cannot be a borrow (`y: weak edit Point? = x` is an
 error) and `let` and `weak` are not combined (`a 'weak' local cannot be
 'let'`: a weak variable is assigned as its object changes).  A struct body rejects `weak` (`a struct
 field cannot be 'weak'`): a struct is a value, copied with its fields, and
@@ -67,7 +67,7 @@ Everything else about the variable is an optional's: assignment checks
 `T`/`T?` against `T?`, `match` takes a `T` arm and a `None` arm, `==`
 compares two optionals.  A weak local has the variable kind `Weak`, which
 `inoutPlaceError` rejects (`'w' is a 'weak' reference and cannot be passed to
-'inout' parameter 'p'`), and `ClassType` records its weak fields
+'edit' parameter 'p'`), and `ClassType` records its weak fields
 (`isWeakField`, walking the ancestors) for the same check on `obj.field`
 (`field 'peek' of class 'Holder' is a 'weak' reference and cannot be ...`),
 for the lowering and for the module interface.
@@ -175,7 +175,7 @@ weak.release %w        ; weak -> void   Paykan_weak_release (null-safe)
 
 `weak` is the type of a `weak` local and of a `weak` field (a field type,
 like `box`); it is never addressed (`local.addr` and `field.addr` reject
-it, matching Sema's `inout` rule), cast or compared.  The verifier checks
+it, matching Sema's `edit` rule), cast or compared.  The verifier checks
 the operand and result types.
 
 The lowering's rules (docs/pir.md §7):
@@ -216,12 +216,12 @@ had no flags byte and is rejected or misread, which the cache check and
 |-----------|---------|
 | `w: weak Point = p;` | `'weak' variable 'w' must be optional: a weak reference reads as None once its object is destroyed; write 'Point?'` |
 | `n: weak int? = 1;` | `'weak' variable 'n' has type 'int?'; a weak reference is an optional class type ('Node?'): only an object is referred to weakly` |
-| `f(w)` with `p: inout Point?` | `'w' is a 'weak' reference and cannot be passed to 'inout' parameter 'p'` |
-| `f(h.peek)` with a weak field | `field 'peek' of class 'Holder' is a 'weak' reference and cannot be passed to 'inout' parameter 'p'` |
-| `v: inout Point? = w;` | `'w' is a 'weak' reference and cannot be named by 'inout' local 'v'` |
-| `match w { n: inout Point {} ... }` | `'w' is a 'weak' reference and cannot be bound by 'inout' arm 'n'` |
+| `f(w)` with `p: edit Point?` | `'w' is a 'weak' reference and cannot be passed to 'edit' parameter 'p'` |
+| `f(h.peek)` with a weak field | `field 'peek' of class 'Holder' is a 'weak' reference and cannot be passed to 'edit' parameter 'p'` |
+| `v: edit Point? = w;` | `'w' is a 'weak' reference and cannot be named by 'edit' local 'v'` |
+| `match w { n: edit Point {} ... }` | `'w' is a 'weak' reference and cannot be bound by 'edit' arm 'n'` |
 | `weak n;` | `a 'weak' declaration needs a type or an initial value: 'n: weak Point? = x;'` |
-| `n: weak view Point? = x;` | `a 'weak' local is not a borrow: it holds a weak reference of its own, so it cannot be 'view'` |
+| `n: weak edit Point? = x;` | `unexpected 'edit'; expected a type ('edit' only marks the type of a parameter or a local: ...)` |
 | `struct S { p: weak P?; }` | `a struct field cannot be 'weak': a weak reference is a field of a class or a local (a struct is a value, copied with its fields)` |
 
 ## Costs

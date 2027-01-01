@@ -5,7 +5,7 @@ class Job {
 }
 class Holder {
   job: Job;
-  other: shared Job;
+  other: shared view Job;
 }
 
 fn keep(j: Job) -> int {

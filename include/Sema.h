@@ -51,7 +51,7 @@ using ast::typeName;
 /// Result object returned by Sema::run(). Carries the populated ASTContext
 /// and (for imported modules) the owning ParserDriver plus pre-computed child
 /// SemaContexts so the lowering can consume them without re-running Sema.
-/// For each statement of a block, the `view` and `inout` locals of the
+/// For each statement of a block, the `view` and `edit` locals of the
 /// block whose borrow ends with it and that a later statement of the block
 /// could run past: the lowering lets go of their holds there, as the borrow is
 /// over (SemaBorrows.cpp, "live ... to the last statement of its block that
@@ -175,7 +175,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
 
   /// What restricts a variable beyond its type: nothing, `let` (it cannot be
   /// reassigned), or a parameter mode: `view` (it cannot be changed) or
-  /// `inout` (it is the caller's storage).
+  /// `edit` (it is the caller's storage).
   /// View is a `view` parameter, ViewLocal a `view` local, ViewBinding a
   /// `match` arm's name for (part of) a `view`.
   enum class VarKind : uint8_t {
@@ -193,7 +193,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// lambda inside it, as Weak is.
     CapturedWeak,
     /// A `weak` local (docs/language/16-memory.md): it holds a weak
-    /// reference, so no `inout` may name it.
+    /// reference, so no `edit` may name it.
     Weak,
     /// A `weak` local first read from a `view` (a cursor over `self`'s nodes
     /// in a `view fn`): as Weak, and each read of it is a `view` as well, so
@@ -418,7 +418,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// always its last use).
   /// @p stored: the slot is storage the string stays in, which a change in
   /// place is made through: a variable, a field, an element, a payload,
-  /// what an `inout` binding names, or a native function's parameter (#363,
+  /// what an `edit` binding names, or a native function's parameter (#363,
   /// Expr::isUnshared).  A reference on its way elsewhere is no such place:
   /// a by-value parameter is the callee's to make its own (the lowering's
   /// declareParam, since not every caller sees the parameter's qualifier),
@@ -479,7 +479,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   std::string constPlace(const ast::Expr *e);
   /// Whether the objects a value at @p e holds may be written: the value's
   /// variable is not `let` (nor a borrow, a loop's copy or a capture), or
-  /// the object it is part of is `mutable`.
+  /// the object it is part of is writable.
   bool valueRootWritable(const ast::Expr *e);
   /// Whether a value of @p ty read from a place is copied (the design's
   /// Copyable): a number, bool, char, an enum of Copyable payloads, a
@@ -488,7 +488,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// When not, @p why (if given) names the move-only part.
   bool isCopyable(ast::Type *ty, std::string *why = nullptr);
   /// isCopyable of a part held with qualifier @p q: a `shared` reference
-  /// or a handle copies, a unique one (`mutable` or not) does not.
+  /// or a handle copies, a unique one does not.
   bool isCopyablePart(ast::Type *ty, ast::Qualifier q,
                       std::string *why = nullptr);
   /// Whether a value of @p ty has a `clone()` (the built-in `Cloneable`,
@@ -552,17 +552,17 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// diagnostic that has named it.
   std::string notSendableReason(ast::Type *ty);
   /// The borrowing parameters' arguments: a `view` takes every form of the
-  /// object and an `inout` a unique or `shared` one, neither counting it,
+  /// object and an `edit` a unique or `shared` one, neither counting it,
   /// and no borrow reaches a `mutex` cell.
   /// A store of @p src into @p what, a weak reference of type @p slotTy in
   /// form @p want: a `weak` one (`shared`) names a `shared` object and a
-  /// `weak mutable` one (`shared mutable`) a `shared mutable` object, so @p src
+  /// `weak` one (`shared`) a `shared` object, so @p src
   /// is held in that form (or it is None).
   bool checkWeakStore(const ast::Expr *src, ast::Qualifier want,
                       ast::Type *slotTy, const std::string &what,
                       ast::SourceLocation loc);
   /// Whether @p e is a value nothing else holds: a literal, a call's
-  /// result by value (not a borrowed or an `inout` one), `move x`, or a
+  /// result by value (not a borrowed or an `edit` one), `move x`, or a
   /// conditional of those (#368).
   bool isFreshValue(const ast::Expr *e);
   /// The value a `return` is checking, which leaves its local or by-value
@@ -578,14 +578,14 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
                              const std::vector<ast::Qualifier> &quals,
                              const std::vector<ast::Expr *> &args,
                              const std::string &callee);
-  /// A qualifier written on a borrow (a `view` or `inout` parameter,
+  /// A qualifier written on a borrow (a `view` or `edit` parameter,
   /// result or local) is an error: a borrow takes the object whatever its
-  /// qualifier, a `view` is read-only already, and an `inout` of an immutable
+  /// qualifier, a `view` is read-only already, and an `edit` of an immutable
   /// object could not change it (owner, 2026-11-02).  @p q is the borrow's
   /// resolved qualifier (none for an `atomic` number, a cell) and @p written
   /// its annotation: one only a template's type argument gave (`view T` with
-  /// T = `shared Node`) is the borrowed object's form, and stands (#368); one
-  /// written is an error whatever the argument is (#433).
+  /// T = `shared view Node`) is the borrowed object's form, and stands (#368);
+  /// one written is an error whatever the argument is (#433).
   bool checkBorrowQualifier(ast::Qualifier q, const ast::Type *written,
                             ast::ParamMode mode, const std::string &what,
                             ast::SourceLocation loc);
@@ -599,7 +599,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   static std::string qualifiedName(ast::Qualifier q, ast::Type *ty);
   /// The spelling of @p ty in form @p q, the qualifier on the innermost
   /// success of a result (through results and optionals), a result's form
-  /// being its success's: "(mutable K ! N) ! B2"; qualifiedName's otherwise.
+  /// being its success's: "(shared K ! N) ! B2"; qualifiedName's otherwise.
   static std::string formName(ast::Qualifier q, ast::Type *ty);
   /// The source text of a place, for diagnostics: `x`, `x.f`, `xs[i]`.
   /// A message shows it (error()): a callee in it keeps its hidden
@@ -715,7 +715,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// Whether @p e is a part read out of a temporary of its own: a field, an
   /// element or a tuple member of a value no place holds, or of a unique
   /// object that is one.  Such a part leaves the temporary (#378).  A part
-  /// of what a call lent (a `view` or `inout` result) stays where it is.
+  /// of what a call lent (a `view` or `edit` result) stays where it is.
   bool partLeavesTemporary(const ast::Expr *e);
   /// Marks the parts of @p subject, a `match` subject or a branch of a
   /// conditional that is one, that leave a temporary and run a `__deinit__`
@@ -723,7 +723,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// looks at such a value in a temporary it does not leave: the temporary
   /// ends with the branch, before the arms run.
   bool noteLeavesTemporary(ast::Expr *subject, bool branch = false);
-  /// Why @p e cannot be lent `inout` whole (#378): it is the `self` of a
+  /// Why @p e cannot be lent `edit` whole (#378): it is the `self` of a
   /// method of a struct with a `__deinit__`, which stays the value it is
   /// (a callee or a borrow could put another there: in `__deinit__`, or in
   /// a method it calls, the value being destroyed would be handed on and
@@ -827,7 +827,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// is the one applied to @p place itself.
   ParallelContext::ElementPath elementPath(const ast::Expr *place,
                                            const ast::Expr *last = nullptr);
-  /// A `parallel for` body changes (@p how: "written", "passed 'inout'", ...)
+  /// A `parallel for` body changes (@p how: "written", "passed 'edit'", ...)
   /// what @p place names, with @p last subscripting it if given.  Storage of
   /// the enclosing function changes only in an array, through a subscript
   /// that is the variable of each loop it is outside of (#368).
@@ -947,7 +947,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// replaced until its arm ends.  Empty for none.
   std::string lookedAtBy(const std::string &path) const;
   /// Reports @p place, or its field @p field, being @p how ("written",
-  /// "passed 'inout'") while a `match` binding looks at such a value there
+  /// "passed 'edit'") while a `match` binding looks at such a value there
   /// (lookedAtBy).
   bool checkNotLookedAt(const ast::Expr *place, const std::string &how,
                         ast::SourceLocation loc,
@@ -1175,7 +1175,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   ClassContext *CurrentClassCtx = nullptr;
 
   /// Set while a weak declaration's type resolves: its `shared` form is the
-  /// parser's (`weak T`), so a type that is not a class is the weak type
+  /// parser's (`weak view T`), so a type that is not a class is the weak type
   /// check's to report (checkWeakType), not the qualifier's.
   bool ResolvingWeakDecl = false;
 
@@ -1229,7 +1229,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     ast::ParamModes Modes;
     /// A `native fn`, this module's or (as its interface says) an imported
     /// one: its body is C, which keeps nothing it is lent and changes only
-    /// what its `inout` arguments name (docs/language/03-functions.md,
+    /// what its `edit` arguments name (docs/language/03-functions.md,
     /// "Native Functions").
     bool Native = false;
     /// An `async fn` (the concurrency prototype): ReturnType is the task
@@ -1406,7 +1406,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// isAssignable allows aside.
   static bool sameElementForms(const ast::Type *dst, const ast::Type *src);
   /// Whether @p a and @p b are the same type but for their parts' forms
-  /// (#368): `(int, shared Node)` and `(int, Node)`, for a comparison.
+  /// (#368): `(int, shared view Node)` and `(int, Node)`, for a comparison.
   static bool sameShapeOfParts(const ast::Type *a, const ast::Type *b);
   /// Whether @p srcTy, which is not assignable to @p dst, might be had each
   /// class on its class's superclass chain kept its superclass (one lost
@@ -1565,10 +1565,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
                          const TypeContext &context);
   /// The kinds of part of a type a qualifier may be written on (#368).
   enum class PartKind {
-    TypeArgument, // `List<shared Node>`
-    TupleElement, // `(int, shared Node)`, `(mutex Node, int)`
-    ArrayElement, // `[shared Node; 4]`, `[shared Node]`
-    FunctionPart, // `(shared Node) -> shared mutable Node`
+    TypeArgument, // `List<shared view Node>`
+    TupleElement, // `(int, shared view Node)`, `(mutex Node, int)`
+    ArrayElement, // `[shared view Node; 4]`, `[shared view Node]`
+    FunctionPart, // `(shared view Node) -> shared Node`
     // No part: a whole place's type, a trait requirement's parameter or
     // result, as checkBoundArgument looks at it (checkRequirement).  Its
     // qualifier is its declaration's, which checkQualifierApplies judges.
@@ -1701,10 +1701,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   // -- Arrays (docs/language/09-arrays.md)
   //
   // A fixed-size array `[T; n]` is a value, of scalars, enums, references,
-  // values or other such arrays; a slice `[T]` is a `view` or `inout`
+  // values or other such arrays; a slice `[T]` is a `view` or `edit`
   // parameter's type only.
 
-  /// Set around the resolveType of a `view` or `inout` parameter's type:
+  /// Set around the resolveType of a `view` or `edit` parameter's type:
   /// only there is `[T]` (a slice) a type.
   bool SliceAllowed = false;
   /// Set around the resolveType of a local's annotation, a parameter's type
@@ -1927,13 +1927,13 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
 
   /// Declares a match arm's binding, of type @p bindTy, in the arm's scope:
   /// checkBinderName, and its kind: `n: view T` is a `view` local, `n:
-  /// inout T` the storage of @p subject, which must be a place.  The
+  /// edit T` the storage of @p subject, which must be a place.  The
   /// binding holds the subject's form (#368), which a qualifier @p written
   /// on the arm must be.  A rejected binding is bound poisoned.
   bool bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
                    ast::Type *bindTy, ast::Qualifier written = {});
   /// Whether a qualifier @p written on a type arm of type @p bindTy is the
-  /// form of @p subject (#368), `mutable` included, else an error at @p loc
+  /// form of @p subject (#368), `view` included, else an error at @p loc
   /// that @p who ("'n' binds", "the arm matches") part of the subject.
   bool checkArmForm(const ast::Expr *subject, ast::Type *bindTy,
                     ast::Qualifier written, const std::string &who,
@@ -2326,7 +2326,7 @@ public:
       std::string Name;
       std::string ReturnTypeName;
       std::vector<std::string> ParamTypeNames;
-      ast::ParamModes Modes; // `n: inout int`
+      ast::ParamModes Modes; // `n: edit int`
       /// A `native fn` (FunctionSig::Native).
       bool Native = false;
       /// FunctionSig::ParSafe.
@@ -2369,7 +2369,7 @@ public:
         std::string ReturnTypeName;
         std::vector<std::string> ParamTypeNames;
         uint16_t Flags = 0;    // ast::MethodDecl::Flags
-        ast::ParamModes Modes; // `n: inout int`
+        ast::ParamModes Modes; // `n: edit int`
         bool operator==(const MethodInfo &) const = default;
       };
       std::vector<FieldInfo> Fields;
@@ -2681,19 +2681,19 @@ private:
   /// Process a single import declaration.
   bool processImport(ast::ImportDecl *node);
 
-  // -- `view` and `inout` parameters (SemaParamModes.cpp)
+  // -- `view` and `edit` parameters (SemaParamModes.cpp)
 
   /// Declare @p fn's parameters in the current scope, of @p types and in
-  /// their forms, with the kinds of its `view` / `inout` ones, and how it
+  /// their forms, with the kinds of its `view` / `edit` ones, and how it
   /// returns its result (CurrentResult).
   void declareParams(const ast::FuncDecl *fn,
                      const std::vector<ast::Type *> &types);
   /// False (after reporting @p what at @p loc) when a parameter of mode
-  /// @p mode and type @p ty is an `inout` cell, which is never lent by
+  /// @p mode and type @p ty is an `edit` cell, which is never lent by
   /// address: a function's, a lambda's or a function type's.
   bool checkNoInoutCell(ast::ParamMode mode, ast::Type *ty,
                         const std::string &what, ast::SourceLocation loc);
-  /// The rules of the local borrow @p node (`x: view = e;`, `x: inout =
+  /// The rules of the local borrow @p node (`x: view = e;`, `x: edit =
   /// k;`), just declared in the current scope: records its kind.
   bool checkLocalBorrow(const ast::VarDecl *node);
   /// Whether @p ty may be the type of a `weak` declaration: `T?` of a
@@ -2701,10 +2701,10 @@ private:
   /// otherwise.
   bool checkWeakType(ast::Type *ty, ast::SourceLocation loc,
                      const std::string &what);
-  /// Why the place @p place cannot be @p use ("passed to 'inout' parameter
-  /// 'n'", "named by 'inout' local 'x'"): an array element (not yet), a
+  /// Why the place @p place cannot be @p use ("passed to 'edit' parameter
+  /// 'n'", "named by 'edit' local 'x'"): an array element (not yet), a
   /// string's character, `self`, a `let` local or a `view`; "" when it can.
-  /// Why @p place cannot be named by an `inout` (and so @p use), or "".
+  /// Why @p place cannot be named by an `edit` (and so @p use), or "".
   /// @p letRootOk passes over a `let` root, for the one caller that binds a
   /// `let` subject as a `let` of its own: nothing is reassigned through a
   /// name that is read-only itself.
@@ -2734,7 +2734,7 @@ private:
                        ast::SourceLocation loc, std::string_view written = {});
   /// A call of @p method, a `shared fn`, on the receiver of @p call: the
   /// method hands its `self` on, so the receiver is held in that shared
-  /// form (`shared mutable T`, `shared T` for a `shared view fn`), or is a
+  /// form (`shared T`, `shared view T` for a `shared view fn`), or is a
   /// temporary nothing else holds.  True for any other method.
   bool checkSharedReceiver(const ast::MethodCallExpr *call,
                            const ast::MethodDecl *method,
@@ -2773,7 +2773,7 @@ private:
   /// While a `match` arm binds a name: whether the subject is a `view`, so
   /// that the name is one too.
   bool MatchSubjectIsView = false;
-  /// While an `inout` arm of a result binds one of its errors: a set member
+  /// While an `edit` arm of a result binds one of its errors: a set member
   /// takes no qualifier, so the success's form does not decide whether the
   /// arm may change it (constPlace).
   bool InoutArmBindsError = false;
@@ -2791,7 +2791,7 @@ private:
   // -- Borrowed results (SemaResults.cpp)
 
   /// A call whose result is a borrow (`-> view T`) of what it was given:
-  /// its receiver and the arguments to its `view` / `inout` parameters.
+  /// its receiver and the arguments to its `view` / `edit` parameters.
   struct BorrowResult {
     std::string Callee;
     ast::ParamMode Mode = ast::ParamMode::View;
@@ -2807,7 +2807,7 @@ private:
   };
   std::unordered_map<const ast::Expr *, BorrowResult> BorrowResults;
   /// The result-mode rules of the declaration of @p fn (a method when
-  /// @p method): `main` returns a copy, and a `view fn` no `inout`.
+  /// @p method): `main` returns a copy, and a `view fn` no `edit`.
   bool checkResultDecl(const ast::FuncDecl *fn, bool method);
   /// Record that @p call, of @p callee with @p modes, parameter types
   /// @p paramTys and result type @p resultTy, returns a borrow of
@@ -2823,18 +2823,18 @@ private:
   /// holding one.  Not through a reference, which leads to another object.
   static bool holdsPlace(ast::Type *ty, ast::Type *place);
   /// Whether an object a reference held in storage of type @p ty refers to
-  /// can hold a place of type @p place, which an `inout` result of that
+  /// can hold a place of type @p place, which an `edit` result of that
   /// type can then point to: @p ty is a class (not `Str` or `Obj`, whose
   /// storage no place reaches), or a struct, a tuple or a fixed-size array
   /// holding one in its own bytes, and a field of that class holds such a
-  /// place, or the `inout` result of one of its methods does (an override,
+  /// place, or the `edit` result of one of its methods does (an override,
   /// in a subclass, can return a field of its own).  Not a slice: its
   /// caller keeps no object in the array alive.  No place reaches into an
   /// optional, an enum or a function value.
   static bool reachesPlace(ast::Type *ty, ast::Type *place);
   /// The borrowed result the place @p e is part of, or null.
   const BorrowResult *borrowResultOf(const ast::Expr *e) const;
-  /// Whether a `match` on @p e reads storage: a place, a call's `inout` or
+  /// Whether a `match` on @p e reads storage: a place, a call's `edit` or
   /// `view` result, or a conditional with a branch that is one (#368).
   bool readsStorage(const ast::Expr *e) const;
   /// Whether @p e is on an owned path (docs/design/concurrency.md, "Owned
@@ -2848,7 +2848,7 @@ private:
   void noteMovedFrom(ast::Expr *e);
   /// In the body of `mem::replace` or `mem::take`.
   bool inMemoryModuleTake() const;
-  /// The call @p e has a borrowed and an owned `inout` place of one
+  /// The call @p e has a borrowed and an owned `edit` place of one
   /// move-only type: what it exchanges is checked in the owned one.  A
   /// `shared` place given to a parameter of the plain type @p params names
   /// is borrowed too.
@@ -2861,24 +2861,24 @@ private:
   /// Whether a live plain `match` binding reads the variable @p name.
   bool isViewBindingSubject(const std::string &name) const;
   /// Whether a value moved out of @p slot is its caller's to check: @p slot
-  /// is `self` or an `inout` parameter followed only by unique parts.
+  /// is `self` or an `edit` parameter followed only by unique parts.
   bool slotIsCallers(const ast::Expr *slot);
   /// Whether the `view` result @p e lends the form @p want: all it borrows
   /// of its own type has that form (`pick(a)` with T inferred bare).
   bool lendsForm(const ast::Expr *e, ast::Qualifier want);
-  /// Whether @p e is a call returning an `inout` result: a place.
+  /// Whether @p e is a call returning an `edit` result: a place.
   bool isInoutResult(const ast::Expr *e) const;
   /// Why @p e cannot be returned as the current function's borrowed result;
-  /// "" when it is part of `self` or of a `view` / `inout` parameter (an
-  /// `inout` one, and an `inout` argument's place, for an `inout` result).
+  /// "" when it is part of `self` or of a `view` / `edit` parameter (an
+  /// `edit` one, and an `edit` argument's place, for an `edit` result).
   /// With @p holder, @p e is not what is returned but what holds it, a
   /// conditional's branch (`a` in `(if c then a else b).n`): what it may
   /// lend is checked, not that it is a place.
   std::string borrowedResultError(const ast::Expr *e, bool holder = false);
-  /// How many more references the place @p e, one an `inout` result may
+  /// How many more references the place @p e, one an `edit` result may
   /// borrow (borrowedResultError), could follow and stay in what the
   /// function's caller keeps alive: the object a class's `self` is, and the
-  /// storage of a struct's `self` or of an `inout` parameter with each
+  /// storage of a struct's `self` or of an `edit` parameter with each
   /// object a reference held there refers to (none in a slice's array).
   /// `self` and a parameter have one to follow, and each field of a class
   /// on the way takes one.  Below zero, the storage is in a separate
@@ -2887,10 +2887,10 @@ private:
   int inoutReach(const ast::Expr *e, const ast::Expr *&past,
                  const BorrowResult *&via) const;
   /// Why @p e, which the current function may borrow (borrowedResultError),
-  /// cannot be its `inout` result: it is in an object its caller does not
+  /// cannot be its `edit` result: it is in an object its caller does not
   /// keep alive (inoutReach); "" when it is not.
   std::string separateObjectError(const ast::Expr *e) const;
-  /// Where the `inout` result of call @p r, which a diagnostic follows a
+  /// Where the `edit` result of call @p r, which a diagnostic follows a
   /// reference from (so it borrowed something), can point: the receiver or
   /// argument it can be farthest in (`'n'`, `an object 's' holds`).
   std::string resultPlaceText(const BorrowResult &r) const;
@@ -2910,7 +2910,7 @@ private:
 
   // -- Exclusivity of local borrows (SemaBorrows.cpp)
 
-  /// A live local borrow: `By` names (`inout`) or views `Root`, declared in
+  /// A live local borrow: `By` names (`edit`) or views `Root`, declared in
   /// `RootScope`, until statement `End` of `Block`.
   struct Borrow {
     std::string Root;
@@ -2919,7 +2919,7 @@ private:
     bool Inout;
     const std::vector<ast::Stmt *> *Block;
     size_t End;
-    /// An `inout` borrow of storage the function does not own
+    /// An `edit` borrow of storage the function does not own
     /// (reachedThrough): how the place, as written (Place, at At), is
     /// reached; "" for storage of the frame's.
     std::string Reached;
@@ -2927,7 +2927,7 @@ private:
     ast::SourceLocation At;
     /// Reported as live across an `await` already.
     bool AcrossWait = false;
-    /// An `inout` arm's binding: a copy of the subject that goes back to
+    /// An `edit` arm's binding: a copy of the subject that goes back to
     /// it after the binding's last use, or on the way out of the arm.
     bool WritesBack = false;
   };
@@ -2936,7 +2936,7 @@ private:
   /// by varKey, and whether a way there is one something may write
   /// (reachOf): a view of the frame's own storage is the frame's.
   std::unordered_map<std::string, std::pair<std::string, bool>> ViewLocalReach;
-  /// How each `inout` local reaches storage the function does not own, by
+  /// How each `edit` local reaches storage the function does not own, by
   /// varKey ("" for storage of the frame's): a borrow of the local reaches
   /// it the same way.
   std::unordered_map<std::string, std::string> InoutLocalReach;
@@ -2945,8 +2945,8 @@ private:
   std::vector<std::pair<const std::vector<ast::Stmt *> *, size_t>> StmtCursor;
   /// How the storage @p place names is reached when the function's frame
   /// does not own it (docs/design/concurrency.md, "Borrows across a wait"):
-  /// `through 'self'`, `through 'shared mutable' reference 's'`, `through
-  /// 'view' parameter 'h'`; "" for an owned path, the frame's own `inout`
+  /// `through 'self'`, `through 'shared' reference 's'`, `through
+  /// 'view' parameter 'h'`; "" for an owned path, the frame's own `edit`
   /// parameter (which its caller checked) and a struct method's `self`,
   /// followed by unique fields and elements.  The slot a place names is
   /// where the place is, whatever reference it holds; a part of what a
@@ -2965,7 +2965,7 @@ private:
   /// of a block inside it, a loop around the wait, the statement the wait
   /// is in but for what it and the `await`s before it awaited), on the
   /// paths that do not leave first (`return`, `break`, `continue`).  An
-  /// `inout` arm's binding is used where it is written back.
+  /// `edit` arm's binding is used where it is written back.
   bool usedAfterWait(const Borrow &b, const ast::UnaryExpr *wait) const;
   /// Whether the borrow @p b is used after a point in the statement being
   /// checked: by what of that statement runs after it (@p afterInStmt, given
@@ -2977,7 +2977,7 @@ private:
   /// being checked: it is not used after the assignment, which reads all it
   /// uses before it stores (`cur = n.next`, in an `if` too).
   bool endsBeforeStore(const Borrow &b) const;
-  /// The `await` @p wait: no `inout` borrow of storage the function does not
+  /// The `await` @p wait: no `edit` borrow of storage the function does not
   /// own is live across it, as another task may change that storage while
   /// this one waits, and the borrow's update would be lost.
   bool checkBorrowsAcrossWait(const ast::UnaryExpr *wait);
@@ -2992,14 +2992,14 @@ private:
   /// Start the borrow of the place @p place by @p by (a local borrow, a
   /// `match` arm's binding), live until statement @p end of @p block.
   /// False when the place itself waits: an `await` in the place of an
-  /// `inout` borrow of storage the function does not own (reported).
+  /// `edit` borrow of storage the function does not own (reported).
   bool startBorrow(const ast::Expr *place, const std::string &by, bool inout,
                    const std::vector<ast::Stmt *> *block, size_t end);
   /// Check the body of @p arm, a match over @p subject, its binding
-  /// borrowing the subject when it is `n: view T` or `n: inout T` until its
+  /// borrowing the subject when it is `n: view T` or `n: edit T` until its
   /// last use (MatchArm::bindingUses).
   bool visitArmBody(ast::MatchArm *arm, const ast::Expr *subject);
-  /// The live borrow (`inout` or `view`) of the variable @p name, or null.
+  /// The live borrow (`edit` or `view`) of the variable @p name, or null.
   /// @p place, as placeText writes it, is the storage asked about: a borrow
   /// of another part of the variable is none of it.  "" asks about the
   /// variable itself, which every borrow of it names.  @p storing asks for
@@ -3009,7 +3009,7 @@ private:
                              std::string_view place = "",
                              bool storing = false) const;
   /// Error at @p loc (and false) when variable @p name is named by a live
-  /// `inout` local, and so cannot be used.
+  /// `edit` local, and so cannot be used.
   bool checkNotBorrowed(const std::string &name, ast::SourceLocation loc);
   /// Why variable @p name cannot change while a `view` local of it is live,
   /// as the start of a diagnostic; "" when none is.  @p place is the storage
@@ -3021,10 +3021,10 @@ private:
   bool checkOverrideModes(const ast::FuncDecl *method,
                           const ast::MethodDecl *base);
   /// The arguments @p args of @p call, a call of @p callee whose parameters
-  /// have the modes @p modes and the types @p paramTys: an `inout`
+  /// have the modes @p modes and the types @p paramTys: an `edit`
   /// parameter takes a variable or a field of exactly its type, never a
   /// `view` parameter or a `let` local, and what it takes shares no storage
-  /// with another `inout` or `view` argument, nor with the @p receiver of a
+  /// with another `edit` or `view` argument, nor with the @p receiver of a
   /// method call of @p method.  Nor does a call in a later argument write
   /// what a `view` argument, or the receiver of a struct's `view fn`,
   /// borrows (CallWrites).  Arguments of the wrong type were reported
@@ -3036,10 +3036,10 @@ private:
                       const ast::Expr *receiver = nullptr,
                       const ast::MethodDecl *method = nullptr);
   /// A place a call writes, named as its caller names it: one passed to an
-  /// `inout` parameter, or the receiver of a method that may change it.
+  /// `edit` parameter, or the receiver of a method that may change it.
   struct CallWrite {
     std::string Path;
-    /// The call's callee, and the `inout` parameter (none for the receiver).
+    /// The call's callee, and the `edit` parameter (none for the receiver).
     std::string Callee;
     std::optional<std::string> Param;
     /// The argument or the receiver naming it, where a conflict is reported.
@@ -4529,12 +4529,12 @@ private:
   /// as every use resolves it (`(A, Other<Node>)`); a form no type
   /// argument takes (`[A]`, `[A; 4]`, `atomic (A, int)`, `atomic Other<A>`,
   /// `atomic A?`, `atomic Self` of a trait's requirement, `mutex Gen<A>`,
-  /// `mutex A`, `shared (A, int)`, `(view shared A) -> int`, `[A; 3] !
-  /// err::Status`, a function value where `Hashable` is needed); a template,
+  /// `mutex A`, `shared view (A, int)`, `(view shared view A) -> int`, `[A; 3]
+  /// ! err::Status`, a function value where `Hashable` is needed); a template,
   /// by its name and arity; and the bounds that the template's arguments naming
   /// no parameter, or an object, do not meet (`cl::HashMap<float, A>`,
   /// `Other<Gen<A>>`).  What a parameter decides, or what is said of it, is
-  /// each use's (`Conv<atomic A>`, `Conv<shared (A, int)>`).
+  /// each use's (`Conv<atomic A>`, `Conv<shared view (A, int)>`).
   /// @p kind and @p flags are what resolveType is given for @p ann.
   /// Reports at @p loc, as @p context, the first wrong; resolves and
   /// instantiates nothing that names a parameter.
@@ -5532,7 +5532,7 @@ private:
   /// The type arguments of the template instance whose code is being
   /// checked (#368), or nullptr in the program's own code.  In a template's
   /// code a reference whose Copyable form a type argument gave (a `T` with
-  /// T = `shared Node`, Qualifier::FromArgument; an element of a `[T]`) is
+  /// T = `shared view Node`, Qualifier::FromArgument; an element of a `[T]`) is
   /// cloned and moved as its copy, the same object, and a `view` passes the
   /// form on to the template it calls; in the program's own code `s.clone()`
   /// of a `shared` variable is its class's clone.
@@ -5558,7 +5558,7 @@ private:
   /// Whether @p e, of type @p ty, read out of a borrow (stored, returned,
   /// passed by value), is a copy a type argument allows (#368): in a
   /// template's code, a reference held in a Copyable form a type argument
-  /// gave (T = `shared Node`), or a value of a Copyable type argument.  The
+  /// gave (T = `shared view Node`), or a value of a Copyable type argument. The
   /// template's `T is Copyable` copies it, for every instance.
   bool copiesArgumentForm(const ast::Expr *e, ast::Type *ty);
   /// While alive, CurrentTypeParams is @p params: a template's declarations
@@ -5812,8 +5812,8 @@ private:
                      const std::vector<ast::Expr *> *argExprs = nullptr);
   /// The forms inference binds (#368): each argument's `shared` or `atomic
   /// shared` one, its parameter's mode given by @p modeOf (a by-value or
-  /// `inout` `T` binds `shared Node` for a `shared Node` argument; a `view`
-  /// the plain type, but in a template's code a type argument's form).
+  /// `edit` `T` binds `shared view Node` for a `shared view Node` argument; a
+  /// `view` the plain type, but in a template's code a type argument's form).
   std::vector<ast::Qualifier>
   inferenceForms(const std::vector<ast::Expr *> &args,
                  const std::function<ast::ParamMode(size_t)> &modeOf);

@@ -45,7 +45,7 @@ namespace sema {
 /// past it.  Grammar (the output language of ast::typeName):
 ///
 ///   type  := qual? base '?'?
-///   qual  := 'mutable ' | 'shared ' | 'shared mutable ' | 'atomic '
+///   qual  := 'shared view ' | 'shared ' | 'atomic '
 ///          | 'mutex '                         -- a part's form (#368)
 ///   base  := '(' type (', ' type)+ ')'        -- tuple (arity >= 2)
 ///          | '[' type '; ' INT ']'            -- fixed-size array
@@ -138,14 +138,14 @@ static bool atExportedCell(ast::ASTContext *ctx, const std::string &text,
   return true;
 }
 
-/// The qualifier spelled at @p pos in @p text (`shared mutable `, ...), moving
+/// The qualifier spelled at @p pos in @p text (`shared `, ...), moving
 /// @p pos past it; the bare form, and @p pos unmoved, when none is.  Without
 /// @p ctx, `atomic` before an enum's name reads as the qualifier (a name
 /// for a message, splitExportedQualifier).
 static ast::Qualifier readExportedQualifier(const std::string &text,
                                             size_t &pos,
                                             ast::ASTContext *ctx = nullptr) {
-  // `@shared Node`: the qualifier a template's type argument gave a member
+  // `@shared view Node`: the qualifier a template's type argument gave a member
   // of an instance (ast::Qualifier::FromArgument, #368).
   const bool fromArgument = pos < text.size() && text[pos] == '@';
   if (fromArgument)
@@ -163,9 +163,9 @@ static ast::Qualifier readExportedQualifier(const std::string &text,
   };
   static const Spelled kQualifiers[] = {
       {"atomic ", {ast::QualForm::Atomic, false}},
-      {"shared mutable ", {ast::QualForm::Shared, true}},
+      {"shared view ", {ast::QualForm::Shared, false}},
       {"mutex ", {ast::QualForm::Mutex, true}},
-      {"shared ", {ast::QualForm::Shared, false}},
+      {"shared ", {ast::QualForm::Shared, true}},
   };
   for (const Spelled &sp : kQualifiers) {
     const std::string_view prefix(sp.Prefix);
@@ -292,7 +292,7 @@ static ast::Type *parseExportedType(ast::ASTContext &ctx,
   if (!ty)
     return nullptr;
   if (text.compare(pos, 3, " ! ") == 0) {
-    // The qualifier written before the success (`shared C ! E`) stays in
+    // The qualifier written before the success (`shared view C ! E`) stays in
     // @p qual: the slot keeps it, over a result of the plain type, as
     // Sema::resolveFallibleAnnotation makes a written one.
     pos += 3;
@@ -387,9 +387,9 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
         if (text.compare(pos, 5, "view ") == 0) {
           mode = ast::ParamMode::View;
           pos += 5;
-        } else if (text.compare(pos, 6, "inout ") == 0) {
+        } else if (text.compare(pos, 5, "edit ") == 0) {
           mode = ast::ParamMode::Inout;
-          pos += 6;
+          pos += 5;
         }
         anyMode |= mode != ast::ParamMode::Value;
         ast::Qualifier q;
@@ -423,7 +423,7 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     if (anyMode)
       return nullptr;
     // A result in parentheses keeps its qualifier there, the slot's:
-    // `(shared Node ! E)?` (#519).
+    // `(shared view Node ! E)?` (#519).
     if (elems.size() == 1 &&
         (ast::isa<ast::FunctionType>(elems[0]) ||
          ast::isa<ast::FallibleType>(elems[0]) ||
@@ -484,7 +484,7 @@ static ast::Type *resolveExportedType(ast::ASTContext &ctx,
 }
 
 /// The name a declaration's type is exported under: its qualifier's
-/// spelling, then the type's (`mutable Node?`, `shared mutable Node`), or the
+/// spelling, then the type's (`shared view Node?`, `shared Node`), or the
 /// type's alone for the bare form.  The qualifier is part of the type of a
 /// parameter, a field or a result (docs/language/19-concurrency.md), so an
 /// importer reads it back (splitExportedQualifier).
@@ -1176,7 +1176,7 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
   };
   // Why qualifier @p q may not be written on @p ty, a part of @p kind, or
   // on one of its own parts; empty when the source writes them so.  A type
-  // argument's qualifier (`@shared Node`) is one a type argument may take.
+  // argument's qualifier (`@shared view Node`) is one a type argument may take.
   auto misqualified = [](auto &self, ast::Qualifier q, ast::Type *ty,
                          PartKind kind) -> std::string {
     std::string why = partQualifierRefusal(q, kind);

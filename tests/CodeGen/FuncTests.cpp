@@ -200,7 +200,7 @@ TEST(Func, MethodCallPrimitiveReturnUnboxed) {
 
 // A parameter named `_` still takes its argument: an owned one is the
 // function's to drop when it returns, a `view` one is only lent, and an
-// `inout` one is the caller's storage, all as under a name.  (The `Node`s
+// `edit` one is the caller's storage, all as under a name.  (The `Node`s
 // and the `Str` are counted, so the heap is checked.)
 TEST(Func, UnnamedParametersTakeTheirArguments) {
   LeakGuard g;
@@ -209,7 +209,7 @@ TEST(Func, UnnamedParametersTakeTheirArguments) {
     trait Sink { fn take(v: Node, note: Str) -> int; }
     class Count is Sink { n: int; fn take(_: Node, _: Str) -> int { return self.n; } }
     fn second(_: Node, b: int) -> int { return b; }
-    fn lent(_: view Node, _: inout int) -> int { return 7; }
+    fn lent(_: view Node, _: edit int) -> int { return 7; }
   )",
                                  R"(
     let c = Count(3);

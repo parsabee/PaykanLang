@@ -25,7 +25,7 @@ final class Entry {
   // Link `e` at the end of the chain that starts here.
   fn append(e: Entry) {
     match self.next {
-      n: inout Entry { n.append(move e); }
+      n: edit Entry { n.append(move e); }
       None { self.next = move e; }
     }
   }
@@ -48,7 +48,7 @@ final class Entry {
   // Returns True if there was one.
   fn update(key: view Str, value: float) -> bool {
     match self.next {
-      n: inout Entry {
+      n: edit Entry {
         if n.key.equals(key) {
           n.value = value; // update in place
           return True;
@@ -60,12 +60,12 @@ final class Entry {
   }
 
   // Unlink the entry after this one whose key is `key`. Returns True if there
-  // was one.  The `inout` binding borrows `self.next` while the chain is
+  // was one.  The `edit` binding borrows `self.next` while the chain is
   // searched; when the next entry has the key, `mem::take` moves it out of
   // `self.next`, which takes the entry after it.
   fn unlink(key: view Str) -> bool {
     match self.next {
-      n: inout Entry {
+      n: edit Entry {
         if not n.key.equals(key) {
           return n.unlink(key);
         }

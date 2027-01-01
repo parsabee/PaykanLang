@@ -80,7 +80,7 @@ final class Entry {
   // Link `e` at the end of the chain that starts here.
   fn append(e: Entry) {
     match self.next {
-      n: inout Entry { n.append(move e); }
+      n: edit Entry { n.append(move e); }
       None { self.next = move e; }
     }
   }
@@ -111,7 +111,7 @@ makes a head for each of the eight buckets: an `Entry` is not Copyable, so `[Ent
 8]` evaluates `Entry("", 0.0)` once per element ([Arrays](09-arrays.md#repeated-values)), and
 `clear` assigns them again. The hash is
 folded into `self.buckets.len()`, so the lookups follow the field's type rather than
-repeating the number of buckets. `append` walks the chain through an `inout` binding, which
+repeating the number of buckets. `append` walks the chain through an `edit` binding, which
 reaches each entry in place and changes the last one
 ([Match](08-match.md#borrowing-the-subject)), and hands the new entry on with `move` at
 each step, as a move-only value goes from one owner to the next
@@ -140,7 +140,7 @@ borrow of the entry it names: it only reads, so it and `lookup` are `view fn`s:
   }
 ```
 
-`insert` changes the value of a key the table has in place, through `update`, an `inout`
+`insert` changes the value of a key the table has in place, through `update`, an `edit`
 walk like `append`'s, and otherwise appends a new entry, whose key is a copy of the one it
 was given, `key.clone()`, since `key` is a `view` and the entry keeps its key. A new key goes
 at the end of its bucket's chain, so a bucket keeps its keys in the order they were added:
@@ -149,7 +149,7 @@ at the end of its bucket's chain, so a bucket keeps its keys in the order they w
 // from: samples/imports/12_calc/calc/hashmap.pkn
   fn update(key: view Str, value: float) -> bool {
     match self.next {
-      n: inout Entry {
+      n: edit Entry {
         if n.key.equals(key) {
           n.value = value; // update in place
           return True;
@@ -173,7 +173,7 @@ at the end of its bucket's chain, so a bucket keeps its keys in the order they w
 Keys are compared with `n.key.equals(key)`, which compares contents just like `n.key == key`
 would.
 
-Removing a key unlinks its entry. `unlink` walks the chain through `inout` bindings to the
+Removing a key unlinks its entry. `unlink` walks the chain through `edit` bindings to the
 entry before the one with the key; there the binding's last use has passed, and `mem::take`
 moves the entry with the key out of `self.next`, leaving `None`. The arm owns that entry, as
 the binding of a temporary, and `move n.next` hands the rest of the chain back to
@@ -186,7 +186,7 @@ the binding of a temporary, and `move n.next` hands the rest of the chain back t
 // from: samples/imports/12_calc/calc/hashmap.pkn
   fn unlink(key: view Str) -> bool {
     match self.next {
-      n: inout Entry {
+      n: edit Entry {
         if not n.key.equals(key) {
           return n.unlink(key);
         }
@@ -263,7 +263,7 @@ fn applyOp(op: Op, a: float, b: float) -> float {
 ```
 
 The `Parser` class holds the input and a position in it. Its `env` field is the variable
-store, a `shared mutable hashmap::HashMap`: `main` and the parser hold the one map, and both
+store, a `shared hashmap::HashMap`: `main` and the parser hold the one map, and both
 change it ([Concurrency](19-concurrency.md#who-holds-an-object-the-qualifiers)). Its
 `error` field is a `Str?`: optional fields start as `None`, so `__init__` leaves it alone,
 and `fail` keeps only the first error, which it takes by `move`:
@@ -274,7 +274,7 @@ and `fail` keeps only the first error, which it takes by `move`:
 class Parser {
   input: Str;
   pos: int;
-  env: shared mutable hashmap::HashMap;
+  env: shared hashmap::HashMap;
   error: Str?;   // the first error, or None
 
   // Record the first error only; later errors are usually cascades.
@@ -282,7 +282,7 @@ class Parser {
 // ...
 
 impl Parser {
-  fn __init__(s: Str, env: shared mutable hashmap::HashMap) {
+  fn __init__(s: Str, env: shared hashmap::HashMap) {
     self.input = move s;
     self.pos = 0;
     self.env = env;
@@ -414,7 +414,7 @@ value goes into a slot only by `move`, as the stack in
 [Generics](13-generics.md#project-undo-with-a-generic-stack) does. The history holds
 `(Str, float)` tuples, the statement and its value, so its type is `Ring<(Str, float)>`, and
 its blank is an empty statement. It is a variable that is not `let`, since the functions
-that add to it take it as an `inout` parameter:
+that add to it take it as an `edit` parameter:
 
 ```pkn
 // from: samples/imports/12_calc/main.pkn
@@ -426,15 +426,15 @@ that add to it take it as an `inout` parameter:
 `evalStatement` ties the pieces together. It destructures the parser's tuple, checks the
 optional `error` field with a `match`, and then matches on the optional target name to decide
 between printing an assignment and printing an expression's value. It changes the
-environment, which it shares with the parser, so it takes it as a `shared mutable` reference,
-and the history in place, an `inout` parameter. The parser it makes is its own, since parsing
+environment, which it shares with the parser, so it takes it as a `shared` reference,
+and the history in place, an `edit` parameter. The parser it makes is its own, since parsing
 moves it along its input, and is given a copy of the statement, `src.clone()`, as is the
 history, since `evalStatement` prints `src` too:
 
 ```pkn
 // from: samples/imports/12_calc/main.pkn
-fn evalStatement(src: Str, env: shared mutable hashmap::HashMap,
-                 history: inout Ring<(Str, float)>, quiet: bool) {
+fn evalStatement(src: Str, env: shared hashmap::HashMap,
+                 history: edit Ring<(Str, float)>, quiet: bool) {
   let p = parser::Parser(src.clone(), env);
   target, value = p.parseStatement();
 

@@ -139,7 +139,7 @@ TEST(Struct, StructInEveryTypePosition) {
   auto [ok, _] = parse(R"(
 struct P { x: int; }
 class Holder { p: P; ps: [P; 2]; }
-fn f(a: P, b: view P, c: inout P) -> P { return a; }
+fn f(a: P, b: view P, c: edit P) -> P { return a; }
 fn g() -> (P, int) { return (P(1), 2); }
 fn main() -> int {
   xs: [P; 3] = [P(1), P(2), P(3)];

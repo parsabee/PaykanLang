@@ -327,8 +327,8 @@ TEST(Generics, GenericWithConcreteSuperclassVirtualDispatch) {
     }
   )",
                                   R"(
-    w: shared mutable Wrap<Str> = Wrap<Str>("payload", 5);
-    b: shared mutable Base = w;
+    w: shared Wrap<Str> = Wrap<Str>("payload", 5);
+    b: shared Base = w;
     io::println(b.name() + " " + Str<int>(b.n) + " " + w.get());
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
@@ -444,7 +444,7 @@ TEST(GenericsTypes, OptionalFieldsAndUnwrapInTemplates) {
 
 // The binding of an arm naming T on a `T?` is a T, as the template's other
 // values of type T are: it is compared with a T and put in a `(T, T)`, and
-// through `x: inout T` (directly, or passed on to an `inout T` parameter) it
+// through `x: edit T` (directly, or passed on to an `edit T` parameter) it
 // is assigned a T that goes back to the subject (the functions that make it
 // borrow the old value).  So for a string, a struct and a tagged union.
 TEST(GenericsTypes, AnArmNamingTBindsAT) {
@@ -454,8 +454,8 @@ TEST(GenericsTypes, AnArmNamingTBindsAT) {
     enum Sh { E, L(s: Str) }
     class Slot<T> {
       v: T?;
-      fn poke(f: (view T) -> T) { match self.v { x: inout T { x = f(x); } None { } } }
-      fn pass(f: (view T) -> T) { match self.v { x: inout T { bump(x, move f); } None { } } }
+      fn poke(f: (view T) -> T) { match self.v { x: edit T { x = f(x); } None { } } }
+      fn pass(f: (view T) -> T) { match self.v { x: edit T { bump(x, move f); } None { } } }
     }
     fn holds<T is Equatable>(x: view T?, d: view T) -> bool {
       match x { v: view T { return v == d; } None { return False; } }
@@ -463,7 +463,7 @@ TEST(GenericsTypes, AnArmNamingTBindsAT) {
     fn pairWith<T>(x: T?, d: T) -> (T, T)? {
       match move x { v: T { return (move v, move d); } None { return None; } }
     }
-    fn bump<T>(p: inout T, f: (view T) -> T) { p = f(p); }
+    fn bump<T>(p: edit T, f: (view T) -> T) { p = f(p); }
     fn twice(s: view Str) -> Str { return s + s; }
     fn grow(p: view P) -> P { return P(p.s + "+", p.n + 1); }
     fn sh(s: view Sh) -> Sh {
@@ -716,7 +716,7 @@ impl Shelf<T> {
 
 fn main() -> int {
   let shelf = Shelf<Str>("a", "b");
-  let mark: shared = "!";
+  let mark: shared view = "!";
   let marked = shelf.both(fn(s: view Str) => s + mark);
   let count = shelf.fold(0, fn(n: int, s: view Str) => n + s.len());
   let joined = shelf.fold<Str>("", fn(acc: Str, s: view Str) => acc + s);

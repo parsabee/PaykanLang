@@ -1542,16 +1542,16 @@ final class Meter { n: int; view fn read() -> int { return self.n; } }
 class Shape { n: int; view fn area() -> int { return self.n; } }
 struct Gate { c: mutex Counts; }
 impl Gate {
-  view fn pass() -> int { lock self.c as v: inout { v.total += 1; } return 1; }
+  view fn pass() -> int { lock self.c as v: edit { v.total += 1; } return 1; }
   view fn peek() -> int { return 2; }
 }
-fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+fn bump(c: mutex Counts) { lock c as v: edit { v.total += 1; } }
 fn relay(c: mutex Counts) { bump(c); }
 fn twice(n: int) -> int { return n * 2; }
 fn apply(f: (int) -> int) -> int { return f(1); }
 fn guarded<T>(c: mutex Counts, x: view T) -> int {
   r = 0;
-  lock c as v: inout { r = twice(v.total); bump(c); }
+  lock c as v: edit { r = twice(v.total); bump(c); }
   return r;
 }
 )");
@@ -1562,7 +1562,7 @@ fn main() -> int {
   let m = g::Meter(2);
   let s = g::Shape(3);
   r = 0;
-  lock counts as c: inout {
+  lock counts as c: edit {
     r = g::twice(2);
     g::bump(counts);
     g::relay(counts);
@@ -1589,7 +1589,7 @@ fn main() -> int {
             "main.pkn:16:9: error: 'Shape.area' may run code that takes a lock "
             "(a class derived from 'Shape' may override it); a 'lock' block "
             "calls only functions it can resolve\n"
-            "gates.pkn:16:44: error: 'gates::bump' may wait; a 'lock' block "
+            "gates.pkn:16:43: error: 'gates::bump' may wait; a 'lock' block "
             "cannot call it\n"
             "main.pkn:18:14: note: in instantiation of 'gates::guarded<int>' "
             "requested here\n")
@@ -1604,7 +1604,7 @@ TEST(Module, ALockBlockStartsAnotherModulesTaskThatWaitsForNothing) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_lock_tasks").string();
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "jobs.pkn", R"(class Counts { total: int; }
-async fn bump(c: mutex Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
+async fn bump(c: mutex Counts) -> int { lock c as v: edit { v.total += 1; } return 1; }
 async fn quiet(n: int) -> int { return n + 1; }
 )");
   // (A future leaves a `lock` block as an argument, here of a function that
@@ -1613,19 +1613,19 @@ async fn quiet(n: int) -> int { return n + 1; }
 fn spend(t: future int) -> int { await t; return t; }
 async fn main() -> int {
   counts: mutex j::Counts = j::Counts(0);
-  lock counts as c: inout { c.total += spend(j::bump(counts)); }
-  lock counts as c: inout { c.total += spend(j::quiet(1)); }
+  lock counts as c: edit { c.total += spend(j::bump(counts)); }
+  lock counts as c: edit { c.total += spend(j::quiet(1)); }
   return 0;
 }
 )");
   auto r = semaCheckFile(main, tmp);
   EXPECT_FALSE(r.Ok);
   EXPECT_EQ(diagSummary(r.Diagnostics),
-            "main.pkn:5:46: error: 'j::bump' may wait; a 'lock' block cannot "
+            "main.pkn:5:45: error: 'j::bump' may wait; a 'lock' block cannot "
             "start it (a task may run where it is started)\n"
-            "main.pkn:5:40: error: 'spend' may wait (it awaits a task); a "
+            "main.pkn:5:39: error: 'spend' may wait (it awaits a task); a "
             "'lock' block cannot call it\n"
-            "main.pkn:6:40: error: 'spend' may wait (it awaits a task); a "
+            "main.pkn:6:39: error: 'spend' may wait (it awaits a task); a "
             "'lock' block cannot call it\n")
       << r.Diagnostics;
   std::filesystem::remove_all(tmp);
@@ -1750,8 +1750,8 @@ fn main() -> int {
 // `char`, by name, and brackets around it make an array of cells or a slice
 // of them; `?` after it is the optional handle of a template's `T?`, which
 // takes the suffixes any type does (`[T?; 2]`, `[T?]`), and a qualifier
-// before it the one a template's member writes (`shared T`).  Anything else
-// is no type: an object in a cell, a length of zero.  An array under a
+// before it the one a template's member writes (`shared view T`).  Anything
+// else is no type: an object in a cell, a length of zero.  An array under a
 // qualifier is refused as its declaration is.
 TEST(Module, ACellsExportedSpellingIsReadBack) {
   auto tmp = paykan::test::tempDir() / "pkn_ms_atomic_spelling";
@@ -1860,7 +1860,7 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
 
 // A qualifier in a module's interface, read back by an importer: the form
 // is the one the parameter takes, so a `Str` read from a variable reaches a
-// `shared mutable` parameter only as a copy (the copy rule's) and a `mutex`
+// `shared` parameter only as a copy (the copy rule's) and a `mutex`
 // one only by `move`, each reason naming the form.  A word that is no
 // qualifier, or a second one, is no type.
 TEST(Module, AQualifiersExportedSpellingIsReadBack) {
@@ -1895,7 +1895,7 @@ TEST(Module, AQualifiersExportedSpellingIsReadBack) {
     return diagSummary(r.Diagnostics);
   };
 
-  const std::vector<std::string> forms = {"shared mutable Str", "mutex Str"};
+  const std::vector<std::string> forms = {"shared Str", "mutex Str"};
   EXPECT_EQ(check(forms),
             "main.pkn:4:11: error: cannot copy 's0' (a unique 'Str'); write "
             "'move s0' to transfer it, 's0.clone()' to copy it, or declare "
@@ -1968,11 +1968,11 @@ static std::string oneFileMessages(const std::string &tmp, const char *module,
 
 // A result's qualifier covers its value, and the declaration's slot keeps
 // it over a result of the plain type (Sema::resolveFallibleAnnotation): an
-// importer reads `shared Node ! Status` back as that pair, in a function's
+// importer reads `shared view Node ! Status` back as that pair, in a function's
 // result, a field, a tuple's element, a function type's result and
 // parameter, a method's result and an instance's member (`T ! Status` with
-// T = `shared Node`), and through the importer's own generic function
-// (`id<T>` with T = `shared Node ! Status`).  Each arm moved into a unique
+// T = `shared view Node`), and through the importer's own generic function
+// (`id<T>` with T = `shared view Node ! Status`).  Each arm moved into a unique
 // variable gets the error it gets with the module and the program in one file,
 // and so do an override and an argument that drop the `shared`.
 static const char *const kSharedResultsModule = R"(import ::error as err;
@@ -1982,12 +1982,12 @@ class Node {
 }
 
 class Holder {
-  f: shared Node ! err::Status;
+  f: shared view Node ! err::Status;
 }
 
 class Base {
-  n: shared Node;
-  fn get() -> shared Node ! err::Status { return self.n; }
+  n: shared view Node;
+  fn get() -> shared view Node ! err::Status { return self.n; }
 }
 
 class Box<T is Copyable> {
@@ -1995,15 +1995,15 @@ class Box<T is Copyable> {
   view fn get() -> T ! err::Status { return self.v; }
 }
 
-fn r(s: shared Node) -> shared Node ! err::Status { return s; }
-fn rm(s: shared mutable Node) -> shared mutable Node ! err::Status { return s; }
-fn ro(s: shared Node) -> shared Node? ! err::Status { return s; }
-fn tup(s: shared Node) -> (int, shared Node ! err::Status) { return (1, r(s)); }
-fn fun() -> (shared Node) -> shared Node ! err::Status { return r; }
-fn bx(s: shared Node) -> Box<shared Node> { return Box<shared Node>(s); }
-fn apply(f: (shared Node ! err::Status) -> int, s: shared Node) -> int { return f(s); }
-fn many(xs: view [shared Node ! err::Status]) -> int { return 0; }
-fn arr(s: shared Node) -> [shared Node ! err::Status; 2] { return [r(s), r(s)]; }
+fn r(s: shared view Node) -> shared view Node ! err::Status { return s; }
+fn rm(s: shared Node) -> shared Node ! err::Status { return s; }
+fn ro(s: shared view Node) -> shared view Node? ! err::Status { return s; }
+fn tup(s: shared view Node) -> (int, shared view Node ! err::Status) { return (1, r(s)); }
+fn fun() -> (shared view Node) -> shared view Node ! err::Status { return r; }
+fn bx(s: shared view Node) -> Box<shared view Node> { return Box<shared view Node>(s); }
+fn apply(f: (shared view Node ! err::Status) -> int, s: shared view Node) -> int { return f(s); }
+fn many(xs: view [shared view Node ! err::Status]) -> int { return 0; }
+fn arr(s: shared view Node) -> [shared view Node ! err::Status; 2] { return [r(s), r(s)]; }
 )";
 
 static const char *const kSharedResultsMain = R"(import ::error as err;
@@ -2016,8 +2016,8 @@ class D extn m::Base {
 fn h(x: m::Node ! err::Status) -> int { return 0; }
 
 fn main() -> int {
-  let s: shared m::Node = m::Node(1);
-  let w: shared mutable m::Node = m::Node(2);
+  let s: shared view m::Node = m::Node(1);
+  let w: shared m::Node = m::Node(2);
   match m::r(s) {
     v: m::Node { let u: m::Node = move v; }
     ! e: err::Status { }
@@ -2042,7 +2042,7 @@ fn main() -> int {
   }
   let o = m::Holder(m::r(s));
   match o.f {
-    v: shared m::Node { let u: m::Node = v; }
+    v: shared view m::Node { let u: m::Node = v; }
     ! e: view err::Status { }
   }
   let b: m::Base = m::Base(s);
@@ -2060,7 +2060,7 @@ fn main() -> int {
   }
   let ys = m::arr(s);
   match ys[1] {
-    v: shared m::Node { let u: m::Node = v; }
+    v: shared view m::Node { let u: m::Node = v; }
     ! e: view err::Status { }
   }
   return m::apply(h, s) + m::many(ys) + m::many(1);
@@ -2076,51 +2076,55 @@ TEST(Module, AnImportedResultKeepsItsValuesQualifier) {
   auto main = writeFile(tmp, "main.pkn", kSharedResultsMain);
   auto r = semaCheckFile(main, tmp);
   EXPECT_FALSE(r.Ok);
-  const std::string shared = "a 'shared' reference is stored only as 'shared'";
+  const std::string sharedView =
+      "a 'shared view' reference is stored only as 'shared view'";
   const std::string toMutable = "in variable 'u', a unique reference: ";
   const std::string imported =
-      "main.pkn:5:3: error: override of 'Base.get() -> shared Node ! Status' "
+      "main.pkn:5:3: error: override of 'Base.get() -> shared view Node ! "
+      "Status' "
       "takes "
       "and gives the forms it does: its result is 'Node ! Status', not "
-      "'shared Node ! Status'\n"
-      "main.pkn:14:18: error: cannot store a 'shared Node' " +
-      toMutable + shared +
+      "'shared view Node ! Status'\n"
+      "main.pkn:14:18: error: cannot store a 'shared view Node' " +
+      toMutable + sharedView +
       "\n"
-      "main.pkn:18:18: error: cannot store a 'shared mutable Node' " +
+      "main.pkn:18:18: error: cannot store a 'shared Node' " +
       toMutable +
-      "a 'shared mutable' reference is stored only as 'shared mutable'\n"
-      "main.pkn:22:19: error: cannot store a 'shared Node?' " +
-      toMutable + shared +
+      "a 'shared' reference is stored only as 'shared'\n"
+      "main.pkn:22:19: error: cannot store a 'shared view Node?' " +
+      toMutable + sharedView +
       "\n"
-      "main.pkn:27:18: error: cannot store a 'shared Node' " +
-      toMutable + shared +
+      "main.pkn:27:18: error: cannot store a 'shared view Node' " +
+      toMutable + sharedView +
       "\n"
-      "main.pkn:32:18: error: cannot store a 'shared Node' " +
-      toMutable + shared +
+      "main.pkn:32:18: error: cannot store a 'shared view Node' " +
+      toMutable + sharedView +
       "\n"
-      "main.pkn:37:25: error: cannot store a 'shared Node' in variable 'u', "
+      "main.pkn:37:30: error: cannot store a 'shared view Node' in variable "
+      "'u', "
       "a unique reference: " +
-      shared +
+      sharedView +
       "\n"
-      "main.pkn:42:18: error: cannot store a 'shared Node' " +
-      toMutable + shared +
+      "main.pkn:42:18: error: cannot store a 'shared view Node' " +
+      toMutable + sharedView +
       "\n"
-      "main.pkn:46:18: error: cannot store a 'shared Node' " +
-      toMutable + shared +
+      "main.pkn:46:18: error: cannot store a 'shared view Node' " +
+      toMutable + sharedView +
       "\n"
-      "main.pkn:50:18: error: cannot store a 'shared Node' " +
-      toMutable + shared +
+      "main.pkn:50:18: error: cannot store a 'shared view Node' " +
+      toMutable + sharedView +
       "\n"
-      "main.pkn:55:25: error: cannot store a 'shared Node' in variable 'u', "
+      "main.pkn:55:30: error: cannot store a 'shared view Node' in variable "
+      "'u', "
       "a unique reference: " +
-      shared +
+      sharedView +
       "\n"
       "main.pkn:58:19: error: argument 1 of 'm::apply' has type '(Node ! "
-      "Status) -> int', expected '(shared Node ! Status) -> int'\n"
+      "Status) -> int', expected '(shared view Node ! Status) -> int'\n"
       // An array of results is spelled with the value's form inside the
       // parentheses (#519), as the source writes it.
       "main.pkn:58:49: error: argument 1 of 'm::many' has type 'int', "
-      "expected '[shared Node ! Status]'\n";
+      "expected '[shared view Node ! Status]'\n";
   EXPECT_EQ(diagSummary(r.Diagnostics), imported);
 
   // The same with the module and the program in one file: the same errors,
@@ -2146,12 +2150,12 @@ impl Gone {
 }
 
 class Holder {
-  f: shared Node ! err::Status | Gone;
+  f: shared view Node ! err::Status | Gone;
 }
 
 class Base {
-  n: shared Node;
-  fn get() -> shared Node ! err::Status | Gone { return self.n; }
+  n: shared view Node;
+  fn get() -> shared view Node ! err::Status | Gone { return self.n; }
 }
 
 class Box<T is Copyable> {
@@ -2159,13 +2163,13 @@ class Box<T is Copyable> {
   view fn get() -> T ! Gone | err::Status { return self.v; }
 }
 
-fn r(s: shared Node) -> shared Node ! err::Status | Gone { return s; }
-fn rm(s: shared mutable Node) -> shared mutable Node ! Gone | err::Status { return s; }
-fn ro(s: shared Node) -> shared Node? ! err::Status | Gone { return s; }
-fn tup(s: shared Node) -> (int, shared Node ! err::Status | Gone) { return (1, r(s)); }
-fn fun() -> (shared Node) -> shared Node ! err::Status | Gone { return r; }
-fn bx(s: shared Node) -> Box<shared Node> { return Box<shared Node>(s); }
-fn apply(f: (shared Node ! err::Status | Gone) -> int, s: shared Node) -> int { return f(s); }
+fn r(s: shared view Node) -> shared view Node ! err::Status | Gone { return s; }
+fn rm(s: shared Node) -> shared Node ! Gone | err::Status { return s; }
+fn ro(s: shared view Node) -> shared view Node? ! err::Status | Gone { return s; }
+fn tup(s: shared view Node) -> (int, shared view Node ! err::Status | Gone) { return (1, r(s)); }
+fn fun() -> (shared view Node) -> shared view Node ! err::Status | Gone { return r; }
+fn bx(s: shared view Node) -> Box<shared view Node> { return Box<shared view Node>(s); }
+fn apply(f: (shared view Node ! err::Status | Gone) -> int, s: shared view Node) -> int { return f(s); }
 )";
 
 static const char *const kSharedSetResultsMain = R"(import ::error as err;
@@ -2178,8 +2182,8 @@ class D extn m::Base {
 fn h(x: m::Node ! m::Gone | err::Status) -> int { return 0; }
 
 fn main() -> int {
-  let s: shared m::Node = m::Node(1);
-  let w: shared mutable m::Node = m::Node(2);
+  let s: shared view m::Node = m::Node(1);
+  let w: shared m::Node = m::Node(2);
   match m::r(s) {
     v: m::Node { let u: m::Node = move v; }
     ! e: err::Status { }
@@ -2207,7 +2211,7 @@ fn main() -> int {
   }
   let o = m::Holder(m::r(s));
   match o.f {
-    v: shared m::Node { let u: m::Node = v; }
+    v: shared view m::Node { let u: m::Node = v; }
     e: view _ { }
   }
   let b: m::Base = m::Base(s);
@@ -2236,43 +2240,46 @@ TEST(Module, AnImportedResultWithSeveralErrorsKeepsItsValuesQualifier) {
   auto main = writeFile(tmp, "main.pkn", kSharedSetResultsMain);
   auto r = semaCheckFile(main, tmp);
   EXPECT_FALSE(r.Ok);
-  const std::string shared = "a 'shared' reference is stored only as 'shared'";
+  const std::string sharedView =
+      "a 'shared view' reference is stored only as 'shared view'";
   const std::string toMutable = "in variable 'u', a unique reference: ";
   const std::string imported =
-      "main.pkn:5:3: error: override of 'Base.get() -> shared Node ! Status | "
+      "main.pkn:5:3: error: override of 'Base.get() -> shared view Node ! "
+      "Status | "
       "Gone' "
       "takes and gives the forms it does: its result is 'Node ! Status | "
-      "Gone', not 'shared Node ! Status | Gone'\n"
-      "main.pkn:14:18: error: cannot store a 'shared Node' " +
-      toMutable + shared +
+      "Gone', not 'shared view Node ! Status | Gone'\n"
+      "main.pkn:14:18: error: cannot store a 'shared view Node' " +
+      toMutable + sharedView +
       "\n"
-      "main.pkn:20:18: error: cannot store a 'shared mutable Node' " +
+      "main.pkn:20:18: error: cannot store a 'shared Node' " +
       toMutable +
-      "a 'shared mutable' reference is stored only as 'shared mutable'\n"
-      "main.pkn:24:19: error: cannot store a 'shared Node?' " +
-      toMutable + shared +
+      "a 'shared' reference is stored only as 'shared'\n"
+      "main.pkn:24:19: error: cannot store a 'shared view Node?' " +
+      toMutable + sharedView +
       "\n"
-      "main.pkn:30:18: error: cannot store a 'shared Node' " +
-      toMutable + shared +
+      "main.pkn:30:18: error: cannot store a 'shared view Node' " +
+      toMutable + sharedView +
       "\n"
-      "main.pkn:35:18: error: cannot store a 'shared Node' " +
-      toMutable + shared +
+      "main.pkn:35:18: error: cannot store a 'shared view Node' " +
+      toMutable + sharedView +
       "\n"
-      "main.pkn:40:25: error: cannot store a 'shared Node' in variable 'u', "
+      "main.pkn:40:30: error: cannot store a 'shared view Node' in variable "
+      "'u', "
       "a unique reference: " +
-      shared +
+      sharedView +
       "\n"
-      "main.pkn:45:18: error: cannot store a 'shared Node' " +
-      toMutable + shared +
+      "main.pkn:45:18: error: cannot store a 'shared view Node' " +
+      toMutable + sharedView +
       "\n"
-      "main.pkn:49:18: error: cannot store a 'shared Node' " +
-      toMutable + shared +
+      "main.pkn:49:18: error: cannot store a 'shared view Node' " +
+      toMutable + sharedView +
       "\n"
-      "main.pkn:53:18: error: cannot store a 'shared Node' " +
-      toMutable + shared +
+      "main.pkn:53:18: error: cannot store a 'shared view Node' " +
+      toMutable + sharedView +
       "\n"
       "main.pkn:56:19: error: argument 1 of 'm::apply' has type '(Node ! "
-      "Status | Gone) -> int', expected '(shared Node ! Status | Gone) -> "
+      "Status | Gone) -> int', expected '(shared view Node ! Status | Gone) -> "
       "int'\n";
   EXPECT_EQ(diagSummary(r.Diagnostics), imported);
   EXPECT_EQ(
@@ -2289,7 +2296,7 @@ static const char *const kStoredSetResultsModule = R"(import ::error as err;
 class Node { id: int; }
 class Gone is Raisable;
 impl Gone { view fn message() -> Str { return "gone"; } }
-fn r(s: shared Node) -> shared Node ! err::Status | Gone { return s; }
+fn r(s: shared view Node) -> shared view Node ! err::Status | Gone { return s; }
 fn mx() -> mutex Node ! Gone | err::Status { return Node(1); }
 )";
 
@@ -2297,15 +2304,15 @@ static const char *const kStoredSetResultsMain = R"(import ::error as err;
 import lib::m;
 class Far is Raisable;
 impl Far { view fn message() -> Str { return "far"; } }
-fn a(s: shared m::Node) -> int ! err::Status | m::Gone {
+fn a(s: shared view m::Node) -> int ! err::Status | m::Gone {
   t = try m::r(s);
   let u: m::Node = move t;
   return 0;
 }
-fn b(s: shared m::Node) -> m::Node ! err::Status | m::Gone | Far {
+fn b(s: shared view m::Node) -> m::Node ! err::Status | m::Gone | Far {
   return m::r(s);
 }
-fn c(s: shared m::Node) {
+fn c(s: shared view m::Node) {
   let x: m::Node ! err::Status | m::Gone = m::r(s);
   let k: m::Node ! m::Gone | err::Status = m::mx();
 }
@@ -2319,19 +2326,23 @@ TEST(Module, AnImportedResultWithSeveralErrorsIsStoredAsItsValue) {
   auto main = writeFile(tmp, "main.pkn", kStoredSetResultsMain);
   auto r = semaCheckFile(main, tmp);
   EXPECT_FALSE(r.Ok);
-  const std::string shared = "a 'shared' reference is stored only as 'shared'";
+  const std::string sharedView =
+      "a 'shared view' reference is stored only as 'shared view'";
   const std::string imported =
-      "main.pkn:7:3: error: cannot store a 'shared Node' in variable 'u', a "
+      "main.pkn:7:3: error: cannot store a 'shared view Node' in variable 'u', "
+      "a "
       "unique reference: " +
-      shared +
+      sharedView +
       "\n"
-      "main.pkn:11:3: error: cannot store a 'shared Node' in the result, a "
+      "main.pkn:11:3: error: cannot store a 'shared view Node' in the result, "
+      "a "
       "unique reference: " +
-      shared +
+      sharedView +
       "\n"
-      "main.pkn:14:3: error: cannot store a 'shared Node' in variable 'x', a "
+      "main.pkn:14:3: error: cannot store a 'shared view Node' in variable "
+      "'x', a "
       "unique reference: " +
-      shared +
+      sharedView +
       "\n"
       "main.pkn:15:3: error: cannot store a 'mutex Node' in variable 'k', a "
       "unique reference: a 'mutex' cell is stored only as 'mutex'\n";
@@ -2387,20 +2398,20 @@ fn main() -> int {
             "main.pkn:6:62: note: in instantiation of 'here<Mine>' requested "
             "here\n")
       << r.Diagnostics;
-  // An argument's qualifier is no other error: `shared Mine` gives 'Mine'.
+  // An argument's qualifier is no other error: `shared view Mine` gives 'Mine'.
   auto q = semaCheckFile(writeFile(dir, "q.pkn",
                                    R"(class Mine is Raisable {
   view fn message() -> Str => "mine";
   view fn go() -> int ! Mine { raise Mine(); }
 }
 fn run<T>(t: T) -> int { return try t.go(); }
-fn main() -> int { m: shared Mine = Mine(); return run<shared Mine>(m); }
+fn main() -> int { m: shared view Mine = Mine(); return run<shared view Mine>(m); }
 )"),
                          dir);
   EXPECT_EQ(diagSummary(q.Diagnostics),
             "q.pkn:5:37: error: 'Mine' from 'go' is not handled, and 'run' "
             "does not return it ('-> int'): handle it with 'match'\n"
-            "q.pkn:6:52: note: in instantiation of 'run<shared Mine>' "
+            "q.pkn:6:57: note: in instantiation of 'run<shared view Mine>' "
             "requested here\n")
       << q.Diagnostics;
   std::filesystem::remove_all(tmp);

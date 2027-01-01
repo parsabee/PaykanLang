@@ -83,7 +83,7 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"copy of a borrow (a `view` parameter, a `view` local, an `inout` parameter, an `inout` local)",
+    {"copy of a borrow (a `view` parameter, a `view` local, an `edit` parameter, an `edit` local)",
      By::Sema, "error",
      "'n' is a 'view' parameter; it cannot be stored, only read or passed to a 'view' parameter",
      R"pkn(class Node { key: int; }
@@ -93,7 +93,7 @@ fn f(n: view Node) -> int {
 }
 fn main() -> int { return 0; }
 )pkn"},
-    {"copy of a borrow (a `view` parameter, a `view` local, an `inout` parameter, an `inout` local)",
+    {"copy of a borrow (a `view` parameter, a `view` local, an `edit` parameter, an `edit` local)",
      By::Sema, "error",
      "'v' is a 'view' local; it cannot be stored, only read or passed to a 'view' parameter",
      R"pkn(class Node { key: int; }
@@ -104,23 +104,23 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"copy of a borrow (a `view` parameter, a `view` local, an `inout` parameter, an `inout` local)",
+    {"copy of a borrow (a `view` parameter, a `view` local, an `edit` parameter, an `edit` local)",
      By::Sema, "error",
-     "cannot copy 'n' (a unique 'Node'); it is an 'inout' borrow, and what it names stays with its owner",
+     "cannot copy 'n' (a unique 'Node'); it is an 'edit' borrow, and what it names stays with its owner",
      R"pkn(class Node { key: int; }
-fn f(n: inout Node) -> int {
+fn f(n: edit Node) -> int {
   let b = n;
   return 0;
 }
 fn main() -> int { return 0; }
 )pkn"},
-    {"copy of a borrow (a `view` parameter, a `view` local, an `inout` parameter, an `inout` local)",
+    {"copy of a borrow (a `view` parameter, a `view` local, an `edit` parameter, an `edit` local)",
      By::Sema, "error",
-     "cannot copy 'x' (a unique 'Node'); it is an 'inout' borrow, and what it names stays with its owner",
+     "cannot copy 'x' (a unique 'Node'); it is an 'edit' borrow, and what it names stays with its owner",
      R"pkn(class Node { key: int; }
 fn main() -> int {
   a = Node(1);
-  x: inout = a;
+  x: edit = a;
   let b = x;
   return 0;
 }
@@ -237,14 +237,14 @@ fn main() -> int {
      By::Sema, "error",
      "cannot move 'job': the function captures it by copy",
      R"pkn(class Job { name: Str; }
-fn keep(j: shared Job) -> int { return j.name.len(); }
+fn keep(j: shared view Job) -> int { return j.name.len(); }
 fn main() -> int {
-  let job: shared = Job("j");
+  let job: shared view = Job("j");
   let f = fn() -> int { n = job.name.len(); return n + keep(move job); };
   return f();
 }
 )pkn"},
-    {"copy of a part (an array's element, an optional one, a tuple's element, a field of an owned variable, of an `inout` borrow)",
+    {"copy of a part (an array's element, an optional one, a tuple's element, a field of an owned variable, of an `edit` borrow)",
      By::Sema, "error",
      "cannot copy 'xs[0]' (a unique 'Node'); an element leaves its array by 'mem::replace'",
      R"pkn(class Node { key: int; }
@@ -254,7 +254,7 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"copy of a part (an array's element, an optional one, a tuple's element, a field of an owned variable, of an `inout` borrow)",
+    {"copy of a part (an array's element, an optional one, a tuple's element, a field of an owned variable, of an `edit` borrow)",
      By::Sema, "error",
      "cannot copy 'xs[0]' (a unique 'Node?'); an element leaves its array by 'mem::replace' or 'mem::take'",
      R"pkn(class Node { key: int; }
@@ -264,7 +264,7 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"copy of a part (an array's element, an optional one, a tuple's element, a field of an owned variable, of an `inout` borrow)",
+    {"copy of a part (an array's element, an optional one, a tuple's element, a field of an owned variable, of an `edit` borrow)",
      By::Sema, "error",
      "cannot copy 't.0' (a unique 'Node'): an element leaves its tuple only with the others; destructure it ('a, b = move t;'), or declare the element 'shared Node'",
      R"pkn(class Node { key: int; }
@@ -274,7 +274,7 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"copy of a part (an array's element, an optional one, a tuple's element, a field of an owned variable, of an `inout` borrow)",
+    {"copy of a part (an array's element, an optional one, a tuple's element, a field of an owned variable, of an `edit` borrow)",
      By::Sema, "error",
      "cannot copy 'h.node' (a unique 'Node'); write 'move h.node' to take it (which ends 'h'), or declare the field 'shared Node'",
      R"pkn(class Node { key: int; }
@@ -285,18 +285,18 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"copy of a part (an array's element, an optional one, a tuple's element, a field of an owned variable, of an `inout` borrow)",
+    {"copy of a part (an array's element, an optional one, a tuple's element, a field of an owned variable, of an `edit` borrow)",
      By::Sema, "error",
      "cannot copy 'h.node' (a unique 'Node'); write 'mem::replace(h.node, v)' to take it in exchange, or declare the field 'shared Node'",
      R"pkn(class Node { key: int; }
 class Holder { node: Node; }
-fn f(h: inout Holder) -> int {
+fn f(h: edit Holder) -> int {
   let n = h.node;
   return 0;
 }
 fn main() -> int { return 0; }
 )pkn"},
-    {"`move` of a part (a field of `self`, of a `view` borrow, of an `inout` borrow, a longer path through one, of a `weak` reference, of a `shared` handle, of a `shared mutable` one, a `shared` field, of a temporary, an array's element, a tuple's element)",
+    {"`move` of a part (a field of `self`, of a `view` borrow, of an `edit` borrow, a longer path through one, of a `weak` reference, of a `shared view` handle, of a `shared` one, a `shared view` field, of a temporary, an array's element, a tuple's element)",
      By::Sema, "error",
      "cannot move 'self.node': 'move' takes a variable, or a field of one it owns; write 'mem::replace(self.node, v)'",
      R"pkn(class Node { key: int; }
@@ -307,7 +307,7 @@ class Holder {
 fn keep(n: Node) -> int { return n.key; }
 fn main() -> int { return 0; }
 )pkn"},
-    {"`move` of a part (a field of `self`, of a `view` borrow, of an `inout` borrow, a longer path through one, of a `weak` reference, of a `shared` handle, of a `shared mutable` one, a `shared` field, of a temporary, an array's element, a tuple's element)",
+    {"`move` of a part (a field of `self`, of a `view` borrow, of an `edit` borrow, a longer path through one, of a `weak` reference, of a `shared view` handle, of a `shared` one, a `shared view` field, of a temporary, an array's element, a tuple's element)",
      By::Sema, "error",
      "cannot move 'h.node': 'h' is a 'view' borrow, which changes nothing",
      R"pkn(class Node { key: int; }
@@ -316,72 +316,72 @@ fn keep(n: Node) -> int { return n.key; }
 fn f(h: view Holder) -> int { return keep(move h.node); }
 fn main() -> int { return 0; }
 )pkn"},
-    {"`move` of a part (a field of `self`, of a `view` borrow, of an `inout` borrow, a longer path through one, of a `weak` reference, of a `shared` handle, of a `shared mutable` one, a `shared` field, of a temporary, an array's element, a tuple's element)",
+    {"`move` of a part (a field of `self`, of a `view` borrow, of an `edit` borrow, a longer path through one, of a `weak` reference, of a `shared view` handle, of a `shared` one, a `shared view` field, of a temporary, an array's element, a tuple's element)",
      By::Sema, "error",
-     "cannot move 'h.node': 'h' is an 'inout' borrow, and what it names stays whole; write 'mem::replace(h.node, v)'",
+     "cannot move 'h.node': 'h' is an 'edit' borrow, and what it names stays whole; write 'mem::replace(h.node, v)'",
      R"pkn(class Node { key: int; }
 class Holder { node: Node; }
 fn keep(n: Node) -> int { return n.key; }
-fn f(h: inout Holder) -> int { return keep(move h.node); }
+fn f(h: edit Holder) -> int { return keep(move h.node); }
 fn main() -> int { return 0; }
 )pkn"},
-    {"`move` of a part (a field of `self`, of a `view` borrow, of an `inout` borrow, a longer path through one, of a `weak` reference, of a `shared` handle, of a `shared mutable` one, a `shared` field, of a temporary, an array's element, a tuple's element)",
+    {"`move` of a part (a field of `self`, of a `view` borrow, of an `edit` borrow, a longer path through one, of a `weak` reference, of a `shared view` handle, of a `shared` one, a `shared view` field, of a temporary, an array's element, a tuple's element)",
      By::Sema, "error",
-     "cannot move 'h.sh.n': 'h' is an 'inout' borrow, and what it names stays whole",
+     "cannot move 'h.sh.n': 'h' is an 'edit' borrow, and what it names stays whole",
      R"pkn(class Node { key: int; }
 class Inner { n: Node; }
-class Holder { sh: shared Inner; }
+class Holder { sh: shared view Inner; }
 fn keep(n: Node) -> int { return n.key; }
-fn take(h: inout Holder) -> int { return keep(move h.sh.n); }
+fn take(h: edit Holder) -> int { return keep(move h.sh.n); }
 fn main() -> int { return 0; }
 )pkn"},
-    {"`move` of a part (a field of `self`, of a `view` borrow, of an `inout` borrow, a longer path through one, of a `weak` reference, of a `shared` handle, of a `shared mutable` one, a `shared` field, of a temporary, an array's element, a tuple's element)",
+    {"`move` of a part (a field of `self`, of a `view` borrow, of an `edit` borrow, a longer path through one, of a `weak` reference, of a `shared view` handle, of a `shared` one, a `shared view` field, of a temporary, an array's element, a tuple's element)",
      By::Sema, "error",
      "cannot move 'w.node': 'w' is a 'weak' reference, which owns nothing",
      R"pkn(class Node { key: int; }
 class Holder { node: Node; }
 fn keep(n: Node) -> int { return n.key; }
 fn main() -> int {
-  h: shared = Holder(Node(1));
-  w: weak Holder? = h;
+  h: shared view = Holder(Node(1));
+  w: weak view Holder? = h;
   return keep(move w.node);
 }
 )pkn"},
-    {"`move` of a part (a field of `self`, of a `view` borrow, of an `inout` borrow, a longer path through one, of a `weak` reference, of a `shared` handle, of a `shared mutable` one, a `shared` field, of a temporary, an array's element, a tuple's element)",
+    {"`move` of a part (a field of `self`, of a `view` borrow, of an `edit` borrow, a longer path through one, of a `weak` reference, of a `shared view` handle, of a `shared` one, a `shared view` field, of a temporary, an array's element, a tuple's element)",
      By::Sema, "error",
-     "cannot move 'h.node': 'h' is a 'shared Holder', which other references reach",
+     "cannot move 'h.node': 'h' is a 'shared view Holder', which other references reach",
      R"pkn(class Node { key: int; }
 class Holder { node: Node; }
 fn keep(n: Node) -> int { return n.key; }
 fn main() -> int {
-  h: shared = Holder(Node(1));
+  h: shared view = Holder(Node(1));
   let k = fn() -> int { return keep(move h.node); };
   return k();
 }
 )pkn"},
-    {"`move` of a part (a field of `self`, of a `view` borrow, of an `inout` borrow, a longer path through one, of a `weak` reference, of a `shared` handle, of a `shared mutable` one, a `shared` field, of a temporary, an array's element, a tuple's element)",
+    {"`move` of a part (a field of `self`, of a `view` borrow, of an `edit` borrow, a longer path through one, of a `weak` reference, of a `shared view` handle, of a `shared` one, a `shared view` field, of a temporary, an array's element, a tuple's element)",
      By::Sema, "error",
-     "cannot move 'h.node': 'h' is a 'shared mutable Holder', which other references reach; write 'mem::replace(h.node, v)'",
+     "cannot move 'h.node': 'h' is a 'shared Holder', which other references reach; write 'mem::replace(h.node, v)'",
      R"pkn(class Node { key: int; }
 class Holder { node: Node; }
 fn keep(n: Node) -> int { return n.key; }
 fn main() -> int {
-  h: shared mutable = Holder(Node(1));
+  h: shared = Holder(Node(1));
   return keep(move h.node);
 }
 )pkn"},
-    {"`move` of a part (a field of `self`, of a `view` borrow, of an `inout` borrow, a longer path through one, of a `weak` reference, of a `shared` handle, of a `shared mutable` one, a `shared` field, of a temporary, an array's element, a tuple's element)",
+    {"`move` of a part (a field of `self`, of a `view` borrow, of an `edit` borrow, a longer path through one, of a `weak` reference, of a `shared view` handle, of a `shared` one, a `shared view` field, of a temporary, an array's element, a tuple's element)",
      By::Sema, "error",
-     "cannot move 'h.node': it is 'shared Node', not a unique part of 'h'",
+     "cannot move 'h.node': it is 'shared view Node', not a unique part of 'h'",
      R"pkn(class Node { key: int; }
-class Holder { node: shared Node; }
-fn keep(n: shared Node) -> int { return n.key; }
+class Holder { node: shared view Node; }
+fn keep(n: shared view Node) -> int { return n.key; }
 fn main() -> int {
   let h = Holder(Node(1));
   return keep(move h.node);
 }
 )pkn"},
-    {"`move` of a part (a field of `self`, of a `view` borrow, of an `inout` borrow, a longer path through one, of a `weak` reference, of a `shared` handle, of a `shared mutable` one, a `shared` field, of a temporary, an array's element, a tuple's element)",
+    {"`move` of a part (a field of `self`, of a `view` borrow, of an `edit` borrow, a longer path through one, of a `weak` reference, of a `shared view` handle, of a `shared` one, a `shared view` field, of a temporary, an array's element, a tuple's element)",
      By::Sema, "error",
      "cannot move 'make().node': 'move' takes a variable, or a field of one it owns",
      R"pkn(class Node { key: int; }
@@ -392,7 +392,7 @@ fn main() -> int {
   return keep(move make().node);
 }
 )pkn"},
-    {"`move` of a part (a field of `self`, of a `view` borrow, of an `inout` borrow, a longer path through one, of a `weak` reference, of a `shared` handle, of a `shared mutable` one, a `shared` field, of a temporary, an array's element, a tuple's element)",
+    {"`move` of a part (a field of `self`, of a `view` borrow, of an `edit` borrow, a longer path through one, of a `weak` reference, of a `shared view` handle, of a `shared` one, a `shared view` field, of a temporary, an array's element, a tuple's element)",
      By::Sema, "error",
      "cannot move 'xs[0]': an element leaves by 'mem::replace' (or 'mem::take', where it is optional)",
      R"pkn(class Node { key: int; }
@@ -402,7 +402,7 @@ fn main() -> int {
   return keep(move xs[0]);
 }
 )pkn"},
-    {"`move` of a part (a field of `self`, of a `view` borrow, of an `inout` borrow, a longer path through one, of a `weak` reference, of a `shared` handle, of a `shared mutable` one, a `shared` field, of a temporary, an array's element, a tuple's element)",
+    {"`move` of a part (a field of `self`, of a `view` borrow, of an `edit` borrow, a longer path through one, of a `weak` reference, of a `shared view` handle, of a `shared` one, a `shared view` field, of a temporary, an array's element, a tuple's element)",
      By::Sema, "error",
      "cannot move 't.0': an element leaves its tuple only with the others; destructure it ('a, b = move t;')",
      R"pkn(class Node { key: int; }
@@ -422,7 +422,7 @@ fn main() -> int {
 fn keep(j: Job) -> int { return j.name.len(); }
 fn main() -> int { return 0; }
 )pkn"},
-    {"`move` of a borrow (a `view`, an `inout` parameter, an `inout` local, a `lock` block's binding)",
+    {"`move` of a borrow (a `view`, an `edit` parameter, an `edit` local, a `lock` block's binding)",
      By::Sema, "error",
      "cannot move 'n': it is a 'view' borrow, and what it names stays with its owner",
      R"pkn(class Node { key: int; }
@@ -430,34 +430,34 @@ fn keep(n: Node) -> int { return n.key; }
 fn f(n: view Node) -> int { return keep(move n); }
 fn main() -> int { return 0; }
 )pkn"},
-    {"`move` of a borrow (a `view`, an `inout` parameter, an `inout` local, a `lock` block's binding)",
+    {"`move` of a borrow (a `view`, an `edit` parameter, an `edit` local, a `lock` block's binding)",
      By::Sema, "error",
-     "cannot move 'n': it is an 'inout' borrow, and what it names stays with its owner",
+     "cannot move 'n': it is an 'edit' borrow, and what it names stays with its owner",
      R"pkn(class Node { key: int; }
 fn keep(n: Node) -> int { return n.key; }
-fn f(n: inout Node) -> int { return keep(move n); }
+fn f(n: edit Node) -> int { return keep(move n); }
 fn main() -> int { return 0; }
 )pkn"},
-    {"`move` of a borrow (a `view`, an `inout` parameter, an `inout` local, a `lock` block's binding)",
+    {"`move` of a borrow (a `view`, an `edit` parameter, an `edit` local, a `lock` block's binding)",
      By::Sema, "error",
-     "cannot move 'x': it is an 'inout' borrow, and what it names stays with its owner",
+     "cannot move 'x': it is an 'edit' borrow, and what it names stays with its owner",
      R"pkn(class Node { key: int; }
 fn keep(n: Node) -> int { return n.key; }
 fn main() -> int {
   a = Node(1);
-  x: inout = a;
+  x: edit = a;
   return keep(move x);
 }
 )pkn"},
-    {"`move` of a borrow (a `view`, an `inout` parameter, an `inout` local, a `lock` block's binding)",
+    {"`move` of a borrow (a `view`, an `edit` parameter, an `edit` local, a `lock` block's binding)",
      By::Sema, "error",
-     "cannot move 'c': it is an 'inout' borrow, and what it names stays with its owner",
+     "cannot move 'c': it is an 'edit' borrow, and what it names stays with its owner",
      R"pkn(class Counts { total: int; }
 fn keep(n: Counts) -> int { return n.total; }
 fn main() -> int {
   counts: mutex Counts = Counts(0);
   r = 0;
-  lock counts as c: inout {
+  lock counts as c: edit {
     r = keep(move c);
   }
   return r;
@@ -469,8 +469,8 @@ fn main() -> int {
      R"pkn(class Node { key: int; }
 fn keep(n: Node?) -> int { return 0; }
 fn main() -> int {
-  a: shared = Node(1);
-  w: weak Node? = a;
+  a: shared view = Node(1);
+  w: weak view Node? = a;
   return keep(move w);
 }
 )pkn"},
@@ -488,28 +488,28 @@ fn main() -> int {
 )pkn"},
     {"`move`, or any use, of what a local borrows",
      By::Sema, "error",
-     "'l' is borrowed by 'inout' local 'x' until 'x' is last used; it cannot be used before then",
+     "'l' is borrowed by 'edit' local 'x' until 'x' is last used; it cannot be used before then",
      R"pkn(class Node { key: int; }
 fn keep(n: Node) -> int { return n.key; }
 fn main() -> int {
   l = Node(1);
-  x: inout = l;
+  x: edit = l;
   n = keep(move l);
   x.key = 2;
   return n;
 }
 )pkn"},
-    {"an argument borrowed, and passed `inout` or moved by a later argument of the call",
+    {"an argument borrowed, and passed `edit` or moved by a later argument of the call",
      By::Sema, "error",
-     "'s' is passed to 'view' parameter 'a' of 'both'; a later argument of 'both' cannot pass it to 'inout' parameter 'x' of 'shout'",
-     R"pkn(fn shout(x: inout Str) -> Str { x.concat("!"); return "b"; }
+     "'s' is passed to 'view' parameter 'a' of 'both'; a later argument of 'both' cannot pass it to 'edit' parameter 'x' of 'shout'",
+     R"pkn(fn shout(x: edit Str) -> Str { x.concat("!"); return "b"; }
 fn both(a: view Str, b: Str) -> int { return a.len() + b.len(); }
 fn main() -> int {
   s = "a";
   return both(s, shout(s));
 }
 )pkn"},
-    {"an argument borrowed, and passed `inout` or moved by a later argument of the call",
+    {"an argument borrowed, and passed `edit` or moved by a later argument of the call",
      By::Sema, "error",
      "'j' is passed to 'view' parameter 'j'; it cannot also be moved in argument 2",
      R"pkn(class Job { n: int; }
@@ -520,7 +520,7 @@ fn main() -> int {
   return look(j, keep(move j));
 }
 )pkn"},
-    {"an argument borrowed, and passed `inout` or moved by a later argument of the call",
+    {"an argument borrowed, and passed `edit` or moved by a later argument of the call",
      By::Sema, "error",
      "'j' is passed to 'view' parameter 'j'; it cannot also be moved into parameter 'k'",
      R"pkn(class Job { n: int; }
@@ -530,7 +530,7 @@ fn main() -> int {
   return look(j, move j);
 }
 )pkn"},
-    {"an argument borrowed, and passed `inout` or moved by a later argument of the call",
+    {"an argument borrowed, and passed `edit` or moved by a later argument of the call",
      By::Sema, "error",
      "'j' is the receiver of 'view fn plus'; it cannot also be moved in argument 1",
      R"pkn(class Job { n: int; view fn plus(k: int) -> int { return self.n + k; } }
@@ -591,32 +591,15 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"`mutable` alone (the parser)",
-     By::Parser, "error",
-     "'mutable' is what 'shared' takes to buy the writes ('shared mutable T'): a reference with one owner is written through it",
-     R"pkn(fn main() -> int {
-  let k: mutable int = 1;
-  return 0;
-}
-)pkn"},
-    {"`mutable` alone (the parser)",
-     By::Parser, "error",
-     "'mutable' is what 'shared' takes to buy the writes ('shared mutable T'): a reference with one owner is written through it",
-     R"pkn(class Node { key: int; }
-fn main() -> int {
-  let c: mutable Node = Node(1);
-  return 0;
-}
-)pkn"},
     {"qualifier on a function value",
      By::Sema, "error",
-     "a function value takes no qualifier ('shared () -> int'): it is Copyable, and its copies share its closure",
+     "a function value takes no qualifier ('shared view () -> int'): it is Copyable, and its copies share its closure",
      R"pkn(fn main() -> int {
-  let f: shared () -> int = fn() -> int { return 1; };
+  let f: shared view () -> int = fn() -> int { return 1; };
   return 0;
 }
 )pkn"},
-    {"two qualifiers, or `mutable` first (the parser)",
+    {"two qualifiers (the parser)",
      By::Parser, "error",
      "a type takes one qualifier: 'mutex atomic' is two",
      R"pkn(class Config { key: int; }
@@ -625,65 +608,30 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"two qualifiers, or `mutable` first (the parser)",
+    {"two qualifiers (the parser)",
      By::Parser, "error",
-     "a type takes one qualifier: 'shared mutable shared' is two",
+     "a type takes one qualifier: 'shared shared' is two",
      R"pkn(class Config { key: int; }
 fn main() -> int {
-  let c: shared mutable shared Config = Config(1);
+  let c: shared shared Config = Config(1);
   return 0;
 }
 )pkn"},
-    {"two qualifiers, or `mutable` first (the parser)",
+    {"`view` after `atomic` or `mutex` (the parser)",
      By::Parser, "error",
-     "'mutable shared' is spelled 'shared mutable': the form first, then the writes",
-     R"pkn(class Config { key: int; }
-fn main() -> int {
-  let c: mutable shared Config = Config(1);
-  return 0;
-}
-)pkn"},
-    {"`mutable` alone (the parser)",
-     By::Parser, "error",
-     "'mutable' is what 'shared' takes to buy the writes ('shared mutable T'): a reference with one owner is written through it",
+     "'view' follows only 'shared' or 'weak': an 'atomic' object is read-only already, but for its 'atomic' fields",
      R"pkn(class Node { key: int; }
 fn main() -> int {
-  let c: mutable atomic Node = Node(1);
+  let c: atomic view Node = Node(1);
   return 0;
 }
 )pkn"},
-    {"`mutable` on an `atomic` object or a cell (the parser)",
+    {"`view` after `atomic` or `mutex` (the parser)",
      By::Parser, "error",
-     "a type takes one qualifier: 'atomic mutable' is two",
+     "'view' follows only 'shared' or 'weak': a 'mutex' object is read in a 'lock' block ('lock m as v: view { }')",
      R"pkn(class Node { key: int; }
 fn main() -> int {
-  let c: atomic mutable Node = Node(1);
-  return 0;
-}
-)pkn"},
-    {"`mutable` on an `atomic` object or a cell (the parser)",
-     By::Parser, "error",
-     "a type takes one qualifier: 'atomic mutable' is two",
-     R"pkn(fn main() -> int {
-  let k: atomic mutable int = 1;
-  return 0;
-}
-)pkn"},
-    {"`mutable` on an `atomic` object or a cell (the parser)",
-     By::Parser, "error",
-     "'mutex mutable' is spelled 'mutex': a mutex is mutable already",
-     R"pkn(class Node { key: int; }
-fn main() -> int {
-  let c: mutex mutable Node = Node(1);
-  return 0;
-}
-)pkn"},
-    {"`mutable` on an `atomic` object or a cell (the parser)",
-     By::Parser, "error",
-     "'mutable mutex' is spelled 'mutex': a mutex is mutable already",
-     R"pkn(class Node { key: int; }
-fn main() -> int {
-  let c: mutable mutex Node = Node(1);
+  let c: mutex view Node = Node(1);
   return 0;
 }
 )pkn"},
@@ -697,26 +645,26 @@ fn main() -> int {
 )pkn"},
     {"qualifier on a borrow",
      By::Sema, "error",
-     "parameter 'n' is 'inout shared': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a unique or a 'shared mutable' one; write it without \'shared\'",
+     "parameter 'n' is 'edit shared view': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'edit' a unique or a 'shared' one; write it without \'shared view\'",
      R"pkn(class Node { key: int; }
-fn f(n: inout shared Node) -> int { return 0; }
+fn f(n: edit shared view Node) -> int { return 0; }
 fn main() -> int { return 0; }
 )pkn"},
     {"qualifier on a borrow",
      By::Sema, "error",
-     "parameter 'n' is 'view atomic': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a unique or a 'shared mutable' one; write it without \'atomic\'",
+     "parameter 'n' is 'view atomic': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'edit' a unique or a 'shared' one; write it without \'atomic\'",
      R"pkn(class Node { key: int; }
 fn f(n: view atomic Node) -> int { return 0; }
 fn main() -> int { return 0; }
 )pkn"},
     {"qualifier on a type argument that has a form already",
      By::Sema, "error",
-     "'mutex' cannot qualify the type argument 'shared Job': a type takes one qualifier, and 'mutex' and 'shared' are two",
+     "'mutex' cannot qualify the type argument 'shared view Job': a type takes one qualifier, and 'mutex' and 'shared view' are two",
      R"pkn(class Job { n: int; }
 fn hold<T>(x: mutex T) -> int { return 0; }
 fn main() -> int {
-  let j: shared = Job(1);
-  return hold<shared Job>(j);
+  let j: shared view = Job(1);
+  return hold<shared view Job>(j);
 }
 )pkn"},
     {"qualifier on a type argument that has a form already",
@@ -731,41 +679,41 @@ fn main() -> int {
 )pkn"},
     {"conversion between forms",
      By::Sema, "error",
-     "cannot store a 'shared Node' in variable 'u', a unique reference: a 'shared' reference is stored only as 'shared'",
+     "cannot store a 'shared view Node' in variable 'u', a unique reference: a 'shared view' reference is stored only as 'shared view'",
      R"pkn(class Node { key: int; }
 fn main() -> int {
-  let s: shared = Node(1);
+  let s: shared view = Node(1);
   let u: Node = s;
   return 0;
 }
 )pkn"},
     {"conversion between forms",
      By::Sema, "error",
-     "cannot store a 'shared Node' in variable 'u', an 'atomic' reference: a 'shared' reference is stored only as 'shared'",
+     "cannot store a 'shared view Node' in variable 'u', an 'atomic' reference: a 'shared view' reference is stored only as 'shared view'",
      R"pkn(class Node { key: int; }
 fn main() -> int {
-  let s: shared = Node(1);
+  let s: shared view = Node(1);
   let u: atomic Node = s;
   return 0;
 }
 )pkn"},
     {"conversion between forms",
      By::Sema, "error",
-     "cannot store a 'shared Node' in variable 'u', a 'shared mutable' reference: a 'shared' reference is stored only as 'shared'",
+     "cannot store a 'shared view Node' in variable 'u', a 'shared' reference: a 'shared view' reference is stored only as 'shared view'",
      R"pkn(class Node { key: int; }
 fn main() -> int {
-  let s: shared = Node(1);
-  let u: shared mutable Node = s;
+  let s: shared view = Node(1);
+  let u: shared Node = s;
   return 0;
 }
 )pkn"},
     {"conversion between forms",
      By::Sema, "error",
-     "cannot store a 'shared mutable Node' in variable 'u', a 'shared' reference: a 'shared mutable' reference is stored only as 'shared mutable'",
+     "cannot store a 'shared Node' in variable 'u', a 'shared view' reference: a 'shared' reference is stored only as 'shared'",
      R"pkn(class Node { key: int; }
 fn main() -> int {
-  let s: shared mutable = Node(1);
-  let u: shared Node = s;
+  let s: shared = Node(1);
+  let u: shared view Node = s;
   return 0;
 }
 )pkn"},
@@ -791,86 +739,86 @@ fn main() -> int {
 )pkn"},
     {"a `weak` reference to a unique object",
      By::Sema, "error",
-     "cannot store 'a' (a 'Node') in variable 'w', a 'weak Node?': a 'weak' reference names a 'shared' object; declare 'a' 'shared Node'",
+     "cannot store 'a' (a 'Node') in variable 'w', a 'weak view Node?': a 'weak view' reference names a 'shared view' object; declare 'a' 'shared view Node'",
      R"pkn(class Node { key: int; }
 fn main() -> int {
   let a = Node(1);
-  w: weak Node? = a;
+  w: weak view Node? = a;
   return 0;
 }
 )pkn"},
-    {"write through an immutable reference (a field, a method that is no `view fn`, an `inout` argument, an element, a nested field, a `shared` field, a `shared` reference)",
+    {"write through an immutable reference (a field, a method that is no `view fn`, an `edit` argument, an element, a nested field, a `shared view` field, a `shared view` reference)",
      By::Sema, "error",
-     "'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); cannot assign to its field 'path'",
+     "'cfg' is immutable (a 'shared view Config'; write 'shared Config' to change it); cannot assign to its field 'path'",
      R"pkn(class Config { path: Str; }
 fn main() -> int {
-  cfg: shared = Config("p");
+  cfg: shared view = Config("p");
   cfg.path = "x";
   return 0;
 }
 )pkn"},
-    {"write through an immutable reference (a field, a method that is no `view fn`, an `inout` argument, an element, a nested field, a `shared` field, a `shared` reference)",
+    {"write through an immutable reference (a field, a method that is no `view fn`, an `edit` argument, an element, a nested field, a `shared view` field, a `shared view` reference)",
      By::Sema, "error",
-     "'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); 'rename' is not a 'view fn'",
+     "'cfg' is immutable (a 'shared view Config'; write 'shared Config' to change it); 'rename' is not a 'view fn'",
      R"pkn(class Config {
   path: Str;
   fn rename(n: Str) { self.path = move n; }
 }
 fn main() -> int {
-  cfg: shared = Config("p");
+  cfg: shared view = Config("p");
   cfg.rename("y");
   return 0;
 }
 )pkn"},
-    {"write through an immutable reference (a field, a method that is no `view fn`, an `inout` argument, an element, a nested field, a `shared` field, a `shared` reference)",
+    {"write through an immutable reference (a field, a method that is no `view fn`, an `edit` argument, an element, a nested field, a `shared view` field, a `shared view` reference)",
      By::Sema, "error",
-     "'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); it cannot be passed to 'inout' parameter 'p'",
+     "'cfg' is immutable (a 'shared view Config'; write 'shared Config' to change it); it cannot be passed to 'edit' parameter 'p'",
      R"pkn(class Config { path: Str; }
-fn mark(p: inout Config) { }
+fn mark(p: edit Config) { }
 fn main() -> int {
-  cfg: shared = Config("p");
+  cfg: shared view = Config("p");
   mark(cfg);
   return 0;
 }
 )pkn"},
-    {"write through an immutable reference (a field, a method that is no `view fn`, an `inout` argument, an element, a nested field, a `shared` field, a `shared` reference)",
+    {"write through an immutable reference (a field, a method that is no `view fn`, an `edit` argument, an element, a nested field, a `shared view` field, a `shared view` reference)",
      By::Sema, "error",
-     "'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); cannot assign to its elements",
+     "'cfg' is immutable (a 'shared view Config'; write 'shared Config' to change it); cannot assign to its elements",
      R"pkn(class Config { xs: [int; 2]; }
 fn main() -> int {
-  cfg: shared = Config([1, 2]);
+  cfg: shared view = Config([1, 2]);
   cfg.xs[0] = 1;
   return 0;
 }
 )pkn"},
-    {"write through an immutable reference (a field, a method that is no `view fn`, an `inout` argument, an element, a nested field, a `shared` field, a `shared` reference)",
+    {"write through an immutable reference (a field, a method that is no `view fn`, an `edit` argument, an element, a nested field, a `shared view` field, a `shared view` reference)",
      By::Sema, "error",
-     "'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); cannot assign to 'cfg.limits.hi'",
+     "'cfg' is immutable (a 'shared view Config'; write 'shared Config' to change it); cannot assign to 'cfg.limits.hi'",
      R"pkn(class Limits { lo: int; hi: int; }
 class Config { limits: Limits; }
 fn main() -> int {
-  cfg: shared = Config(Limits(0, 1));
+  cfg: shared view = Config(Limits(0, 1));
   cfg.limits.hi = 5;
   return 0;
 }
 )pkn"},
-    {"write through an immutable reference (a field, a method that is no `view fn`, an `inout` argument, an element, a nested field, a `shared` field, a `shared` reference)",
+    {"write through an immutable reference (a field, a method that is no `view fn`, an `edit` argument, an element, a nested field, a `shared view` field, a `shared view` reference)",
      By::Sema, "error",
-     "field 'lim' is immutable (a 'shared Limits'; write 'shared mutable Limits' to change it); cannot assign to 'cfg.lim.lo'",
+     "field 'lim' is immutable (a 'shared view Limits'; write 'shared Limits' to change it); cannot assign to 'cfg.lim.lo'",
      R"pkn(class Limits { lo: int; }
-class Config { lim: shared Limits; }
+class Config { lim: shared view Limits; }
 fn main() -> int {
   cfg = Config(Limits(0));
   cfg.lim.lo = 1;
   return 0;
 }
 )pkn"},
-    {"write through an immutable reference (a field, a method that is no `view fn`, an `inout` argument, an element, a nested field, a `shared` field, a `shared` reference)",
+    {"write through an immutable reference (a field, a method that is no `view fn`, an `edit` argument, an element, a nested field, a `shared view` field, a `shared view` reference)",
      By::Sema, "error",
-     "'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); cannot assign to its field 'path'",
+     "'cfg' is immutable (a 'shared view Config'; write 'shared Config' to change it); cannot assign to its field 'path'",
      R"pkn(class Config { path: Str; }
 fn main() -> int {
-  let cfg: shared = Config("p");
+  let cfg: shared view = Config("p");
   cfg.path = "x";
   return 0;
 }
@@ -900,9 +848,9 @@ fn main() -> int {
 )pkn"},
     {"write through an `atomic` object",
      By::Sema, "error",
-     "'cfg' is an 'atomic Config', which changes its 'atomic' fields and nothing else; it cannot be passed to 'inout' parameter 'p'",
+     "'cfg' is an 'atomic Config', which changes its 'atomic' fields and nothing else; it cannot be passed to 'edit' parameter 'p'",
      R"pkn(class Config { path: Str; }
-fn setp(p: inout Str) { }
+fn setp(p: edit Str) { }
 fn main() -> int {
   let cfg: atomic = Config("p");
   setp(cfg.path);
@@ -969,10 +917,10 @@ fn main() -> int {
 )pkn"},
     {"call of a `shared fn` through another form",
      By::Sema, "error",
-     "'add' is a 'shared fn', which takes its receiver as a 'shared mutable Node'; 'root' is a 'Node': declare it 'shared mutable Node'",
+     "'add' is a 'shared fn', which takes its receiver as a 'shared Node'; 'root' is a 'Node': declare it 'shared Node'",
      R"pkn(class Node {
   n: int;
-  shared fn add() -> shared mutable Node { self.n = self.n + 1; return self; }
+  shared fn add() -> shared Node { self.n = self.n + 1; return self; }
 }
 fn main() -> int {
   let root = Node(1);
@@ -982,10 +930,10 @@ fn main() -> int {
 )pkn"},
     {"call of a `shared fn` through another form",
      By::Sema, "error",
-     "'add' is a 'shared fn', which takes its receiver as a 'shared mutable Node'; 'self' is borrowed in 'reset': make it a 'shared fn' too",
+     "'add' is a 'shared fn', which takes its receiver as a 'shared Node'; 'self' is borrowed in 'reset': make it a 'shared fn' too",
      R"pkn(class Node {
   n: int;
-  shared fn add() -> shared mutable Node { self.n = self.n + 1; return self; }
+  shared fn add() -> shared Node { self.n = self.n + 1; return self; }
   fn reset() { self.add(); }
 }
 fn main() -> int {
@@ -994,7 +942,7 @@ fn main() -> int {
 )pkn"},
     {"call of a `shared fn` through another form",
      By::Sema, "error",
-     "'peek' is a 'shared view fn', which takes its receiver as a 'shared Config'; 'cfg' is an 'atomic Config': declare it 'shared Config'",
+     "'peek' is a 'shared view fn', which takes its receiver as a 'shared view Config'; 'cfg' is an 'atomic Config': declare it 'shared view Config'",
      R"pkn(class Config {
   path: Str;
   shared view fn peek() -> int { return 1; }
@@ -1009,10 +957,10 @@ fn main() -> int {
      "override of 'add' must be a 'shared fn', like the method it overrides (a call of either takes its receiver as the overridden method says)",
      R"pkn(class Node {
   n: int;
-  shared fn add() -> shared mutable Node { self.n = self.n + 1; return self; }
+  shared fn add() -> shared Node { self.n = self.n + 1; return self; }
 }
 class Leaf extn Node {
-  fn add() -> shared mutable Node { return Node(1); }
+  fn add() -> shared Node { return Node(1); }
 }
 fn main() -> int {
   return 0;
@@ -1061,7 +1009,7 @@ fn main() -> int { return 0; }
 )pkn"},
     {"capturing `self`",
      By::Sema, "error",
-     "cannot capture 'self': a method borrows its receiver, and a function captures by copy; a 'shared fn' may capture it, or a 'weak' local of it ('me: weak mutable = self;')",
+     "cannot capture 'self': a method borrows its receiver, and a function captures by copy; a 'shared fn' may capture it, or a 'weak' local of it ('me: weak = self;')",
      R"pkn(class Counter {
   n: int;
   fn keepIt() -> () -> int { return fn() -> int => self.n; }
@@ -1086,10 +1034,10 @@ fn main() -> int {
 )pkn"},
     {"binding qualifier",
      By::Sema, "error",
-     "'p' binds part of a 'shared Obj': its type is 'shared Node', not 'atomic Node'",
+     "'p' binds part of a 'shared view Obj': its type is 'shared view Node', not 'atomic Node'",
      R"pkn(class Node { key: int; }
 fn main() -> int {
-  let s: shared Obj = Node(1);
+  let s: shared view Obj = Node(1);
   match s {
     p: atomic Node { }
     _ { }
@@ -1099,11 +1047,11 @@ fn main() -> int {
 )pkn"},
     {"binding a conditional of two forms",
      By::Sema, "error",
-     "'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic Base': a binding holds one",
+     "'n' binds part of a conditional whose branches have two forms, 'shared Base' and 'atomic Base': a binding holds one",
      R"pkn(class Base { v: int; }
 class Node extn Base { w: int; }
 fn main() -> int {
-  let sm: shared mutable Base = Node(1, 2);
+  let sm: shared Base = Node(1, 2);
   let fz: atomic Base = Node(3, 4);
   c = True;
   match (if c then sm else fz) { n: view Node { } _ { } }
@@ -1157,8 +1105,8 @@ fn main() -> int {
 )pkn"},
     {"lending an `atomic`",
      By::Sema, "error",
-     "'seen[3]' is 'atomic': it has no address and cannot be passed to 'inout' parameter 'b'",
-     R"pkn(fn flip(b: inout bool) { b = True; }
+     "'seen[3]' is 'atomic': it has no address and cannot be passed to 'edit' parameter 'b'",
+     R"pkn(fn flip(b: edit bool) { b = True; }
 fn main() -> int {
   seen: [atomic bool; 64] = [False; 64];
   flip(seen[3]);
@@ -1167,8 +1115,8 @@ fn main() -> int {
 )pkn"},
     {"lending an `atomic`",
      By::Sema, "error",
-     "'hits' is 'atomic': it has no address and cannot be passed to 'inout' parameter 'n'",
-     R"pkn(fn bump(n: inout int) { n += 1; }
+     "'hits' is 'atomic': it has no address and cannot be passed to 'edit' parameter 'n'",
+     R"pkn(fn bump(n: edit int) { n += 1; }
 fn main() -> int {
   hits: atomic int = 0;
   bump(hits);
@@ -1177,17 +1125,17 @@ fn main() -> int {
 )pkn"},
     {"lending an `atomic`",
      By::Sema, "error",
-     "'hits' is 'atomic': it has no address and cannot be named by 'inout' local 'x'",
+     "'hits' is 'atomic': it has no address and cannot be named by 'edit' local 'x'",
      R"pkn(fn main() -> int {
   hits: atomic int = 0;
-  x: inout = hits;
+  x: edit = hits;
   x += 1;
   return 0;
 }
 )pkn"},
     {"`mutex` contents outside a `lock` block",
      By::Sema, "error",
-     "'st.counts' is a 'mutex Counts': reach its contents in 'lock st.counts as c: view { }' (or 'inout')",
+     "'st.counts' is a 'mutex Counts': reach its contents in 'lock st.counts as c: view { }' (or 'edit')",
      R"pkn(class Counts { total: int; }
 class State { counts: mutex Counts; }
 fn main() -> int {
@@ -1201,7 +1149,7 @@ fn main() -> int {
      R"pkn(class Counts { total: int; }
 fn main() -> int {
   o = Counts(0);
-  lock o as m: inout { }
+  lock o as m: edit { }
   return 0;
 }
 )pkn"},
@@ -1213,7 +1161,7 @@ impl Bad { view fn message() -> Str { return "bad"; } }
 impl Raisable for Bad;
 class Counts { total: int; }
 fn bump(c: mutex Counts) -> ! Bad {
-  lock c as v: inout { raise Bad(); }
+  lock c as v: edit { raise Bad(); }
 }
 fn main() -> int { return 0; }
 )pkn"},
@@ -1226,7 +1174,7 @@ impl Raisable for Bad;
 class Counts { total: int; }
 fn check(n: int) -> int ! Bad { return n; }
 fn bump(c: mutex Counts) -> ! Bad {
-  lock c as v: inout { v.total = try check(v.total); }
+  lock c as v: edit { v.total = try check(v.total); }
 }
 fn main() -> int { return 0; }
 )pkn"},
@@ -1237,8 +1185,8 @@ fn main() -> int { return 0; }
 fn main() -> int {
   let a: mutex = Counts(0);
   let b: mutex = Counts(0);
-  lock a as c: inout {
-    lock b as d: inout { }
+  lock a as c: edit {
+    lock b as d: edit { }
   }
   return 0;
 }
@@ -1249,7 +1197,7 @@ fn main() -> int {
      R"pkn(class Counts { total: int; }
 fn main() -> int {
   let a: mutex = Counts(0);
-  lock a as c: inout {
+  lock a as c: edit {
     parallel for i in 0..4 { }
   }
   return 0;
@@ -1262,7 +1210,7 @@ fn main() -> int {
 async fn fib(n: int) -> int { return n; }
 async fn main() -> int {
   let counts: mutex = Counts(0);
-  lock counts as c: inout {
+  lock counts as c: edit {
     c.total = await fib(1);
   }
   return 0;
@@ -1272,10 +1220,10 @@ async fn main() -> int {
      By::Sema, "error",
      "'bump' may wait (it takes a lock); a 'lock' block cannot call it",
      R"pkn(class Counts { total: int; }
-fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+fn bump(c: mutex Counts) { lock c as v: edit { v.total += 1; } }
 fn main() -> int {
   counts: mutex Counts = Counts(0);
-  lock counts as c: inout {
+  lock counts as c: edit {
     bump(counts);
   }
   return 0;
@@ -1285,11 +1233,11 @@ fn main() -> int {
      By::Sema, "error",
      "'update' may wait (it takes a lock, through 'g'); a 'lock' block cannot call it",
      R"pkn(class Counts { total: int; }
-fn g(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+fn g(c: mutex Counts) { lock c as v: edit { v.total += 1; } }
 fn update(c: mutex Counts) { g(c); }
 fn main() -> int {
   counts: mutex Counts = Counts(0);
-  lock counts as c: inout {
+  lock counts as c: edit {
     update(counts);
   }
   return 0;
@@ -1302,7 +1250,7 @@ fn main() -> int {
 fn sum(n: int) -> int { t = 0; parallel for i in 0..n { t += i; } return t; }
 fn main() -> int {
   counts: mutex Counts = Counts(0);
-  lock counts as c: inout {
+  lock counts as c: edit {
     c.total = sum(4);
   }
   return 0;
@@ -1316,7 +1264,7 @@ async fn work(n: int) -> int { return n + 1; }
 fn waitFor(n: int) -> int { return await work(n); }
 fn main() -> int {
   counts: mutex Counts = Counts(0);
-  lock counts as c: inout {
+  lock counts as c: edit {
     c.total = waitFor(1);
   }
   return 0;
@@ -1330,7 +1278,7 @@ class Counts { total: int; }
 fn main() -> int {
   counts: mutex Counts = Counts(0);
   input = io::stdin();
-  lock counts as c: inout {
+  lock counts as c: edit {
     let line = input.readln();
   }
   return 0;
@@ -1343,7 +1291,7 @@ fn main() -> int {
 fn main() -> int {
   counts: mutex Counts = Counts(0);
   let f = fn(n: int) -> int { return n + 1; };
-  lock counts as c: inout {
+  lock counts as c: edit {
     c.total = f(c.total);
   }
   return 0;
@@ -1357,7 +1305,7 @@ fn callIt(f: (int) -> int) -> int { return f(2); }
 fn main() -> int {
   counts: mutex Counts = Counts(0);
   let f = fn(n: int) -> int { return n + 1; };
-  lock counts as c: inout {
+  lock counts as c: edit {
     c.total = callIt(f);
   }
   return 0;
@@ -1370,7 +1318,7 @@ fn main() -> int {
 class Base { n: int; view fn size() -> int { return self.n; } }
 fn measure(c: mutex Counts, b: view Base) -> int {
   r = 0;
-  lock c as v: inout {
+  lock c as v: edit {
     r = b.size();
   }
   return r;
@@ -1380,11 +1328,11 @@ fn measure(c: mutex Counts, b: view Base) -> int {
      By::Sema, "error",
      "'bump' may wait (it takes a lock); a 'lock' block cannot start it (a task may run where it is started)",
      R"pkn(class Counts { total: int; }
-async fn bump(c: mutex Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
+async fn bump(c: mutex Counts) -> int { lock c as v: edit { v.total += 1; } return 1; }
 fn spend(t: future int) -> int { await t; return t; }
 async fn main() -> int {
   counts: mutex Counts = Counts(0);
-  lock counts as c: inout {
+  lock counts as c: edit {
     c.total += spend(bump(counts));
   }
   return 0;
@@ -1395,7 +1343,7 @@ async fn main() -> int {
      "a '__deinit__' cannot take a lock: it may run in a 'lock' block",
      R"pkn(class Counts { total: int; }
 class Session { c: mutex Counts;
-  fn __deinit__() { lock self.c as v: inout { v.total += 1; } }
+  fn __deinit__() { lock self.c as v: edit { v.total += 1; } }
 }
 fn main() -> int {
   counts: mutex Counts = Counts(0);
@@ -1423,7 +1371,7 @@ fn main() -> int {
      By::Sema, "error",
      "'record' may wait (it takes a lock, through 'bump'); a '__deinit__' cannot call it (it may run in a 'lock' block)",
      R"pkn(class Counts { total: int; }
-fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+fn bump(c: mutex Counts) { lock c as v: edit { v.total += 1; } }
 fn record(c: mutex Counts) { bump(c); }
 class Session { c: mutex Counts;
   fn __deinit__() { record(self.c); }
@@ -1447,9 +1395,9 @@ fn main() -> int {
 )pkn"},
     {"making a value `atomic` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
      By::Sema, "error",
-     "cannot make 'Settings(...)' (a 'Settings') 'atomic': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "cannot make 'Settings(...)' (a 'Settings') 'atomic': field 'cache' is 'shared view Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
-class Settings { name: Str; cache: shared Cache; }
+class Settings { name: Str; cache: shared view Cache; }
 fn main() -> int {
   let k: atomic = Settings("k", Cache(2));
   return 0;
@@ -1457,9 +1405,9 @@ fn main() -> int {
 )pkn"},
     {"making a value `atomic` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
      By::Sema, "error",
-     "cannot make 'Settings(...)' (a 'Settings') 'mutex': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "cannot make 'Settings(...)' (a 'Settings') 'mutex': field 'cache' is 'shared view Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
-class Settings { name: Str; cache: shared Cache; }
+class Settings { name: Str; cache: shared view Cache; }
 fn main() -> int {
   let k: mutex = Settings("k", Cache(2));
   return 0;
@@ -1467,9 +1415,9 @@ fn main() -> int {
 )pkn"},
     {"making a value `atomic` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
      By::Sema, "error",
-     "cannot make 'Outer(...)' (an 'Outer') 'atomic': field 's.cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "cannot make 'Outer(...)' (an 'Outer') 'atomic': field 's.cache' is 'shared view Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
-class Settings { name: Str; cache: shared Cache; }
+class Settings { name: Str; cache: shared view Cache; }
 class Outer { s: Settings; }
 fn main() -> int {
   let k: atomic = Outer(Settings("k", Cache(2)));
@@ -1488,9 +1436,9 @@ fn main() -> int {
 )pkn"},
     {"making a value `atomic` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
      By::Sema, "error",
-     "cannot make 'x' (a 'Job') 'mutex': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "cannot make 'x' (a 'Job') 'mutex': field 'cache' is 'shared view Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
-class Job { name: Str; cache: shared Cache; }
+class Job { name: Str; cache: shared view Cache; }
 fn hold<T>(x: T) -> int { let c: mutex T = move x; return 0; }
 fn main() -> int {
   return hold<Job>(Job("j", Cache(0)));
@@ -1498,9 +1446,9 @@ fn main() -> int {
 )pkn"},
     {"send check: an argument of an `async fn` (a `shared` field, a nested one, a `shared` reference, a function value, an `Obj`, an array's elements, an element of a tuple's element, a part of each element of an array, a `weak` field)",
      By::Sema, "error",
-     "cannot send 'j' (a 'Job'): field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "cannot send 'j' (a 'Job'): field 'cache' is 'shared view Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
-class Job { name: Str; cache: shared Cache; }
+class Job { name: Str; cache: shared view Cache; }
 async fn run(j: Job) -> int { return j.name.len(); }
 async fn main() -> int {
   let j = Job("j", Cache(0));
@@ -1510,9 +1458,9 @@ async fn main() -> int {
 )pkn"},
     {"send check: an argument of an `async fn` (a `shared` field, a nested one, a `shared` reference, a function value, an `Obj`, an array's elements, an element of a tuple's element, a part of each element of an array, a `weak` field)",
      By::Sema, "error",
-     "cannot send 'a' (an 'A'): field 'b.job.cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "cannot send 'a' (an 'A'): field 'b.job.cache' is 'shared view Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
-class Job { name: Str; cache: shared Cache; }
+class Job { name: Str; cache: shared view Cache; }
 class B { job: Job; }
 class A { b: B; }
 async fn run(a: A) -> int { return 1; }
@@ -1524,11 +1472,11 @@ async fn main() -> int {
 )pkn"},
     {"send check: an argument of an `async fn` (a `shared` field, a nested one, a `shared` reference, a function value, an `Obj`, an array's elements, an element of a tuple's element, a part of each element of an array, a `weak` field)",
      By::Sema, "error",
-     "'c' is 'shared Cache': it never crosses to a task (a 'shared' reference is aliased on its own thread)",
+     "'c' is 'shared view Cache': it never crosses to a task (a 'shared' reference is aliased on its own thread)",
      R"pkn(class Cache { hits: int; }
-async fn run(c: shared Cache) -> int { return c.hits; }
+async fn run(c: shared view Cache) -> int { return c.hits; }
 async fn main() -> int {
-  let c: shared = Cache(0);
+  let c: shared view = Cache(0);
   let t = run(c);
   return await t;
 }
@@ -1556,35 +1504,35 @@ async fn main() -> int {
 )pkn"},
     {"send check: an argument of an `async fn` (a `shared` field, a nested one, a `shared` reference, a function value, an `Obj`, an array's elements, an element of a tuple's element, a part of each element of an array, a `weak` field)",
      By::Sema, "error",
-     "cannot send 'a' (a '[shared Cache; 2]'): it holds 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "cannot send 'a' (a '[shared view Cache; 2]'): it holds 'shared view Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
-async fn run(a: [shared Cache; 2]) -> int { return 1; }
+async fn run(a: [shared view Cache; 2]) -> int { return 1; }
 async fn main() -> int {
-  let c: shared = Cache(0);
-  let a: [shared Cache; 2] = [c, c];
+  let c: shared view = Cache(0);
+  let a: [shared view Cache; 2] = [c, c];
   let t = run(a);
   return await t;
 }
 )pkn"},
     {"send check: an argument of an `async fn` (a `shared` field, a nested one, a `shared` reference, a function value, an `Obj`, an array's elements, an element of a tuple's element, a part of each element of an array, a `weak` field)",
      By::Sema, "error",
-     "cannot send this value (a '((int, shared Cache), int)'): element '.0.1' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "cannot send this value (a '((int, shared view Cache), int)'): element '.0.1' is 'shared view Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
-async fn run(t: ((int, shared Cache), int)) -> int { return 1; }
+async fn run(t: ((int, shared view Cache), int)) -> int { return 1; }
 async fn main() -> int {
-  let c: shared = Cache(0);
+  let c: shared view = Cache(0);
   let t = run(((1, c), 2));
   return await t;
 }
 )pkn"},
     {"send check: an argument of an `async fn` (a `shared` field, a nested one, a `shared` reference, a function value, an `Obj`, an array's elements, an element of a tuple's element, a part of each element of an array, a `weak` field)",
      By::Sema, "error",
-     "cannot send 'a' (a '[(int, shared Cache); 2]'): element '[].1' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "cannot send 'a' (a '[(int, shared view Cache); 2]'): element '[].1' is 'shared view Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
-async fn run(a: [(int, shared Cache); 2]) -> int { return 1; }
+async fn run(a: [(int, shared view Cache); 2]) -> int { return 1; }
 async fn main() -> int {
-  let c: shared = Cache(0);
-  let a: [(int, shared Cache); 2] = [(1, c), (2, c)];
+  let c: shared view = Cache(0);
+  let a: [(int, shared view Cache); 2] = [(1, c), (2, c)];
   let t = run(a);
   return await t;
 }
@@ -1593,10 +1541,10 @@ async fn main() -> int {
      By::Sema, "error",
      "cannot send 'x' (a 'Watch'): field 'w' is 'weak': a 'weak' reference watches an object of its own thread",
      R"pkn(class Node { key: int; }
-class Watch { w: weak Node?; }
+class Watch { w: weak view Node?; }
 async fn run(x: Watch) -> int { return 1; }
 async fn main() -> int {
-  n: shared = Node(1);
+  n: shared view = Node(1);
   let x = Watch(n);
   let t = run(move x);
   return await t;
@@ -1604,10 +1552,10 @@ async fn main() -> int {
 )pkn"},
     {"a class derived from one that is sent",
      By::Sema, "error",
-     "cannot send 'w' (a 'Widget'): field 'onClick' is 'shared Handler': a 'shared' reference is aliased on its own thread (of class 'Button', derived from 'Widget')",
+     "cannot send 'w' (a 'Widget'): field 'onClick' is 'shared view Handler': a 'shared' reference is aliased on its own thread (of class 'Button', derived from 'Widget')",
      R"pkn(class Handler { n: int; }
 class Widget { id: int; }
-class Button extn Widget { onClick: shared Handler; }
+class Button extn Widget { onClick: shared view Handler; }
 async fn show(w: Widget) -> int { return w.id; }
 async fn main() -> int {
   let w = Widget(1);
@@ -1617,7 +1565,7 @@ async fn main() -> int {
 )pkn"},
     {"a class derived from one that is sent",
      By::Sema, "error",
-     "class 'Button<shared Handler>' extends 'Widget', which is sent to another thread: field 'onClick' is 'shared Handler': a 'shared' reference is aliased on its own thread",
+     "class 'Button<shared view Handler>' extends 'Widget', which is sent to another thread: field 'onClick' is 'shared view Handler': a 'shared' reference is aliased on its own thread",
      R"pkn(class Handler { n: int; }
 class Widget { id: int; }
 class Button<T> extn Widget { onClick: T; }
@@ -1625,8 +1573,8 @@ async fn show(w: Widget) -> int { return w.id; }
 async fn main() -> int {
   let w = Widget(1);
   let t = show(move w);
-  let h: shared = Handler(1);
-  let b = Button<shared Handler>(2, h);
+  let h: shared view = Handler(1);
+  let b = Button<shared view Handler>(2, h);
   return await t;
 }
 )pkn"},
@@ -1665,7 +1613,7 @@ fn main() -> int {
      By::Sema, "error",
      "no method 'get' on type 'List<Job>': 'get' is in 'impl List<T is Copyable>', and 'Job' is not 'Copyable'; and in 'impl List<T is Sendable>', and 'Job' is not 'Sendable'",
      R"pkn(class Node { key: int; }
-class Job { n: shared Node; }
+class Job { n: shared view Node; }
 class List<T> { v: T; }
 impl List<T is Copyable> { view fn get() -> int { return 1; } }
 impl List<T is Sendable> { view fn get() -> int { return 2; } }
@@ -1743,9 +1691,9 @@ fn main() -> int { return 0; }
 )pkn"},
     {"`is Copyable` or `is Sendable` that is not true (a class, a field that is not Copyable, a field that is not Sendable)",
      By::Sema, "error",
-     "struct 'Job' is not 'Sendable': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "struct 'Job' is not 'Sendable': field 'cache' is 'shared view Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { n: int; }
-struct Job is Sendable { cache: shared Cache; }
+struct Job is Sendable { cache: shared view Cache; }
 fn main() -> int { return 0; }
 )pkn"},
     {"future not awaited (never, before a `return`, on some paths)",
@@ -1864,29 +1812,29 @@ async fn main() -> int {
 )pkn"},
     {"future borrowed by a local (a variable's, a call's)",
      By::Sema, "error",
-     "'inout' local 'x' cannot name a future: a future has one owner, which awaits it or hands it on, and a borrow does neither",
+     "'edit' local 'x' cannot name a future: a future has one owner, which awaits it or hands it on, and a borrow does neither",
      R"pkn(async fn f(n: int) -> int { return n + 1; }
 async fn main() -> int {
-  x: inout = f(1);
+  x: edit = f(1);
   return 0;
 }
 )pkn"},
     {"future qualified, or given to a template",
      By::Sema, "error",
-     "a future takes no qualifier: 'shared future' is not a form, as a future has one owner, which awaits it",
+     "a future takes no qualifier: 'shared view future' is not a form, as a future has one owner, which awaits it",
      R"pkn(async fn fib(n: int) -> int { return n; }
 fn main() -> int {
-  let t: shared = fib(5);
+  let t: shared view = fib(5);
   return await t;
 }
 )pkn"},
     {"future qualified, or given to a template",
      By::Sema, "error",
-     "a future owns its value, and a 'shared Node' has other owners: write 'future Node', and make it 'shared' once it is awaited",
+     "a future owns its value, and a 'shared view Node' has other owners: write 'future Node', and make it 'shared view' once it is awaited",
      R"pkn(class Node { v: int; }
 async fn mk() -> Node { return Node(1); }
 fn main() -> int {
-  let t: future shared Node = mk();
+  let t: future shared view Node = mk();
   await t;
   return t.v;
 }
@@ -1972,7 +1920,7 @@ fn main() -> int { return 0; }
 )pkn"},
     {"async borrowed result",
      By::Sema, "error",
-     "an 'async fn' returns a value: its result cannot be 'view' or 'inout'",
+     "an 'async fn' returns a value: its result cannot be 'view' or 'edit'",
      R"pkn(class Node { v: int; }
 class Holder {
   n: Node;
@@ -1982,16 +1930,16 @@ fn main() -> int { return 0; }
 )pkn"},
     {"async result that cannot cross",
      By::Sema, "error",
-     "the result of 'async fn' 'give' (a 'shared Job') cannot cross to the task's awaiter: a 'shared' reference is aliased on its own thread",
+     "the result of 'async fn' 'give' (a 'shared view Job') cannot cross to the task's awaiter: a 'shared' reference is aliased on its own thread",
      R"pkn(class Job { name: Str; }
-async fn give() -> shared Job { return Job("x"); }
+async fn give() -> shared view Job { return Job("x"); }
 fn main() -> int { return 0; }
 )pkn"},
     {"async result that cannot cross",
      By::Sema, "error",
-     "the result of 'async fn' 'give' (a 'Job') cannot cross to the task's awaiter: field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "the result of 'async fn' 'give' (a 'Job') cannot cross to the task's awaiter: field 'cache' is 'shared view Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { n: int; }
-class Job { cache: shared Cache; }
+class Job { cache: shared view Cache; }
 async fn give() -> Job { return Job(Cache(1)); }
 fn main() -> int { return 0; }
 )pkn"},
@@ -2003,9 +1951,9 @@ fn main() -> int { return 0; }
 )pkn"},
     {"async result that cannot cross",
      By::Sema, "error",
-     "the result of 'async fn' 'f' (an 'int ! Bad') cannot cross to the task's awaiter: field 's' is 'shared N': a 'shared' reference is aliased on its own thread",
+     "the result of 'async fn' 'f' (an 'int ! Bad') cannot cross to the task's awaiter: field 's' is 'shared view N': a 'shared' reference is aliased on its own thread",
      R"pkn(class N { k: int; }
-class Bad { s: shared N; }
+class Bad { s: shared view N; }
 impl Bad { view fn message() -> Str { return "bad"; } }
 impl Raisable for Bad;
 async fn f() -> int ! Bad { return 1; }
@@ -2032,24 +1980,24 @@ fn main() -> int {
 )pkn"},
     {"receiver of an async method (borrowed by the task, or of a form that cannot cross)",
      By::Sema, "error",
-     "the receiver of 'async fn' 'run' ('w', a 'shared Worker') cannot cross to its task: a 'shared' reference is aliased on its own thread",
+     "the receiver of 'async fn' 'run' ('w', a 'shared view Worker') cannot cross to its task: a 'shared' reference is aliased on its own thread",
      R"pkn(class Worker {
   n: int;
   async view fn run() -> int { return self.n; }
 }
 fn main() -> int {
-  let w: shared = Worker(1);
+  let w: shared view = Worker(1);
   return await w.run();
 }
 )pkn"},
-    {"`inout` across a wait",
+    {"`edit` across a wait",
      By::Sema, "error",
-     "'self.n' is reached through 'self'; it cannot be borrowed 'inout' across an 'await': another task may change it there",
+     "'self.n' is reached through 'self'; it cannot be borrowed 'edit' across an 'await': another task may change it there",
      R"pkn(class Counter { n: int; }
 async fn tick(k: int) -> int { return k; }
 impl Counter {
   async fn add(k: int) -> int {
-    c: inout = self.n;
+    c: edit = self.n;
     let e = await tick(10);
     c = c + k;
     return e;
@@ -2057,13 +2005,13 @@ impl Counter {
 }
 fn main() -> int { return 0; }
 )pkn"},
-    {"`inout` across a wait",
+    {"`edit` across a wait",
      By::Sema, "error",
-     "'s.n' is reached through 'shared mutable' reference 's'; it cannot be borrowed 'inout' across an 'await': another task may change it there",
+     "'s.n' is reached through 'shared' reference 's'; it cannot be borrowed 'edit' across an 'await': another task may change it there",
      R"pkn(class Counter { n: int; }
 async fn tick(k: int) -> int { return k; }
-fn viaShared(s: shared mutable Counter) -> int {
-  x: inout = s.n;
+fn viaShared(s: shared Counter) -> int {
+  x: edit = s.n;
   let r = await tick(1);
   x = x + r;
   return r;
@@ -2072,13 +2020,13 @@ fn main() -> int { return 0; }
 )pkn"},
     {"`view` across a wait",
      By::Sema, "error",
-     "'s.meta' is reached through 'shared mutable' reference 's' and is not Copyable; it cannot be lent to an awaited call: another task may change it there",
+     "'s.meta' is reached through 'shared' reference 's' and is not Copyable; it cannot be lent to an awaited call: another task may change it there",
      R"pkn(struct Meta { name: Str; n: int; }
 impl Meta {
   async view fn size() -> int { return self.name.len() + self.n; }
 }
 class Holder { meta: Meta; }
-fn use(s: shared mutable Holder) -> int {
+fn use(s: shared Holder) -> int {
   return await s.meta.size();
 }
 fn main() -> int { return 0; }
@@ -2134,7 +2082,7 @@ fn main() -> int {
   return total;
 }
 )pkn"},
-    {"outer variable assigned (an object, a number), moved, bound `inout` or passed `inout`",
+    {"outer variable assigned (an object, a number), moved, bound `edit` or passed `edit`",
      By::Sema, "error",
      "cannot assign to 'cfg' in a 'parallel for' body: a variable of the enclosing function is not changed by an iteration (a number changes by a reduction, an 'atomic' variable by its operations)",
      R"pkn(class Config { lo: int; }
@@ -2146,7 +2094,7 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"outer variable assigned (an object, a number), moved, bound `inout` or passed `inout`",
+    {"outer variable assigned (an object, a number), moved, bound `edit` or passed `edit`",
      By::Sema, "error",
      "cannot assign to 'total' in a 'parallel for' body: a variable of the enclosing function changes only by a reduction ('total += e', 'total -= e', 'total *= e') or, if 'atomic', by its operations",
      R"pkn(fn main() -> int {
@@ -2157,7 +2105,7 @@ fn main() -> int {
   return total;
 }
 )pkn"},
-    {"outer variable assigned (an object, a number), moved, bound `inout` or passed `inout`",
+    {"outer variable assigned (an object, a number), moved, bound `edit` or passed `edit`",
      By::Sema, "error",
      "'cfg' is moved in a 'parallel for' body: what the enclosing function holds changes only by a reduction of a variable, or at the loop's variable in an array",
      R"pkn(class Config { lo: int; }
@@ -2169,22 +2117,22 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"outer variable assigned (an object, a number), moved, bound `inout` or passed `inout`",
+    {"outer variable assigned (an object, a number), moved, bound `edit` or passed `edit`",
      By::Sema, "error",
-     "'cfg' is bound 'inout' in a 'parallel for' body: what the enclosing function holds changes only by a reduction of a variable, or at the loop's variable in an array",
+     "'cfg' is bound 'edit' in a 'parallel for' body: what the enclosing function holds changes only by a reduction of a variable, or at the loop's variable in an array",
      R"pkn(class Config { lo: int; }
 fn main() -> int {
   cfg: atomic Config = Config(0);
   parallel for i in 0..4 {
-    r: inout = cfg;
+    r: edit = cfg;
   }
   return 0;
 }
 )pkn"},
-    {"outer variable assigned (an object, a number), moved, bound `inout` or passed `inout`",
+    {"outer variable assigned (an object, a number), moved, bound `edit` or passed `edit`",
      By::Sema, "error",
-     "'ys' is passed 'inout' in a 'parallel for' body: what the enclosing function holds changes only by a reduction of a variable, or at the loop's variable in an array",
-     R"pkn(fn fill(p: inout [int]) { p[0] = 1; }
+     "'ys' is passed 'edit' in a 'parallel for' body: what the enclosing function holds changes only by a reduction of a variable, or at the loop's variable in an array",
+     R"pkn(fn fill(p: edit [int]) { p[0] = 1; }
 fn main() -> int {
   ys = [0; 4];
   parallel for i in 0..4 {

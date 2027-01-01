@@ -2,7 +2,7 @@ import ::io;
 import ::error as err;
 
 // ::io's File: open and write (the file closes where its File is destroyed;
-// a File in a variable is written through an `inout` arm), read back, the error of a write on a file opened for reading (which the
+// a File in a variable is written through an `edit` arm), read back, the error of a write on a file opened for reading (which the
 // reads after it do not inherit), the end of the file, which a read of up
 // to 2^60 bytes finds too (a read's buffer is about what it reads), a read
 // of up to 2^40 bytes of a short file, a missing file, a path holding a
@@ -31,7 +31,7 @@ fn write(path: Str) {
   w = io::open(path, io::Mode::Write);
   io::println(codeOf(w) == "Ok");
   match w {
-    f: inout io::File { io::println(wrote(f.write("one\ntwo\n"))); }
+    f: edit io::File { io::println(wrote(f.write("one\ntwo\n"))); }
     _ { }
   }
 }

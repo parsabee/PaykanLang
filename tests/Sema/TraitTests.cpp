@@ -81,7 +81,7 @@ TEST(Traits, SendableIsWhatCrosses) {
   auto r = semaCheck(R"(import ::collections as cl;
 class Node { v: int; }
 class Cache { hits: int; }
-class Job { name: Str; cache: shared Cache; }
+class Job { name: Str; cache: shared view Cache; }
 struct Pair { a: int; n: Node; }
 struct Mine { id: int; }
 fn need<T is Sendable>(x: T) -> int { return 1; }
@@ -90,7 +90,7 @@ impl !Sendable for Mine;
 impl !Hashable for Mine;
 fn main() -> int {
   let f: atomic = Node(3);
-  let s: shared = Node(5);
+  let s: shared view = Node(5);
   let o: Obj = Node(6);
   let opt: Node? = Node(7);
   let ok = need(Node(1)) + need(1) + need("s") + need(f) +
@@ -100,7 +100,7 @@ fn main() -> int {
   let b = need(Job("j", Cache(0)));
   let c = need(fn() => 3);
   let d = need(move o);
-  let e = need(cl::List<shared Node>());
+  let e = need(cl::List<shared view Node>());
   let g = need((1, s));
   return ok;
 }
@@ -113,22 +113,23 @@ fn main() -> int {
        "inside it cannot say so yet)",
        ":10:1: error: struct 'Mine' cannot opt out of 'Hashable': a type "
        "implements it only by saying so, so there is nothing to opt out of",
-       ":19:11: error: 'shared Node' does not implement trait 'Sendable', "
+       ":19:11: error: 'shared view Node' does not implement trait 'Sendable', "
        "which 'need' requires of 'T': a 'shared' reference is aliased on its "
        "own thread",
        ":20:11: error: 'Job' does not implement trait 'Sendable', which "
-       "'need' requires of 'T': field 'cache' is 'shared Cache': a 'shared' "
+       "'need' requires of 'T': field 'cache' is 'shared view Cache': a "
+       "'shared' "
        "reference is aliased on its own thread",
        ":21:11: error: '() -> int' does not implement trait 'Sendable', which "
        "'need' requires of 'T': it is a function value, whose captures are not "
        "known",
        ":22:11: error: 'Obj' does not implement trait 'Sendable', which 'need' "
        "requires of 'T': it is an 'Obj', which may be any class",
-       ":23:11: error: 'List<shared Node>' does not implement trait "
+       ":23:11: error: 'List<shared view Node>' does not implement trait "
        "'Sendable', which 'need' requires of 'T': field '__items' holds "
-       "'shared Node'",
-       ":24:11: error: '(int, shared Node)' does not implement trait "
-       "'Sendable', which 'need' requires of 'T': element '.1' is 'shared "
+       "'shared view Node'",
+       ":24:11: error: '(int, shared view Node)' does not implement trait "
+       "'Sendable', which 'need' requires of 'T': element '.1' is 'shared view "
        "Node'"});
 }
 
@@ -188,18 +189,19 @@ class Cell<T is Copyable> {
 }
 impl Cell<T> { fn __init__(v: T) { self.v = v; } }
 fn main() -> int {
-  let n: shared Node = Node(4);
-  let b = Cell<shared Node>(n);
+  let n: shared view Node = Node(4);
+  let b = Cell<shared view Node>(n);
   return b.v.id;
 }
 )");
   EXPECT_EQ(bad.ErrorCount, 1) << bad.Diagnostics;
-  expectAll(bad,
-            {":4:3: error: the result of 'async fn' 'later' (a 'shared Node') "
-             "cannot cross to the task's awaiter: a 'shared' reference is "
-             "aliased on its own thread; put the method in an 'impl Cell<...>' "
-             "block that bounds the parameter 'Sendable', which only the "
-             "instances that meet the bound have"});
+  expectAll(
+      bad,
+      {":4:3: error: the result of 'async fn' 'later' (a 'shared view Node') "
+       "cannot cross to the task's awaiter: a 'shared' reference is "
+       "aliased on its own thread; put the method in an 'impl Cell<...>' "
+       "block that bounds the parameter 'Sendable', which only the "
+       "instances that meet the bound have"});
   auto good = semaCheck(R"(class Node { id: int; }
 class Cell<T is Copyable> {
   v: T;
@@ -210,8 +212,8 @@ impl Cell<T is Sendable> {
   async view fn later() -> T { return self.v; }
 }
 fn main() -> int {
-  let n: shared Node = Node(4);
-  let b = Cell<shared Node>(n);
+  let n: shared view Node = Node(4);
+  let b = Cell<shared view Node>(n);
   let i = Cell<int>(3);
   return b.now().id + await i.later() - 7;
 }
@@ -226,22 +228,23 @@ fn main() -> int {
 TEST(Traits, AnAsyncMethodsResultIsCheckedOnceTypesAreWhole) {
   auto r = semaCheck(R"(class Node { v: int; }
 class A { n: int; async view fn mk() -> Job { return Job(Node(self.n)); } }
-class Job { s: shared Node; }
+class Job { s: shared view Node; }
 struct Cell<T> { n: int; }
 impl Cell<T is Sendable> { async view fn bad() -> Obj? { return None; } }
 struct Wrap<T> { v: T; }
 impl Wrap<T> { async view fn get() -> T { return self.v; } }
-class Late { c: Cell<int>?; w: Wrap<shared Node>?; }
+class Late { c: Cell<int>?; w: Wrap<shared view Node>?; }
 fn main() -> int { return 0; }
 )");
   EXPECT_EQ(r.ErrorCount, 3) << r.Diagnostics;
   expectAll(
       r,
       {":2:19: error: the result of 'async fn' 'mk' (a 'Job') cannot "
-       "cross to the task's awaiter: field 's' is 'shared Node'",
+       "cross to the task's awaiter: field 's' is 'shared view Node'",
        ":5:28: error: the result of 'async fn' 'bad' (an 'Obj?') cannot cross "
        "to the task's awaiter: it is an 'Obj', which may be any class\n",
-       ":7:16: error: the result of 'async fn' 'get' (a 'shared Node') cannot "
+       ":7:16: error: the result of 'async fn' 'get' (a 'shared view Node') "
+       "cannot "
        "cross to the task's awaiter: a 'shared' reference is aliased on its "
        "own thread; put the method in an 'impl Wrap<...>' block"});
 }
@@ -251,7 +254,7 @@ fn main() -> int { return 0; }
 // checked as if it were.  A type that holds itself is judged once.
 TEST(Traits, AskingWhetherATypeIsSendableSendsNothing) {
   auto r = semaCheck(R"(class Node { v: int; }
-class Base { s: shared Node; }
+class Base { s: shared view Node; }
 class Der extn Base { k: int; }
 struct Box<T> { v: T; }
 impl Box<T is Sendable> { view fn f() -> int { return 1; } }
@@ -489,10 +492,10 @@ TEST(Traits, ARequirementNamingSelfOrAParameterIsEachImplementations) {
        "impl Conv<int> for C { view fn cv(o: atomic int) -> int { return 3; "
        "} }",
        "fn g<Q>(o: atomic Q) -> int { return 0; }"},
-      {"trait Conv<Q> { view fn cv(o: shared Q, p: Q?) -> (Q, Self); }",
-       "impl Conv<Node> for C { view fn cv(o: shared Node, p: Node?) -> "
+      {"trait Conv<Q> { view fn cv(o: shared view Q, p: Q?) -> (Q, Self); }",
+       "impl Conv<Node> for C { view fn cv(o: shared view Node, p: Node?) -> "
        "(Node, C) { return (Node(1), C(2)); } }",
-       "fn g<Q>(o: shared Q, p: Q?) -> int { return 0; }"},
+       "fn g<Q>(o: shared view Q, p: Q?) -> int { return 0; }"},
       {"trait Mk<Q> { view fn make(o: view Other<Q>) -> Q ! Nf | "
        "err::Status; }",
        "impl Mk<int> for C { view fn make(o: view Other<int>) -> int ! "
@@ -1023,18 +1026,18 @@ class C { n: int; }
     const char *Error;
   };
   const std::string borrow =
-      " is 'view shared mutable': a borrow carries no qualifier; a 'view' "
-      "takes every form of the object (read-only through it) and an 'inout' "
-      "a unique or a 'shared mutable' one; write it without 'shared "
-      "mutable'\n";
+      " is 'view shared': a borrow carries no qualifier; a 'view' "
+      "takes every form of the object (read-only through it) and an 'edit' "
+      "a unique or a 'shared' one; write it without 'shared"
+      "'\n";
   for (const Case &c :
-       {Case{"trait Conv<Q> { view fn get(f: (view shared mutable Q) -> int) "
+       {Case{"trait Conv<Q> { view fn get(f: (view shared Q) -> int) "
              "-> int; }",
-             "impl Conv<shared mutable Node> for C { view fn get(f: (view "
+             "impl Conv<shared Node> for C { view fn get(f: (view "
              "Node) -> int) -> int { return 7; } }",
              "3:29: error: parameter 'f' of method 'get' of trait 'Conv' "
              "parameter 1"},
-        Case{"trait Cell { view fn get(f: (view shared mutable Self) -> int) "
+        Case{"trait Cell { view fn get(f: (view shared Self) -> int) "
              "-> int; }",
              "impl Cell for C { view fn get(f: (view C) -> int) -> int { "
              "return 7; } }",
@@ -1054,7 +1057,7 @@ class C { n: int; }
   // With none written, the argument's form stands.
   auto ok = semaCheck(
       decls + R"(trait Conv<Q> { view fn get(f: (view Q) -> int) -> int; }
-impl Conv<shared mutable Node> for C { view fn get(f: (view Node) -> int) -> int { return 7; } }
+impl Conv<shared Node> for C { view fn get(f: (view Node) -> int) -> int { return 7; } }
 fn main() -> int { return 0; }
 )");
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
@@ -1081,10 +1084,10 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
        "('mem::Box<SPair<Q>>') to share what it holds"},
       {"view fn cv(o: [Q]) -> int",
        "parameter 'o' of method 'cv' of trait 'Conv' has type '[Q]': a slice "
-       "can only be a 'view' or 'inout' parameter, and an array has a length "
+       "can only be a 'view' or 'edit' parameter, and an array has a length "
        "('[Q; 3]')"},
-      {"view fn cv(o: shared (Q) -> int) -> int",
-       "a function value takes no qualifier ('shared (Q) -> int'): it is "
+      {"view fn cv(o: shared view (Q) -> int) -> int",
+       "a function value takes no qualifier ('shared view (Q) -> int'): it is "
        "Copyable, and its copies share its closure"},
       {"view fn cv() -> Other<Other<Q>>",
        "'Other<Q>' does not implement trait 'Copyable', which 'Other' "
@@ -1138,32 +1141,33 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
       {"view fn cv(o: mutex (Q, int)) -> int",
        "'mutex' holds an object, not '(Q, int)': lock a 'mem::Box<(Q, "
        "int)>'"},
-      {"view fn cv(o: shared (Q, int)) -> int",
-       "'shared' qualifies a reference; '(Q, int)' is a value: box it "
+      {"view fn cv(o: shared view (Q, int)) -> int",
+       "'shared view' qualifies a reference; '(Q, int)' is a value: box it "
        "('mem::Box<(Q, int)>') to share what it holds"},
       // An instance of a generic struct or enum is a value too, and so is
       // its optional.
-      {"view fn cv(o: shared SPair<Q>?) -> int",
-       "'shared' qualifies a reference; 'SPair<Q>?' is a value: box it "
+      {"view fn cv(o: shared view SPair<Q>?) -> int",
+       "'shared view' qualifies a reference; 'SPair<Q>?' is a value: box it "
        "('mem::Box<SPair<Q>?>') to share what it holds"},
       {"view fn cv(o: mutex Ch<Q>?) -> int",
        "'mutex' holds an object, not 'Ch<Q>?': lock a 'mem::Box<Ch<Q>?>'"},
-      {"view fn cv() -> shared SPair<Self>?",
-       "'shared' qualifies a reference; 'SPair<Self>?' is a value: box it "
+      {"view fn cv() -> shared view SPair<Self>?",
+       "'shared view' qualifies a reference; 'SPair<Self>?' is a value: box it "
        "('mem::Box<SPair<Self>?>') to share what it holds"},
       {"view fn cv() -> HSet<(Q) -> int>",
        "'(Q) -> int' does not implement trait 'Hashable', which 'HSet' "
        "requires of 'K'"},
-      {"view fn cv(f: (view shared Q) -> int) -> int",
+      {"view fn cv(f: (view shared view Q) -> int) -> int",
        "parameter 'f' of method 'cv' of trait 'Conv' parameter 1 is 'view "
-       "shared': a borrow carries no qualifier; a 'view' takes every form of "
-       "the object (read-only through it) and an 'inout' a unique or a "
-       "'shared mutable' one; write it without 'shared'"},
-      {"view fn cv(f: (inout atomic Self) -> int) -> int",
-       "parameter 'f' of method 'cv' of trait 'Conv' parameter 1 is 'inout "
+       "shared view': a borrow carries no qualifier; a 'view' takes every form "
+       "of "
+       "the object (read-only through it) and an 'edit' a unique or a "
+       "'shared' one; write it without 'shared view'"},
+      {"view fn cv(f: (edit atomic Self) -> int) -> int",
+       "parameter 'f' of method 'cv' of trait 'Conv' parameter 1 is 'edit "
        "atomic': a borrow carries no qualifier; a 'view' takes every form of "
-       "the object (read-only through it) and an 'inout' a unique or a "
-       "'shared mutable' one; write it without 'atomic'"},
+       "the object (read-only through it) and an 'edit' a unique or a "
+       "'shared' one; write it without 'atomic'"},
   };
   const std::string head = "import ::error as err;\n"
                            "class Other<W is Copyable> { w: W; }\n"
@@ -2051,64 +2055,65 @@ fn main() -> int {
 TEST(Trait, ARequirementIsMetWithItsForms) {
   auto r = semaCheck(R"(class Node { id: int; }
 trait T {
-  fn take(x: shared Node);
+  fn take(x: shared view Node);
   fn make() -> Node;
-  fn keep(x: shared mutable Node) -> shared mutable Node;
+  fn keep(x: shared Node) -> shared Node;
 }
 class K is T;
 impl K {
   fn take(x: Node) { }
-  fn make() -> shared Node { return Node(1); }
-  fn keep(x: shared Node) -> shared mutable Node { return Node(2); }
+  fn make() -> shared view Node { return Node(1); }
+  fn keep(x: shared view Node) -> shared Node { return Node(2); }
 }
 class L is T {
   fn take(x: mutex Node) { }
   fn make() -> Node { return Node(1); }
-  fn keep(x: shared mutable Node) -> shared Node { return Node(3); }
+  fn keep(x: shared Node) -> shared view Node { return Node(3); }
 }
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
-  expectAll(r, {"9:3: error: 'fn take(Node) -> void' of class 'K' does not "
-                "match 'fn take(shared Node) -> void' of trait 'T'",
-                "10:3: error: 'fn make() -> shared Node' of class 'K' does not "
-                "match 'fn make() -> Node' of trait 'T'",
-                "11:3: error: 'fn keep(shared Node) -> shared mutable Node' of "
-                "class 'K' does not match 'fn keep(shared mutable Node) -> "
-                "shared mutable Node' of trait 'T'",
-                "14:3: error: 'fn take(mutex Node) -> void' of class 'L'",
-                "16:3: error: 'fn keep(shared mutable Node) -> shared Node' of "
-                "class 'L'"});
+  expectAll(
+      r, {"9:3: error: 'fn take(Node) -> void' of class 'K' does not "
+          "match 'fn take(shared view Node) -> void' of trait 'T'",
+          "10:3: error: 'fn make() -> shared view Node' of class 'K' does not "
+          "match 'fn make() -> Node' of trait 'T'",
+          "11:3: error: 'fn keep(shared view Node) -> shared Node' of "
+          "class 'K' does not match 'fn keep(shared Node) -> "
+          "shared Node' of trait 'T'",
+          "14:3: error: 'fn take(mutex Node) -> void' of class 'L'",
+          "16:3: error: 'fn keep(shared Node) -> shared view Node' of "
+          "class 'L'"});
   EXPECT_EQ(r.ErrorCount, 5) << r.Diagnostics;
   // The forms the requirement declares, and its type arguments give, meet
   // it; a plain `view` takes what any `view` takes.
   auto ok = semaCheck(R"(class Node { id: int; }
 trait T<A> {
-  fn take(x: shared Node);
-  fn make() -> shared Node;
+  fn take(x: shared view Node);
+  fn make() -> shared view Node;
   fn give(x: A) -> A;
   view fn look(x: view A) -> int;
 }
-class K is T<shared Node>;
+class K is T<shared view Node>;
 impl K {
-  fn take(x: shared Node) { }
-  fn make() -> shared Node { return Node(1); }
+  fn take(x: shared view Node) { }
+  fn make() -> shared view Node { return Node(1); }
+  fn give(x: shared view Node) -> shared view Node { return x; }
+  view fn look(x: view Node) -> int { return x.id; }
+}
+class M is T<shared Node>;
+impl M {
+  fn take(x: shared view Node) { }
+  fn make() -> shared view Node { return Node(1); }
   fn give(x: shared Node) -> shared Node { return x; }
   view fn look(x: view Node) -> int { return x.id; }
 }
-class M is T<shared mutable Node>;
-impl M {
-  fn take(x: shared Node) { }
-  fn make() -> shared Node { return Node(1); }
-  fn give(x: shared mutable Node) -> shared mutable Node { return x; }
-  view fn look(x: view Node) -> int { return x.id; }
-}
-fn use<X is T<shared Node>>(k: X, n: shared Node) -> int {
+fn use<X is T<shared view Node>>(k: X, n: shared view Node) -> int {
   k.take(n);
   return k.look(k.give(n));
 }
 fn main() -> int {
-  n: shared Node = Node(5);
+  n: shared view Node = Node(5);
   return use(K(), n);
 }
 )");
@@ -2164,7 +2169,7 @@ TEST(Trait, ABlocksTraitIsCheckedOnceAtTheBlock) {
        "impl Conv<[int]> for Box<T> { view fn cv() -> int { return 1; } }\n"
        "fn main() -> int { return 0; }\n",
        ":5:1: error: type argument 1 of trait 'Conv' has type '[int]': a slice "
-       "can only be a 'view' or 'inout' parameter, and an array has a length "
+       "can only be a 'view' or 'edit' parameter, and an array has a length "
        "('[int; 3]')\n"},
       // A form wrong for every argument, worded with the parameter; an `is`
       // entry's too.
@@ -2173,13 +2178,13 @@ TEST(Trait, ABlocksTraitIsCheckedOnceAtTheBlock) {
        "fn main() -> int { let a = Box<int>(1); let b = Box<bool>(True); "
        "return 0; }\n",
        ":5:1: error: type argument 1 of trait 'Conv' has type '[T]': a slice "
-       "can only be a 'view' or 'inout' parameter, and an array has a length "
+       "can only be a 'view' or 'edit' parameter, and an array has a length "
        "('[T; 3]')\n"},
       {"class L<T> is Conv<[T]> { v: T; }\n"
        "fn main() -> int { let a = L<int>(1); let b = L<bool>(True); return "
        "0; }\n",
        ":4:15: error: type argument 1 of trait 'Conv' has type '[T]': a slice "
-       "can only be a 'view' or 'inout' parameter, and an array has a length "
+       "can only be a 'view' or 'edit' parameter, and an array has a length "
        "('[T; 3]')\n"},
       {"class Box<T> { v: T; }\n"
        "impl Conv<atomic (T, int)> for Box<T> { view fn cv() -> int { return "

@@ -14,7 +14,7 @@ TEST(Trait, DeclarationParses) {
     trait Showable { view fn toString() -> Str; }
     trait Into<T> {
       view fn into() -> T;
-      fn reset(n: inout int);
+      fn reset(n: edit int);
       view fn name() -> view Str;
     }
   )");

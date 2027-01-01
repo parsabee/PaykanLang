@@ -2,9 +2,9 @@
 // qualifier, which an importer reads back from the module's interface.
 class Cell {
   n: int;
-  next: shared mutable Cell?;
-  fn bump()                              { self.n += 1; }
-  shared fn me() -> shared mutable Cell? { return self; }
+  next: shared Cell?;
+  fn bump()                      { self.n += 1; }
+  shared fn me() -> shared Cell? { return self; }
 }
 
 fn make(n: int) -> Cell {
@@ -12,7 +12,7 @@ fn make(n: int) -> Cell {
 }
 
 // Links `a` to `b` and hands `a` back.
-fn link(a: Cell, b: shared mutable Cell) -> Cell {
+fn link(a: Cell, b: shared Cell) -> Cell {
   a.next = b;
   return a;
 }

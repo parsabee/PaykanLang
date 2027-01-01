@@ -394,8 +394,8 @@ fields, read as a struct's are (`r.w`). When the fields are Copyable, the bindin
 as a by-value parameter is. When one of them is move-only (a `Str`, an object) and the
 subject is a variable, a parameter or a field, the arm says how it binds: with `view`
 (`o: view Open`) it borrows the subject's fields read-only, read and passed to `view`
-parameters, as `describe(o)` below, but not stored, moved or written; with `inout`
-(`r: inout Rect`) it stands for the subject, which the arm sets to the variant it holds
+parameters, as `describe(o)` below, but not stored, moved or written; with `edit`
+(`r: edit Rect`) it stands for the subject, which the arm sets to the variant it holds
 after its last use, so writing through it changes the subject. The bare `o: Open` owns the
 fields, so `match move a` is what gives them, and ends `a`
 ([Borrowing the subject](08-match.md#borrowing-the-subject)):
@@ -408,9 +408,9 @@ enum Account {
   Open(owner: Str, balance: int)
 }
 
-fn deposit(a: inout Account, amount: int) {
+fn deposit(a: edit Account, amount: int) {
   match a {
-    o: inout Open { o.balance += amount; }
+    o: edit Open { o.balance += amount; }
     Closed { io::println("closed: nothing deposited"); }
   }
 }
@@ -445,7 +445,7 @@ The fields of a variant are a struct of their own named `Enum::Variant`, so a fu
 them (`describe(o: Account::Open)` above) and a binding can be passed to it. Only a `match`
 makes one: `Account::Open("ada", 10)` is an `Account`, not an `Account::Open`. A variant
 without fields has nothing to bind (`variant 'Closed' of enum 'Account' has no fields to
-bind: write the arm 'Closed { ... }'`), and the rules of a `view` or an `inout` binding are
+bind: write the arm 'Closed { ... }'`), and the rules of a `view` or an `edit` binding are
 the ones every `match` arm has ([Borrowing the subject](08-match.md#borrowing-the-subject)).
 
 ### Text and equality
@@ -717,7 +717,7 @@ Output:
 
 - The block is the enum's module's: `impl` for an imported enum is `an 'impl' block for an
   enum of another module is not supported yet`.
-- A method is reached on a value, a `view` or an `inout` parameter, an element and a
+- A method is reached on a value, a `view` or an `edit` parameter, an element and a
   temporary alike. The builtin `toString()` stays what it is, and a method cannot take its
   name (`enum 'E' already has a method 'toString'`).
 - An enum has no `__init__` (a variant makes its value) and no `__deinit__` (an enum is never

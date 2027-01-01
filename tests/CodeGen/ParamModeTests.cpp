@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// Codegen tests: `view` and `inout` parameters, and the PIR address ops an
-// `inout` parameter lowers to (local.addr, field.addr, ptr.load, ptr.store).
+// Codegen tests: `view` and `edit` parameters, and the PIR address ops an
+// `edit` parameter lowers to (local.addr, field.addr, ptr.load, ptr.store).
 
 #include "CodeGenTestUtils.h"
 #include <gtest/gtest.h>
@@ -139,31 +139,31 @@ TEST(ParamMode, ViewParametersArePassedByValue) {
   guard.expectNoLeaks("view parameters");
 }
 
-// -- `inout` parameters
+// -- `edit` parameters
 
-// An `inout` parameter is the caller's variable: every value type, passing
+// An `edit` parameter is the caller's variable: every value type, passing
 // on, a swap, destructuring into it, a read back after a write, a loop, a
 // template's ordinary parameter.
 TEST(ParamMode, InoutParametersChangeTheCallersVariables) {
   LeakGuard guard;
   auto r = compileAndRun(R"(import ::io;
     enum Color { Red, Green, Blue }
-    fn bump(n: inout int) { n = n + 1; }
-    fn twice(n: inout int) { bump(n); bump(n); }
-    fn swap(a: inout int, b: inout int) { t = a; a = b; b = t; }
-    fn scale(x: inout float, by: view float) { x = x * by; }
-    fn flip(b: inout bool) { b = not b; }
-    fn next(c: inout char) { c = char(int(c) + 1); }
-    fn cycle(c: inout Color) {
+    fn bump(n: edit int) { n = n + 1; }
+    fn twice(n: edit int) { bump(n); bump(n); }
+    fn swap(a: edit int, b: edit int) { t = a; a = b; b = t; }
+    fn scale(x: edit float, by: view float) { x = x * by; }
+    fn flip(b: edit bool) { b = not b; }
+    fn next(c: edit char) { c = char(int(c) + 1); }
+    fn cycle(c: edit Color) {
       match c {
         Red { c = Color::Green; }
         Green { c = Color::Blue; }
         Blue { c = Color::Red; }
       }
     }
-    fn split(lo: inout int, hi: inout int, v: int) { lo, hi = (v / 10, v % 10); }
-    fn readBack(n: inout int) -> int { n = 41; return n + 1; }
-    fn count<T>(xs: view [T], total: inout int) { total = total + xs.len(); }
+    fn split(lo: edit int, hi: edit int, v: int) { lo, hi = (v / 10, v % 10); }
+    fn readBack(n: edit int) -> int { n = 41; return n + 1; }
+    fn count<T>(xs: view [T], total: edit int) { total = total + xs.len(); }
     fn main() -> int {
       k = 1; bump(k); twice(k);
       a = 1; b = 2; swap(a, b);
@@ -184,28 +184,28 @@ TEST(ParamMode, InoutParametersChangeTheCallersVariables) {
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "4 21 4.5 True b True 47 41 42 6\n");
-  guard.expectNoLeaks("inout parameters");
+  guard.expectNoLeaks("edit parameters");
 }
 
-// Methods, constructors, `__super__` and overrides take `inout` parameters
+// Methods, constructors, `__super__` and overrides take `edit` parameters
 // too; a virtual call reaches the override's address-taking slot.
 TEST(ParamMode, InoutParametersOfMethodsAndConstructors) {
   LeakGuard guard;
   auto r = compileAndRun(R"(import ::io;
     class Counter {
       n: int;
-      view fn take(to: inout int) { to = to + self.n; }
+      view fn take(to: edit int) { to = to + self.n; }
     }
 
     impl Counter {
-      fn __init__(start: inout int) { self.n = start; start = 0; }
+      fn __init__(start: edit int) { self.n = start; start = 0; }
     }
     class Twice extn Counter {
-      view fn take(to: inout int) { to = to + 2 * self.n; }
+      view fn take(to: edit int) { to = to + 2 * self.n; }
     }
 
     impl Twice {
-      fn __init__(s: inout int) { __super__(s); s = 7; }
+      fn __init__(s: edit int) { __super__(s); s = 7; }
     }
     fn main() -> int {
       st = 5;
@@ -220,12 +220,12 @@ TEST(ParamMode, InoutParametersOfMethodsAndConstructors) {
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "18 0 5 11\n");
-  guard.expectNoLeaks("inout methods");
+  guard.expectNoLeaks("edit methods");
 }
 
-// A field passed to an `inout` parameter is the object's own storage, by
+// A field passed to an `edit` parameter is the object's own storage, by
 // address: the callee's writes are seen at once through any reference to
-// the object (`h` is `shared mutable`, and the callee is given another
+// the object (`h` is `shared`, and the callee is given another
 // reference to it), `self.f` and chains work, and an object the call might
 // lose (a chain, a call's result, an array element) is kept alive for the
 // call.
@@ -234,7 +234,7 @@ TEST(ParamMode, InoutFieldsArePassedByAddress) {
   auto r = compileAndRun(R"(import ::io;
     class Inner {
       n: int;
-      view fn addTo(t: inout int) { t = t + 1; }
+      view fn addTo(t: edit int) { t = t + 1; }
     }
 
     impl Inner {
@@ -248,17 +248,17 @@ TEST(ParamMode, InoutFieldsArePassedByAddress) {
     impl Holder {
       fn __init__() { self.inner = Inner(); self.total = 0; self.f = 0.5; }
     }
-    fn bump(n: inout int) { n = n + 1; }
-    fn watch(t: inout int, h: shared mutable Holder) {
+    fn bump(n: edit int) { n = n + 1; }
+    fn watch(t: edit int, h: shared Holder) {
       t = t + 1;
       io::println("seen " + Str(h.total));
       t = t + 1;
     }
-    fn replace(n: inout int, h: shared mutable Holder) { h.inner = Inner(); n = 99; }
+    fn replace(n: edit int, h: shared Holder) { h.inner = Inner(); n = 99; }
     fn make() -> Holder { return Holder(); }
-    fn twice(x: inout float) { x = x * 2; }
+    fn twice(x: edit float) { x = x * 2; }
     fn main() -> int {
-      h: shared mutable = Holder();
+      h: shared = Holder();
       bump(h.total);
       watch(h.total, h);
       h.selfBump();
@@ -277,7 +277,7 @@ TEST(ParamMode, InoutFieldsArePassedByAddress) {
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "seen 2\n5 0 1 1 1\n");
-  guard.expectNoLeaks("inout fields");
+  guard.expectNoLeaks("edit fields");
 }
 
 // A `view` parameter of an object, string, array or type parameter shares
@@ -319,7 +319,7 @@ TEST(ParamMode, ViewParametersOfReferenceTypes) {
   guard.expectNoLeaks("view reference parameters");
 }
 
-// An `inout` parameter of a reference type is the caller's variable itself:
+// An `edit` parameter of a reference type is the caller's variable itself:
 // assigning to it replaces what the caller holds (releasing the old value,
 // with nothing retained for the call), through a field, passing on, a
 // method's virtual slot, a template, destructuring and an assignment of its
@@ -333,14 +333,14 @@ TEST(ParamMode, InoutParametersOfReferenceTypes) {
     class Counter {
       n: int;
       fn tick() { self.n = self.n + 1; }
-      fn adopt(c: inout Counter) { c = Counter(self.n); }
+      fn adopt(c: edit Counter) { c = Counter(self.n); }
     }
 
     impl Counter {
       fn __init__(n: int) { self.n = n; }
     }
     class Fast extn Counter {
-      fn adopt(c: inout Counter) { c = Fast(10 * self.n); }
+      fn adopt(c: edit Counter) { c = Fast(10 * self.n); }
     }
 
     impl Fast {
@@ -350,17 +350,17 @@ TEST(ParamMode, InoutParametersOfReferenceTypes) {
     impl Cloneable for Fast;
     class Holder { c: Counter; }
     impl Holder { fn __init__() { self.c = Counter(100); } }
-    fn same(c: inout Counter) { c = c.clone(); c.tick(); }
-    fn keep(c: inout Counter) -> Counter { return c.clone(); }
-    fn pass(c: inout Counter) { same(c); reset(c); }
-    fn reset(c: inout Counter) { c = Counter(50); }
-    fn swap<T>(a: inout T, b: inout T) { mem::swap(a, b); }
-    fn flip(a: inout Str, b: inout Str) { a, b = (b.clone(), a.clone()); }
-    fn clear(o: inout Counter?) { o = None; }
-    fn fill(o: inout Counter?) { o = Counter(5); }
-    fn pair(t: inout (int, Str)) { t = (t.0 + 1, t.1 + "?"); }
-    fn refill(xs: inout [int]) { xs[1] = xs[0] + 8; xs[0] = xs.len(); }
-    fn seen(c: inout Counter, other: shared mutable Counter) -> int {
+    fn same(c: edit Counter) { c = c.clone(); c.tick(); }
+    fn keep(c: edit Counter) -> Counter { return c.clone(); }
+    fn pass(c: edit Counter) { same(c); reset(c); }
+    fn reset(c: edit Counter) { c = Counter(50); }
+    fn swap<T>(a: edit T, b: edit T) { mem::swap(a, b); }
+    fn flip(a: edit Str, b: edit Str) { a, b = (b.clone(), a.clone()); }
+    fn clear(o: edit Counter?) { o = None; }
+    fn fill(o: edit Counter?) { o = Counter(5); }
+    fn pair(t: edit (int, Str)) { t = (t.0 + 1, t.1 + "?"); }
+    fn refill(xs: edit [int]) { xs[1] = xs[0] + 8; xs[0] = xs.len(); }
+    fn seen(c: edit Counter, other: shared Counter) -> int {
       c = Counter(0);
       return other.n;
     }
@@ -385,7 +385,7 @@ TEST(ParamMode, InoutParametersOfReferenceTypes) {
       pair(t);
       xs: [int; 2] = [1, 7];
       refill(xs);
-      y: shared mutable = Counter(4);
+      y: shared = Counter(4);
       z = y;
       w = seen(y, z);
       h = Holder();
@@ -400,7 +400,7 @@ TEST(ParamMode, InoutParametersOfReferenceTypes) {
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "2 30 ab 21 507 True 2t? 29 40 8\n");
-  guard.expectNoLeaks("inout reference parameters");
+  guard.expectNoLeaks("edit reference parameters");
 }
 
 // -- Local borrows
@@ -501,10 +501,10 @@ TEST(LocalBorrow, LiteralsHoldTheirElements) {
   guard.expectNoLeaks("literals of views");
 }
 
-// An `inout` local is another name for a variable or a field, of every
+// An `edit` local is another name for a variable or a field, of every
 // type: assigning to it writes there (an object, string or optional is
 // replaced, the old one released; an array's elements are written in place),
-// and it passes its address on to an `inout` parameter.  A field's object
+// and it passes its address on to an `edit` parameter.  A field's object
 // stays alive while the local can be used.
 TEST(LocalBorrow, InoutLocalsWriteThrough) {
   LeakGuard guard;
@@ -519,42 +519,42 @@ TEST(LocalBorrow, InoutLocalsWriteThrough) {
     }
     class Holder {
       c: Counter; total: int;
-      fn addTo(k: int) { t: inout = self.total; t = t + k; }
+      fn addTo(k: int) { t: edit = self.total; t = t + k; }
     }
 
     impl Holder {
       fn __init__() { self.c = Counter(100); self.total = 0; }
     }
-    fn bump(n: inout int) { n = n + 1; }
+    fn bump(n: edit int) { n = n + 1; }
     fn make() -> Holder { return Holder(); }
     fn main() -> int {
       k = 1;
-      x: inout = k;
+      x: edit = k;
       x = x + 10;
       bump(x);
       f = 1.5;
-      g: inout float = f;
+      g: edit float = f;
       g = g * 2;
       s = "hi";
-      t: inout = s;
+      t: edit = s;
       t = t + "!";
       c = Counter(1);
-      cc: inout = c;
+      cc: edit = c;
       cc = Counter(7);
       h = Holder();
-      hc: inout = h.c;
+      hc: edit = h.c;
       hc = Counter(9);
-      ht: inout = h.total;
+      ht: edit = h.total;
       ht = 5;
       h.addTo(3);
       xs: [int; 2] = [1, 2];
-      ys: inout = xs;
+      ys: edit = xs;
       ys[1] = 3;
       ys = [ys[1], 8];
       o: Counter? = None;
-      oo: inout = o;
+      oo: edit = o;
       oo = Counter(4);
-      m: inout = make().total;
+      m: edit = make().total;
       m = m + 1;
       io::println(Str(k) + " " + Str(f) + " " + s + " " + Str(c.get()) + " " +
               Str(h.c.get()) + " " + Str(h.total) + " " + Str(xs[0]) +
@@ -564,7 +564,7 @@ TEST(LocalBorrow, InoutLocalsWriteThrough) {
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "12 3 hi! 7 9 8 38 True 1\n");
-  guard.expectNoLeaks("inout locals");
+  guard.expectNoLeaks("edit locals");
 }
 
 // A `match` arm's `n: view T` reads the subject as a plain binding would:
@@ -608,9 +608,9 @@ TEST(LocalBorrow, ViewArms) {
   guard.expectNoLeaks("view arms");
 }
 
-// A `match` arm's `n: inout T` writes through to the subject: a variable
+// A `match` arm's `n: edit T` writes through to the subject: a variable
 // (another reference to the old object keeps it), a field, an optional, and
-// an `inout` parameter passed on.  The match keeps the object it matched
+// an `edit` parameter passed on.  The match keeps the object it matched
 // until it ends.
 TEST(LocalBorrow, InoutArmsWriteThrough) {
   LeakGuard guard;
@@ -628,17 +628,17 @@ TEST(LocalBorrow, InoutArmsWriteThrough) {
     impl Dog { fn __init__(n: int) { __super__(n); } }
     class Home { pet: Animal; }
     impl Home { fn __init__() { self.pet = Dog(1); } }
-    fn adopt(p: inout Animal) {
+    fn adopt(p: edit Animal) {
       match p {
-        d: inout Dog { d = Dog(d.get() + 30); }
+        d: edit Dog { d = Dog(d.get() + 30); }
         _ { }
       }
     }
     fn main() -> int {
-      a: shared mutable Animal = Dog(5);
+      a: shared Animal = Dog(5);
       keep = a;
       match a {
-        d: inout Dog {
+        d: edit Dog {
           d.tick();
           d = Dog(10);
           d.tick();
@@ -649,12 +649,12 @@ TEST(LocalBorrow, InoutArmsWriteThrough) {
       io::print(Str(a.get()) + " " + Str(keep.get()) + " ");
       h = Home();
       match h.pet {
-        d: inout Dog { d = Dog(42); }
+        d: edit Dog { d = Dog(42); }
         _ { }
       }
       o: Animal? = Animal(3);
       match o {
-        x: inout Animal { x = Dog(7); }
+        x: edit Animal { x = Dog(7); }
         None { }
       }
       match o {
@@ -668,10 +668,10 @@ TEST(LocalBorrow, InoutArmsWriteThrough) {
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "11 11 6 dog7 42 41\n");
-  guard.expectNoLeaks("inout arms");
+  guard.expectNoLeaks("edit arms");
 }
 
-// An `inout` arm narrows the subject (a variant, an optional's value, a
+// An `edit` arm narrows the subject (a variant, an optional's value, a
 // subclass), and another reference to its object can change what the subject
 // holds while the arm runs: an alias (`g = h`), a second argument, a
 // parameter that is `self`.  The binding is a value of its own, written back
@@ -690,34 +690,34 @@ TEST(LocalBorrow, InoutArmsSurviveAChangeThroughAnotherReference) {
       s: Sh;
       p: P?;
       a: A;
-      fn poke(other: shared mutable H) {
-        match self.s { l: inout L { other.s = Sh::E; io::print(l.s + " "); } _ { } }
+      fn poke(other: shared H) {
+        match self.s { l: edit L { other.s = Sh::E; io::print(l.s + " "); } _ { } }
       }
     }
     impl H {
       fn __init__() { self.s = Sh::L("x" + "y"); self.p = P("a" + "b"); self.a = B(1, "b" + "x"); }
     }
-    fn f(x: inout Sh, o: shared mutable H) {
-      match x { l: inout L { o.s = Sh::E; io::print(l.s + " "); } _ { } }
+    fn f(x: edit Sh, o: shared H) {
+      match x { l: edit L { o.s = Sh::E; io::print(l.s + " "); } _ { } }
     }
-    fn firstL(x: inout Sh, o: shared mutable H) -> Str {
+    fn firstL(x: edit Sh, o: shared H) -> Str {
       while True {
-        match x { l: inout L { o.s = Sh::E; l.s = l.s + "!"; return l.s.clone(); } _ { break; } }
+        match x { l: edit L { o.s = Sh::E; l.s = l.s + "!"; return l.s.clone(); } _ { break; } }
       }
       return "none";
     }
     fn main() -> int {
-      h: shared mutable = H();
+      h: shared = H();
       g = h;
-      match h.s { l: inout L { g.s = Sh::E; io::print(l.s + " "); } _ { } }
-      match h.p { q: inout P { g.p = None; q.y = q.y + "c"; io::print(q.y + " "); } None { } }
-      match h.a { b: inout B { g.a = A(2); io::print(b.x + " "); } _ { } }
+      match h.s { l: edit L { g.s = Sh::E; io::print(l.s + " "); } _ { } }
+      match h.p { q: edit P { g.p = None; q.y = q.y + "c"; io::print(q.y + " "); } None { } }
+      match h.a { b: edit B { g.a = A(2); io::print(b.x + " "); } _ { } }
       io::println(h.s.toString() + " " + h.p.toString() + " " + Str(h.a.n));
       f(h.s, h);
       h.poke(h);
       io::print(firstL(h.s, h) + " ");
       while True {
-        match h.s { l: inout L { l.s = "q"; break; } _ { break; } }
+        match h.s { l: edit L { l.s = "q"; break; } _ { break; } }
       }
       io::println(h.s.toString());
       return 0;
@@ -727,10 +727,10 @@ TEST(LocalBorrow, InoutArmsSurviveAChangeThroughAnotherReference) {
   EXPECT_EQ(r.StdOut, "xy abc bx L(s: xy) P(y: abc) 1\n"
                       "xy xy xy! L(s: q)\n");
   EXPECT_EQ(r.ExitCode, 0);
-  guard.expectNoLeaks("inout arms changed through another reference");
+  guard.expectNoLeaks("edit arms changed through another reference");
 }
 
-// A struct held in an object is in the object's storage: an `inout` arm or
+// A struct held in an object is in the object's storage: an `edit` arm or
 // local naming a field of it keeps the object (`o.h`), so another reference
 // that replaces it (`g.h = ...`) frees nothing the arm's write-back or the
 // local's write still reaches.  What they write goes to the object no longer
@@ -746,12 +746,12 @@ TEST(LocalBorrow, InoutPlacesInAStructKeepItsObject) {
     class O { h: H; }
     fn fresh(t: Str) -> H { return H(P(Sh::L(t + ""), Q(t + "q"), Box(t + "b"))); }
     fn main() -> int {
-      o: shared mutable = O(fresh("x"));
+      o: shared = O(fresh("x"));
       g = o;
-      match o.h.p.s { l: inout L { g.h = fresh("y"); l.s = l.s + "!"; } _ { } }
-      match o.h.p.q { q: inout Q { g.h = fresh("z"); q.n = q.n + "!"; } None { } }
-      match o.h.p.b { b: inout Box { g.h = fresh("w"); y = fresh("v"); b = Box("five"); } _ { } }
-      x: inout = o.h.p.s;
+      match o.h.p.s { l: edit L { g.h = fresh("y"); l.s = l.s + "!"; } _ { } }
+      match o.h.p.q { q: edit Q { g.h = fresh("z"); q.n = q.n + "!"; } None { } }
+      match o.h.p.b { b: edit Box { g.h = fresh("w"); y = fresh("v"); b = Box("five"); } _ { } }
+      x: edit = o.h.p.s;
       g.h = fresh("u");
       x = Sh::L("q" + "r");
       io::println(o.h.p.s.toString() + " " + o.h.p.q.toString() + " " + o.h.p.b.v);
@@ -761,10 +761,10 @@ TEST(LocalBorrow, InoutPlacesInAStructKeepItsObject) {
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "L(s: u) Q(n: uq) ub\n");
   EXPECT_EQ(r.ExitCode, 0);
-  guard.expectNoLeaks("inout places in a struct held in an object");
+  guard.expectNoLeaks("edit places in a struct held in an object");
 }
 
-// An `inout` arm's binding goes back to the subject after its last use in
+// An `edit` arm's binding goes back to the subject after its last use in
 // the arm: what the arm does to the subject after that, through its
 // variable or another reference, stays; a binding the arm never uses puts
 // nothing back.
@@ -774,34 +774,34 @@ TEST(LocalBorrow, InoutArmsGoBackAtTheirLastUse) {
     enum Sh { E, L(s: Str) }
     class H { s: Sh; }
     fn main() -> int {
-      h: shared mutable = H(Sh::L("x" + "y"));
+      h: shared = H(Sh::L("x" + "y"));
       g = h;
-      match h.s { l: inout L { l.s = l.s + "1"; h.s = Sh::E; } _ { } }
+      match h.s { l: edit L { l.s = l.s + "1"; h.s = Sh::E; } _ { } }
       io::print(h.s.toString() + " ");
       h.s = Sh::L("a" + "b");
-      match h.s { l: inout L { io::print(l.s + " "); g.s = Sh::L("c" + "d"); } _ { } }
+      match h.s { l: edit L { io::print(l.s + " "); g.s = Sh::L("c" + "d"); } _ { } }
       io::print(h.s.toString() + " ");
-      match h.s { l: inout L { h.s = Sh::E; } _ { } }
+      match h.s { l: edit L { h.s = Sh::E; } _ { } }
       io::print(h.s.toString() + " ");
       k: Sh = Sh::L("y");
-      match k { l: inout L { l.s = "b" + "c"; } _ { } }
+      match k { l: edit L { l.s = "b" + "c"; } _ { } }
       io::print(k.toString() + " ");
-      match k { l: inout L { io::print(l.s + " "); k = Sh::E; } _ { } }
+      match k { l: edit L { io::print(l.s + " "); k = Sh::E; } _ { } }
       io::println(k.toString());
       return 0;
     }
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "E ab L(s: cd) E L(s: bc) bc E\n");
-  guard.expectNoLeaks("inout arms written back at their last use");
+  guard.expectNoLeaks("edit arms written back at their last use");
 }
 
 // A borrow's last use is of the name that means it: a binder of the same
 // name further on (a lambda's parameter, a `for` loop's variable, a
-// declaration in a block) is another variable.  So an `inout` arm's binding
+// declaration in a block) is another variable.  So an `edit` arm's binding
 // goes back to the subject before it, and the arm reads what it wrote; a
 // `view` local's string, and a `view` arm's object, are replaced after
-// their last use.  (Sema kept each borrow live: `'b' is borrowed by 'inout'
+// their last use.  (Sema kept each borrow live: `'b' is borrowed by 'edit'
 // local 'r' until 'r' is last used`.)
 TEST(LocalBorrow, ABorrowEndsBeforeABinderOfItsName) {
   LeakGuard guard;
@@ -812,7 +812,7 @@ TEST(LocalBorrow, ABorrowEndsBeforeABinderOfItsName) {
     fn main() -> int {
       let b = B(E::R(1, "a" + "b"));
       match b.e {
-        r: inout R {
+        r: edit R {
           r.w += 100;
           r.s = r.s + "!";
           io::print(Str(b.e) + " ");
@@ -847,8 +847,8 @@ TEST(LocalBorrow, ABorrowEndsBeforeABinderOfItsName) {
   guard.expectNoLeaks("borrows ending before a binder of their name");
 }
 
-// The subject of a `match` with an `inout` arm is found once, before any arm
-// runs: a call on the way to it (a method with an `inout` result, a function
+// The subject of a `match` with an `edit` arm is found once, before any arm
+// runs: a call on the way to it (a method with an `edit` result, a function
 // returning an object) runs once, and the binding goes back where its value
 // was read, even when another call would name other storage.
 TEST(LocalBorrow, InoutArmsFindTheirSubjectOnce) {
@@ -865,7 +865,7 @@ TEST(LocalBorrow, InoutArmsFindTheirSubjectOnce) {
       w0: W;
       w1: W;
       k: int;
-      fn next() -> inout W {
+      fn next() -> edit W {
         self.k += 1;
         if self.k % 2 == 1 { return self.w0; }
         return self.w1;
@@ -873,34 +873,34 @@ TEST(LocalBorrow, InoutArmsFindTheirSubjectOnce) {
     }
     class H { s: Sh; }
     fn mk(t: Str) -> H { io::print("mk "); return H(Sh::L(t + "")); }
-    fn first(b: inout B) -> Str {
-      match b.next().s { l: inout L { l.s = l.s + "?"; return l.s.clone(); } _ { return "-"; } }
+    fn first(b: edit B) -> Str {
+      match b.next().s { l: edit L { l.s = l.s + "?"; return l.s.clone(); } _ { return "-"; } }
     }
     fn main() -> int {
       b = B(W(Sh::L("a" + ""), Animal(1), Q("p" + "")), W(Sh::E, Dog(2), None), 0);
-      match b.next().s { l: inout L { l.s = l.s + "!"; } _ { } }
-      match b.next().a { d: inout Dog { d = Dog(d.n + 5); } _ { io::print("not a dog "); } }
-      match b.next().q { q: inout Q { q.y = q.y + "!"; } None { } }
+      match b.next().s { l: edit L { l.s = l.s + "!"; } _ { } }
+      match b.next().a { d: edit Dog { d = Dog(d.n + 5); } _ { io::print("not a dog "); } }
+      match b.next().q { q: edit Q { q.y = q.y + "!"; } None { } }
       io::print(first(b) + " " + first(b) + " ");
       io::println(b.w0.s.toString() + " " + b.w0.q.toString() + " " + Str(b.w0.a.n) + " " +
                   b.w1.s.toString() + " " + Str(b.w1.a.n) + " " + Str(b.k));
-      match mk("m").s { l: inout L { l.s = l.s + "!"; io::println(l.s); } _ { } }
+      match mk("m").s { l: edit L { l.s = l.s + "!"; io::println(l.s); } _ { } }
       return 0;
     }
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "- a!? L(s: a!?) Q(y: p!) 1 E 7 5\nmk m!\n");
   EXPECT_EQ(r.ExitCode, 0);
-  guard.expectNoLeaks("inout arms whose subject is reached through a call");
+  guard.expectNoLeaks("edit arms whose subject is reached through a call");
 }
 
-// A call's `inout` result is an `inout` arm's subject as a variable or a
+// A call's `edit` result is an `edit` arm's subject as a variable or a
 // field is: the call runs once, and the binding goes back to the storage it
 // returned, a variant, a subclass and an optional's value, on the arm's end,
 // `return`, `break` and `continue`; through a method of a class, of a
-// generic class and of a struct, on an `inout` parameter, and a function's.
+// generic class and of a struct, on an `edit` parameter, and a function's.
 // The match keeps the object the storage is in, which another reference may
-// replace meanwhile.  (Sema rejected each: `'inout' arm 'r' needs a
+// replace meanwhile.  (Sema rejected each: `'edit' arm 'r' needs a
 // variable or a field to match on`.)
 TEST(LocalBorrow, InoutArmsMatchAnInoutResult) {
   LeakGuard guard;
@@ -913,28 +913,28 @@ TEST(LocalBorrow, InoutArmsMatchAnInoutResult) {
     struct Q { y: Str; }
     class B {
       e: E; a: Animal; q: Q?; calls: int;
-      fn slot() -> inout E { self.calls += 1; return self.e; }
-      fn pet() -> inout Animal { self.calls += 1; return self.a; }
-      fn opt() -> inout Q? { self.calls += 1; return self.q; }
+      fn slot() -> edit E { self.calls += 1; return self.e; }
+      fn pet() -> edit Animal { self.calls += 1; return self.a; }
+      fn opt() -> edit Q? { self.calls += 1; return self.q; }
     }
-    class Cell<T> { v: T; fn slot() -> inout T { return self.v; } }
+    class Cell<T> { v: T; fn slot() -> edit T { return self.v; } }
     struct S { e: E; }
-    impl S { fn slot() -> inout E { return self.e; } }
+    impl S { fn slot() -> edit E { return self.e; } }
     class H { b: B; s: S; }
-    fn pick(x: inout E, y: inout E, first: bool) -> inout E {
+    fn pick(x: edit E, y: edit E, first: bool) -> edit E {
       return if first then x else y;
     }
-    fn early(b: inout B) -> Str {
-      match b.slot() { r: inout R { r.w += 1; return Str(r.w); } A { return "-"; } }
+    fn early(b: edit B) -> Str {
+      match b.slot() { r: edit R { r.w += 1; return Str(r.w); } A { return "-"; } }
     }
-    fn viaParam(b: inout B) { match b.slot() { r: inout R { r.w += 10; } A { } } }
-    fn reset(h: shared mutable H) { h.b = B(E::A, Animal(0), None, 0); h.s = S(E::A); }
+    fn viaParam(b: edit B) { match b.slot() { r: edit R { r.w += 10; } A { } } }
+    fn reset(h: shared H) { h.b = B(E::A, Animal(0), None, 0); h.s = S(E::A); }
     fn main() -> int {
       b = B(E::R(1, "a" + "b"), Dog(2), Q("p" + ""), 0);
-      match b.slot() { r: inout R { r.w += 100; r.s = r.s + "!"; } A { } }
+      match b.slot() { r: edit R { r.w += 100; r.s = r.s + "!"; } A { } }
       io::println(Str(b.e) + " " + Str(b.calls));
-      match b.pet() { d: inout Dog { d = Dog(d.n + 5); } _ { } }
-      match b.opt() { q: inout Q { q.y = q.y + "?"; } None { } }
+      match b.pet() { d: edit Dog { d = Dog(d.n + 5); } _ { } }
+      match b.opt() { q: edit Q { q.y = q.y + "?"; } None { } }
       io::println(Str(b.a.n) + " " + Str(b.q) + " " + Str(b.calls));
       io::println(early(b) + " " + Str(b.e) + " " + Str(b.calls));
       b2 = B(E::R(2, "c" + ""), Animal(0), None, 0);
@@ -943,23 +943,23 @@ TEST(LocalBorrow, InoutArmsMatchAnInoutResult) {
       while i < 3 {
         i += 1;
         match b2.slot() {
-          r: inout R { r.w += 1; if i == 2 { continue; } if i == 3 { break; } }
+          r: edit R { r.w += 1; if i == 2 { continue; } if i == 3 { break; } }
           A { }
         }
       }
       x = E::R(1, "x" + "");
       y = E::A;
-      match pick(x, y, True) { r: inout R { r.w = 7; } A { } }
-      match pick(x, y, False) { r: inout R { r.w = 8; } A { io::print("A "); } }
+      match pick(x, y, True) { r: edit R { r.w = 7; } A { } }
+      match pick(x, y, False) { r: edit R { r.w = 8; } A { io::print("A "); } }
       io::println(Str(b2.e) + " " + Str(x) + " " + Str(y));
       let c = Cell<E>(E::R(4, "c" + ""));
-      match c.slot() { r: inout R { r.w = 40; } A { } }
+      match c.slot() { r: edit R { r.w = 40; } A { } }
       s = S(E::R(3, "s" + ""));
-      match s.slot() { r: inout R { r.w *= 2; } A { } }
-      let h: shared mutable = H(B(E::R(5, "h" + ""), Animal(0), None, 0), S(E::R(6, "t" + "")));
+      match s.slot() { r: edit R { r.w *= 2; } A { } }
+      let h: shared = H(B(E::R(5, "h" + ""), Animal(0), None, 0), S(E::R(6, "t" + "")));
       let g = h;
-      match h.b.slot() { r: inout R { g.b = B(E::A, Animal(1), None, 0); r.w = 9; } A { } }
-      match h.s.slot() { r: inout R { reset(g); r.w = 60; } A { } }
+      match h.b.slot() { r: edit R { g.b = B(E::A, Animal(1), None, 0); r.w = 9; } A { } }
+      match h.s.slot() { r: edit R { reset(g); r.w = 60; } A { } }
       io::println(Str(c.v) + " " + Str(s.e) + " " + Str(h.b.e) + " " + Str(h.s.e));
       return 0;
     }
@@ -969,7 +969,7 @@ TEST(LocalBorrow, InoutArmsMatchAnInoutResult) {
                       "ab!) 4\nA R(w: 15, s: c) R(w: 7, s: x) A\nR(w: 40, s: "
                       "c) R(w: 6, s: s) A R(w: 60, s: t)\n");
   EXPECT_EQ(r.ExitCode, 0);
-  guard.expectNoLeaks("inout arms matching an inout result");
+  guard.expectNoLeaks("edit arms matching an edit result");
 }
 
 // A borrowed result is returned like any other: part of `self` (a field, an
@@ -1013,10 +1013,10 @@ TEST(BorrowedResult, ViewResultsAreRead) {
   guard.expectNoLeaks("view results");
 }
 
-// An `inout` result is the storage it names: bound to an `inout` local,
-// passed on to an `inout` parameter, written through, a method called on it
+// An `edit` result is the storage it names: bound to an `edit` local,
+// passed on to an `edit` parameter, written through, a method called on it
 // and read; a field of `self` (an object and an int) and a conditional of
-// two `inout` parameters.
+// two `edit` parameters.
 TEST(BorrowedResult, InoutResultsWriteThrough) {
   LeakGuard guard;
   auto r = compileAndRun(R"(import ::io;
@@ -1031,29 +1031,29 @@ TEST(BorrowedResult, InoutResultsWriteThrough) {
     }
     class Box {
       c: Counter; k: int;
-      fn counter() -> inout Counter { return self.c; }
-      fn num() -> inout int { return self.k; }
+      fn counter() -> edit Counter { return self.c; }
+      fn num() -> edit int { return self.k; }
     }
 
     impl Box {
       fn __init__() { self.c = Counter(1); self.k = 3; }
     }
-    fn pick(a: inout int, b: inout int, first: bool) -> inout int {
+    fn pick(a: edit int, b: edit int, first: bool) -> edit int {
       return if first then a else b;
     }
-    fn bump(n: inout int) { n = n + 1; }
+    fn bump(n: edit int) { n = n + 1; }
     fn main() -> int {
       b = Box();
-      x: inout = b.num();
+      x: edit = b.num();
       x = x + 10;
       b.counter().tick();
-      c: inout = b.counter();
+      c: edit = b.counter();
       c = Counter(40);
       c.tick();
       bump(b.num());
       i = 1;
       j = 2;
-      p: inout = pick(i, j, False);
+      p: edit = pick(i, j, False);
       p = 20;
       bump(pick(i, j, True));
       y = b.num() + b.counter().get();
@@ -1064,12 +1064,12 @@ TEST(BorrowedResult, InoutResultsWriteThrough) {
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "14 41 2 20 55\n");
-  guard.expectNoLeaks("inout results");
+  guard.expectNoLeaks("edit results");
 }
 
 // A field of a conditional's object is a borrowed result when it is one on
-// each branch: an `inout` result is the field of the object the chosen
-// branch holds, written through by an `inout` local and an `inout`
+// each branch: an `edit` result is the field of the object the chosen
+// branch holds, written through by an `edit` local and an `edit`
 // argument (an `int` and a string, nested conditionals, an object in a
 // tuple, `self` or a parameter), and the object stays alive while the
 // result is used though another reference replaces it; a `view` result
@@ -1081,30 +1081,30 @@ TEST(BorrowedResult, AFieldOfAConditionalIsWrittenThrough) {
     class K { n: int; s: Str; }
     class T {
       n: int; k: K;
-      fn either(o: inout T, c: bool) -> inout int { return (if c then self else o).n; }
+      fn either(o: edit T, c: bool) -> edit int { return (if c then self else o).n; }
       view fn name(o: view T, c: bool) -> view Str { return (if c then self else o).k.s; }
     }
     class H { k: K; }
     struct P { x: int; s: Str; }
-    fn pick(a: inout K, b: inout K, c: bool) -> inout int { return (if c then a else b).n; }
-    fn pickS(a: inout K, b: inout K, c: bool) -> inout Str { return (if c then a else b).s; }
-    fn nest(a: inout K, b: inout K, d: inout K, c: bool, e: bool) -> inout int {
+    fn pick(a: edit K, b: edit K, c: bool) -> edit int { return (if c then a else b).n; }
+    fn pickS(a: edit K, b: edit K, c: bool) -> edit Str { return (if c then a else b).s; }
+    fn nest(a: edit K, b: edit K, d: edit K, c: bool, e: bool) -> edit int {
       return (if c then (if e then a else b) else d).n;
     }
-    fn tup(t: inout (K, int), u: inout (K, int), c: bool) -> inout int {
+    fn tup(t: edit (K, int), u: edit (K, int), c: bool) -> edit int {
       return (if c then t else u).0.n;
     }
     fn pv(a: view K, b: view K, c: bool) -> view Str { return (if c then a else b).s; }
     fn pvs(a: view P, b: view P, c: bool) -> view Str { return (if c then a else b).s; }
-    fn bump(n: inout int) { n += 1; }
-    fn add(s: inout Str) { s = s + "+"; }
+    fn bump(n: edit int) { n += 1; }
+    fn add(s: edit Str) { s = s + "+"; }
     fn main() -> int {
       a = K(1, "a" + "");
       b = K(2, "b" + "");
-      p: inout = pick(a, b, True);
+      p: edit = pick(a, b, True);
       p = p + 10;
       bump(pick(a, b, False));
-      q: inout = pickS(a, b, False);
+      q: edit = pickS(a, b, False);
       q = q + "!";
       add(pickS(a, b, True));
       io::println(Str(a.n) + " " + Str(b.n) + " " + a.s + " " + b.s);
@@ -1120,10 +1120,10 @@ TEST(BorrowedResult, AFieldOfAConditionalIsWrittenThrough) {
       bump(x.either(y, True));
       bump(x.either(y, False));
       io::println(Str(x.n) + " " + Str(y.n) + " " + x.name(y, False) + x.name(y, True));
-      let h: shared mutable = H(K(8, "h" + ""));
+      let h: shared = H(K(8, "h" + ""));
       let g = h;
       e = K(9, "e" + "");
-      r: inout = pickS(h.k, e, True);
+      r: edit = pickS(h.k, e, True);
       g.k = K(0, "new" + "");
       r = r + "?";
       io::print(r + " ");
@@ -1139,9 +1139,9 @@ TEST(BorrowedResult, AFieldOfAConditionalIsWrittenThrough) {
   guard.expectNoLeaks("a field of a conditional as a borrowed result");
 }
 
-// An `inout` result of a tuple, which is held in place, is the address of
-// its storage: it is written through (by an `inout` local, an `inout`
-// argument or another `inout` result), read in place, and copied out only
+// An `edit` result of a tuple, which is held in place, is the address of
+// its storage: it is written through (by an `edit` local, an `edit`
+// argument or another `edit` result), read in place, and copied out only
 // when it is stored.  Nothing of it is a temporary to release, also for the
 // references it holds.
 TEST(BorrowedResult, InoutTupleResultsWriteThrough) {
@@ -1150,14 +1150,14 @@ TEST(BorrowedResult, InoutTupleResultsWriteThrough) {
     class H {
       t: (int, Str);
       n: ((int, Str), Str);
-      fn get() -> inout (int, Str) { return self.t; }
-      fn nested() -> inout ((int, Str), Str) { return self.n; }
+      fn get() -> edit (int, Str) { return self.t; }
+      fn nested() -> edit ((int, Str), Str) { return self.n; }
     }
-    fn pick(a: inout (int, Str), b: inout (int, Str), first: bool)
-        -> inout (int, Str) {
+    fn pick(a: edit (int, Str), b: edit (int, Str), first: bool)
+        -> edit (int, Str) {
       return if first then a else b;
     }
-    fn set(x: inout (int, Str)) { x = (9, "nine"); }
+    fn set(x: edit (int, Str)) { x = (9, "nine"); }
     fn show(v: view (int, Str)) -> Str { return Str(v.0) + v.1; }
     fn main() -> int {
       h = H((1, "one"), ((2, "two"), "x"));
@@ -1165,14 +1165,14 @@ TEST(BorrowedResult, InoutTupleResultsWriteThrough) {
       io::println(h.get().1 + " " + h.nested().0.1 + h.nested().1);
       set(h.get());
       io::println(show(copy) + " " + show(h.t));
-      w: inout (int, Str) = h.get();
+      w: edit (int, Str) = h.get();
       w = (3, "three");
-      inner: inout ((int, Str), Str) = h.nested();
+      inner: edit ((int, Str), Str) = h.nested();
       inner = ((4, "four"), "y");
       io::println(show(h.get()) + " " + show(h.n.0) + h.n.1);
       a = (5, "a");
       b = (6, "b");
-      p: inout (int, Str) = pick(a, b, False);
+      p: edit (int, Str) = pick(a, b, False);
       p = (7, "seven");
       set(pick(a, b, True));
       io::println(show(a) + " " + show(b));
@@ -1181,5 +1181,5 @@ TEST(BorrowedResult, InoutTupleResultsWriteThrough) {
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "one twox\n1one 9nine\n3three 4foury\n9nine 7seven\n");
-  guard.expectNoLeaks("inout tuple results");
+  guard.expectNoLeaks("edit tuple results");
 }

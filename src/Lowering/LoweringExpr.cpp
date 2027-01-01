@@ -285,7 +285,7 @@ Val ModuleLowering::emitFunctionValueCall(ast::Expr *callee,
 }
 
 Val ModuleLowering::ExprEmitter::visitCallValueExpr(ast::CallValueExpr *node) {
-  WantAddress = false; // a function type's result is never an `inout`
+  WantAddress = false; // a function type's result is never an `edit`
   return L.emitMoveOutCheck(
       node, L.emitFunctionValueCall(node->getCallee(), node->getArguments(),
                                     node->getResolvedType()));
@@ -324,7 +324,7 @@ Val ModuleLowering::ExprEmitter::visitIdentifier(ast::Identifier *node) {
     L.emitRetain(box, /*lend=*/false, astTy);
     return box;
   };
-  // An `inout` parameter: read the caller's storage (a box: borrowed, and
+  // An `edit` parameter: read the caller's storage (a box: borrowed, and
   // unwrapped like an owned variable's).
   if (Type t = L.CurrentScope->inoutType(node->getName()); t != Type::Void) {
     Val v = L.B.ptrLoad(val, t, node->getName(),
@@ -1296,7 +1296,7 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
         initArgs.push_back(p);
         continue;
       }
-      if (passedByAddress(paramTy, argExpr)) { // `inout`: its address
+      if (passedByAddress(paramTy, argExpr)) { // `edit`: its address
         Val p = L.emitInoutArg(argExpr, keep);
         if (!p)
           return Val();
@@ -1401,7 +1401,7 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
       args.push_back(p);
       continue;
     }
-    if (passedByAddress(paramTy, arg)) { // `inout`: the argument's address
+    if (passedByAddress(paramTy, arg)) { // `edit`: the argument's address
       Val p = L.emitInoutArg(arg, keep);
       if (!p)
         return Val();
@@ -1426,7 +1426,7 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
     args.push_back(L.coerceTo(v, paramTy));
   }
   // A result held in memory: written into a temporary, whose address is the
-  // call's value (an `inout` one is the address of its storage instead).
+  // call's value (an `edit` one is the address of its storage instead).
   if (ast::isMemType(node->getResolvedType()) && callee->Sig.Ret != Type::Ptr) {
     Val slot = L.emitMemResultSlot(node->getResolvedType());
     args.push_back(slot);
@@ -1441,7 +1441,7 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
   Val result = callee->IsAsync
                    ? L.B.asyncCall(callee->Name, callee->Sig, args, "task")
                    : L.B.call(callee->Name, callee->Sig, args, "call");
-  if (result && result.Ty == Type::Ptr && !isTask(node)) // an `inout` result
+  if (result && result.Ty == Type::Ptr && !isTask(node)) // an `edit` result
     return L.takeInoutResult(result, node, wantAddress, keep, fixedMark,
                              places);
   L.releaseAfterCall(keep);
@@ -1634,7 +1634,7 @@ std::optional<Val> ModuleLowering::emitMoveNative(const ast::FuncDecl &node,
   if (!swap && symbol != kPaykanMemMoveOut)
     return std::nullopt;
   // As ::memory and ::collections declare them: one type argument and its
-  // places, `inout`; a move out gives the value.
+  // places, `edit`; a move out gives the value.
   const size_t arity = swap ? 2 : 1;
   if (node.getTypeArgs().size() != 1 || node.getParams().size() != arity ||
       args.size() != arity)
@@ -1720,7 +1720,7 @@ ModuleLowering::emitBufferNative(const ast::FuncDecl &node,
     return std::nullopt;
   }
   // As ::memory declares them: one type argument, then the buffer (borrowed
-  // by a read, `inout` for a change), the index or the count and, for a
+  // by a read, `edit` for a change), the index or the count and, for a
   // store, the value (for an exchange, the other index).
   const bool changes = fn != Fn::Get && fn != Fn::IsSet;
   if (node.getTypeArgs().size() != 1 || node.getParams().size() != arity ||
@@ -2391,7 +2391,7 @@ Val ModuleLowering::ExprEmitter::emitClassMethodCall(ast::MethodCallExpr *node,
   }
   for (const auto &ev : ownedArgs)
     L.releaseIfOwned(ev);
-  if (result && result.Ty == Type::Ptr && !isTask(node)) // an `inout` result
+  if (result && result.Ty == Type::Ptr && !isTask(node)) // an `edit` result
     return L.takeInoutResult(result, node, wantAddress, keep, fixedMark, places,
                              recvOwned);
   // Awaited here, the task runs on what the receiver holds until then.
@@ -2442,7 +2442,7 @@ bool ModuleLowering::ExprEmitter::emitMethodArgs(
       continue;
     }
     if (at < sig.Params.size() && passedByAddress(sig.Params[at], argExpr)) {
-      // `inout`: the argument's address
+      // `edit`: the argument's address
       Val p = L.emitInoutArg(argExpr, keep);
       if (!p)
         return false;
@@ -2599,7 +2599,7 @@ Val ModuleLowering::visitDestructureStmt(ast::DestructureStmt *node) {
         target.DeclType ? canonicalizeDeclType(target.DeclType) : elemTy;
     Scope *owner = target.DeclType ? nullptr : CurrentScope->findOwner(name);
 
-    // A new weak variable (`w: weak Node?`, or `w: weak` of a `Node`
+    // A new weak variable (`w: weak view Node?`, or `w: weak view` of a `Node`
     // element): a weak reference to the element, which the tuple still
     // holds until every element is copied out.
     if (target.Weak) {

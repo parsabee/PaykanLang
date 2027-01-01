@@ -91,7 +91,7 @@ type.  `(int)` alone is not a type (there are no parenthesised types; `(int) -> 
 one), `() -> int` takes no parameter, and the result may be `void`: `(view Str) -> void`
 is the type of `greet` above.  A parameter's mode is written before its type and is part
 of the type: `(view Str) -> void` is not `(Str) -> void`.  The result is always a copy:
-`-> view T` and `-> inout T` are not supported in a function type (`a function type's
+`-> view T` and `-> edit T` are not supported in a function type (`a function type's
 result is a copy`).
 
 `->` is right-associative, so `(int) -> (int) -> int` is a function returning a function.
@@ -113,7 +113,7 @@ an annotated `let` or field) may let only the errors of that type leave it.
 Function types are structural: a diagnostic spells them as written and two spellings of
 the same shape are one type, wherever they are written.  A function type goes anywhere
 a type does: a field, a parameter, a result, an element of an array or a tuple, a type
-argument (`List<(int) -> int>`), a `view` or `inout` parameter or local, and an optional.
+argument (`List<(int) -> int>`), a `view` or `edit` parameter or local, and an optional.
 
 ## Function Values
 
@@ -208,7 +208,7 @@ A lambda may use the variables of the function (or method, or lambda) it is writ
 Each one it uses is **captured by copy when the lambda expression is evaluated**: the
 closure holds a copy of the variable's value as it was then, as a struct's field would.  So
 a lambda captures only values that copy freely, [Copyable](06-traits.md#copyable) ones: a
-number, a `bool`, a `char`, a `shared` or `shared mutable` reference (retained, so the closure
+number, a `bool`, a `char`, a `shared view` or `shared` reference (retained, so the closure
 and the variable share the object), an `atomic` or `mutex` handle of an object, and a
 struct, a
 tuple, a fixed-size array or an optional made only of such parts (copied, with their
@@ -219,7 +219,7 @@ does not change the variable.  A closure is an object: one that captures an obje
 stored in a field of it is a reference cycle, which [is not
 collected](16-memory.md#reference-cycles) — unless the captured variable is a
 [`weak`](16-memory.md#weak-references) one, which the closure captures weakly: it reads
-as the object while the object is alive and as `None` afterwards (`me: weak mutable = self;
+as the object while the object is alive and as `None` afterwards (`me: weak = self;
 self.onClick = fn() -> Str { match me { ... } };` in a `shared fn`).
 
 ```pkn
@@ -230,7 +230,7 @@ struct P { x: int; }
 
 fn main() -> int {
   n = 1;
-  let c: shared mutable = Counter(1);
+  let c: shared = Counter(1);
   p = P(1);
   let f = fn() -> int { c.n = c.n + 1; return n + p.x + c.n; };   // n, p copied; c shared
   n = 100;
@@ -248,12 +248,11 @@ Output:
 
 Inside the lambda a captured name is read-only: it cannot be assigned (`cannot assign to
 'n': the function captures it by copy, and the copy is read-only (assign it before the
-function is made, or keep it in an object)`), passed to an `inout` parameter, or, when
+function is made, or keep it in an object)`), passed to an `edit` parameter, or, when
 it holds a value in place, have a field or an element assigned (`'p' is captured by copy
 by the function; cannot assign to its field 'x'`).  An object reached through a captured
-`shared mutable` reference is changed through it as through any other (`c.n = c.n + 1` above,
-with `c` a `shared mutable Counter`): to share a counter with a closure, keep it in a `shared
-mutable` object. Read, a captured name is a value like any other: the lambda may return it,
+`shared` reference is changed through it as through any other (`c.n = c.n + 1` above,
+with `c` a `shared Counter`): to share a counter with a closure, keep it in a `shared` object. Read, a captured name is a value like any other: the lambda may return it,
 store it in a local or pass it to any parameter, and the copy holds the references the
 capture does (`fn constant<T>(x: T) -> () -> T { return fn() -> T { return x; }; }` works
 for every Copyable `T`).
@@ -267,12 +266,12 @@ variable's last use. What the lambda's own body moves is the lambda's own.
 
 A move-only value cannot be captured: a unique object, a `Str`, a container, or a struct,
 tuple, array or optional holding one (`cannot capture 's' (a unique 'Str'): a function
-captures by copy; declare it 'shared Str' (and then, to keep no owner, capture a 'weak'
+captures by copy; declare it 'shared view Str' (and then, to keep no owner, capture a 'weak'
 local of it)`; `constant("s")` is `cannot capture 'x' (a unique 'Str') ...`, in the
 instantiation `constant<Str>`).  A clone is just as move-only, so cloning the value before
 the lambda does not help.  What the lambda needs reaches it another way:
 
-- declare the variable `shared` (`let s: shared = "abc";`, `let n: shared mutable = Node(1);`),
+- declare the variable `shared` (`let s: shared = "abc";`, `let n: shared = Node(1);`),
   and the closure and the function share the object;
 - read what the lambda uses into a Copyable local before it (`let k = s.len();`, then
   `fn() => k`);
@@ -283,13 +282,13 @@ the lambda does not help.  What the lambda needs reaches it another way:
 A function value is Copyable, so a lambda captures one as it does a number: `fn twice(f:
 (int) -> int) -> (int) -> int { return fn(x: int) -> int { return f(f(x)); }; }` returns a
 closure whose closure holds `f`'s, shared. A function value takes no qualifier (`a function
-value takes no qualifier ('shared (int) -> int'): it is Copyable, and its copies share its
+value takes no qualifier ('shared view (int) -> int'): it is Copyable, and its copies share its
 closure`).
 
-Nor can a borrow be captured: a `view` or `inout` parameter or local, a `match` binding of
+Nor can a borrow be captured: a `view` or `edit` parameter or local, a `match` binding of
 one or a binding that borrows its subject's move-only part (`'v' is a 'view' parameter; a
 function cannot capture a borrow (it may outlive the call that holds it)`); a variable that a live [local borrow](02-basics.md#local-borrows)
-names (`'k' is borrowed by 'inout' local 'x' until 'x' is last used; a function cannot
+names (`'k' is borrowed by 'edit' local 'x' until 'x' is last used; a function cannot
 capture it`), or a `view` local views when it holds an object, a string or an array;
 `self` in a `view fn` (`'self' is read-only in 'view fn m'; a
 function cannot capture it (its copy could change the object)`); and `self` in a struct's
@@ -299,20 +298,19 @@ method but a [`shared fn`](05-classes.md#methods-that-hand-on-self-shared-fn), w
 is a `shared` reference, which a closure holds as it holds any: a method borrows its
 receiver, and a capture is a copy (`cannot capture 'self': a method borrows its receiver,
 and a function captures by copy; a 'shared fn' may capture it, or a 'weak' local of it
-('me: weak mutable = self;')`).
+('me: weak = self;')`).
 
 A closure that captures `self` keeps the object alive, and one the object stores is a
 [cycle](16-memory.md#reference-cycles). A closure that should not keep the object reaches
 it through a `weak` local of `self` instead, which owns nothing and reads as None once the
 object is gone. A weak reference names a shared object, so the method is one whose `self`
-is shared: a `shared view fn`, whose `self` is `shared`, with `me: weak = self;`, or a
-`shared fn`, whose `self` is `shared mutable`, with `me: weak mutable = self;` ([Weak
+is shared: a `shared view fn`, whose `self` is `shared view`, with `me: weak view = self;`, or a
+`shared fn`, whose `self` is `shared`, with `me: weak = self;` ([Weak
 References](16-memory.md#weak-references)). In a plain method or a `view fn`, `self` is the
 borrow of a unique receiver, which no weak reference may name (`cannot store 'self' (a
-'Counter') in variable 'me', a 'weak Counter?': a 'weak' reference names a 'shared'
-object; a 'shared view fn' has a 'shared' 'self'`). The closure reads the object as it is
-when it runs: through `weak` it reads a `shared` reference, and through `weak mutable` a `shared
-mutable` one, which it may change the object through:
+'Counter') in variable 'me', a 'weak view Counter?': a 'weak view' reference names a 'shared view'
+object; a 'shared view fn' has a 'shared view' 'self'`). The closure reads the object as it is
+when it runs: through `weak view` it reads a `shared view` reference, and through `weak` a `shared` one, which it may change the object through:
 
 ```pkn
 import ::io;
@@ -320,7 +318,7 @@ import ::io;
 class Counter {
   n: int;
   shared view fn plus() -> (int) -> int {
-    me: weak = self;
+    me: weak view = self;
     return fn(d: int) -> int {
       match me {
         c: view Counter { return c.n + d; }
@@ -329,10 +327,10 @@ class Counter {
     };
   }
   shared fn bump() -> () -> int {
-    me: weak mutable = self;
+    me: weak = self;
     return fn() -> int {
       match me {
-        c: shared mutable Counter { c.n = c.n + 1; return c.n; }
+        c: shared Counter { c.n = c.n + 1; return c.n; }
         None { return 0; }
       }
     };
@@ -340,9 +338,9 @@ class Counter {
 }
 
 fn main() -> int {
-  c: shared = Counter(5);
+  c: shared view = Counter(5);
   let add = c.plus();
-  let m: shared mutable = Counter(1);
+  let m: shared = Counter(1);
   let tick = m.bump();
   tick();
   io::println(Str(add(10)) + " " + Str(tick()) + " " + Str(m.n));
@@ -371,7 +369,7 @@ variable or a parameter (which cannot take the name of a function of the module,
 when `cb` is a field of a class or a struct, and `fs[0](1)`,
 `t.1(x)`, `make()(2)` for any other expression of function type.  The arguments are
 checked as for a function with the same parameters: their number and types, and their
-modes (`argument 2 of 'v' must be a variable or a field: parameter '2' is 'inout'`; a
+modes (`argument 2 of 'v' must be a variable or a field: parameter '2' is 'edit'`; a
 function type's parameters are known by number).  A call through a `view` of a function
 value is fine: calling changes no capture.
 
@@ -438,7 +436,7 @@ with no code.
 
 Parameter modes work on a function value as on any value held in place: a plain
 parameter is the callee's own, which the caller moves in (or passes a lambda or a named
-function), a `view` one reads it (it can be called, not stored), an `inout` one is the
+function), a `view` one reads it (it can be called, not stored), an `edit` one is the
 caller's variable, which the callee may set to another function.
 
 ## Generics and Modules
@@ -524,12 +522,12 @@ Output:
 | `raise` in an expression body | `fn(x: int) => raise E()`: `'raise' is a statement: write the lambda with a block and its result type, 'fn(x: int) -> ! E { raise E(); }'` |
 | Not a function value | `p = Str`; `c = Point`; `g = first`; `w = io::println` (generic); `q = peek` (`-> view`); `m = p.shift`; `x = io::nosuch` |
 | Calling a non-function | `n = 1; n(2)`; `obj.n(1)` with `n: int`; an optional function value without `match` |
-| Wrong arguments | `f(1, 2)` for `f: (int) -> int`; `f("a")`; a `let` or a `view` to an `inout` parameter |
+| Wrong arguments | `f(1, 2)` for `f: (int) -> int`; `f("a")`; a `let` or a `view` to an `edit` parameter |
 | Assigning a captured name | `n = 1; g = fn() { n = 2; };`; `bump(n)` inside the lambda; `p.x = 2` for a captured struct |
 | Capturing a move-only value | `s = "a"; fn() => s.len()`; a unique object, a container, or a value holding one |
-| Capturing a borrow or `self` | a `view` or `inout` parameter or local, a borrowing `match` binding, `self` in a method that is not a `shared fn`, a struct method's `self` |
-| A qualified function value | `f: shared (int) -> int`; `atomic` and `mutex` likewise |
-| Capturing a borrowed variable | `x: inout = k;` then `fn() -> int { return k; }` while `x` is live; a reference a live `view` local views |
+| Capturing a borrow or `self` | a `view` or `edit` parameter or local, a borrowing `match` binding, `self` in a method that is not a `shared fn`, a struct method's `self` |
+| A qualified function value | `f: shared view (int) -> int`; `atomic` and `mutex` likewise |
+| Capturing a borrowed variable | `x: edit = k;` then `fn() -> int { return k; }` while `x` is live; a reference a live `view` local views |
 | Capturing what was moved | `n = keep(move s);` then `fn() -> int { return s.n; }`; a `move` on one path of an `if` likewise |
 | Calling what was moved | `x = takeF(move f);` then `f()`, as `g = f;` there is refused |
 | A lambda body's rule | `break` outside its own loop, a missing `return`, a duplicate parameter |
@@ -537,13 +535,13 @@ Output:
 
 ## Not Yet Supported
 
-A borrowed result (`-> view T`, `-> inout T`) in a function type; widening a function
+A borrowed result (`-> view T`, `-> edit T`) in a function type; widening a function
 value's error set (write a lambda that adapts it); a method as a value
 (`p.shift` bound to `p`: write `fn(d: int) { p.shift(d); }`); a generic function as a
 value (`first<int>`); a lambda with inferred parameter types (`fn(x) { ... }`); a capture by
-reference (a counter shared with a closure lives in a `shared mutable` object); capturing a
+reference (a counter shared with a closure lives in a `shared` object); capturing a
 move-only value (a unique object or a `Str`: declare it `shared`);
-capturing a `view`, an `inout` or a struct method's `self`; a function value
+capturing a `view`, an `edit` or a struct method's `self`; a function value
 crossing into C, except as a type argument of a generic native function; `toString`,
 `print` and `hash` on a function value.
 

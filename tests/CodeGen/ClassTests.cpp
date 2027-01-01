@@ -1294,12 +1294,12 @@ TEST(Class, EqualsWithMatchBoundArgument) {
 // A field of a conditional `(if c then a else b)` of class type, the object
 // either branch gives: read (a `Str`, an `int`, a weak field, an element of a
 // tuple field, a tuple and a struct field whole), joined with `+`, assigned
-// (an `int`, a `Str`, a tuple, a struct, an optional), passed `inout` and
+// (an `int`, a `Str`, a tuple, a struct, an optional), passed `edit` and
 // matched, on both branches, with a fresh object in one of them.  Before, a
 // read or an assignment dropped its statement (an `io::println` printed
 // nothing, a variable it declared failed an assertion) or failed the PIR
-// verifier, and an `inout` argument was an internal compiler error.  `a` and
-// `b` are `shared mutable`: `a.next` holds `b`, which the program still changes
+// verifier, and an `edit` argument was an internal compiler error.  `a` and
+// `b` are `shared`: `a.next` holds `b`, which the program still changes
 // through its own name, and the match reads the change through `a.next`.
 TEST(Class, FieldsOfAConditionalReceiver) {
   LeakGuard g;
@@ -1310,15 +1310,15 @@ TEST(Class, FieldsOfAConditionalReceiver) {
       n: int;
       t: (int, Str);
       p: Point;
-      next: shared mutable Node?;
-      back: weak mutable Node?;
+      next: shared Node?;
+      back: weak Node?;
     }
-    fn bump(x: inout int) { x = x + 1; }
-    fn shout(s: inout Str) { s = s + "!"; }
+    fn bump(x: edit int) { x = x + 1; }
+    fn shout(s: edit Str) { s = s + "!"; }
   )",
                                  R"(
-    a: shared mutable = Node("a", 1, (10, "ta"), Point(1, 2), None, None);
-    b: shared mutable = Node("b", 2, (20, "tb"), Point(3, 4), None, None);
+    a: shared = Node("a", 1, (10, "ta"), Point(1, 2), None, None);
+    b: shared = Node("b", 2, (20, "tb"), Point(3, 4), None, None);
     b.back = a;
     for k in 1..=2 {
       x = (if k == 1 then a else b).name.clone();
@@ -1412,10 +1412,10 @@ TEST(Class, DeinitSeesItsFieldsAndNoWeakReference) {
   LeakGuard g;
   auto r = compileAndRun(R"(
 import ::io;
-class Reg { seen: int; back: weak mutable Node?; }
+class Reg { seen: int; back: weak Node?; }
 class Node {
   id: int;
-  reg: shared mutable Reg;
+  reg: shared Reg;
   fn __deinit__() {
     self.reg.seen = self.reg.seen + self.id;
     io::println("gone " + Str(self.id) + " weak " +
@@ -1423,9 +1423,9 @@ class Node {
   }
 }
 fn main() -> int {
-  reg: shared mutable = Reg(0, None);
+  reg: shared = Reg(0, None);
   {
-    n: shared mutable = Node(7, reg);
+    n: shared = Node(7, reg);
     reg.back = n;
     io::println("live " + Str(reg.back != None));
   }
@@ -1440,15 +1440,15 @@ fn main() -> int {
 
 // A `__deinit__` is the program's code.  The object can be lent while it
 // runs (to a `view` parameter, to `==`, to `io::println`), in a method it
-// calls too, and is destroyed once; no `weak` reference upgrades meanwhile;
-// and what the code drops is destroyed where it is dropped.
+// calls too, and is destroyed once; no `weak view` reference upgrades
+// meanwhile; and what the code drops is destroyed where it is dropped.
 TEST(Class, DeinitRunsAsAnyCodeDoes) {
   LeakGuard g;
   auto r = compileAndRun(R"(
 import ::io;
 class Reg {
   n: int;
-  back: weak mutable Node?;
+  back: weak Node?;
   view fn note(who: view Node) -> int { return who.id + self.n; }
 }
 class Guard {
@@ -1459,7 +1459,7 @@ fn scoped(n: int) { let g = Guard(n); io::println("holding " + Str(n)); }
 fn look(a: view Node, b: view Node) -> bool { return a == b; }
 class Node {
   id: int;
-  reg: shared mutable Reg;
+  reg: shared Reg;
   view fn describe() -> int { return self.reg.note(self); }
   fn __deinit__() {
     io::println("deinit " + Str(self.id) + " " + Str(self.reg.note(self)) +
@@ -1471,9 +1471,9 @@ class Node {
   }
 }
 fn main() -> int {
-  let reg: shared mutable Reg = Reg(10, None);
+  let reg: shared Reg = Reg(10, None);
   {
-    let u: shared mutable Node = Node(2, reg);
+    let u: shared Node = Node(2, reg);
     reg.back = u;
   }
   io::println("end " + Str(reg.back == None));
@@ -1498,11 +1498,11 @@ import ::io;
 class Label { text: Str; }
 class Board { top: Label; }
 class Bomb {
-  w: weak mutable Board?;
+  w: weak Board?;
   n: int;
   fn __deinit__() {
     match self.w {
-      b: shared mutable Board { b.top = Label("new" + Str(b.top.text.len())); }
+      b: shared Board { b.top = Label("new" + Str(b.top.text.len())); }
       None { }
     }
   }
@@ -1512,9 +1512,9 @@ fn show(l: view Label, n: int) -> int {
   return n;
 }
 fn boom(x: Bomb) -> int { return x.n; }
-fn mk(b: shared mutable Board) -> Bomb { return Bomb(b, 7); }
+fn mk(b: shared Board) -> Bomb { return Bomb(b, 7); }
 fn main() -> int {
-  let board: shared mutable Board = Board(Label("a label long enough for the heap"));
+  let board: shared Board = Board(Label("a label long enough for the heap"));
   let bomb = Bomb(board, 1);
   show(board.top, boom(move bomb));
   show(board.top, mk(board).n);
@@ -1606,9 +1606,9 @@ fn main() -> int {
 TEST(Class, AnAssignedFieldsOldObjectGoesAfterTheStore) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-class Holder { r: Res?; s: shared Res?; }
+class Holder { r: Res?; s: shared view Res?; }
 class Res {
-  h: shared mutable Holder;
+  h: shared Holder;
   id: int;
   child: Res?;
   fn __deinit__() {
@@ -1619,7 +1619,7 @@ class Res {
   }
 }
 fn main() -> int {
-  let h: shared mutable = Holder(None, None);
+  let h: shared = Holder(None, None);
   h.r = Res(h, 1, Res(h, 2, None));
   h.r = Res(h, 3, None);
   h.r = None;
@@ -1675,11 +1675,11 @@ impl Holder {
   }
 }
 class Res {
-  h: shared mutable Holder;
+  h: shared Holder;
   id: int;
   fn __deinit__() { io::println(Str(self.id) + " sees " + self.h.show()); }
 }
-fn buffer(h: shared mutable Holder, first: int, n: int) -> mem::Buffer<Res> {
+fn buffer(h: shared Holder, first: int, n: int) -> mem::Buffer<Res> {
   b = mem::Buffer<Res>();
   for i in 0..n {
     match b.push(Res(h, first + i)) { _ { } }
@@ -1687,7 +1687,7 @@ fn buffer(h: shared mutable Holder, first: int, n: int) -> mem::Buffer<Res> {
   return b;
 }
 fn main() -> int {
-  let h: shared mutable = Holder(mem::Buffer<Res>(), None, (None, 0),
+  let h: shared = Holder(mem::Buffer<Res>(), None, (None, 0),
                                  [None, None], [(None, 0), (None, 0)],
                                  Bag(mem::Buffer<Res>()), cl::List<Res>());
   h.buf = buffer(h, 1, 2);
@@ -1735,7 +1735,7 @@ TEST(Class, AReplacedFunctionValueGoesAfterTheStore) {
   auto r = compileAndRun(R"(import ::io;
 class Holder { f: () -> int; }
 class Res {
-  h: shared mutable Holder;
+  h: shared Holder;
   id: int;
   fn __deinit__() {
     let g = self.h.f;
@@ -1743,12 +1743,12 @@ class Res {
   }
 }
 fn zero() -> int => 0;
-fn make(h: shared mutable Holder) -> () -> int {
-  let r: shared = Res(h, 1);
+fn make(h: shared Holder) -> () -> int {
+  let r: shared view = Res(h, 1);
   return fn() -> int => r.id;
 }
 fn main() -> int {
-  let h: shared mutable = Holder(zero);
+  let h: shared = Holder(zero);
   h.f = make(h);
   io::println("set " + Str(h.f()));
   h.f = zero;
@@ -1763,9 +1763,9 @@ fn main() -> int {
   g.expectNoLeaks("AReplacedFunctionValueGoesAfterTheStore");
 }
 
-// What an `inout` parameter names is its caller's storage, an object's
+// What an `edit` parameter names is its caller's storage, an object's
 // field here: a reference and a value held in memory assigned to it, an
-// element of an `inout` slice and a destructuring into `inout` parameters
+// element of an `edit` slice and a destructuring into `edit` parameters
 // store the new value before the old one goes (#421).
 TEST(Class, AnInoutNameOrADestructuringStoresBeforeLettingGo) {
   LeakGuard g;
@@ -1789,31 +1789,31 @@ impl Holder {
   }
 }
 class Res {
-  h: shared mutable Holder;
+  h: shared Holder;
   id: int;
   child: Res?;
   fn __deinit__() { io::println(Str(self.id) + " sees " + self.h.show()); }
 }
-fn replace(slot: inout Res?, h: shared mutable Holder) { slot = Res(h, 3, None); }
-fn reset(b: inout mem::Buffer<Res>, h: shared mutable Holder) {
+fn replace(slot: edit Res?, h: shared Holder) { slot = Res(h, 3, None); }
+fn reset(b: edit mem::Buffer<Res>, h: shared Holder) {
   fresh = mem::Buffer<Res>();
   match fresh.push(Res(h, 21, None)) { _ { } }
   b = move fresh;
 }
-fn set(xs: inout [(Res?, int)]) { xs[0] = (None, 9); }
-fn split(slot: inout (Res?, int)) -> int {
+fn set(xs: edit [(Res?, int)]) { xs[0] = (None, 9); }
+fn split(slot: edit (Res?, int)) -> int {
   none: Res? = None;
   k = 0;
   slot, k = ((move none, 9), 3);
   return k;
 }
-fn swapIn(slot: inout Res?, h: shared mutable Holder) -> int {
+fn swapIn(slot: edit Res?, h: shared Holder) -> int {
   k = 0;
   slot, k = (Res(h, 4, None), 5);
   return k;
 }
 fn main() -> int {
-  let h: shared mutable = Holder(None, mem::Buffer<Res>(), [(None, 0), (None, 0)],
+  let h: shared = Holder(None, mem::Buffer<Res>(), [(None, 0), (None, 0)],
                                  (None, 0));
   h.r = Res(h, 1, Res(h, 2, None));
   replace(h.r, h);
@@ -1843,8 +1843,8 @@ fn main() -> int {
   g.expectNoLeaks("AnInoutNameOrADestructuringStoresBeforeLettingGo");
 }
 
-// An `inout` local names an object's field, a reference or a value held in
-// memory, directly or as a `-> inout` method's result: an assignment to it
+// An `edit` local names an object's field, a reference or a value held in
+// memory, directly or as a `-> edit` method's result: an assignment to it
 // stores the new value before the old one goes (#421).
 TEST(Class, AnInoutLocalOrResultStoresBeforeLettingGo) {
   LeakGuard g;
@@ -1855,8 +1855,8 @@ class Holder {
   items: mem::Buffer<Res>;
 }
 impl Holder {
-  fn slot() -> inout Res? { return self.r; }
-  fn bag() -> inout mem::Buffer<Res> { return self.items; }
+  fn slot() -> edit Res? { return self.r; }
+  fn bag() -> edit mem::Buffer<Res> { return self.items; }
   view fn show() -> Str {
     r = "-";
     match self.r {
@@ -1867,28 +1867,28 @@ impl Holder {
   }
 }
 class Res {
-  h: shared mutable Holder;
+  h: shared Holder;
   id: int;
   fn __deinit__() { io::println(Str(self.id) + " sees " + self.h.show()); }
 }
-fn two(h: shared mutable Holder, id: int) -> mem::Buffer<Res> {
+fn two(h: shared Holder, id: int) -> mem::Buffer<Res> {
   b = mem::Buffer<Res>();
   match b.push(Res(h, id)) { _ { } }
   match b.push(Res(h, id + 1)) { _ { } }
   return b;
 }
 fn main() -> int {
-  let h: shared mutable = Holder(None, mem::Buffer<Res>());
+  let h: shared = Holder(None, mem::Buffer<Res>());
   let o = h;
   h.r = Res(h, 1);
-  x: inout = h.r;
+  x: edit = h.r;
   x = Res(o, 2);
-  b: inout = h.items;
+  b: edit = h.items;
   b = two(o, 10);
   b = two(o, 20);
-  y: inout = h.slot();
+  y: edit = h.slot();
   y = Res(o, 3);
-  z: inout = h.bag();
+  z: edit = h.bag();
   z = two(o, 30);
   io::println("end");
   o.r = None;
@@ -1910,7 +1910,7 @@ fn main() -> int {
   g.expectNoLeaks("AnInoutLocalOrResultStoresBeforeLettingGo");
 }
 
-// An assignment to an `inout` name narrows the name's type to the value's
+// An assignment to an `edit` name narrows the name's type to the value's
 // class, a final one without a `__deinit__` here, in a branch not taken
 // too.  The storage it names still holds whatever object of the declared
 // type was put there, a `Res` here, put back by the `__deinit__` the first
@@ -1921,7 +1921,7 @@ TEST(Class, AnInoutNameStoresByTheTypeItIsDeclaredWith) {
 class Plain { id: int; }
 final class Leaf extn Plain;
 class Res extn Plain {
-  h: shared mutable Holder;
+  h: shared Holder;
   next: int;
   fn __deinit__() {
     io::println(Str(self.id) + " sees " + Str(self.h.r.id));
@@ -1931,7 +1931,7 @@ class Res extn Plain {
   }
 }
 impl Res {
-  fn __init__(id: int, h: shared mutable Holder, next: int) {
+  fn __init__(id: int, h: shared Holder, next: int) {
     __super__(id);
     self.h = h;
     self.next = next;
@@ -1939,30 +1939,30 @@ impl Res {
 }
 class Holder {
   r: Plain;
-  fn slot() -> inout Plain { return self.r; }
+  fn slot() -> edit Plain { return self.r; }
 }
-fn set(r: inout Plain, reset: bool, id: int) {
+fn set(r: edit Plain, reset: bool, id: int) {
   if reset {
     r = Leaf(0);
   }
   r = Leaf(id);
 }
-fn twice(r: inout Plain) {
+fn twice(r: edit Plain) {
   r = Leaf(12);
   r = Leaf(13);
 }
 fn main() -> int {
-  let h: shared mutable = Holder(Plain(0));
+  let h: shared = Holder(Plain(0));
   h.r = Res(1, h, 0);
   set(h.r, False, 2);
   h.r = Res(10, h, 11);
   twice(h.r);
   h.r = Res(20, h, 21);
-  x: inout = h.r;
+  x: edit = h.r;
   x = Leaf(22);
   x = Leaf(23);
   h.r = Res(30, h, 31);
-  y: inout = h.slot();
+  y: edit = h.slot();
   y = Leaf(32);
   y = Leaf(33);
   io::println("end " + Str(h.r.id));
@@ -1984,7 +1984,7 @@ fn main() -> int {
 // A tuple of a subclass is assigned to a place of a tuple of its base: the
 // value replaced is of the place's type, whose release may run a
 // `__deinit__` where the new value's may not.  An object's field, an
-// `inout` parameter, a destructuring into one, a struct's field in an
+// `edit` parameter, a destructuring into one, a struct's field in an
 // object, an element of an object's array and an optional element: each
 // stores the new tuple before the old one goes (#421).
 TEST(Class, ATupleOfASubclassStoresBeforeThePlacesValueGoes) {
@@ -1993,7 +1993,7 @@ TEST(Class, ATupleOfASubclassStoresBeforeThePlacesValueGoes) {
 class Plain { id: int; }
 final class Leaf extn Plain;
 class Res extn Plain {
-  h: shared mutable Holder;
+  h: shared Holder;
   fn __deinit__() {
     io::println(Str(self.id) + " sees " + Str(self.h.t.0.id) + " " +
                 Str(self.h.s.t.0.id) + " " + Str(self.h.ts[0].0.id) + " " +
@@ -2001,7 +2001,7 @@ class Res extn Plain {
   }
 }
 impl Res {
-  fn __init__(id: int, h: shared mutable Holder) {
+  fn __init__(id: int, h: shared Holder) {
     __super__(id);
     self.h = h;
   }
@@ -2019,14 +2019,14 @@ fn idOf(p: view Plain?) -> Str {
     None { return "-"; }
   }
 }
-fn viaInout(t: inout (Plain, int)) { t = (Leaf(11), 0); }
-fn viaDestructure(t: inout (Plain, int)) -> int {
+fn viaInout(t: edit (Plain, int)) { t = (Leaf(11), 0); }
+fn viaDestructure(t: edit (Plain, int)) -> int {
   t, n = ((Leaf(21), 0), 1);
   return n;
 }
 fn mk(id: int) -> (Leaf, int) { return (Leaf(id), 0); }
 fn main() -> int {
-  let h: shared mutable = Holder((Plain(0), 0), S((Plain(0), 0)),
+  let h: shared = Holder((Plain(0), 0), S((Plain(0), 0)),
                                  [(Plain(0), 0)], (None, 0));
   h.t = (Res(1, h), 0);
   h.t = (Leaf(2), 0);
@@ -2056,7 +2056,7 @@ fn main() -> int {
   g.expectNoLeaks("ATupleOfASubclassStoresBeforeThePlacesValueGoes");
 }
 
-// An `inout` arm's binding goes back to the subject's place before what
+// An `edit` arm's binding goes back to the subject's place before what
 // the place held goes (#421): an object's reference field, an optional
 // struct, an enum's variant and a result's success, each replaced through
 // another reference while the arm ran.
@@ -2099,38 +2099,38 @@ impl Holder {
   }
 }
 class Res {
-  h: shared mutable Holder;
+  h: shared Holder;
   id: int;
   child: Res?;
   fn __deinit__() { io::println(Str(self.id) + " sees " + self.h.show()); }
 }
 fn main() -> int {
-  let h: shared mutable = Holder(None, Pair(None, 1), Slot::Full(None, 1), Pair(None, 1));
+  let h: shared = Holder(None, Pair(None, 1), Slot::Full(None, 1), Pair(None, 1));
   h.r = Res(h, 1, None);
   let other = h;
   match h.r {
-    n: inout Res {
+    n: edit Res {
       other.r = Res(other, 2, Res(other, 3, None));
       n.id = 10;
     }
     None { }
   }
   match h.p {
-    q: inout Pair {
+    q: edit Pair {
       other.p = Pair(Res(other, 4, None), 2);
       q.n = 20;
     }
     None { }
   }
   match h.s {
-    f: inout Full {
+    f: edit Full {
       other.s = Slot::Full(Res(other, 5, None), 2);
       f.n = 30;
     }
     _ { }
   }
   match h.res {
-    v: inout Pair {
+    v: edit Pair {
       other.res = Pair(Res(other, 6, None), 2);
       v.n = 40;
     }
@@ -2153,7 +2153,7 @@ fn main() -> int {
 // A result with several errors, one of them an object whose `__deinit__`
 // reads the place, is replaced after the store wherever that error is in
 // the set (#421): an object's field, a wider result's field given a
-// narrower one, an `inout` parameter, and an `inout` arm's write-back of
+// narrower one, an `edit` parameter, and an `edit` arm's write-back of
 // the success, of a struct error and of the object error.
 TEST(Class, AReplacedResultWithSeveralErrorsGoesAfterTheStore) {
   LeakGuard g;
@@ -2165,7 +2165,7 @@ struct Other { k: int; }
 impl Other { view fn message() -> Str => "other"; }
 impl Raisable for Other;
 class Res {
-  h: shared mutable Holder;
+  h: shared Holder;
   id: int;
   fn __deinit__() { io::println(Str(self.id) + " sees " + self.h.show()); }
 }
@@ -2190,11 +2190,11 @@ impl Holder {
     return a;
   }
 }
-fn fail(h: shared mutable Holder, id: int) -> int ! Oops | Res { raise Res(h, id); }
+fn fail(h: shared Holder, id: int) -> int ! Oops | Res { raise Res(h, id); }
 fn oops(n: int) -> int ! Oops | Res { raise Oops(n); }
-fn put(r: inout (int ! Oops | Res), v: int) { r = v; }
+fn put(r: edit (int ! Oops | Res), v: int) { r = v; }
 fn main() -> int {
-  let h: shared mutable = Holder(0, 0);
+  let h: shared = Holder(0, 0);
   let other = h;
   h.res = fail(h, 1);
   h.res = 2;
@@ -2204,18 +2204,18 @@ fn main() -> int {
   h.wide = 6;
   put(h.res, 7);
   match h.res {
-    n: inout int { other.res = fail(other, 8); n = 80; }
+    n: edit int { other.res = fail(other, 8); n = 80; }
     e: view _ { }
   }
   h.res = oops(9);
   match h.res {
-    ! o: inout Oops { other.res = fail(other, 10); o.n = 90; }
+    ! o: edit Oops { other.res = fail(other, 10); o.n = 90; }
     n: int { }
     e: view _ { }
   }
   h.res = fail(h, 11);
   match h.res {
-    ! r: inout Res { other.res = fail(other, 12); r.id = 110; }
+    ! r: edit Res { other.res = fail(other, 12); r.id = 110; }
     n: int { }
     e: view _ { }
   }
@@ -2247,7 +2247,7 @@ class Holder {
   items: mem::Buffer<Res>;
 }
 class Res {
-  h: shared mutable Holder;
+  h: shared Holder;
   id: int;
   fn __deinit__() {
     io::println("deinit " + Str(self.id));
@@ -2261,7 +2261,7 @@ class Res {
   }
 }
 fn main() -> int {
-  let h: shared mutable = Holder(None, mem::Buffer<Res>());
+  let h: shared = Holder(None, mem::Buffer<Res>());
   h.r = Res(h, 1);
   h.r = None;
   io::println("holds " + Str(h.r != None));

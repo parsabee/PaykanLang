@@ -152,7 +152,7 @@ TEST(MutexCell, NewTakesTheBoxAndLockGivesItsSlot) {
   PaykanShared **p = slot(PaykanMutex_lock(cell(c)));
   EXPECT_EQ(*p, payload);
   EXPECT_EQ(count(*p), 7);
-  // What a `lock ... inout` block writes stays, and the next lock gives
+  // What a `lock ... edit` block writes stays, and the next lock gives
   // the same slot.
   count(*p) = 8;
   PaykanMutex_unlock(cell(c));

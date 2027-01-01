@@ -3,13 +3,13 @@
 //            fields in order, or an `__init__` from an `impl` block), field
 //            reads `p.x` and assignments `p.x = 5` in place, copies (`q = p`
 //            copies the fields; `item.clone()` copies a struct holding a
-//            `Str`, and the clone's `shared mutable` field names the same
+//            `Str`, and the clone's `shared` field names the same
 //            object), structs as fields / parameters / results /
 //            array elements / tuple elements / type arguments, `impl` blocks
 //            (methods whose `self` is the receiver's storage, `view fn`,
-//            `static fn`, an `inout` result), `impl Trait for`, field-wise
+//            `static fn`, an `edit` result), `impl Trait for`, field-wise
 //            `==` / `!=`, `toString` rendering `Point(x: 1, y: 2)`, and the
-//            `view` / `inout` parameter modes.
+//            `view` / `edit` parameter modes.
 // A struct is a value held in place, like a tuple: its fields sit side by
 // side in the variable, field or array slot that holds it.  Unlike a
 // tuple's elements, its fields are named and can be assigned.  A struct has
@@ -29,7 +29,7 @@ impl Point {
   fn shift(dx: int, dy: int)  { self.x = self.x + dx; self.y = self.y + dy; }
   view fn moved(dx: int, dy: int) -> Point
                               { q = self; q.shift(dx, dy); return q; }
-  fn xSlot() -> inout int     { return self.x; }
+  fn xSlot() -> edit int      { return self.x; }
 }
 
 impl Hashable for Point {
@@ -45,7 +45,7 @@ class Node {
 // fields in order.
 struct Item {
   name: Str;
-  node: shared mutable Node;
+  node: shared Node;
   pos: (int, int);
 }
 
@@ -91,7 +91,7 @@ fn hashOf<T is Hashable>(x: view T) -> int {
   return x.hash();
 }
 
-fn bump(n: inout int) {
+fn bump(n: edit int) {
   n = n + 1;
 }
 fn farthest(ps: view [Point]) -> Point {
@@ -105,7 +105,7 @@ fn farthest(ps: view [Point]) -> Point {
   }
   return best;
 }
-fn normalize(p: inout Point) {
+fn normalize(p: edit Point) {
   p = Point(p.x / 2, p.y / 2);
 }
 
@@ -118,8 +118,8 @@ fn main() -> int {
   io::println(q);                              // Point(x: 6, y: 3)
   io::println(Str(p == q) + " " + Str(p == Point(5, 2)) + " " + Str(p != q));
 
-  bump(p.xSlot());                         // through an `inout` result
-  bump(q.x);                               // a field as an `inout` place
+  bump(p.xSlot());                         // through an `edit` result
+  bump(q.x);                               // a field as an `edit` place
   io::println(Str(p.x) + " " + Str(q.x));
 
   l = Line(p, q);

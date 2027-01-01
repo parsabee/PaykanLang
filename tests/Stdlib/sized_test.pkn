@@ -61,9 +61,9 @@ fn main() -> int {
       + " " + Str(buf.len()));
 
   // Box<f32>: one rounded value shared through two names.
-  ratio: shared mutable = memory::Box<f32>(0.1);
-  alias: shared mutable = ratio;
-  r: inout f32 = alias.get();
+  ratio: shared = memory::Box<f32>(0.1);
+  alias: shared = ratio;
+  r: edit f32 = alias.get();
   r = r * 3;
   io::println(Str(ratio.get()) + " " + Str(ratio.get() == 0.3));
 

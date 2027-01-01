@@ -152,16 +152,16 @@ is not supported yet`). It is about the variable's storage: what the variable ho
 never rewritten. An array's elements and a struct's fields are part of its value, so those
 of a `let` array or struct cannot be assigned (`'s' is declared with 'let'; its fields are
 part of its value and cannot be assigned`, [Fields](11-structs.md#fields)). A `let`
-variable cannot be passed to an `inout` parameter ([Parameter
-modes](03-functions.md#parameter-modes-view-and-inout)), only to a plain or `view` one.
+variable cannot be passed to an `edit` parameter ([Parameter
+modes](03-functions.md#parameter-modes-view-and-edit)), only to a plain or `view` one.
 Like any variable, an inner block may declare its own variable with the same name.
 
 Whether the object a variable refers to can be changed is the type's business, not
 `let`'s. The bare type, `Point`, is a unique reference: one name holds the object, and that
 name writes through it -- its fields are assigned and any method called. Several names hold
-a `shared Point`, which is read-only through all of them until it is written `shared mutable
+a `shared view Point`, which is read-only through all of them until it is written `shared
 Point` ([Concurrency](19-concurrency.md)). So `let p = Point(1, 2);` can be followed by
-`p.x = 5;`, with `p` still fixed to that one object, and `let s: shared = Point(1, 2);`
+`p.x = 5;`, with `p` still fixed to that one object, and `let s: shared view = Point(1, 2);`
 cannot:
 
 ```pkn
@@ -193,7 +193,7 @@ class Point {
 }
 
 fn main() -> int {
-  let p: shared = Point(1, 2);
+  let p: shared view = Point(1, 2);
   p.x = 5;
   return 0;
 }
@@ -202,36 +202,36 @@ fn main() -> int {
 Error:
 
 ```
-error: 'p' is immutable (a 'shared Point'; write 'shared mutable Point' to change it); cannot assign to its field 'x'
+error: 'p' is immutable (a 'shared view Point'; write 'shared Point' to change it); cannot assign to its field 'x'
 ```
 
-The bare type costs nothing; each qualifier an object takes, `shared`, `shared mutable`,
+The bare type costs nothing; each qualifier an object takes, `shared view`, `shared`,
 `atomic` or `mutex`, buys something, several owners, writes through an alias or a crossing
 between threads ([Concurrency](19-concurrency.md)).
 
 A variable whose type is qualified `weak` is a `shared` reference that owns nothing: it
 refers to a shared object without keeping it alive, and reads as `None` once the object is
-gone. `weak` names a `shared` object, `weak mutable` a `shared mutable` one, and a read gives that
+gone. `weak` names a `shared` object, `weak view` a `shared view` one, and a read gives that
 form back. Its type is `T?` for a class `T`, inferred from the initializer when left off:
 
 ```pkn
-let p: shared = Point(1, 2);
-w: weak Point? = p;      // p's object, while something holds it
-u: weak = p;             // inferred Point?
-e: weak Point?;          // None until assigned
-let q: shared mutable = Point(3, 4);
-m: weak mutable = q;         // a 'shared mutable' object, changed through m
+let p: shared view = Point(1, 2);
+w: weak view Point? = p;      // p's object, while something holds it
+u: weak view = p;             // inferred Point?
+e: weak view Point?;          // None until assigned
+let q: shared = Point(3, 4);
+m: weak = q;         // a 'shared' object, changed through m
 ```
 
-`weak` also qualifies a class field (`parent: weak mutable Node?;`). A unique object (a
+`weak` also qualifies a class field (`parent: weak Node?;`). A unique object (a
 `T`) has one reference, its owner's, and no weak reference names it. See [Weak
 references](16-memory.md#weak-references) for what a weak reference is for and how it is
 read.
 
 ### Local borrows
 
-A local can be declared with a mode, `view` or `inout`, written where the type goes, as for
-a [parameter](03-functions.md#parameter-modes-view-and-inout). The type may be
+A local can be declared with a mode, `view` or `edit`, written where the type goes, as for
+a [parameter](03-functions.md#parameter-modes-view-and-edit). The type may be
 left off; it is the initializer's:
 
 ```pkn
@@ -253,7 +253,7 @@ Output:
 ```
 
 A `view` local is read-only: it cannot be assigned or be a destructuring target (`cannot
-assign to 'view' local 'v'`), and it cannot be passed to an `inout` parameter. Its
+assign to 'view' local 'v'`), and it cannot be passed to an `edit` parameter. Its
 initializer may be any expression. A `view` local of a value type holds a copy of it; one
 of an object, string or array holds the same object, string or array, which cannot be
 changed through it: no field or element write, and only a `view fn`
@@ -263,9 +263,9 @@ changed through it: no field or element write, and only a `view fn`
 parameter, and is never stored or returned
 ([A `view` stays a `view`](03-functions.md#a-view-of-a-reference-stays-a-view)).
 
-An `inout` local, `x: inout = place;`, is another name for a variable or a field: reading
+An `edit` local, `x: edit = place;`, is another name for a variable or a field: reading
 it reads there, and assigning to it writes there, of any type (an object, string or array is
-replaced, as by an assignment to the variable). It can be passed on to an `inout`
+replaced, as by an assignment to the variable). It can be passed on to an `edit`
 parameter:
 
 ```pkn
@@ -281,10 +281,10 @@ impl Account {
 
 fn main() -> int {
   let a = Account();
-  b: inout = a.balance;
+  b: edit = a.balance;
   b = b + 10;
   names = ["x", "y"];
-  n: inout = names;
+  n: edit = names;
   n = [n[1].clone(), "z"];        // a string of n's, copied: the array owns its elements
   io::println(Str(a.balance) + " " + names[0] + names[1]);
   return 0;
@@ -298,22 +298,22 @@ Output:
 ```
 
 What it names follows the rules of an
-[`inout` argument](03-functions.md#inout-the-callers-storage): a variable or a
+[`edit` argument](03-functions.md#edit-the-callers-storage): a variable or a
 field of a writable object, also one a `let` local holds (`a` above), of exactly the local's
-type (`'inout' local 'f' has type 'float', but what it names has type 'int'`). An
+type (`'edit' local 'f' has type 'float', but what it names has type 'int'`). An
 expression, an array element (not yet), a string's character, `self`, a `let` local, a field
-of a `shared` object (`'a' is immutable (a 'shared Account'; write 'shared mutable Account'
-to change it); it cannot be named by 'inout' local 'b'`) and anything reached through a
+of a `shared view` object (`'a' is immutable (a 'shared view Account'; write 'shared Account'
+to change it); it cannot be named by 'edit' local 'b'`) and anything reached through a
 `view` are errors. An object whose field it
 names stays alive while the local can be used,
-and so does one holding a struct whose field it names (`o.h` for `x: inout = o.h.p.s;`).
+and so does one holding a struct whose field it names (`o.h` for `x: edit = o.h.p.s;`).
 
 A local borrow of a variable (or of a field or element reached from one) is exclusive while
 it is live, from its declaration to the last statement of its block that uses it; a loop
 that uses it keeps it live for the whole loop:
 
-- while an `inout` local is live, the variable it names cannot be used except through it:
-  `'k' is borrowed by 'inout' local 'x' until 'x' is last used; it cannot be used before then`;
+- while an `edit` local is live, the variable it names cannot be used except through it:
+  `'k' is borrowed by 'edit' local 'x' until 'x' is last used; it cannot be used before then`;
 - while a `view` local of a variable is live, the variable cannot change, as if it were a
   `view` itself: `'c' is viewed by 'view' local 'v' until 'v' is last used; 'tick' is
   not a 'view fn'`. A variable of a value type can still be read and passed on as a copy.
@@ -326,7 +326,7 @@ import ::io;
 
 fn main() -> int {
   k = 1;
-  x: inout = k;
+  x: edit = k;
   x = 5;               // the last use of x
   io::println(Str(k));     // fine: x is no longer live
   return 0;
@@ -339,14 +339,14 @@ Output:
 5
 ```
 
-A borrow of a borrow (`y: inout = x;` with `x: inout = k;`) keeps `k` borrowed while `y` is
+A borrow of a borrow (`y: edit = x;` with `x: edit = k;`) keeps `k` borrowed while `y` is
 live. A `view` local of an expression (`v: view = k + 1;`) borrows nothing.
 
 A statement uses the names it holds: a call through a borrow of a function value (`v(3)`
 with `v: view = f;`) uses `v`, and a lambda or a call through a function value
 (`fs[0](5)`) uses only what it names, so neither keeps an unrelated borrow live. A lambda
 that captures the borrowed variable uses it, and copies the reference it holds, so it is
-an error while the borrow is live: `'k' is borrowed by 'inout' local 'x' until 'x' is last
+an error while the borrow is live: `'k' is borrowed by 'edit' local 'x' until 'x' is last
 used; a function cannot capture it`, and for a `view` local of an object, a string or an
 array, `'h' is viewed by 'view' local 'v' until 'v' is last used; a function cannot
 capture it (it could change it through its copy)`.
@@ -363,7 +363,7 @@ target), and is never `let`: `let x: view = e;` is an error, `a local borrow can
 fix: `'view' goes after the colon, before the type: write 'x: view = ...'`.
 
 A `match` arm's binding can borrow the subject in the same way, `d: view Dog { … }` or
-`d: inout Dog { … }` ([Borrowing the subject](08-match.md#borrowing-the-subject)).
+`d: edit Dog { … }` ([Borrowing the subject](08-match.md#borrowing-the-subject)).
 
 ---
 
@@ -1000,7 +1000,7 @@ grade: B
 `move x` is `x`'s value, which `x` no longer holds: the transfer of its value to a new
 owner. A move-only value (an object, a `Str`, a container, or a value holding one) read from a variable, a field or an element goes into another variable, a
 field, an argument or a literal only by `move`, by a `clone()` or to a borrow (a `view` or
-`inout` parameter); a number, a `shared` reference and the other Copyable values copy. See
+`edit` parameter); a number, a `shared` reference and the other Copyable values copy. See
 [Ownership transfers](16-memory.md#ownership-transfers).
 
 ### Operator Precedence (highest -> lowest)
@@ -1074,11 +1074,11 @@ a struct, a tuple, a fixed-size array or a tagged union, and for the elements a 
 parameter names: passed to a parameter (plain, `view` or a slice, a slice parameter passed on
 to another too), compared with `==` or `!=`, or the receiver of a struct's `view fn`, it is the
 value it had where it was evaluated, whatever a later argument or the right operand writes to
-where it came from: through an `inout` argument, a method that may change it, or a call given
+where it came from: through an `edit` argument, a method that may change it, or a call given
 the object it is in. The receiver of a struct's method that may change `self` is its storage,
-as an `inout` argument is: the method sees what the arguments wrote to it. A `view` or slice
+as an `edit` argument is: the method sees what the arguments wrote to it. A `view` or slice
 parameter and the receiver of a struct's `view fn` are borrows, which no later argument may
-write through an `inout` argument or a method that may change it
+write through an `edit` argument or a method that may change it
 ([Exclusivity](03-functions.md#exclusivity)): what they are given is the value read when a
 later call writes it through the object it is in, or through a function value.
 
@@ -1090,7 +1090,7 @@ struct Point {
   y: int;
 }
 
-fn shift(p: inout Point) -> int {
+fn shift(p: edit Point) -> int {
   p = Point(p.x + 10, p.y);
   return 0;
 }
@@ -1132,15 +1132,15 @@ class Counts {
 
 fn total(xs: view [int], x: int) -> int => xs[0] + xs[1] + xs[2] + x;
 
-fn reset(c: shared mutable Counts) -> int {
+fn reset(c: shared Counts) -> int {
   c.xs = [0, 0, 0];
   return 0;
 }
 
-fn sum(xs: view [int], c: shared mutable Counts) -> int => total(xs, reset(c)); // xs as passed
+fn sum(xs: view [int], c: shared Counts) -> int => total(xs, reset(c)); // xs as passed
 
 fn main() -> int {
-  let c: shared mutable Counts = Counts([1, 2, 3]);
+  let c: shared Counts = Counts([1, 2, 3]);
   io::println(Str(sum(c.xs, c)) + " " + Str(sum(c.xs, c)));
   return 0;
 }
@@ -1377,7 +1377,7 @@ What a loop does is fixed when it starts:
   same: `for i in 0..n { n = 0; }` still runs `n` times.
 - **The variable is read-only.** A new `i` is declared for the loop (it hides an outer `i`
   until the loop ends; `_` declares nothing), and the body cannot assign it (`'i' is the variable of a 'for' loop
-  and cannot be assigned`) or pass it to an `inout` parameter, so the values are the
+  and cannot be assigned`) or pass it to an `edit` parameter, so the values are the
   range's. A lambda made in the body captures the value of that iteration.
 - **The loop always ends.** The number of iterations is known before the first one, so a
   range reaching the end of its type stops there: `for b: u8 in 0..=255` runs 256 times,

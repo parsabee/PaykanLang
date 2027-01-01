@@ -43,7 +43,7 @@ class MapHolder {
 }
 
 class Watcher {
-  h: shared mutable MapHolder;
+  h: shared MapHolder;
   id: int;
 
   fn __deinit__() {
@@ -137,7 +137,7 @@ fn main() -> int {
   pts.add(Point(0, 0));
   pts.add(Point(0, 0));
   io::println(Str(pts.len()) + " " + Str(pts.contains(Point(0, 0))));
-  let watched: shared mutable = MapHolder(collections::HashMap<int, Watcher>());
+  let watched: shared = MapHolder(collections::HashMap<int, Watcher>());
   watched.map.put(1, Watcher(watched, 1));
   watched.map.put(2, Watcher(watched, 2));
   watched.map.clear();

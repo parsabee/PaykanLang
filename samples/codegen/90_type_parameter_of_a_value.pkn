@@ -3,7 +3,7 @@
 //            (docs/design/concurrency.md, "Generics and Copyable"), and its
 //            `T?` of an optional T is that optional.  One `Vec<E>` takes its
 //            elements out writable (`-> E?`, and an `e: E` local it lends to
-//            a closure's `inout E`) whether E is a class, an `int` or a
+//            a closure's `edit E`) whether E is a class, an `int` or a
 //            struct: the reference for a class, the value for a value.
 // expect-stdout: 2 7 3
 import ::io;
@@ -37,7 +37,7 @@ impl Vec<E> {
   }
 
   /// Lends each element to @p f, which may change it, and puts it back.
-  fn forEach(f: (inout E) -> void) {
+  fn forEach(f: (edit E) -> void) {
     for i in 0..self.storage.len() {
       e: E = self.storage.removeAt(i);
       f(e);
@@ -49,15 +49,15 @@ impl Vec<E> {
 fn main() -> int {
   let nodes = Vec<Node>();
   nodes.append(Node(1));
-  nodes.forEach(fn(e: inout Node) { e.bump(); });
+  nodes.forEach(fn(e: edit Node) { e.bump(); });
 
-  let sum: shared mutable = mem::Box(0);
+  let sum: shared = mem::Box(0);
   let ints = Vec<int>();
   ints.append(3);
-  ints.forEach(fn(e: inout int) { s: inout = sum.get(); s += e; });
+  ints.forEach(fn(e: edit int) { s: edit = sum.get(); s += e; });
   let ps = Vec<P>();
   ps.append(P(4));
-  ps.forEach(fn(e: inout P) { s: inout = sum.get(); s += e.x; });
+  ps.forEach(fn(e: edit P) { s: edit = sum.get(); s += e.x; });
 
   match nodes.take(0) {
     n: Node { io::print(Str(n.n) + " "); }

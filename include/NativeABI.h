@@ -25,7 +25,7 @@ pir::Type pirType(const ast::ASTContext &ctx, ast::Type *ty);
 /// The signature of the C function native function @p fn calls (#198;
 /// docs/language/03-functions.md, "Native Functions"), the `$c.<symbol>`
 /// extern's: a `PaykanType` pointer per type argument, then the pointer to
-/// a `-> T` result's storage, then each parameter (an `inout` one, a value
+/// a `-> T` result's storage, then each parameter (an `edit` one, a value
 /// held in memory or what a generic one's template typed `T` by address, a
 /// reference as its raw object, a scalar as itself); the result is the
 /// scalar or the owned box returned, the address of a `-> view T` result,

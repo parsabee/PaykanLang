@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Sema tests: the qualifiers of the concurrency prototype on places (the
-// bare type, `shared`, `shared mutable`, `atomic`, `mutex`), what each one
+// bare type, `shared view`, `shared`, `atomic`, `mutex`), what each one
 // buys, the conversions between them, and the copy rule
 // (docs/design/concurrency.md, "Ownership"; samples/concurrency/README.md).
 // The bare type costs nothing: it has one owner, which writes through it,
 // since no other name of the object sees the write.  Every word added buys
-// one thing: `shared` several owners (read-only through them, until
-// `shared mutable` buys the writes through any of them), `atomic` an object
+// one thing: `shared view` several owners (read-only through them, until
+// `shared` buys the writes through any of them), `atomic` an object
 // frozen for every thread, `mutex` an object written under a lock.
 
 #include "TestUtils.h"
@@ -38,7 +38,7 @@ void expectCleanLines(const SemaResult &r,
         << r.Diagnostics;
 }
 
-/// Whether the written type @p ty (`Node`, `shared Node`, ...) is a unique
+/// Whether the written type @p ty (`Node`, `shared view Node`, ...) is a unique
 /// reference: the bare type.
 bool isUniqueForm(const std::string &ty) {
   return ty.rfind("shared ", 0) != 0 && ty.rfind("atomic ", 0) != 0 &&
@@ -53,15 +53,15 @@ std::string article(const std::string &s) {
   return std::string(vowel ? "an '" : "a '") + s + "'";
 }
 
-/// The qualifier of the written type @p ty: `shared mutable` of `shared
-/// mutable Node`, `` of `Node`.
+/// The qualifier of the written type @p ty: `shared view` of `shared
+/// view Node`, `` of `Node`.
 std::string formOf(const std::string &ty) {
   std::string form;
   size_t at = 0;
   for (;;) {
     const size_t end = ty.find(' ', at);
     const std::string word = ty.substr(at, end - at);
-    if (end == std::string::npos || (word != "shared" && word != "mutable" &&
+    if (end == std::string::npos || (word != "shared" && word != "view" &&
                                      word != "atomic" && word != "mutex"))
       return form;
     form += (form.empty() ? "" : " ") + word;
@@ -115,12 +115,12 @@ std::string letFields(const std::string &name) {
 }
 
 /// The head of a refused write through @p what (`'x'`, `field 'f'`), a
-/// `shared` reference of type @p ty (`shared Node`): `shared mutable` is the
+/// `shared view` reference of type @p ty (`shared view Node`): `shared` is the
 /// form the message offers.
 std::string immutable(const std::string &what, const std::string &ty) {
-  const std::string bare = ty.substr(std::string("shared ").size());
+  const std::string bare = ty.substr(std::string("shared view ").size());
   return "error: " + what + " is immutable (" + article(ty) +
-         "; write 'shared mutable " + bare + "' to change it)";
+         "; write 'shared " + bare + "' to change it)";
 }
 
 /// The head of a refused write through @p what, an `atomic` object of type
@@ -133,14 +133,14 @@ std::string frozen(const std::string &what, const std::string &ty) {
 
 /// The message of a qualifier written on a borrow: @p what is `parameter
 /// 'n'`, `the result of 'h'` or `local 'v'`, @p written the modes and
-/// qualifier as written (`view mutable`), @p mode the mode to keep.
+/// qualifier as written (`view shared`), @p mode the mode to keep.
 std::string noQualifierOnBorrow(const std::string &what,
                                 const std::string &written,
                                 const std::string &mode) {
   return "error: " + what + " is '" + written +
          "': a borrow carries no qualifier; a 'view' takes every form of the "
-         "object (read-only through it) and an 'inout' a unique or a 'shared "
-         "mutable' one; write it without '" +
+         "object (read-only through it) and an 'edit' a unique or a 'shared' "
+         "one; write it without '" +
          written.substr(mode.size() + 1) + "'";
 }
 
@@ -150,8 +150,8 @@ std::string noQualifierOnBorrow(const std::string &what,
 // reference flows into every form, and becomes a `mutex` cell only by
 // `move`; read from a place it flows only as `move x` (the copy rule), so a
 // `T` read from a place is refused by `mutex T` as a conversion and by
-// every other form as a copy, while `move x` goes anywhere.  A `shared`
-// reference (`shared T`, `shared mutable T`), a frozen object (`atomic T`)
+// every other form as a copy, while `move x` goes anywhere.  A `shared view`
+// reference (`shared view T`, `shared T`), a frozen object (`atomic T`)
 // and a cell (`mutex T`) convert only as they are, as a copy.  Each of the
 // 30 pairs, in a variable.
 TEST(Qualifier, ConversionsBetweenForms) {
@@ -159,11 +159,10 @@ TEST(Qualifier, ConversionsBetweenForms) {
     const char *Qual; // "" is unique
     const char *Expr;
   };
-  const From froms[] = {{"", "a"},        {"", "move a"},
-                        {"shared", "s"},  {"shared mutable", "sm"},
-                        {"atomic", "ac"}, {"mutex", "lm"}};
-  const char *const intos[] = {"", "shared", "shared mutable", "atomic",
-                               "mutex"};
+  const From froms[] = {
+      {"", "a"},        {"", "move a"},   {"shared view", "s"},
+      {"shared", "sm"}, {"atomic", "ac"}, {"mutex", "lm"}};
+  const char *const intos[] = {"", "shared view", "shared", "atomic", "mutex"};
   auto typeOf = [](const std::string &qual) {
     return qual.empty() ? std::string("Node") : qual + " Node";
   };
@@ -181,8 +180,8 @@ TEST(Qualifier, ConversionsBetweenForms) {
       auto r = semaCheck(R"(class Node { id: int; }
 fn main() -> int {
   let a = Node(1);
-  let s: shared Node = Node(3);
-  let sm: shared mutable Node = Node(4);
+  let s: shared view Node = Node(3);
+  let sm: shared Node = Node(4);
   let ac: atomic Node = Node(5);
   let lm: mutex Node = Node(6);
   )" + decl + R"(
@@ -205,9 +204,9 @@ fn main() -> int {
     }
 
   // A declaration writes the qualifier with its type, or alone with the
-  // type inferred (`x: shared mutable = e`, `y = e`, `let z: shared =
-  // e`); a moved `T` flows into every form, `shared mutable T`, `mutex T`
-  // and `atomic T` included, and a temporary into `shared T` or `atomic T`
+  // type inferred (`x: shared = e`, `y = e`, `let z: shared =
+  // e`); a moved `T` flows into every form, `shared T`, `mutex T`
+  // and `atomic T` included, and a temporary into `shared view T` or `atomic T`
   // as it is.
   auto ok = semaCheck(R"(class Node { id: int; }
 fn main() -> int {
@@ -215,9 +214,9 @@ fn main() -> int {
   let m: Node = move a;
   let u: Node = move m;
   let m2: Node = Node(10);
-  let s: shared Node = move m2;
+  let s: shared view Node = move m2;
   let m3: Node = Node(11);
-  let sm: shared mutable Node = move m3;
+  let sm: shared Node = move m3;
   let m4: Node = Node(12);
   let ac: atomic Node = move m4;
   let m5: Node = Node(13);
@@ -225,24 +224,24 @@ fn main() -> int {
   let b = Node(2);
   let bm: Node = move b;
   let c = Node(3);
-  let cs: shared mutable Node = move c;
+  let cs: shared Node = move c;
   let d = Node(4);
   let da: atomic Node = move d;
   let e = Node(5);
   let el: mutex Node = move e;
   let f = Node(6);
-  let fs: shared Node = move f;
+  let fs: shared view Node = move f;
   let f2 = Node(14);
   let fa: atomic Node = move f2;
-  let fs2: shared Node = Node(15);
+  let fs2: shared view Node = Node(15);
   let fa2: atomic Node = Node(16);
-  let s2: shared Node = s;
-  let sm2: shared mutable Node = sm;
+  let s2: shared view Node = s;
+  let sm2: shared Node = sm;
   let ac2: atomic Node = ac;
   let l2: mutex Node = l;
-  x: shared mutable = Node(7);
+  x: shared = Node(7);
   y = Node(8);
-  let z: shared = move u;
+  let z: shared view = move u;
   let m6: Node = Node(17);
   let w = move m6;
   let u2 = Node(18);
@@ -261,24 +260,24 @@ fn main() -> int {
 // rule's (`giveUF`).
 TEST(Qualifier, ConversionsAtParametersFieldsAndResults) {
   auto r = semaCheck(R"(class Node { id: int; }
-class Holder { u: Node; s: shared Node; sm: shared mutable Node; ac: atomic Node; l: mutex Node; }
+class Holder { u: Node; s: shared view Node; sm: shared Node; ac: atomic Node; l: mutex Node; }
 fn uniq(n: Node) -> int { return n.id; }
-fn shr(n: shared Node) -> int { return n.id; }
-fn shm(n: shared mutable Node) -> int { return n.id; }
+fn shr(n: shared view Node) -> int { return n.id; }
+fn shm(n: shared Node) -> int { return n.id; }
 fn atc(n: atomic Node) -> int { return n.id; }
 fn lck(n: mutex Node) -> int { return 0; }
 fn giveU(u: Node) -> Node { return u; }
 fn giveUF(h: Holder) -> Node { return h.u; }
 fn giveU2(u: Node) -> Node { return move u; }
 fn giveT() -> Node { return Node(0); }
-fn giveS(s: shared mutable Node) -> shared Node { return s; }
-fn giveSM(s: shared Node) -> shared mutable Node { return s; }
+fn giveS(s: shared Node) -> shared view Node { return s; }
+fn giveSM(s: shared view Node) -> shared Node { return s; }
 fn giveAC(u: Node) -> atomic Node { return u; }
-fn giveL(s: shared Node) -> mutex Node { return s; }
+fn giveL(s: shared view Node) -> mutex Node { return s; }
 fn main() -> int {
   let u = Node(1);
-  let s: shared Node = Node(3);
-  let sm: shared mutable Node = Node(4);
+  let s: shared view Node = Node(3);
+  let sm: shared Node = Node(4);
   let ac: atomic Node = Node(5);
   let l: mutex Node = Node(6);
   let h: Holder = Holder(Node(0), Node(0), Node(0), Node(0), Node(0));
@@ -308,13 +307,13 @@ fn main() -> int {
   return n;
 })");
   EXPECT_EQ(r.ErrorCount, 22u) << r.Diagnostics;
-  const std::string u = "Node", s = "shared Node", sm = "shared mutable Node",
+  const std::string u = "Node", s = "shared view Node", sm = "shared Node",
                     ac = "atomic Node", l = "mutex Node";
   expectErrors(
       r, {(":9:32: " + cannotCopyField("h.u", "h", u)).c_str(),
-          (":12:51: " + cannotStore(sm, "the result", s)).c_str(),
-          (":13:52: " + cannotStore(s, "the result", sm)).c_str(),
-          (":15:42: " + cannotStore(s, "the result", l)).c_str(),
+          (":12:48: " + cannotStore(sm, "the result", s)).c_str(),
+          (":13:49: " + cannotStore(s, "the result", sm)).c_str(),
+          (":15:47: " + cannotStore(s, "the result", l)).c_str(),
           (":28:15: " + cannotStore(u, "parameter 1 of 'lck'", l)).c_str(),
           (":29:16: " + cannotStore(s, "parameter 1 of 'uniq'", u)).c_str(),
           (":29:25: " + cannotStore(s, "parameter 1 of 'shm'", sm)).c_str(),
@@ -342,11 +341,11 @@ fn main() -> int {
 
 // A `shared` reference is immutable, deeply: no field assignment (compound
 // or nested either), no call of a method that is not a `view fn`, no
-// `inout` argument of anything it holds; a `view fn` and a `view` argument
-// are fine.  A unique field reads as its root does: under a `shared` root
+// `edit` argument of anything it holds; a `view fn` and a `view` argument
+// are fine.  A unique field reads as its root does: under a `shared view` root
 // it is read-only, and a copy of it is refused by the copy rule, while a
-// clone of it is a unique object of its own, written as any is.  A `shared
-// mutable` field is the object's own form and keeps its writes through such
+// clone of it is a unique object of its own, written as any is.  A `shared`
+// field is the object's own form and keeps its writes through such
 // a root.  A frozen object is immutable the same way, the message naming
 // the form.
 TEST(Qualifier, ASharedReferenceIsImmutable) {
@@ -354,18 +353,18 @@ TEST(Qualifier, ASharedReferenceIsImmutable) {
 class Node {
   id: int;
   inner: Inner;
-  s: shared mutable Inner;
+  s: shared Inner;
   fn tick() { self.id += 1; }
   view fn get() -> int { return self.id; }
 }
 class Limits { lo: int; hi: int; fn widen() { self.hi += 1; } }
 class Config { name: Str; limits: Limits; }
-fn bump(n: inout int) { n += 1; }
-fn grow(i: inout Inner) { }
+fn bump(n: edit int) { n += 1; }
+fn grow(i: edit Inner) { }
 fn keep(i: Inner) -> int { return i.x; }
 fn look(i: view Inner) -> int { return i.x; }
 fn main() -> int {
-  let c: shared Node = Node(1, Inner(2), Inner(3));
+  let c: shared view Node = Node(1, Inner(2), Inner(3));
   c.id = 5;
   c.id += 1;
   c.inner.x = 1;
@@ -393,7 +392,7 @@ fn main() -> int {
 impl Cloneable for Inner;
 impl Cloneable for Limits;)");
   EXPECT_EQ(r.ErrorCount, 10u) << r.Diagnostics;
-  const std::string c = immutable("'c'", "shared Node"),
+  const std::string c = immutable("'c'", "shared view Node"),
                     cfg = frozen("'cfg'", "Config");
   const std::string field = "; cannot assign to its field '";
   expectErrors(
@@ -401,9 +400,9 @@ impl Cloneable for Limits;)");
           (":18:3: " + c + field + "id'").c_str(),
           (":19:3: " + c + "; cannot assign to 'c.inner.x'").c_str(),
           (":20:3: " + c + "; 'tick' is not a 'view fn'").c_str(),
-          (":21:8: " + c + "; it cannot be passed to 'inout' parameter 'n'")
+          (":21:8: " + c + "; it cannot be passed to 'edit' parameter 'n'")
               .c_str(),
-          (":22:8: " + c + "; it cannot be passed to 'inout' parameter 'i'")
+          (":22:8: " + c + "; it cannot be passed to 'edit' parameter 'i'")
               .c_str(),
           (":26:3: error: cannot copy 'c.inner' (a unique 'Inner'); write "
            "'c.inner.clone()' to copy it, or declare the field 'shared Inner'"),
@@ -413,7 +412,7 @@ impl Cloneable for Limits;)");
   // A clone of what an immutable root holds is a unique object of its own,
   // written as any is (lines 24, 36); a `view fn`, a `view` argument, a `T`
   // argument (a clone) and a read are fine (23, 25, 27, 37, 38), and so is
-  // the `shared mutable` field, written through the immutable root and
+  // the `shared` field, written through the immutable root and
   // through its copy (28-30).
   expectCleanLines(r, {":23:", ":24:", ":25:", ":27:", ":28:", ":29:", ":30:",
                        ":35:", ":36:", ":37:", ":38:"});
@@ -422,21 +421,21 @@ impl Cloneable for Limits;)");
 // A unique reference is written through: one name holds the object, so a
 // write through that name is seen by nobody else.  Through a bare `T`
 // variable (`let n: Node`, `n = e`, `n: Node = e`), a bare `T` parameter and
-// a bare `T` result, every write is fine: the fields (through an `inout`
+// a bare `T` result, every write is fine: the fields (through an `edit`
 // local too, and one taken out by `mem::replace` into a parameter) and the
-// `shared mutable` fields of the object included.
+// `shared` fields of the object included.
 TEST(Qualifier, AUniqueReferenceIsWritten) {
   auto r = semaCheck(R"(import ::memory as mem;
 class Inner { x: int; }
 class Node {
   id: int;
   inner: Inner;
-  s: shared mutable Inner;
+  s: shared Inner;
   fn tick() { self.id += 1; }
   view fn get() -> int { return self.id; }
 }
-fn bump(n: inout int) { n += 1; }
-fn grow(i: inout Inner) { i.x += 1; }
+fn bump(n: edit int) { n += 1; }
+fn grow(i: edit Inner) { i.x += 1; }
 fn change(i: Inner) -> int { i.x = 7; return i.x; }
 fn fresh() -> Node { return Node(9, Inner(9), Inner(9)); }
 fn main() -> int {
@@ -447,7 +446,7 @@ fn main() -> int {
   c.tick();
   bump(c.id);
   grow(c.inner);
-  i: inout = c.inner;
+  i: edit = c.inner;
   i.x = 2;
   c.s.x = 9;
   let sh = c.s;
@@ -513,35 +512,35 @@ fn main() -> int {
                        ":23:", ":24:", ":25:", ":26:"});
 }
 
-// `shared T` and `shared mutable T` are both several owners on one thread (a
-// copy is another owner): a `shared mutable` reference is written through every
-// copy, a `shared` one is read only, and neither converts into the other,
+// `shared view T` and `shared T` are both several owners on one thread (a
+// copy is another owner): a `shared` reference is written through every
+// copy, a `shared view` one is read only, and neither converts into the other,
 // at a variable or a parameter.
 TEST(Qualifier, SharedAndSharedMutable) {
   auto r = semaCheck(
       R"(class Node { id: int; fn tick() { self.id += 1; } view fn get() -> int { return self.id; } }
-fn read(n: shared Node) -> int { return n.get(); }
-fn write(n: shared mutable Node) { n.tick(); }
+fn read(n: shared view Node) -> int { return n.get(); }
+fn write(n: shared Node) { n.tick(); }
 fn main() -> int {
-  let s: shared mutable Node = Node(1);
+  let s: shared Node = Node(1);
   let t = s;
   t.id = 2;
   t.tick();
   write(s);
   write(t);
   n = read(s);
-  let r: shared Node = Node(3);
+  let r: shared view Node = Node(3);
   let q = r;
   r.id = 4;
   q.tick();
   write(r);
   n = n + read(r) + read(q) + r.get() + q.get() + s.get();
-  let rs: shared Node = s;
-  let sr: shared mutable Node = r;
+  let rs: shared view Node = s;
+  let sr: shared Node = r;
   return n + t.id;
 })");
   EXPECT_EQ(r.ErrorCount, 6u) << r.Diagnostics;
-  const std::string s = "shared Node", sm = "shared mutable Node";
+  const std::string s = "shared view Node", sm = "shared Node";
   expectErrors(
       r,
       {(":11:12: " + cannotStore(sm, "parameter 1 of 'read'", s)).c_str(),
@@ -603,9 +602,9 @@ fn main() -> int {
 TEST(Qualifier, AQualifierBeforeASliceOffersItsElementsForm) {
   auto r = semaCheck(R"(class Node { v: int; }
 fn f(xs: view mutex [Node]) -> int { return 0; }
-fn g(xs: view shared [int]) -> int { return 0; }
+fn g(xs: view shared view [int]) -> int { return 0; }
 fn h(xs: view mutex [int]) -> int { return 0; }
-fn k(xs: inout atomic [int]) -> int { return 0; }
+fn k(xs: edit atomic [int]) -> int { return 0; }
 fn ok(xs: view [mutex Node], ys: view [atomic int]) -> int { return 0; }
 fn main() -> int { return 0; }
 )");
@@ -616,7 +615,7 @@ fn main() -> int { return 0; }
       r, {(":2:6: error: 'mutex' " + kSlice +
            "[Node]'): write '[mutex Node]' for a slice of 'mutex' elements\n")
               .c_str(),
-          (":3:6: error: 'shared' " + kSlice + "[int]')\n").c_str(),
+          (":3:6: error: 'shared view' " + kSlice + "[int]')\n").c_str(),
           (":4:6: error: 'mutex' " + kSlice +
            "[int]'): write '[atomic int]' for a slice of cells\n")
               .c_str(),
@@ -628,12 +627,12 @@ fn main() -> int { return 0; }
 
 // A value (`int`, `bool`, a struct, a tuple, a fixed array) takes no
 // qualifier, wherever it is declared: a variable, a parameter, a field or
-// a result.  `shared`, `shared mutable` and `atomic` qualify a reference,
+// a result.  `shared view`, `shared` and `atomic` qualify a reference,
 // `atomic` over a value being the cell instead (`atomic int`,
 // `[atomic int; 2]`); a `mutex` holds an object.  A value that
 // holds a reference gets the hint to box it.  (An array's elements are
-// qualified inside its brackets, `[shared Node; 2]`, #368; a qualifier on a
-// whole array is refused, naming the box that shares it.)  A `Str`, an
+// qualified inside its brackets, `[shared view Node; 2]`, #368; a qualifier on
+// a whole array is refused, naming the box that shares it.)  A `Str`, an
 // optional reference and a `mem::Box`
 // are references and take every form; a `mem::Box` is written through
 // `get()` wherever the reference it holds is written, and read by `value()`.
@@ -641,19 +640,19 @@ TEST(Qualifier, ValuesTakeNoQualifier) {
   auto r = semaCheck(R"(class Node { id: int; }
 struct P { x: int; }
 struct Pair { left: Node; n: int; }
-class H { x: int; t: shared (int, int); }
-fn f(p: shared P) -> int { return p.x; }
+class H { x: int; t: shared view (int, int); }
+fn f(p: shared view P) -> int { return p.x; }
 fn g(n: int) -> int { return n; }
-fn h() -> shared int { return 1; }
+fn h() -> shared view int { return 1; }
 fn main() -> int {
   let k: int = 1;
-  let w: shared int = 2;
-  let b: shared bool = True;
+  let w: shared view int = 2;
+  let b: shared view bool = True;
   let ac: atomic int = 1;
   let p: atomic P = P(1);
-  let sp: shared P = P(1);
+  let sp: shared view P = P(1);
   let cp: P = P(1);
-  let t: shared (int, int) = (1, 2);
+  let t: shared view (int, int) = (1, 2);
   let ta: atomic (int, int) = (1, 2);
   let arr: [int; 2] = [1, 2];
   let aa: [atomic int; 2] = [1, 2];
@@ -662,14 +661,14 @@ fn main() -> int {
   let lt: mutex (int, int) = (1, 2);
   let bp: atomic Pair = Pair(Node(4), 1);
   let ct: (int, Node) = (1, Node(2));
-  let sm: shared mutable P = P(1);
+  let sm: shared P = P(1);
   let san: atomic [Node; 2] = [Node(1), Node(2)];
   return 0;
 })");
   EXPECT_EQ(r.ErrorCount, 15u) << r.Diagnostics;
+  const std::string kSharedView =
+      "error: 'shared view' qualifies a reference; '";
   const std::string kShared = "error: 'shared' qualifies a reference; '";
-  const std::string kSharedMutable =
-      "error: 'shared mutable' qualifies a reference; '";
   const std::string kAtomic = "error: 'atomic' qualifies a reference; '";
   const std::string kMutex = "error: 'mutex' holds an object, not '";
   const char *const kAtomicArray =
@@ -677,25 +676,24 @@ fn main() -> int {
       "('[Node; 2]'): write '[atomic Node; 2]' for an array of 'atomic' "
       "elements, or 'atomic mem::Box<[Node; 2]>' to share it frozen";
   expectErrors(
-      r,
-      {(":4:19: " + kShared + "(int, int)' is a value").c_str(),
-       (":5:6: " + kShared + "P' is a value").c_str(),
-       (":7:1: " + kShared + "int' is a value").c_str(),
-       (":10:3: " + kShared + "int' is a value").c_str(),
-       (":11:3: " + kShared + "bool' is a value").c_str(),
-       (":13:3: " + kAtomic + "P' is a value").c_str(),
-       (":14:3: " + kShared + "P' is a value").c_str(),
-       (":16:3: " + kShared + "(int, int)' is a value").c_str(),
-       (":17:3: " + kAtomic + "(int, int)' is a value").c_str(),
-       (":20:3: " + kMutex + "int': share it as 'atomic int'").c_str(),
-       (":21:3: " + kMutex + "P': lock a 'mem::Box<P>'").c_str(),
-       (":22:3: " + kMutex + "(int, int)': lock a 'mem::Box<(int, int)>'")
-           .c_str(),
-       (":23:3: " + kAtomic +
-        "Pair' is a value: box it ('mem::Box<Pair>') to share what it "
-        "holds")
-           .c_str(),
-       (":25:3: " + kSharedMutable + "P' is a value").c_str(), kAtomicArray});
+      r, {(":4:19: " + kSharedView + "(int, int)' is a value").c_str(),
+          (":5:6: " + kSharedView + "P' is a value").c_str(),
+          (":7:1: " + kSharedView + "int' is a value").c_str(),
+          (":10:3: " + kSharedView + "int' is a value").c_str(),
+          (":11:3: " + kSharedView + "bool' is a value").c_str(),
+          (":13:3: " + kAtomic + "P' is a value").c_str(),
+          (":14:3: " + kSharedView + "P' is a value").c_str(),
+          (":16:3: " + kSharedView + "(int, int)' is a value").c_str(),
+          (":17:3: " + kAtomic + "(int, int)' is a value").c_str(),
+          (":20:3: " + kMutex + "int': share it as 'atomic int'").c_str(),
+          (":21:3: " + kMutex + "P': lock a 'mem::Box<P>'").c_str(),
+          (":22:3: " + kMutex + "(int, int)': lock a 'mem::Box<(int, int)>'")
+              .c_str(),
+          (":23:3: " + kAtomic +
+           "Pair' is a value: box it ('mem::Box<Pair>') to share what it "
+           "holds")
+              .c_str(),
+          (":25:3: " + kShared + "P' is a value").c_str(), kAtomicArray});
   // A value declared plainly, including one that holds a reference.  (The
   // cells of lines 12 and 19 are a `let` of their own, which warns.)
   expectCleanLines(r, {":6:", ":9:", ":15:", ":18:", ":24:"});
@@ -705,19 +703,19 @@ class Node { id: int; }
 struct Pair { left: Node; n: int; }
 fn main() -> int {
   let st: atomic Str = "x";
-  let ss: shared Str = "y";
+  let ss: shared view Str = "y";
   let cs: Str = "z";
   let ms: Str = "w";
   ms.concat("v");
-  let ns: shared Node? = None;
+  let ns: shared view Node? = None;
   let cn: Node? = Node(1);
   let mn: Node? = Node(2);
   let an: atomic Node? = Node(3);
   let bp: atomic mem::Box<Pair> = mem::Box(Pair(Node(3), 4));
-  let sb: shared mem::Box<Pair> = mem::Box(Pair(Node(5), 6));
+  let sb: shared view mem::Box<Pair> = mem::Box(Pair(Node(5), 6));
   let mb: mem::Box<Pair> = mem::Box(Pair(Node(7), 8));
   mb.get().n = 9;
-  let smb: shared mutable mem::Box<Pair> = mem::Box(Pair(Node(7), 8));
+  let smb: shared mem::Box<Pair> = mem::Box(Pair(Node(7), 8));
   smb.get().n = 10;
   return st.len() + ss.len() + cs.len() + ms.len() + bp.value().n + sb.value().n + mb.value().n + smb.value().n;
 })");
@@ -784,22 +782,22 @@ fn main() -> int {
 
 // A borrow is written with no qualifier, as a parameter, a result or a
 // local: a `view` is read-only already and takes every form of the object,
-// an `inout` names a unique or `shared mutable` one and writes through it,
+// an `edit` names a unique or `shared` one and writes through it,
 // neither counting it.  Every qualifier is refused the same way, the
 // message keeping the mode.
 TEST(Qualifier, BorrowsCarryNoQualifier) {
   auto r = semaCheck(R"(class Node { id: int; }
-fn a(n: inout shared mutable Node) { }
-fn b(n: view shared Node) -> int { return n.id; }
+fn a(n: edit shared Node) { }
+fn b(n: view shared view Node) -> int { return n.id; }
 fn c(n: view atomic Node) -> int { return n.id; }
-fn d(n: inout mutex Node) { }
-fn e(n: view shared mutable Node) -> int { return n.id; }
-fn f(n: inout Node) -> inout shared mutable Node { return n; }
-fn g(n: view Node) -> view shared Node { return n; }
+fn d(n: edit mutex Node) { }
+fn e(n: view shared Node) -> int { return n.id; }
+fn f(n: edit Node) -> edit shared Node { return n; }
+fn g(n: view Node) -> view shared view Node { return n; }
 fn main() -> int {
-  s: shared mutable Node = Node(1);
-  v: view shared Node = s;
-  w: inout shared mutable Node = s;
+  s: shared Node = Node(1);
+  v: view shared view Node = s;
+  w: edit shared Node = s;
   x: view atomic Node = s;
   return v.id + x.id;
 })");
@@ -807,23 +805,22 @@ fn main() -> int {
   const std::string param = "parameter 'n'";
   expectErrors(
       r,
-      {(":2:6: " + noQualifierOnBorrow(param, "inout shared mutable", "inout"))
+      {(":2:6: " + noQualifierOnBorrow(param, "edit shared", "edit")).c_str(),
+       (":3:6: " + noQualifierOnBorrow(param, "view shared view", "view"))
            .c_str(),
-       (":3:6: " + noQualifierOnBorrow(param, "view shared", "view")).c_str(),
        (":4:6: " + noQualifierOnBorrow(param, "view atomic", "view")).c_str(),
-       (":5:6: " + noQualifierOnBorrow(param, "inout mutex", "inout")).c_str(),
-       (":6:6: " + noQualifierOnBorrow(param, "view shared mutable", "view"))
-           .c_str(),
-       (":7:1: " + noQualifierOnBorrow("the result of 'f'",
-                                       "inout shared mutable", "inout"))
+       (":5:6: " + noQualifierOnBorrow(param, "edit mutex", "edit")).c_str(),
+       (":6:6: " + noQualifierOnBorrow(param, "view shared", "view")).c_str(),
+       (":7:1: " +
+        noQualifierOnBorrow("the result of 'f'", "edit shared", "edit"))
            .c_str(),
        (":8:1: " +
-        noQualifierOnBorrow("the result of 'g'", "view shared", "view"))
+        noQualifierOnBorrow("the result of 'g'", "view shared view", "view"))
            .c_str(),
-       (":11:3: " + noQualifierOnBorrow("local 'v'", "view shared", "view"))
+       (":11:3: " +
+        noQualifierOnBorrow("local 'v'", "view shared view", "view"))
            .c_str(),
-       (":12:3: " +
-        noQualifierOnBorrow("local 'w'", "inout shared mutable", "inout"))
+       (":12:3: " + noQualifierOnBorrow("local 'w'", "edit shared", "edit"))
            .c_str(),
        (":13:3: " + noQualifierOnBorrow("local 'x'", "view atomic", "view"))
            .c_str()});
@@ -831,41 +828,42 @@ fn main() -> int {
 
 // A borrow is judged by the qualifier written on it (#433): one written
 // on a template's type parameter is an error whatever the argument is,
-// `shared mutable Node` as `Node`, and one only the argument gives is the
+// `shared Node` as `Node`, and one only the argument gives is the
 // object's form and stands, in a block's trait as in a function's
 // parameter, a local or a lambda.  A block's trait refused `(view T) -> int`
-// for `Bx<shared Node>`, and `view shared A` was accepted for A = `shared
-// Node`.
+// for `Bx<shared view Node>`, and `view shared view A` was accepted for A =
+// `shared Node`.
 TEST(Qualifier, ABorrowIsJudgedByTheQualifierWrittenOnIt) {
   auto bad = semaCheck(R"(class Node { n: int; }
-class Bx<T> { v: T; view fn m(x: view shared T) -> int { return 1; } }
+class Bx<T> { v: T; view fn m(x: view shared view T) -> int { return 1; } }
 fn h(x: view Node) -> int { return x.n; }
-fn g<A>(f: (view shared mutable A) -> int) -> int { return 0; }
-fn p<A>(x: view shared A) -> int { return 1; }
-fn r<A>(x: A) -> view shared A { return x; }
-fn q<A>(a: A) -> int { v: view shared A = a; return 1; }
+fn g<A>(f: (view shared A) -> int) -> int { return 0; }
+fn p<A>(x: view shared view A) -> int { return 1; }
+fn r<A>(x: A) -> view shared view A { return x; }
+fn q<A>(a: A) -> int { v: view shared view A = a; return 1; }
 fn main() -> int {
-  s: shared Node = Node(1);
-  b = Bx<shared Node>(s);
-  return g<shared mutable Node>(h) + g<Node>(h) + p<shared Node>(s) +
-         q<shared Node>(s) + b.m(s) + r<shared Node>(s);
+  s: shared view Node = Node(1);
+  b = Bx<shared view Node>(s);
+  return g<shared Node>(h) + g<Node>(h) + p<shared view Node>(s) +
+         q<shared view Node>(s) + b.m(s) + r<shared view Node>(s);
 })");
   EXPECT_EQ(bad.ErrorCount, 6u) << bad.Diagnostics;
   const std::string fn = "parameter 'f' parameter 1";
   expectErrors(
       bad,
-      {(":2:31: " + noQualifierOnBorrow("parameter 'x'", "view shared", "view"))
+      {(":2:31: " +
+        noQualifierOnBorrow("parameter 'x'", "view shared view", "view"))
            .c_str(),
-       (":4:9: " + noQualifierOnBorrow(fn, "view shared mutable", "view"))
+       (":4:9: " + noQualifierOnBorrow(fn, "view shared", "view")).c_str(),
+       (":4:9: " + noQualifierOnBorrow(fn, "view shared", "view")).c_str(),
+       (":5:9: " +
+        noQualifierOnBorrow("parameter 'x'", "view shared view", "view"))
            .c_str(),
-       (":4:9: " + noQualifierOnBorrow(fn, "view shared mutable", "view"))
+       (":6:1: " + noQualifierOnBorrow("the result of 'r<shared view Node>'",
+                                       "view shared view", "view"))
            .c_str(),
-       (":5:9: " + noQualifierOnBorrow("parameter 'x'", "view shared", "view"))
-           .c_str(),
-       (":6:1: " + noQualifierOnBorrow("the result of 'r<shared Node>'",
-                                       "view shared", "view"))
-           .c_str(),
-       (":7:24: " + noQualifierOnBorrow("local 'v'", "view shared", "view"))
+       (":7:24: " +
+        noQualifierOnBorrow("local 'v'", "view shared view", "view"))
            .c_str()});
   auto good = semaCheck(R"(trait Conv<Q> { view fn cv() -> int; }
 class Node { n: int; }
@@ -879,11 +877,11 @@ fn h(x: view Node) -> int { return x.n; }
 fn g<A>(f: (view A) -> int) -> int { return 0; }
 fn q<A>(a: A) -> int { v: view A = a; return 1; }
 fn main() -> int {
-  s: shared Node = Node(1);
-  m: shared mutable Node = Node(2);
-  b = Bx<shared Node>(s);
-  c = Bx<shared mutable Node>(m);
-  return g<shared mutable Node>(h) + g<shared Node>(h) + q<shared Node>(s) +
+  s: shared view Node = Node(1);
+  m: shared Node = Node(2);
+  b = Bx<shared view Node>(s);
+  c = Bx<shared Node>(m);
+  return g<shared Node>(h) + g<shared view Node>(h) + q<shared view Node>(s) +
          b.m(s) + b.cv() + c.cv() + b.k() + c.k();
 })");
   EXPECT_EQ(good.ErrorCount, 0u) << good.Diagnostics;
@@ -894,15 +892,15 @@ fn main() -> int {
 // parameter), a lambda's parameter, and a local with its type or without.
 TEST(Qualifier, EveryBorrowSiteRefusesAWrittenQualifier) {
   auto r = semaCheck(R"(trait Conv<Q> { view fn cv() -> int; }
-class Node { n: int; view fn me() -> view shared Node { return self; } }
+class Node { n: int; view fn me() -> view shared view Node { return self; } }
 class Bx<T> { v: T; }
-impl Conv<(view shared Node) -> int> for Bx<T> { view fn cv() -> int => 1; }
-fn g<T is Conv<(view shared Node, view T) -> int>>(t: view T) -> int => 1;
+impl Conv<(view shared view Node) -> int> for Bx<T> { view fn cv() -> int => 1; }
+fn g<T is Conv<(view shared view Node, view T) -> int>>(t: view T) -> int => 1;
 fn main() -> int {
-  s: shared Node = Node(1);
-  f = fn(x: view shared Node) => x.n;
-  v: view shared = s;
-  w: view shared Node = s;
+  s: shared view Node = Node(1);
+  f = fn(x: view shared view Node) => x.n;
+  v: view shared view = s;
+  w: view shared view Node = s;
   return f(s) + v.n + w.n;
 })");
   EXPECT_EQ(r.ErrorCount, 6u) << r.Diagnostics;
@@ -910,42 +908,46 @@ fn main() -> int {
   expectErrors(
       r,
       {(":2:22: " +
-        noQualifierOnBorrow("the result of 'me'", "view shared", "view"))
+        noQualifierOnBorrow("the result of 'me'", "view shared view", "view"))
            .c_str(),
-       (":4:1: " + noQualifierOnBorrow(arg, "view shared", "view")).c_str(),
-       (":5:11: " + noQualifierOnBorrow(arg, "view shared", "view")).c_str(),
-       (":8:10: " + noQualifierOnBorrow("parameter 'x'", "view shared", "view"))
+       (":4:1: " + noQualifierOnBorrow(arg, "view shared view", "view"))
            .c_str(),
-       (":9:3: " + noQualifierOnBorrow("local 'v'", "view shared", "view"))
+       (":5:11: " + noQualifierOnBorrow(arg, "view shared view", "view"))
            .c_str(),
-       (":10:3: " + noQualifierOnBorrow("local 'w'", "view shared", "view"))
+       (":8:10: " +
+        noQualifierOnBorrow("parameter 'x'", "view shared view", "view"))
+           .c_str(),
+       (":9:3: " + noQualifierOnBorrow("local 'v'", "view shared view", "view"))
+           .c_str(),
+       (":10:3: " +
+        noQualifierOnBorrow("local 'w'", "view shared view", "view"))
            .c_str()});
 }
 
-// A unique or `shared mutable` object passes to `inout T` and to `view T`,
-// and is named by an `inout` or `view` local; `shared T` and a frozen object
-// pass to `view T` (and are read through a `view` local) but not to
-// `inout T`, each refused with its own message.  A `mutex` cell is never
-// borrowed: not by a `view` or `inout` parameter, and its contents are
+// A unique or `shared` object passes to `edit T` and to `view T`,
+// and is named by an `edit` or `view` local; `shared view T` and a frozen
+// object pass to `view T` (and are read through a `view` local) but not to
+// `edit T`, each refused with its own message.  A `mutex` cell is never
+// borrowed: not by a `view` or `edit` parameter, and its contents are
 // reached in a `lock` block only, not by a field read or a method call,
 // through the variable or a `view` of it.
 TEST(Qualifier, AWritableObjectPassesToInoutEveryFormToViewAMutexToNeither) {
   auto r = semaCheck(
       R"(class Node { id: int; fn tick() { self.id += 1; } view fn get() -> int { return self.id; } }
-fn grow(n: inout Node) { n.id = 9; }
+fn grow(n: edit Node) { n.id = 9; }
 fn show(n: view Node) -> int { return n.id; }
 fn main() -> int {
   u = Node(1);
-  s: shared mutable Node = Node(2);
-  sc: shared Node = Node(3);
+  s: shared Node = Node(2);
+  sc: shared view Node = Node(3);
   ac: atomic Node = Node(4);
   l: mutex Node = Node(5);
   grow(u);
   grow(s);
   n = show(u) + show(s) + show(sc) + show(ac) + show(Node(6));
-  w: inout = s;
+  w: edit = s;
   w.id = 3;
-  w2: inout = u;
+  w2: edit = u;
   w2.id = 4;
   v: view = s;
   v2: view = u;
@@ -965,27 +967,27 @@ fn main() -> int {
   return n;
 })");
   EXPECT_EQ(r.ErrorCount, 8u) << r.Diagnostics;
-  const std::string inout = "; it cannot be passed to 'inout' parameter 'n'";
+  const std::string inout = "; it cannot be passed to 'edit' parameter 'n'";
   expectErrors(
       r,
-      {(":23:8: " + immutable("'sc'", "shared Node") + inout).c_str(),
+      {(":23:8: " + immutable("'sc'", "shared view Node") + inout).c_str(),
        (":24:8: " + frozen("'ac'", "Node") + inout).c_str(),
        ":25:8: error: 'l' is a 'mutex Node': a cell's contents are reached in "
        "a "
        "'lock' block, not borrowed by 'view' parameter 'n' of 'show'",
        ":26:8: error: 'l' is a 'mutex Node': a cell's contents are reached in "
        "a "
-       "'lock' block, not borrowed by 'inout' parameter 'n' of 'grow'",
+       "'lock' block, not borrowed by 'edit' parameter 'n' of 'grow'",
        ":27:11: error: 'l' is a 'mutex Node': reach its contents in 'lock l as "
-       "c: view { }' (or 'inout')",
+       "c: view { }' (or 'edit')",
        ":28:3: error: 'l' is a 'mutex Node': reach its contents in 'lock l as "
        "c: "
-       "view { }' (or 'inout')",
+       "view { }' (or 'edit')",
        ":29:3: error: 'l' is a 'mutex Node': reach its contents in 'lock l as "
-       "c: view { }' (or 'inout')",
+       "c: view { }' (or 'edit')",
        ":30:11: error: 'v4' is a 'mutex Node': reach its contents in 'lock v4 "
-       "as c: view { }' (or 'inout')"});
-  // The unique and `shared mutable` objects borrowed every way, the other
+       "as c: view { }' (or 'edit')"});
+  // The unique and `shared` objects borrowed every way, the other
   // forms viewed (lines 10 to 22), and the `lock` block (line 31).
   expectCleanLines(r, {":10:", ":11:", ":12:", ":13:", ":14:", ":15:", ":16:",
                        ":17:", ":18:", ":19:", ":20:", ":21:", ":22:", ":31:"});
@@ -1013,7 +1015,7 @@ fn main() -> int {
 })");
   const std::string msg =
       "error: 'g' is a 'mutex Node': reach its contents in 'lock g as c: "
-      "view { }' (or 'inout')";
+      "view { }' (or 'edit')";
   EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
   expectErrors(r, {(":10:7: " + msg).c_str(), (":11:7: " + msg).c_str(),
                    (":12:7: " + msg).c_str(), (":13:7: " + msg).c_str(),
@@ -1022,16 +1024,16 @@ fn main() -> int {
 }
 
 // A field follows its root.  A unique field is written under a unique root
-// and under a `shared mutable` one, and is immutable under an immutable
+// and under a `shared` one, and is immutable under an immutable
 // root, the message naming that root; it reads as a unique `T`, so the copy
-// rule refuses a copy of it and names that form.  A `shared mutable` field
-// keeps its writes under every root, an immutable one included; a `shared`
+// rule refuses a copy of it and names that form.  A `shared` field
+// keeps its writes under every root, an immutable one included; a `shared view`
 // field is immutable under every root, the message naming the field.  Under
 // a frozen root every field is frozen, and a unique one reads as a bare `T`,
 // which the local that copies it is written through.
 TEST(Qualifier, AFieldFollowsItsRoot) {
   auto r = semaCheck(R"(class Node { id: int; fn tick() { self.id += 1; } }
-class Pair { left: Node; right: shared mutable Node; s: shared Node; }
+class Pair { left: Node; right: shared Node; s: shared view Node; }
 class Deep { left: Node; n: int; }
 fn main() -> int {
   let p: Pair = Pair(Node(1), Node(2), Node(3));
@@ -1045,14 +1047,14 @@ fn main() -> int {
   l.id = 4;
   let r = p.right;
   r.id = 5;
-  let rs: shared Node = p.right;
+  let rs: shared view Node = p.right;
   let s = p.s;
   s.id = 6;
-  let sm: shared mutable Pair = Pair(Node(1), Node(2), Node(3));
+  let sm: shared Pair = Pair(Node(1), Node(2), Node(3));
   sm.left.id = 1;
   sm.right.id = 2;
   sm.s.id = 3;
-  let sh: shared Pair = Pair(Node(1), Node(2), Node(3));
+  let sh: shared view Pair = Pair(Node(1), Node(2), Node(3));
   sh.left.id = 1;
   sh.right.id = 2;
   sh.s.id = 3;
@@ -1067,7 +1069,7 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 12u) << r.Diagnostics;
   const std::string field = "; cannot assign to its field 'id'";
   const std::string tick = "; 'tick' is not a 'view fn'";
-  const std::string fieldS = immutable("field 's'", "shared Node");
+  const std::string fieldS = immutable("field 's'", "shared view Node");
   // A field of a variable that owns its object leaves by `move`; of a
   // handle, in exchange.
   auto copied = [](const std::string &place, const std::string &ty) {
@@ -1086,11 +1088,11 @@ fn main() -> int {
        (":11:3: " + fieldS + tick).c_str(),
        (":12:3: " + copied("p.left", "Node")).c_str(),
        (":16:3: " +
-        cannotStore("shared mutable Node", "variable 'rs'", "shared Node"))
+        cannotStore("shared Node", "variable 'rs'", "shared view Node"))
            .c_str(),
-       (":18:3: " + immutable("'s'", "shared Node") + field).c_str(),
+       (":18:3: " + immutable("'s'", "shared view Node") + field).c_str(),
        (":22:3: " + fieldS + "; cannot assign to 'sm.s.id'").c_str(),
-       (":24:3: " + immutable("'sh'", "shared Pair") +
+       (":24:3: " + immutable("'sh'", "shared view Pair") +
         "; cannot assign to 'sh.left.id'")
            .c_str(),
        (":26:3: " + fieldS + "; cannot assign to 'sh.s.id'").c_str(),
@@ -1099,51 +1101,51 @@ fn main() -> int {
        (":29:3: " + frozen("'ac'", "Deep") + tick).c_str(),
        (":30:3: " + copied("ac.left", "Node")).c_str(),
        (":32:3: " + copied("ac.left", "Node")).c_str()});
-  // The unique and `shared mutable` fields written through a writable root
-  // (lines 6 to 9, 20, 21), the `shared mutable` field through an immutable
-  // one (25), the copies of a `shared mutable` and a `shared` field (14, 17)
+  // The unique and `shared` fields written through a writable root
+  // (lines 6 to 9, 20, 21), the `shared` field through an immutable
+  // one (25), the copies of a `shared` and a `shared view` field (14, 17)
   // and the locals a refused copy leaves (13, 31).
   expectCleanLines(r,
                    {":6:", ":7:", ":8:", ":9:", ":13:", ":14:", ":15:", ":17:",
                     ":19:", ":20:", ":21:", ":23:", ":25:", ":27:", ":31:"});
 }
 
-// `let t = s` (and `t: shared mutable = s`) takes its qualifier from the
-// initializer: of a `shared mutable` reference it is `shared mutable`, so it
-// is written through and copies on, but never becomes unique or `shared`; of
-// a `shared` one it is `shared`, immutable; of a unique one (moved, as a
-// unique one is) a unique one, written through, and leaving again only by
-// `move`; of a frozen object another frozen reference; of a handle another
-// handle, used as the first.
+// `let t = s` (and `t: shared = s`) takes its qualifier from the
+// initializer: of a `shared` reference it is `shared`, so it
+// is written through and copies on, but never becomes unique or `shared view`;
+// of a `shared view` one it is `shared view`, immutable; of a unique one
+// (moved, as a unique one is) a unique one, written through, and leaving again
+// only by `move`; of a frozen object another frozen reference; of a handle
+// another handle, used as the first.
 TEST(Qualifier, TheInferredQualifierIsTheInitializers) {
   auto r = semaCheck(R"(class Node { id: int; fn tick() { self.id += 1; } }
 fn main() -> int {
-  let s: shared mutable Node = Node(1);
+  let s: shared Node = Node(1);
   let t = s;
   t.id = 22;
   t.tick();
   let u: Node = t;
-  let t2: shared mutable Node = t;
-  t3: shared mutable = s;
+  let t2: shared Node = t;
+  t3: shared = s;
   t3.id = 1;
-  let r: shared Node = Node(2);
+  let r: shared view Node = Node(2);
   let d = r;
   d.id = 3;
   let e: Node = d;
-  let rr: shared Node = d;
+  let rr: shared view Node = d;
   let cc = Node(4);
   let f = move cc;
   f.id = 5;
   let g: Node = f;
   let h: Node = move f;
-  let sf: shared Node = move h;
+  let sf: shared view Node = move h;
   let ac: atomic Node = Node(8);
   let k = ac;
   k.id = 1;
   let kk: Node = k;
   let l: mutex Node = Node(9);
   let n = l;
-  lock n as nn: inout { nn.id = 5; }
+  lock n as nn: edit { nn.id = 5; }
   let nu: Node = n;
   return t2.id + t3.id + rr.id + sf.id;
 })");
@@ -1151,10 +1153,10 @@ fn main() -> int {
   const std::string field = "; cannot assign to its field 'id'";
   expectErrors(
       r,
-      {(":7:3: " + cannotStore("shared mutable Node", "variable 'u'", "Node"))
+      {(":7:3: " + cannotStore("shared Node", "variable 'u'", "Node")).c_str(),
+       (":13:3: " + immutable("'d'", "shared view Node") + field).c_str(),
+       (":14:3: " + cannotStore("shared view Node", "variable 'e'", "Node"))
            .c_str(),
-       (":13:3: " + immutable("'d'", "shared Node") + field).c_str(),
-       (":14:3: " + cannotStore("shared Node", "variable 'e'", "Node")).c_str(),
        (":19:3: " + cannotCopy("f", "Node")).c_str(),
        (":24:3: " + frozen("'k'", "Node") + field).c_str(),
        (":25:3: " + cannotStore("atomic Node", "variable 'kk'", "Node"))
@@ -1166,7 +1168,7 @@ fn main() -> int {
 }
 
 // `self` is mutable in every method but a `view fn`: a `fn` assigns its
-// fields (nested too), passes them to `inout` and calls any method, and
+// fields (nested too), passes them to `edit` and calls any method, and
 // `__init__` builds it the same way.  In a `view fn` each of those is
 // refused, the message naming the method; a `view fn` reads and calls
 // other `view fn`s.
@@ -1182,8 +1184,8 @@ class Node {
   view fn bad() -> int { self.id = 1; self.inner.x = 2; self.tick(); bump(self.id); grow(self.inner); return self.get(); }
 }
 impl Node { fn __init__(id: int) { self.id = id; self.inner = Inner(0); self.inner.x = id; self.tick(); } }
-fn bump(n: inout int) { n += 1; }
-fn grow(i: inout Inner) { i.x += 1; }
+fn bump(n: edit int) { n += 1; }
+fn grow(i: edit Inner) { i.x += 1; }
 fn main() -> int {
   let n = Node(1);
   let m: Node = Node(2);
@@ -1193,20 +1195,20 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
   const std::string self = ": error: 'self' is read-only in 'view fn bad'; ";
   expectErrors(
-      r, {(":9:26" + self + "cannot assign to its field 'id'").c_str(),
-          (":9:39" + self + "cannot assign to 'self.inner.x'").c_str(),
-          (":9:57" + self + "'tick' is not a 'view fn'").c_str(),
-          (":9:75" + self + "it cannot be passed to 'inout' parameter 'n'")
-              .c_str(),
-          (":9:90" + self + "it cannot be passed to 'inout' parameter 'i'")
-              .c_str()});
+      r,
+      {(":9:26" + self + "cannot assign to its field 'id'").c_str(),
+       (":9:39" + self + "cannot assign to 'self.inner.x'").c_str(),
+       (":9:57" + self + "'tick' is not a 'view fn'").c_str(),
+       (":9:75" + self + "it cannot be passed to 'edit' parameter 'n'").c_str(),
+       (":9:90" + self + "it cannot be passed to 'edit' parameter 'i'")
+           .c_str()});
   expectCleanLines(r, {":5:", ":7:", ":8:", ":11:", ":17:", ":18:"});
 }
 
 // A `match move` binding takes no qualifier: it owns the subject in the
 // subject's form, so one of a unique subject reads, writes and calls any
 // method, and one of a `shared` subject only reads.  A plain binding of a
-// place says how it binds: an `inout` arm borrows a writable place that is
+// place says how it binds: an `edit` arm borrows a writable place that is
 // not `let`, a `view` arm reads without a copy, and a bare arm of a place is
 // refused -- it is the owning spelling, which only `match move` gives.
 TEST(Qualifier, AMatchBindingFollowsItsSubject) {
@@ -1219,26 +1221,26 @@ fn main() -> int {
   m: Node = Node(2);
   match move m { x: Node { x.id = 2; x.tick(); } }
   m = Node(3);
-  match m { x: inout Node { x.id = 3; x.tick(); } }
+  match m { x: edit Node { x.id = 3; x.tick(); } }
   match m { x: view Node { k = k + x.get(); } }
   match m { x: Node { x.id = 6; k = k + x.get(); } }
   let o: Node? = Node(3);
   match move o { x: Node { x.id = 4; k = k + x.get(); } None { } }
-  let sc: shared Node = Node(4);
-  match move sc { x: shared Node { x.id = 7; x.tick(); } }
+  let sc: shared view Node = Node(4);
+  match move sc { x: shared view Node { x.id = 7; x.tick(); } }
   let lm: Node = Node(5);
-  match lm { x: inout Node { x.id = 6; } }
+  match lm { x: edit Node { x.id = 6; } }
   return m.id + k;
 })");
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
-  const std::string x = immutable("'x'", "shared Node");
+  const std::string x = immutable("'x'", "shared view Node");
   expectErrors(
       r, {":11:13: error: 'x' binds part of 'm', which the 'match' reads: "
-          "write 'x: view Node' to read it, or 'x: inout Node' to change it",
-          (":15:36: " + x + "; cannot assign to its field 'id'").c_str(),
-          (":15:46: " + x + "; 'tick' is not a 'view fn'").c_str()});
+          "write 'x: view Node' to read it, or 'x: edit Node' to change it",
+          (":15:41: " + x + "; cannot assign to its field 'id'").c_str(),
+          (":15:51: " + x + "; 'tick' is not a 'view fn'").c_str()});
   // A `move` binding of a unique subject written and called (5, 7, 13), an
-  // `inout` arm (9) and a `view` arm (10), and an `inout` arm of a `let`
+  // `edit` arm (9) and a `view` arm (10), and an `edit` arm of a `let`
   // subject (17), which takes the `let` with it: the object it names is its
   // own, and `lm.id` is written the same way without the arm.
   expectCleanLines(r, {":5:", ":7:", ":9:", ":10:", ":13:", ":17:"});
@@ -1249,12 +1251,12 @@ fn main() -> int {
 // and a field or an element holding a reference names the reference, never
 // what it points at, so the object is written and its methods called through
 // a `let` variable exactly as through one without.  What `let` keeps is the
-// value's own storage -- its field, its element -- and what `inout` may
+// value's own storage -- its field, its element -- and what `edit` may
 // rebind of it, each of which really does rewrite that storage.
 TEST(Qualifier, ObjectsHeldInAValueAreTheirOwn) {
   auto r = semaCheck(R"(class Node { id: int; fn tick() { self.id += 1; } }
 struct Pair { left: Node; n: int; }
-fn grow(n: inout Node) { n.id = 2; }
+fn grow(n: edit Node) { n.id = 2; }
 fn main() -> int {
   let p = Pair(Node(1), 2);
   p.left.id = 2;
@@ -1285,7 +1287,7 @@ fn main() -> int {
       r, {":8:3: error: 'p' is declared with 'let'; its fields are part of "
           "its value and cannot be assigned",
           ":9:8: error: 'p' is declared with 'let' and cannot be passed to "
-          "'inout' parameter 'n'",
+          "'edit' parameter 'n'",
           ":17:3: error: 'arr' is declared with 'let'; its elements are part "
           "of its value and cannot be assigned"});
   // The object writes: through the `let` half (6, 7, 15, 16, 19, 20) and
@@ -1294,7 +1296,7 @@ fn main() -> int {
                        ":19:", ":20:", ":22:", ":23:", ":25:", ":26:"});
 }
 
-// A `let` subject lends its storage to an `inout` arm as a `let` of its
+// A `let` subject lends its storage to an `edit` arm as a `let` of its
 // own, so a tagged union's payload is reached the way a struct's field is:
 // the objects it points to are their own and the arm writes them, while the
 // payload's own storage stays frozen and the blame for it names the
@@ -1307,12 +1309,12 @@ enum State { Idle, Live(c: Conn), Count(k: int) }
 fn main() -> int {
   let st = State::Live(Conn(0));
   match st {
-    a: inout Live {
+    a: edit Live {
       a.c.sent = 1;
       a.c.tick();
       a.c = Conn(9);
     }
-    b: inout Count { b.k = 2; }
+    b: edit Count { b.k = 2; }
     Idle { }
   }
   let bt = State::Live(Conn(0));
@@ -1322,7 +1324,7 @@ fn main() -> int {
   }
   ct = State::Live(Conn(0));
   match ct {
-    e: inout Live {
+    e: edit Live {
       e.c.sent = 4;
       e.c = Conn(5);
     }
@@ -1332,10 +1334,10 @@ fn main() -> int {
 })");
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
   const std::string frozen = letFields("st");
-  expectErrors(r, {(":9:7: " + frozen).c_str(), (":11:22: " + frozen).c_str(),
+  expectErrors(r, {(":9:7: " + frozen).c_str(), (":11:21: " + frozen).c_str(),
                    ":16:5: error: 'd' binds part of 'bt', which the 'match' "
                    "reads: write 'd: view Live' to read it, or "
-                   "'d: inout Live' to change it"});
+                   "'d: edit Live' to change it"});
   // The object's own writes, through the `let` (7, 8) and without it (22),
   // and the payload's own storage where no `let` holds it (23).
   expectCleanLines(r, {":7:", ":8:", ":22:", ":23:"});
@@ -1356,15 +1358,15 @@ fn make() -> Node { let n = Node(1); return move n; }
 fn make2() -> Node { let n = Node(1); return n; }
 fn byValue(n: Node) -> Node { return n; }
 fn take(n: Node) -> int { return n.id; }
-fn takeShared(n: shared Node) -> int { return n.id; }
+fn takeShared(n: shared view Node) -> int { return n.id; }
 fn takeAtomic(n: atomic Node) -> int { return n.id; }
 fn look(n: view Node) -> int { return n.id; }
 fn main() -> int {
   let a = Node(2);
   let m: Node = Node(3);
-  let s: shared Node = Node(4);
+  let s: shared view Node = Node(4);
   let t = s;
-  let sm: shared mutable Node = Node(5);
+  let sm: shared Node = Node(5);
   let sm2 = sm;
   let ac: atomic Node = Node(6);
   let ac2 = ac;
@@ -1377,11 +1379,11 @@ fn main() -> int {
   n = n + take(move a) + take(move m) + take(Node(9)) + take(Node(10)) + make().id + make2().id + byValue(Node(14)).id;
   let arr = [Point(1, 2); 3];
   let b = Node(11);
-  let bs: shared Node = move b;
+  let bs: shared view Node = move b;
   let c = Node(12);
   let ca: atomic Node = move c;
   let d: Node = Node(13);
-  let dm: shared mutable Node = move d;
+  let dm: shared Node = move d;
   lock l2 as held: view { n = n + held.id; }
   return n + arr[0].x + bs.id + ca.id + dm.id;
 })");
@@ -1403,7 +1405,7 @@ fn main() -> int {
   let arr = [Node(4); 3];
   let m: Node = Node(5);
   let md = m;
-  let sm: shared mutable Node = m;
+  let sm: shared Node = m;
   let ac: atomic Node = a;
   return n + b.id + h2.k + k.id + arr[0].id + md.id + sm.id + ac.id + make().id;
 })";
@@ -1457,34 +1459,37 @@ fn main() -> int {
 TEST(Qualifier, AnOverrideIsSpelledInItsForms) {
   auto r = semaCheck(R"(class Node { id: int; }
 class Base {
-  n: shared Node;
-  fn get() -> shared Node { return self.n; }
-  fn put(x: shared Node) { }
-  fn two(x: shared Node) { }
+  n: shared view Node;
+  fn get() -> shared view Node { return self.n; }
+  fn put(x: shared view Node) { }
+  fn two(x: shared view Node) { }
 }
 class D extn Base {
   fn get() -> Node { return Node(1); }
   fn put(x: Node) { }
-  fn two(x: shared Node, y: int) { }
+  fn two(x: shared view Node, y: int) { }
 }
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
   for (const char *d :
-       {"9:3: error: override of 'Base.get() -> shared Node' takes and gives "
-        "the forms it does: its result is 'Node', not 'shared Node'",
-        "10:3: error: override of 'Base.put(shared Node) -> void' takes and "
+       {"9:3: error: override of 'Base.get() -> shared view Node' takes and "
+        "gives "
+        "the forms it does: its result is 'Node', not 'shared view Node'",
+        "10:3: error: override of 'Base.put(shared view Node) -> void' takes "
+        "and "
         "gives the forms it does: its parameter 'x' is 'Node', not 'shared "
+        "view "
         "Node'",
-        "11:3: error: override of 'Base.two(shared Node) -> void' has "
-        "incompatible signature 'D.two(shared Node, int) -> void'"})
+        "11:3: error: override of 'Base.two(shared view Node) -> void' has "
+        "incompatible signature 'D.two(shared view Node, int) -> void'"})
     EXPECT_NE(r.Diagnostics.find(d), std::string::npos) << d << "\n"
                                                         << r.Diagnostics;
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
   auto views = semaCheck(R"(class Node { id: int; }
 class Base<A> { fn take(x: view A) -> int { return 1; } }
-class D extn Base<shared Node> { fn take(x: view Node) -> int { return x.id; } }
-class E extn Base<shared mutable Node> {
+class D extn Base<shared view Node> { fn take(x: view Node) -> int { return x.id; } }
+class E extn Base<shared Node> {
   fn take(x: view Node) -> int { return x.id; }
 }
 fn main() -> int { return 0; }
@@ -1495,14 +1500,15 @@ fn main() -> int { return 0; }
 class Base { fn take(x: view Node) -> int { return 1; } }
 class Mid<A> extn Base { fn take(x: view A) -> int { return 2; } }
 fn main() -> int {
-  m = Mid<shared Node>();
+  m = Mid<shared view Node>();
   return 0;
 }
 )");
   EXPECT_FALSE(keeps.Ok);
-  EXPECT_NE(keeps.Diagnostics.find("its parameter 'x' is 'shared Node', not "
-                                   "'Node'"),
-            std::string::npos)
+  EXPECT_NE(
+      keeps.Diagnostics.find("its parameter 'x' is 'shared view Node', not "
+                             "'Node'"),
+      std::string::npos)
       << keeps.Diagnostics;
   // A borrowed result lends its form, which a caller through the base may
   // copy as another owner: a plain one does not meet a `shared` one.
@@ -1511,14 +1517,15 @@ class Base<A> {
   v: A;
   view fn get() -> view A { return self.v; }
 }
-class D extn Base<shared Node> {
+class D extn Base<shared view Node> {
   view fn get() -> view Node { return Node(1); }
 }
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(lends.Ok);
-  EXPECT_NE(lends.Diagnostics.find("its result is 'Node', not 'shared Node'"),
-            std::string::npos)
+  EXPECT_NE(
+      lends.Diagnostics.find("its result is 'Node', not 'shared view Node'"),
+      std::string::npos)
       << lends.Diagnostics;
   // A result passed another way is the modes' error alone.
   auto modes = semaCheck(R"(class Node { id: int; }
@@ -1526,7 +1533,7 @@ class Base<A> {
   v: A;
   view fn get() -> view A { return self.v; }
 }
-class D extn Base<shared Node> {
+class D extn Base<shared view Node> {
   view fn get() -> Node { return Node(1); }
 }
 fn main() -> int { return 0; }

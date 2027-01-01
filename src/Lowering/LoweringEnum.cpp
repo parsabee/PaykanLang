@@ -17,7 +17,7 @@
 //   * a variant is made in place (`E::B(1, s)`): zeros, the tag, then each
 //     field initialised as a struct's is;
 //   * a match switches on the tag; an arm's binding (`b: B { ... }`) is a
-//     copy of the variant's fields, which with `inout` goes back to the
+//     copy of the variant's fields, which with `edit` goes back to the
 //     subject as variant B;
 //   * its text and equality are the runtime's, through a layout of every
 //     variant's name and fields (Runtime.h, "Enums").  An enum without
@@ -153,7 +153,7 @@ Val ModuleLowering::emitEnumEquals(ast::Expr *a, ast::Expr *b) {
 Val ModuleLowering::emitPayloadEnumMatch(ast::MatchStmt *node) {
   auto *et = ast::cast<ast::EnumType>(node->getSubject()->getResolvedType());
   // The subject, copied into a slot of the match's scope: its references are
-  // held until the match ends, on every way out of it.  With a `b: inout B`
+  // held until the match ends, on every way out of it.  With a `b: edit B`
   // arm it is read from its storage, where b goes back (emitMatchPlace).
   ScopeGuard matchGuard(*this);
   MemLayout l = memLayout(et);
@@ -196,7 +196,7 @@ Val ModuleLowering::emitPayloadEnumMatch(ast::MatchStmt *node) {
       const std::string &name = arm->getBinding();
       ast::StructType *payload = et->getPayload(static_cast<size_t>(idx));
       const int64_t off = variantPayloadOffset(et, static_cast<size_t>(idx));
-      // The binding's own copy of the variant's fields; `b: inout B` writes
+      // The binding's own copy of the variant's fields; `b: edit B` writes
       // it back as variant B after its last use (bindInoutArm).
       MemLayout pl = memLayout(payload);
       pir::LocalId local = B.addMemLocal(name, pl.Size, pl.Align);
@@ -307,7 +307,7 @@ void ModuleLowering::lowerEnumMethod(ast::EnumDecl *ed, ast::EnumType *et,
   FunctionStateGuard fnState(*this, fn, md->getReturnType(),
                              /*methodClassTy=*/nullptr);
   ScopeGuard guard(*this);
-  // `self` names the receiver's storage, as an `inout` parameter of the
+  // `self` names the receiver's storage, as an `edit` parameter of the
   // enum's type names its caller's.
   size_t at = declareParam(kSelf, fn->Params, 0, et, ast::ParamMode::Inout, {});
   for (size_t i = 0; i < funcDecl->getParams().size(); ++i)

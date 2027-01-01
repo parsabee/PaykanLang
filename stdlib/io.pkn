@@ -16,7 +16,7 @@
 // read (`-> Str ! err::Status`), raising `EndOfFile` when nothing was left
 // to read.  Reading and writing
 // change the file (its position, what C has buffered), so they are plain
-// `fn`s: a function that reads a file takes it `inout`.
+// `fn`s: a function that reads a file takes it `edit`.
 //
 // Names starting with `_` are the module's own (docs/language/15-modules.md,
 // "Private to the module"): the native functions, bound to the runtime's
@@ -52,14 +52,14 @@ fn printerrln<T is Showable>(value: view T) {
 
 // A file is named by its handle, an `int`: the address of the runtime's
 // file (Runtime.h, "File"), which nothing counts.  0 is no file.
-native fn _open(path: view Str, mode: view Str, errno: inout int)
+native fn _open(path: view Str, mode: view Str, errno: edit int)
                 -> int = "Paykan_io_open";
 native fn _close(file: int) = "Paykan_io_close";
 native fn _write(file: int, s: view Str) -> int = "Paykan_io_write";
-native fn _readln(file: int, errno: inout int) -> Str? = "Paykan_io_readln";
-native fn _readbytes(file: int, n: int, errno: inout int)
+native fn _readln(file: int, errno: edit int) -> Str? = "Paykan_io_readln";
+native fn _readbytes(file: int, n: int, errno: edit int)
                      -> Str? = "Paykan_io_readbytes";
-native fn _read(file: int, errno: inout int) -> Str? = "Paykan_io_read";
+native fn _read(file: int, errno: edit int) -> Str? = "Paykan_io_read";
 native fn _stdin() -> int = "Paykan_io_stdin";
 
 /// The result of a read: the @p text read, or the error its @p errno says

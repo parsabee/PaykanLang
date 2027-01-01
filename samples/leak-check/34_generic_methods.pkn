@@ -26,7 +26,7 @@ impl Shelf<T> {
 
 fn main() -> int {
   let shelf = Shelf<Str>("a", "b");
-  let mark: shared = "!";
+  let mark: shared view = "!";
   let marked = shelf.both(fn(s: view Str) => s + mark);
   let count = shelf.fold(0, fn(n: int, s: view Str) => n + s.len());
   let joined = shelf.fold<Str>("", fn(acc: Str, s: view Str) => acc + s);

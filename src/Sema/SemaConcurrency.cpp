@@ -27,7 +27,7 @@ std::string at(ast::SourceLocation loc) {
 
 /// A value of plain parts: a number, bool, char, a result or an enum whose
 /// variants' fields are plain (a payload's reference would be counted from
-/// every iteration's thread, `E<shared mutable Node>`).  With @p cells, a
+/// every iteration's thread, `E<shared Node>`).  With @p cells, a
 /// part may be a cell too (`[Counter; 4]` with a `hits: atomic int` field):
 /// the iterations reach it where it stands, by its atomic operations, as
 /// they do an `atomic` variable; one an iteration would copy is no part of
@@ -1053,7 +1053,7 @@ ast::Type *Sema::checkAtomicMethodCall(ast::MethodCallExpr *node,
                                     "', expected '" + typeName(inner) + "'");
       return nullptr;
     }
-    // `expected` is written the value found, as an `inout` argument is.
+    // `expected` is written the value found, as an `edit` argument is.
     if (compare && i == 0) {
       if (!placeRoot(arg) || ty != inner || arg->getNewAtomicCell() ||
           isAtomicPlace(arg)) {
@@ -1091,7 +1091,7 @@ ast::Type *Sema::checkAtomicMethodCall(ast::MethodCallExpr *node,
 
 bool Sema::isCopyablePart(ast::Type *ty, ast::Qualifier q, std::string *why) {
   // A result's success is in its place's form (the place keeps `shared` of
-  // `shared Node ! E`, resolveFallibleAnnotation), and each of its errors
+  // `shared view Node ! E`, resolveFallibleAnnotation), and each of its errors
   // is unique: through an optional of it too.
   if (const ast::Type *t = ty ? ast::stripOptional(ty) : nullptr;
       t && ast::isa<ast::FallibleType>(t)) {
@@ -1128,7 +1128,7 @@ bool Sema::isCopyable(ast::Type *ty, std::string *why) {
   // `atomic`, a reference, is a QualifiedType and copies below.)
   if (ast::isa<ast::AtomicType>(ty))
     return false;
-  // A qualified type argument (#368): `T` with T = `shared Node` copies.
+  // A qualified type argument (#368): `T` with T = `shared view Node` copies.
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(ty))
     return isCopyablePart(qt->getInnerType(), qt->getQualifier(), why);
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
@@ -1532,8 +1532,8 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     return "";
   if (ast::isa<ast::FunctionType>(ty))
     return at("a function value, whose captures are not known");
-  // A qualified type argument (#368): `mem::Buffer<shared Node>`'s elements
-  // are `shared`.
+  // A qualified type argument (#368): `mem::Buffer<shared view Node>`'s
+  // elements are `shared`.
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(ty))
     return uncrossable(qt->getInnerType(), qt->getQualifier(), path, held);
   if (auto *tt = ast::dyn_cast<ast::TaskType>(ty))
@@ -1870,7 +1870,7 @@ bool Sema::checkAsyncModes(const ast::FuncDecl *fn) {
   if (fn->getResultMode() != ast::ParamMode::Value) {
     error(fn->getLocation(),
           "an 'async fn' returns a value: its result cannot be 'view' or "
-          "'inout'");
+          "'edit'");
     return false;
   }
   for (const ast::Param &p : fn->getParams())
@@ -1884,11 +1884,10 @@ bool Sema::checkAsyncModes(const ast::FuncDecl *fn) {
 }
 
 ast::Type *Sema::taskOf(ast::Type *result) {
-  // A unique result's `mutable` is no part of the future's type (a fresh
-  // object is its awaiter's to write, as a temporary is): a future of a
-  // `mutable Node` is a `future Node`, in a variable, an override and a
-  // requirement alike.  Any other form is refused where the `async fn` is
-  // declared.
+  // A unique result is its awaiter's to write (a fresh object, as a
+  // temporary is): a future of a `Node` is a `future Node`, in a variable, an
+  // override and a requirement alike.  Any other form is refused where the
+  // `async fn` is declared.
   return Ctx.getTaskType(result);
 }
 
@@ -1960,7 +1959,7 @@ bool Sema::checkAsyncMethodCall(const ast::MethodCallExpr *call,
         return false;
       error(recv->getLocation(),
             "'" + placeText(recv) + "' is reached " + why +
-                "; it cannot be borrowed 'inout' across an 'await': another "
+                "; it cannot be borrowed 'edit' across an 'await': another "
                 "task may change it there");
       return false;
     }
@@ -2003,7 +2002,7 @@ bool Sema::checkSendArgs(ast::SourceLocation loc,
                        ast::isa<ast::TupleIndexExpr>(inner);
     const std::string text = placeText(inner);
     // A handle (`mutex`, `atomic`) is copied; a `shared`
-    // reference never crosses; a unique one (`mutable` or not) crosses by
+    // reference never crosses; a unique one crosses by
     // `move`, or as a temporary of the caller's.
     if (ast::isRefType(ty)) {
       if (q.Form == ast::QualForm::Shared) {
@@ -2092,12 +2091,12 @@ bool Sema::checkBorrowQualifier(ast::Qualifier q, const ast::Type *written,
     return true;
   // A borrow is written with no qualifier: it borrows the object whatever
   // its qualifier and counts nothing.  A `view` is read-only already, and
-  // an `inout` of an immutable object could not change it.
+  // an `edit` of an immutable object could not change it.
   const char *m = ast::paramModeName(mode);
   error(loc, what + " is '" + m + " " + q.spelling() +
                  "': a borrow carries no qualifier; a 'view' takes every "
-                 "form of the object (read-only through it) and an 'inout' "
-                 "a unique or a 'shared mutable' one; write it without '" +
+                 "form of the object (read-only through it) and an 'edit' "
+                 "a unique or a 'shared' one; write it without '" +
                  q.spelling() + "'");
   return false;
 }
@@ -2114,7 +2113,7 @@ bool Sema::checkWeakStore(const ast::Expr *src, ast::Qualifier want,
   if (q == want)
     return true;
   ast::Type *ty = const_cast<ast::Expr *>(src)->getResolvedType();
-  const char *form = want.Mutable ? "weak mutable" : "weak";
+  const char *form = want.Mutable ? "weak" : "weak view";
   const auto *id = ast::dyn_cast<ast::Identifier>(src);
   std::string msg = "cannot store '" + placeText(src) + "' (a '" +
                     qualifiedName(q, ty) + "') in " + what + ", a '" + form +
@@ -2149,18 +2148,18 @@ bool Sema::checkBorrowQualifiers(const ast::ParamModes &modes,
     // (ast::resultReference, #494): a cell's is reached in a `lock` block.
     if (!ty || (!ast::isRefType(ty) && !ast::resultReference(ty)))
       continue;
-    // A `shared` object passes to a `view` or an `inout` as a unique one
+    // A `shared` object passes to a `view` or an `edit` as a unique one
     // does, with no retain or release; an immutable one is frozen
     // (inoutPlaceError) and a cell is reached in a `lock` block.
     const ast::Qualifier q = qualifierOf(args[i]);
     const std::string text = placeText(args[i]);
     const char *mode = ast::paramModeName(modes.mode(i));
     // A borrow whose form a template's type argument gave (`view T`,
-    // `inout T` with T = `shared Node`, #368) reads as that form, and the
+    // `edit T` with T = `shared view Node`, #368) reads as that form, and the
     // callee may keep a copy of it (its clone is the copy) or trade it for
     // another (`mem::replace`): it takes a reference of exactly that form.
     // A `view` also takes a fresh unique value, which nothing else holds and
-    // which becomes that form (frozen, for `atomic`).  An `inout` of a
+    // which becomes that form (frozen, for `atomic`).  An `edit` of a
     // unique T takes a unique one, a `view` of one any form.
     const ast::Qualifier want = i < quals.size() ? quals[i] : ast::Qualifier{};
     const bool copied =
@@ -2176,11 +2175,11 @@ bool Sema::checkBorrowQualifiers(const ast::ParamModes &modes,
     }
     // A `view shared` parameter is a weak field's in a generated `__init__`
     // (a program writes none): a `weak` field names a `shared` object, a
-    // `weak mutable` one a `shared mutable` object.
+    // `weak view` one a `shared view` object.
     if (modes.mode(i) == ast::ParamMode::View && i < quals.size() &&
         quals[i].Form == ast::QualForm::Shared && !isNoneValue(args[i]) &&
         !(q == quals[i])) {
-      const char *form = quals[i].Mutable ? "weak mutable" : "weak";
+      const char *form = quals[i].Mutable ? "weak" : "weak view";
       std::string msg = "cannot pass '";
       msg += text;
       msg += "' (a '";
@@ -2588,7 +2587,7 @@ ast::Type *Sema::checkPartialMove(ast::UnaryExpr *node,
     break;
   case VarKind::Inout:
     error(loc, "cannot move '" + what + "': '" + name +
-                   "' is an 'inout' borrow, and what it names stays whole" +
+                   "' is an 'edit' borrow, and what it names stays whole" +
                    replace);
     return nullptr;
   case VarKind::View:
@@ -2647,16 +2646,17 @@ ast::Type *Sema::checkPartialMove(ast::UnaryExpr *node,
       return nullptr;
     }
     // In a template's code, the part moved holding a type argument's
-    // Copyable form (`value: T` with T = `shared Node`, #368) moves as its
+    // Copyable form (`value: T` with T = `shared view Node`, #368) moves as its
     // copy, as a Copyable value does, and stays: `move n.value` of a node of
-    // a `LinkedList<shared Node>`.  The links on the way are unique.
+    // a `LinkedList<shared view Node>`.  The links on the way are unique.
     if (q.Form != ast::QualForm::Unique && x == ma && inInstanceCode() &&
         q.FromArgument && isCopyablePart(link->getResolvedType(), q)) {
       node->setMoveIsCopy(true);
       continue;
     }
     // A result's value is in the field's form, and its errors are unique:
-    // one that is not Copyable so (`shared Node ! Status`) is a unique part.
+    // one that is not Copyable so (`shared view Node ! Status`) is a unique
+    // part.
     const bool uniqueResult = x == ma &&
                               ast::isa<ast::FallibleType>(ast::stripOptional(
                                   link->getResolvedType())) &&
@@ -2883,7 +2883,7 @@ bool Sema::checkMovable(const std::string &name, ast::SourceLocation loc,
   // A borrow, whatever made it: a parameter, a local, a `match` arm's
   // binding, a `lock` block's.
   case VarKind::Inout:
-    error(loc, head + ": it is an 'inout' borrow, and what it names stays "
+    error(loc, head + ": it is an 'edit' borrow, and what it names stays "
                       "with its owner");
     return false;
   case VarKind::View:
@@ -2954,7 +2954,7 @@ ast::Type *Sema::checkMove(ast::UnaryExpr *node) {
                 "where it is optional)");
       return nullptr;
     }
-    // (A tuple's element is no `inout` place.)
+    // (A tuple's element is no `edit` place.)
     if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(operand)) {
       error(node->getLocation(),
             "cannot move '" + placeText(operand) +
@@ -2996,7 +2996,7 @@ ast::Type *Sema::checkMove(ast::UnaryExpr *node) {
   }
   if (!checkMovable(name, node->getLocation(), "move"))
     return nullptr;
-  ast::Type *ty = resolveExprType(id); // live, not moved, not lent inout
+  ast::Type *ty = resolveExprType(id); // live, not moved, not lent edit
   if (!ty)
     return nullptr;
   // A move is a write: not while a `view` local reads the variable.
@@ -3274,13 +3274,14 @@ ast::Qualifier Sema::qualifierOf(const ast::Expr *e) {
     return t;
   }
   // `try e` gives e's value, in the form e's place (or its call's result)
-  // keeps for it: the success of a `shared Node ! E` is a `shared Node`.
+  // keeps for it: the success of a `shared view Node ! E` is a `shared view
+  // Node`.
   if (const auto *te = ast::dyn_cast<ast::TryExpr>(e))
     return qualifierOf(te->getOperand());
   if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e)) {
     if (u->getOpcode() == ast::UnaryOpcode::Move)
       return qualifierOf(u->getOperand());
-    // `await` hands on a unique result's `mutable` (taskOf): the call's,
+    // `await` hands on a unique result's form (taskOf): the call's,
     // awaited where it is written.
     if (u->getOpcode() == ast::UnaryOpcode::Await)
       if (const ast::Type *opTy =
@@ -3313,9 +3314,9 @@ ast::Qualifier Sema::qualifierOf(const ast::Expr *e) {
       // that holds it (its `let`), or the object it is part of.
       recvMutable = valueRootWritable(ma->getReceiver());
     }
-    // A unique field follows its root: written under a `mutable` receiver,
+    // A unique field follows its root: written under a writable receiver,
     // immutable under an immutable one.  A `shared` field is the object's
-    // own form, kept through any root (`shared mutable` is written through
+    // own form, kept through any root (`shared` is written through
     // every alias); a cell and a frozen field are what they are.
     if (q.Form == ast::QualForm::Unique)
       q.Mutable = recvMutable;
@@ -3334,13 +3335,13 @@ ast::Qualifier Sema::qualifierOf(const ast::Expr *e) {
       part = st->getElemQual();
     if (!part.isUnique()) {
       // A type argument's form, in a template's code (an element of a
-      // `[T]` with T = `shared Node`).
+      // `[T]` with T = `shared view Node`).
       part.FromArgument = isArgumentForm(
           part, const_cast<ast::SubscriptExpr *>(se)->getResolvedType());
       return part;
     }
     // An element of a fixed-size array (a value) follows the variable that
-    // holds the array; a slice's its array's writability (`inout [T]`).
+    // holds the array; a slice's its array's writability (`edit [T]`).
     ast::Qualifier q = qualifierOf(se->getArray());
     if (q.Form == ast::QualForm::Unique)
       q.Mutable = valueRootWritable(se->getArray());
@@ -3385,7 +3386,7 @@ ast::Qualifier Sema::qualifierOf(const ast::Expr *e) {
     if (const auto *ct = ast::dyn_cast<ast::ClassType>(rt))
       if (const ast::MethodDecl *m = ct->findMethod(mc->getMethodName()))
         return m->getResultQual();
-    // A struct's method too (`mem::Buffer<shared Node>`'s `pop`).
+    // A struct's method too (`mem::Buffer<shared view Node>`'s `pop`).
     if (const auto *st = ast::dyn_cast<ast::StructType>(rt))
       if (const ast::MethodDecl *m = st->findMethod(mc->getMethodName()))
         return m->getResultQual();
@@ -3422,10 +3423,10 @@ std::string Sema::qualifierRefusal(ast::Qualifier q, ast::Type *inner,
                                    const Sema *code) {
   if (q.isUnique() || !inner)
     return {};
-  // A result's qualifier is its value's: `shared Node ! E` keeps `shared` in
-  // the slot and the result holds `Node` (resolveFallibleAnnotation).  So a
+  // A result's qualifier is its value's: `shared view Node ! E` keeps `shared`
+  // in the slot and the result holds `Node` (resolveFallibleAnnotation).  So a
   // qualifier over a result, as a type argument gives it (`T` with T =
-  // `shared Node ! E`), applies where it applies to the value.
+  // `shared view Node ! E`), applies where it applies to the value.
   if (const auto *ft = ast::dyn_cast<ast::FallibleType>(inner)) {
     const auto *bt = ast::dyn_cast<ast::BuiltinType>(ft->getSuccessType());
     if (!bt || bt->getTypeKind() != ast::BuiltinType::Void)
@@ -3435,7 +3436,7 @@ std::string Sema::qualifierRefusal(ast::Qualifier q, ast::Type *inner,
   if (std::string why = arrayQualifierRefusal(q, inner); !why.empty())
     return why;
   // A future is its one owner's, which awaits it, as the parser says of a
-  // written one (`shared future int`).
+  // written one (`shared view future int`).
   if (ast::isa<ast::TaskType>(inner))
     return std::string("a future takes no qualifier: '") + q.spelling() +
            " future' is not a form, as a future has one owner, which awaits "
@@ -3628,7 +3629,7 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
   }
   ast::Type *ty = src ? src->getResolvedType() : nullptr;
   // A result's value is a reference when its innermost success is one: its
-  // place keeps that reference's form (`shared` of `shared Node ! E`,
+  // place keeps that reference's form (`shared` of `shared view Node ! E`,
   // resolveFallibleAnnotation), so it converts as the reference does, and
   // is named as it.
   ast::Type *const held = ast::resultReference(ty);
@@ -3699,8 +3700,8 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
   // string of its own (the lowering: PaykanString_owned; a literal is
   // simply a new string), because that storage is one `concat` can reach:
   //  - a unique place (@p stored), a variable, a field, an element or a
-  //    payload: written through its owner, so appended to and lent `inout`;
-  //  - any shared form, `shared`, `shared mutable`, `atomic`, a cell:
+  //    payload: written through its owner, so appended to and lent `edit`;
+  //  - any shared form, `shared`, `shared`, `atomic`, a cell:
   //    several names hold it, a change shows through all of them, and a
   //    `weak` reference sees it go.
   // So a read of such a place always names the string a later change is
@@ -3715,7 +3716,7 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
 
 bool Sema::materializeFlow(ast::Qualifier dst, ast::Expr *src,
                            ast::SourceLocation loc) {
-  // A unique value (`mutable` or not) that becomes a cell, or a frozen object,
+  // A unique value that becomes a cell, or a frozen object,
   // is made into one at this use: the send check runs on what it holds.
   const ast::Qualifier sq = qualifierOf(src);
   if (sq.Form != ast::QualForm::Unique || dst.Form == ast::QualForm::Unique ||
@@ -3755,7 +3756,7 @@ void Sema::unshareTemporary(ast::Expr *e) {
 bool Sema::isCopyPlace(const ast::Expr *e) {
   if (!e)
     return false;
-  // An `inout` result, or a part of one, names the storage it borrows
+  // An `edit` result, or a part of one, names the storage it borrows
   // (#368): what it holds stays there, so a copy of it is another owner.
   // (A `view` result cannot be stored at all: checkViewNotStored.)
   if (const BorrowResult *r = borrowResultOf(e);
@@ -3910,12 +3911,11 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
                "' to take its value";
     twoWays = true;
   }
-  // `shared`, the form that buys the copy: `mutable` on top of it is what
-  // writing through the copy asks for, and the write itself says so where
-  // it is made.
+  // `shared`, the form that buys the copy (`shared view`, had nothing to
+  // write through it, says less; the plain word is the one to reach for).
   const std::string shared =
       ast::isRefType(ty) && !cell
-          ? qualifiedName(ast::Qualifier{ast::QualForm::Shared, false}, ty)
+          ? qualifiedName(ast::Qualifier{ast::QualForm::Shared, true}, ty)
           : std::string();
   if (id && id->getName() == names::kSelf)
     // (Only an object has a `shared fn`.)
@@ -3923,7 +3923,7 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
            (instead.empty() ? "" : ": write " + instead) +
            (ast::isRefType(ty) ? " (a 'shared fn' hands on a shared one)" : "");
   else if (kind == VarKind::Inout)
-    msg += std::string("; it is an 'inout' borrow, and what it names stays "
+    msg += std::string("; it is an 'edit' borrow, and what it names stays "
                        "with its owner") +
            (instead.empty() ? "" : ": write " + instead);
   else if (id)
@@ -3935,7 +3935,7 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
   else if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(inner);
            se && !cell &&
            ast::isa<ast::FixedArrayType>(se->getArray()->getResolvedType()))
-    // A fixed-size array's element is an `inout` place (a cell has no
+    // A fixed-size array's element is an `edit` place (a cell has no
     // address).
     msg += std::string("; an element leaves its array by 'mem::replace'") +
            (ast::isa<ast::OptionalType>(ty) ? " or 'mem::take'" : "") +
@@ -3948,7 +3948,7 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
     std::vector<std::string> ways;
     const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(inner);
     if (ti) {
-      // A tuple's element is no `inout` place: it leaves with the others.
+      // A tuple's element is no `edit` place: it leaves with the others.
       msg += ": an element leaves its tuple only with the others";
       ways.push_back(tupleLeavesAdvice(ti));
     } else {
@@ -3996,8 +3996,8 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
 }
 
 /// Sema::formName's: a result's form is its success's, so the qualifier
-/// goes on the innermost success, through results and optionals: 'mutable
-/// K ! N', '(mutable K ! N) ! B2', '(mutable K ! N)?'.
+/// goes on the innermost success, through results and optionals: 'shared
+/// K ! N', '(shared K ! N) ! B2', '(shared K ! N)?'.
 static std::string formText(const ast::Qualifier &q, ast::Type *ty) {
   const std::string form = q.spelling();
   if (form.empty())
@@ -4053,8 +4053,8 @@ static std::string immutableText(const std::string &what,
 bool Sema::valueRootWritable(const ast::Expr *e) {
   // Through the value's links (a struct's field, an array's or a tuple's
   // element) to what holds the value: a variable, writable unless `let`
-  // (or a borrow, a loop's copy, a capture), or an object, writable when
-  // `mutable`.
+  // (or a borrow, a loop's copy, a capture), or an object, writable in
+  // its form.
   for (const ast::Expr *p = e;;) {
     if (const auto *id = ast::dyn_cast<ast::Identifier>(p)) {
       if (id->isFunctionRef())
@@ -4098,15 +4098,15 @@ std::string Sema::constPlace(const ast::Expr *e) {
   // `shared` one reads immutable under an immutable root).  A value (a
   // struct, an array, a tuple, a number) is written as its `let` allows;
   // the objects it holds are their own.  A unique link that is immutable is
-  // so because of its root, which is what to change, as is a `shared mutable`
+  // so because of its root, which is what to change, as is a `shared`
   // field read under an immutable root: the walk reports the first link
   // that is immutable by its own declaration, else the root.  A `mutex`
   // cell's contents are reached in a `lock` block (checkNotMutex).
   // A result whose success is a reference is changed as an optional of
   // that reference is: through its success, whose form it keeps
-  // (docs/language/20-errors.md, a `shared K ! E` reads immutable).  So is
+  // (docs/language/20-errors.md, a `shared view K ! E` reads immutable).  So is
   // one whose success holds a reference so in turn, a result or an optional
-  // of one (`(shared K ! E) ! F`, `(shared K ! E)?`): its form is the
+  // of one (`(shared view K ! E) ! F`, `(shared view K ! E)?`): its form is the
   // innermost success's.  Errors take no qualifier: an arm binding one
   // changes it whatever the form.  (The walk goes down a type's tree, into
   // no class, so it ends.)
@@ -4132,7 +4132,7 @@ std::string Sema::constPlace(const ast::Expr *e) {
     const bool ref = holdsRef(ty);
     if (const auto *id = ast::dyn_cast<ast::Identifier>(p)) {
       // The value's own storage is `let`'s business (letValueRoot) and so is
-      // what `inout` may rebind of it, but the objects it holds are their
+      // what `edit` may rebind of it, but the objects it holds are their
       // own: `let` fixes the storage it names, and a field or an element
       // holding a reference names the reference, never what it points at.
       if (!ref)
@@ -4149,8 +4149,8 @@ std::string Sema::constPlace(const ast::Expr *e) {
       const ast::Qualifier q = qualifierOf(p);
       if (!q.isConst() || q.Form == ast::QualForm::Mutex)
         return "";
-      // A slot of a type argument's form, `value: T` with T = `shared Node`:
-      // a template's `inout T` replaces the reference whole.
+      // A slot of a type argument's form, `value: T` with T = `shared view
+      // Node`: a template's `edit T` replaces the reference whole.
       if (p == e && q.FromArgument && inInstanceCode())
         return "";
       if (ma && q.Form != ast::QualForm::Unique) {
@@ -4241,7 +4241,7 @@ bool Sema::checkNotMutex(const ast::Expr *place, ast::SourceLocation loc) {
     return false;
   }
   error(loc, shown + "reach its contents in 'lock " + text +
-                 " as c: view { }' (or 'inout')");
+                 " as c: view { }' (or 'edit')");
   return false;
 }
 

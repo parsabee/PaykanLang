@@ -109,7 +109,7 @@ is closed when that function returns, unless the function hands it on.
 Reading and writing change the file: where the next read starts, what is waiting to be
 written. So `write` and the reads are plain `fn`s, not `view fn`s: the variable holding a
 file that is read or written is not a `let`, and a function that reads or writes a file it
-is given takes it `inout` (`fn load(f: inout io::File)`), not `view`.
+is given takes it `edit` (`fn load(f: edit io::File)`), not `view`.
 
 ## Reading
 
@@ -451,7 +451,7 @@ fn load(path: view Str) -> list::TaskList {
   return tasks;
 }
 
-fn addLine(tasks: inout list::TaskList, line: view Str) {
+fn addLine(tasks: edit list::TaskList, line: view Str) {
   done, rest = text::splitOnce(line, '|');
   priority, title = text::splitOnce(rest, '|');
   if title == "" or (done != "0" and done != "1") {
@@ -464,7 +464,7 @@ fn addLine(tasks: inout list::TaskList, line: view Str) {
 }
 
 // Writes each task to `f`, one line each, or raises why it could not.
-fn writeAll(tasks: view list::TaskList, f: inout io::File) -> ! err::Status {
+fn writeAll(tasks: view list::TaskList, f: edit io::File) -> ! err::Status {
   i = 0;
   while i < tasks.count {
     t: view = tasks.tasks[i];
@@ -721,12 +721,12 @@ A `File` is a struct with a `__deinit__`, which closes the file
 - It is `Sendable`: a `File` moved into a task is read, written and closed there.
 - **Sharing goes through a box.** A file used under several names is held in a
   `mem::Box<io::File>` ([`::memory`](memory.md)). Reads and writes change the file, so they
-  go through `get()`, which needs the box `shared mutable`: `b.get().readln()`. A frozen box
+  go through `get()`, which needs the box `shared`: `b.get().readln()`. A frozen box
   (`atomic`) gives only `value()`, a `view`, through which nothing reads or writes.
   The file is closed when the box goes.
 - `write`, `readln`, `readbytes` and `read` are plain `fn`s: each changes the file, so none
   can be called through a `view` (`'f' is a 'view' parameter; 'readln' is not a 'view
-  fn'`). A function that reads or writes a file it does not keep takes it `inout`.
+  fn'`). A function that reads or writes a file it does not keep takes it `edit`.
 - Each reports failure by raising an [`::error`](error.md) `Status`: a write's result has
   no value (`! err::Status`), a read's is the text read (`Str ! err::Status`).
 - `==` and `toString()` are a struct's built-in ones: two `File`s are equal when they name

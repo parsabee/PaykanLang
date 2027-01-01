@@ -144,7 +144,7 @@ fn main() -> int { return 0; }
 // cannot name it, `_` being no expression.
 TEST(Func, UnnamedParameters) {
   auto [ok, driver] = parse(R"(fn second(_: int, b: int) -> int { return b; }
-fn lent(_: view Str, _: inout int) { }
+fn lent(_: view Str, _: edit int) { }
 class C {
   n: int;
   fn get(_: int) -> int => self.n;

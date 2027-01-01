@@ -29,22 +29,22 @@ class Node {
 }
 
 class Holder {
-  n: shared Node?;
+  n: shared view Node?;
 }
 
-fn keep(h: shared mutable Holder, n: shared Node) {
+fn keep(h: shared Holder, n: shared view Node) {
   h.n = n;
 }
 
-fn handOn(h: shared mutable Holder, n: shared Node) {
+fn handOn(h: shared Holder, n: shared view Node) {
   keep(h, n);
 }
 
-fn read(n: shared Node) -> Str {
+fn read(n: shared view Node) -> Str {
   return n.name.clone();
 }
 
-fn same(n: shared Node) -> shared Node {
+fn same(n: shared view Node) -> shared view Node {
   return n;
 }
 
@@ -56,17 +56,17 @@ fn name(h: view Holder) -> Str {
 }
 
 fn main() -> int {
-  let h: shared mutable = Holder(None);
-  let a: shared = Node("a");
+  let h: shared = Holder(None);
+  let a: shared view = Node("a");
   keep(h, a);
   io::println("kept: " + a.name + " " + name(h));
-  let b: shared = Node("b");
+  let b: shared view = Node("b");
   handOn(h, b);
   io::println("handed on: " + b.name + " " + name(h));
-  let c: shared = Node("c");
+  let c: shared view = Node("c");
   let r = read(c);
   io::println("read: " + c.name + " " + r);
-  let d: shared = Node("d");
+  let d: shared view = Node("d");
   let e = same(d);
   io::println("returned: " + d.name + " " + e.name);
   keep(h, Node("t1"));

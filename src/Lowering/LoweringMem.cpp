@@ -5,7 +5,7 @@
 // docs/language/09-arrays.md) and tuples (docs/language/10-tuples.md).
 //
 // Such a value is never in an SSA value: a variable is a `mem` local of its
-// bytes (an `inout` one a `ptr` local holding the address of the value it
+// bytes (an `edit` one a `ptr` local holding the address of the value it
 // names), and an expression of its type is lowered to the address of its
 // bytes.  Its elements are read and written in place: an array's at its
 // address plus the index times the element's size, after a bounds check
@@ -488,7 +488,7 @@ ModuleLowering::MemValue ModuleLowering::emitMemRead(ast::Expr *e) {
     return {B.fieldAddr(recv.Raw, ct->getName(), ma->getFieldName(),
                         ma->getFieldName() + ".addr")};
   }
-  // A call's result, in the temporary the call wrote, or for an `inout`
+  // A call's result, in the temporary the call wrote, or for an `edit`
   // result the storage it names, which is not the consumer's to drop.
   if (ast::isa<ast::CallExpr>(e) || ast::isa<ast::MethodCallExpr>(e) ||
       ast::isa<ast::CallValueExpr>(e) || isAwait(e))
@@ -1112,7 +1112,7 @@ void ModuleLowering::declareMemParam(const std::string &name,
     // value holding a unique reference reaches here only by moving or as a
     // temporary, so its references are taken over, and the caller's
     // teardown of its storage finds zeros: nothing is counted twice.  (A
-    // result's success is in the parameter's form: `shared Node ! E`
+    // result's success is in the parameter's form: `shared view Node ! E`
     // copies.)
     MemLayout l = memLayout(ty);
     pir::LocalId local = B.addMemLocal(name, l.Size, l.Align);
@@ -1262,7 +1262,7 @@ bool ModuleLowering::releaseAfterStore(ast::Type *ty, bool reached) {
 bool ModuleLowering::placeMayBeReached(ast::Expr *place) {
   // A struct's field and a fixed-size array's element are in the storage
   // of what holds them; an object's field, a slice's element and what a
-  // call's `inout` result names are not the function's own.
+  // call's `edit` result names are not the function's own.
   for (;;) {
     if (auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(place)) {
       if (!getExprStructType(ma->getReceiver()))
@@ -1282,7 +1282,7 @@ bool ModuleLowering::placeMayBeReached(ast::Expr *place) {
 
 ast::Type *ModuleLowering::variablePlaceType(const std::string &name,
                                              ast::Type *valueTy) {
-  // An `inout` name's storage is of the type it is declared with; a
+  // An `edit` name's storage is of the type it is declared with; a
   // variable's own, of its type (a value held in memory is never narrowed
   // to its value's, as a reference variable is).
   ast::Type *ty = CurrentScope->inoutType(name) != Type::Void

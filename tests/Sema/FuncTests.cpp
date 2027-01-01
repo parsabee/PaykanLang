@@ -302,8 +302,8 @@ TEST(Func, IllTypedMainIsOneErrorAtItsDeclaration) {
       must + "'fn main(view [Str], int) -> int'");
   expectEntryPointError("fn main(args: view [int]) -> int { return 0; }\n",
                         must + "'fn main(view [int]) -> int'");
-  expectEntryPointError("fn main(args: inout [Str]) -> int { return 0; }\n",
-                        must + "'fn main(inout [Str]) -> int'");
+  expectEntryPointError("fn main(args: edit [Str]) -> int { return 0; }\n",
+                        must + "'fn main(edit [Str]) -> int'");
   expectEntryPointError("fn main() -> int? { return 0; }\n",
                         must + "'fn main() -> int?'");
   expectEntryPointError("fn main<T>() -> int { return 0; }\n",

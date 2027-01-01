@@ -33,7 +33,7 @@ impl Counter {
   static fn make(n: int) -> Counter { c = Counter(0, n); c.__count = 1; c.__bump(1); return c; }
   fn reset() { self.__count = 0; }
   fn copyFrom(o: view Counter) { self.__count = o.__count; }
-  shared view fn later() -> (int) -> int { me: weak = self; return fn(d: int) -> int { match me { m: view Counter { return m.__count + d; } None { return d; } } }; }
+  shared view fn later() -> (int) -> int { me: weak view = self; return fn(d: int) -> int { match me { m: view Counter { return m.__count + d; } None { return d; } } }; }
 }
 trait Named { view fn name() -> Str; }
 impl Named for Counter { view fn name() -> Str { return "C" + Str(self.__count); } }
@@ -58,7 +58,7 @@ fn main() -> int {
   n = _Node(5, None);
   b = Box(7);
   b.set(8);
-  s: shared = Counter(4, 1);
+  s: shared view = Counter(4, 1);
   return c.value() + d.value() + c.name().len() + p.x() + _helper(n) + b.get() + s.later()(1);
 }
 )");
@@ -81,7 +81,7 @@ class Sub extn Counter {
 class Other { c: Counter; fn look() -> int { return self.c.__count; } }
 struct P { __x: int; }
 fn main() -> int {
-  c: shared = Counter(0);
+  c: shared view = Counter(0);
   c.__count = 5;
   n = c.__count;
   m = c.__secret();

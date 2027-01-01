@@ -200,7 +200,7 @@ namespace {
 /// Adds to @p parts what a part of type @p ty, in a slot of qualifier @p q,
 /// holds unique values as: @p ty itself when the slot is unique; for a
 /// result (or the optional of one), its success in the slot's form (Sema
-/// keeps `shared` of `shared Node ! E` on the place) and its errors, each
+/// keeps `shared` of `shared view Node ! E` on the place) and its errors, each
 /// unique whatever the form.
 void uniqueParts(const ast::Type *ty, ast::Qualifier q,
                  std::vector<const ast::Type *> &parts) {
@@ -303,7 +303,7 @@ ModuleLowering::MemValue ModuleLowering::emitMemMoved(ast::UnaryExpr *u) {
 void ModuleLowering::takeFromMatchSlot(const ast::MatchArm *arm, const Val &own,
                                        const Val &from, ast::Type *ty) {
   // The binding has the bytes.  A move-only value keeps one owner: the
-  // match's slot gives up its references to the binding.  An `inout` arm
+  // match's slot gives up its references to the binding.  An `edit` arm
   // writes back, so it keeps the retained copy.
   if (holdsUnique(ty) && arm->getMode() != ast::ParamMode::Inout)
     B.memZero(from, Val::i64(memLayout(ty).Size));

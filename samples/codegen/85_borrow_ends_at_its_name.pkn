@@ -6,7 +6,7 @@
 //            parameter, a `for` loop's variable, a `match` arm's binding,
 //            an annotated destructuring target and a declaration in an
 //            inner block.  After the borrow's last use its variable is
-//            used and assigned, and an `inout` arm's binding is written
+//            used and assigned, and an `edit` arm's binding is written
 //            back to the subject before the statement that names another
 //            `r`.  Each binder of the same name kept the borrow live, so
 //            each use of the variable after it was an error.
@@ -37,27 +37,27 @@ fn main() -> int {
   let o: int? = 5;
   k = 1;
   {
-    r: inout = k;
+    r: edit = k;
     r = 5;
     io::print(Str(k) + " ");
     let f = fn(r: int) -> int => r + 3;
     io::println(Str(f(3)));
   }
   {
-    r: inout = k;
+    r: edit = k;
     r = 5;
     io::print(Str(k) + " ");
     { let r = 7; io::println(Str(r)); }
   }
   {
-    r: inout = k;
+    r: edit = k;
     r = 5;
     io::print(Str(k));
     for r in 0..2 { io::print(" " + Str(r)); }
     io::println("");
   }
   {
-    r: inout = k;
+    r: edit = k;
     r = 5;
     io::print(Str(k) + " ");
     match o {
@@ -66,7 +66,7 @@ fn main() -> int {
     }
   }
   {
-    r: inout = k;
+    r: edit = k;
     r = 5;
     io::print(Str(k) + " ");
     {
@@ -81,11 +81,11 @@ fn main() -> int {
   s = "changed";
   let g = fn(v: int) -> int => v + 1;
   io::println(s + " " + Str(g(1)));
-  // An `inout` arm's binding goes back to the subject after its last use,
+  // An `edit` arm's binding goes back to the subject after its last use,
   // before the statements that name another `r`.
   let b = B(E::R(1));
   match b.e {
-    r: inout R {
+    r: edit R {
       r.w += 100;
       io::print(Str(b.e) + " ");
       let h = fn(r: int) -> int => r * 2;

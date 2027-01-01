@@ -449,18 +449,18 @@ The rules of the spelling ([the grammar](../grammar.md#5-types) has them in full
   right after the set, `int ! E?`, is a syntax error that names both readings.
 - **A function type's result takes the set**: `(Str) -> int ! ParseError` is a function that
   may fail, and `((Str) -> int) ! E` a result whose value is a function.
-- **A qualifier covers the success**: `shared Node ! E` is a result whose value is a
-  `shared Node`. A result itself takes no qualifier, and neither does an error in a set. A
-  unique success is written plain, `K ! E`, and is changed in place through an `inout` arm
-  or by passing the result to an `inout` parameter; a `shared K ! E` reads its value only,
+- **A qualifier covers the success**: `shared view Node ! E` is a result whose value is a
+  `shared view Node`. A result itself takes no qualifier, and neither does an error in a set. A
+  unique success is written plain, `K ! E`, and is changed in place through an `edit` arm
+  or by passing the result to an `edit` parameter; a `shared view K ! E` reads its value only,
   while an error is changed whatever the success's qualifier
   ([Matching a result](#matching-a-result-result-mode)). A result whose success is a result,
-  and an optional result, have the innermost success's form: `(shared K ! E) ! F`,
-  `(shared K ! E)?`. That form converts as the plain one does
+  and an optional result, have the innermost success's form: `(shared view K ! E) ! F`,
+  `(shared view K ! E)?`. That form converts as the plain one does
   ([Conversions](19-concurrency.md#conversions)), wherever a result is stored, passed or
-  returned, with one error or several and when the store widens them. A `shared K ! E`
-  goes only where a `shared K` would: not into a `K ! E`, and not into a `K ! E | F`
-  either (`cannot store a 'shared K' in variable 'a', a unique reference: ...`). A new
+  returned, with one error or several and when the store widens them. A `shared view K ! E`
+  goes only where a `shared view K` would: not into a `K ! E`, and not into a `K ! E | F`
+  either (`cannot store a 'shared view K' in variable 'a', a unique reference: ...`). A new
   value in a result stored as `mutex K ! E` or `atomic K ! E` is made a cell, or
   frozen, there. `try r` gives `r`'s value in that form.
 - **A nested result** takes parentheses: `(int ! A) ! B` is a result whose success is the
@@ -572,7 +572,7 @@ A result is a value held in place, like an enum with a variant for the success a
 each error ([Enums](07-enums.md)), and it may be wherever a value may be:
 
 - a local variable, `let` or not, its type inferred (`let r = parse(s);`);
-- a parameter, by value, `view` or `inout`; a function's, a method's, a lambda's or a
+- a parameter, by value, `view` or `edit`; a function's, a method's, a lambda's or a
   function type's result; a task's result;
 - a field of a class, a struct or an enum variant;
 - a tuple's or an array's element, and an optional's value (`(int ! E)?`);
@@ -586,15 +586,15 @@ What a result can do is what such an enum can do:
 
 | | A result `T ! E` (and an error set value) |
 |---|---|
-| Copyable | when the success, in its form, and every error are (a result of `int` and a Copyable struct error is, and so is a `shared Node ! E` or a `mutex Node ! E` with one: a copy is another owner of the `Node`; of a `Str`, a unique `Node` or a class error, it is move-only, and moves as a tagged union does) |
-| Cloneable | when the success, in its form, and every error are: `r.clone()` clones the value or the error `r` holds, held as `r` is (the clone of a `shared Node ! err::Status` is a `shared Node ! err::Status` naming the same `Node`, or holding a clone of the `Status`), and is its one method (`'Node ! E' is not Cloneable: its value ('Node') is not Cloneable`, `'A \| B' is not Cloneable: its error ('A') is not Cloneable` for a set value) |
+| Copyable | when the success, in its form, and every error are (a result of `int` and a Copyable struct error is, and so is a `shared view Node ! E` or a `mutex Node ! E` with one: a copy is another owner of the `Node`; of a `Str`, a unique `Node` or a class error, it is move-only, and moves as a tagged union does) |
+| Cloneable | when the success, in its form, and every error are: `r.clone()` clones the value or the error `r` holds, held as `r` is (the clone of a `shared view Node ! err::Status` is a `shared view Node ! err::Status` naming the same `Node`, or holding a clone of the `Status`), and is its one method (`'Node ! E' is not Cloneable: its value ('Node') is not Cloneable`, `'A \| B' is not Cloneable: its error ('A') is not Cloneable` for a set value) |
 | Sendable | when the success and every error are |
-| In a `parallel for` body | read, as an array's element too, when the success and every error are values (numbers, `bool`, `char`, enums, and structs, tuples and optionals of them): `xs: [int ! E; 4]` with a struct `E` is bound `inout` at the loop's variable, `match xs[i] { n: inout int { ... } ... }` |
+| In a `parallel for` body | read, as an array's element too, when the success and every error are values (numbers, `bool`, `char`, enums, and structs, tuples and optionals of them): `xs: [int ! E; 4]` with a struct `E` is bound `edit` at the loop's variable, `match xs[i] { n: edit int { ... } ... }` |
 | Hashable | no |
 | Showable | no: `io::println(r)` is `'int ! E' does not implement trait 'Showable', which 'io::println' requires of 'T'`. `try io::println(parse(s))` prints the value |
 | `==`, `!=` | with a result of the same type: equal when both hold the success and the values are equal, or the same error and the errors are equal ([Comparing results](#comparing-results)) |
 | `<`, `<=`, `>`, `>=` | no: `operator '<' is not defined for types 'int ! E' and 'int ! E' (a result has no order, ...)` |
-| a qualifier | none of its own: a qualifier over a result is its success's (`shared Node ! E` holds a `shared Node`, and so does `T` with `T` = `shared Node ! E`), and one the success does not take is refused (`'shared' qualifies a reference; 'int' is a value`) |
+| a qualifier | none of its own: a qualifier over a result is its success's (`shared view Node ! E` holds a `shared view Node`, and so does `T` with `T` = `shared view Node ! E`), and one the success does not take is refused (`'shared' qualifies a reference; 'int' is a value`) |
 
 An error set value has `message()`, the message of the error it holds.
 
@@ -671,7 +671,7 @@ arm's mark: an arm naming that type takes the value, and one marked `!` the erro
 
 Two results cannot fail where they are written:
 
-- **A borrowed result** (`-> view T`, `-> inout T`) returns a borrow of storage that exists
+- **A borrowed result** (`-> view T`, `-> edit T`) returns a borrow of storage that exists
   already, and declares no errors: `-> view Str ! E` is `a borrowed result cannot fail: return
   the value ('-> Str ! E')`.
 - **A `native fn`** cannot fail: C has no error results (`a 'native fn' cannot fail: C has no
@@ -703,7 +703,7 @@ NotFound': raise it, 'raise e;'`. A result never converts to its success: that i
 
 Three places compare types exactly, sets included:
 
-- **A `view` or `inout` parameter** takes exactly its type, since it names the argument's own
+- **A `view` or `edit` parameter** takes exactly its type, since it names the argument's own
   storage: `argument 1 of 'g' has type 'int ! A', but 'view' parameter 'r' has type 'int ! A |
   B'`.
 - **Function types**: a `(int) -> int ! A` is not a `(int) -> int ! A | B`, nor is a `(int) ->
@@ -874,7 +874,7 @@ A `match` on a result, or on an error set value, is in **result mode**
 - **An error arm starts with `!`**, so every error arm has one spelling: it names an error
   of the set, `! e: NotFound { }` or `! NotFound { }`, or in generic code a type parameter
   that stands for a set of its errors, `! w: T { }` (binding the set's value), with a mode
-  if it borrows, `! e: inout NotFound { }`. It takes an error, never the success, also where
+  if it borrows, `! e: edit NotFound { }`. It takes an error, never the success, also where
   a type is both the value and an error of the set (exactly that type: `Status ! Status`, `A
   ! A | B`): a `match` on an `A ! A` handles both, `a: A { }` and `! e: A { }` (or leaves
   one to `_` or `e: _`). On an `Obj ! A`, an unmarked `a: A { }` asks for the mark, since
@@ -886,7 +886,7 @@ A `match` on a result, or on an error set value, is in **result mode**
   is a subclass of 'Base', an error of 'int ! Base', ...: write '! s: Sub'`). It is reported
   once and counts as the error arm it names: nothing else is reported of it, and the `match`
   handles that error. Where the arm, marked, has an error of its own (unreachable after an
-  arm of the same error, `inout` on a call), that error is reported instead, since the
+  arm of the same error, `edit` on a call), that error is reported instead, since the
   advice applied would only bring it out.
 - **The mark goes on a match on a result only**, where an arm can take the value or an error.
   On an **error set value** (an `A | B`, an `e: _` that holds errors), as on a single error,
@@ -913,9 +913,9 @@ A `match` on a result, or on an error set value, is in **result mode**
   `Cat` or a subclass of either is `unreachable arm: the 'Animal' arm above already matches
   it`, and `e: _` after it holds the `Rock`. Unmarked, it is `'Animal' is a superclass of
   'Cat' and 'Dog', errors of 'int ! Cat | Dog | Rock', and an error arm starts with '!':
-  write '! a: Animal'`. It cannot be `inout`: `'inout' arm 'a' cannot bind 'Cat' and 'Dog'
+  write '! a: Animal'`. It cannot be `edit`: `'edit' arm 'a' cannot bind 'Cat' and 'Dog'
   as their superclass 'Animal': an object of 'Animal' written through it need not be one of
-  them; bind it without 'inout'`. No two errors of a set are related
+  them; bind it without 'edit'`. No two errors of a set are related
   ([Error sets](#error-sets)), so the arm names no error of the set itself.
 - **`e: _ { }`** binds what the arms above leave, and **`_ { }`** drops it. Either is last.
 - A `match` on a result **must handle every case**: `the 'match' on 'int ! A | B' does not
@@ -1037,39 +1037,39 @@ passes it up. An `e: _` on a subject of another mode is `'e: _' binds what the a
 leave of a result or an error set; on an 'Animal' write '_', or name a type`.
 
 A `_` binding says how it binds what it takes, as a named type's arm does: `e: view _` reads
-it and `e: inout _` changes it in place.
+it and `e: edit _` changes it in place.
 
 Bindings follow variant mode ([Bindings](08-match.md#bindings)): on a variable, a parameter or
-a field, an arm binding a move-only part says how it binds (`view`, `inout`, or the subject's
+a field, an arm binding a move-only part says how it binds (`view`, `edit`, or the subject's
 `shared` form), and the bare spelling owns it, so it takes a temporary or `match move r`. A
 borrowing binding cannot be raised (`'e' is a 'match' binding, a borrow
 of 'r' ('match move r' binds what it owns); it cannot be raised`): `match move r` lets the arm
-raise what it binds. A `view` arm borrows as in variant mode. An `inout` arm works as in
-variant mode, whatever it binds: its subject is a place an `inout` argument could be, and its
+raise what it binds. A `view` arm borrows as in variant mode. An `edit` arm works as in
+variant mode, whatever it binds: its subject is a place an `edit` argument could be, and its
 binding goes back into the subject as that case (the success, or that error) after its last
 use or on a way out of the arm, a `raise`, a failing `try`, a `return` or a `break`
 included. Two rules say what such an arm may change:
 
 - **The success follows optional mode.** A success that is a reference (a class, a `Str`, an
   optional of one) is changed in place as the success's form allows, as an optional's
-  present value is: a unique success, `k: K ! E`, is bound by an `inout` arm and passed to
-  an `inout (K ! E)` parameter, while a `shared` one is refused (`'sh' is immutable (a
-  'shared K ! E'; write 'shared mutable K ! E' to change it); it cannot be bound by 'inout'
-  arm 'x'`, and `... it cannot be passed to 'inout' parameter 'r'`).
+  present value is: a unique success, `k: K ! E`, is bound by an `edit` arm and passed to
+  an `edit (K ! E)` parameter, while a `shared view` one is refused (`'sh' is immutable (a
+  'shared view K ! E'; write 'shared K ! E' to change it); it cannot be bound by 'edit'
+  arm 'x'`, and `... it cannot be passed to 'edit' parameter 'r'`).
   A value success (a number, an enum, a struct, a tuple) is changed as any value is. A
   success that is a result, or an optional's result, holding a reference success follows the
-  same rule at its innermost success: an `inout` arm on the success of an
-  `s: (shared K ! E) ! F` is `'s' is immutable (a '(shared K ! E) ! F'; write '(shared
-  mutable K ! E) ! F' to change it); ...`. An owned arm binding such a success is written in
-  the success's form: `inner: shared K ! E` in a `match move r` of a `(K ! E) ! F` is
-  `'inner' binds part of a '(K ! E) ! F': its type is 'K ! E', not 'shared K ! E'`.
-- **An error takes no qualifier**, so an `inout` arm changes an error whatever the success's
-  qualifier: on that same immutable `k`, `! e: inout Missing { e.tries = e.tries + 1; }`
-  compiles, as an `inout` arm changes an enum variant's fields, and so does an error arm on
-  an element of a `[shared K ! E; n]`. A plain binding of an error is unique, whatever the
-  success's form, and an owned binding of the success has the success's form: `x: shared K`
-  in a `match move k` arm of a `shared K ! E` cannot change `x.v` (`'x' is immutable (a
-  'shared K'; write 'shared mutable K' to change it)`). An arm that owns an error (of a
+  same rule at its innermost success: an `edit` arm on the success of an
+  `s: (shared view K ! E) ! F` is `'s' is immutable (a '(shared view K ! E) ! F'; write '(shared
+  K ! E) ! F' to change it); ...`. An owned arm binding such a success is written in
+  the success's form: `inner: shared view K ! E` in a `match move r` of a `(K ! E) ! F` is
+  `'inner' binds part of a '(K ! E) ! F': its type is 'K ! E', not 'shared view K ! E'`.
+- **An error takes no qualifier**, so an `edit` arm changes an error whatever the success's
+  qualifier: on that same immutable `k`, `! e: edit Missing { e.tries = e.tries + 1; }`
+  compiles, as an `edit` arm changes an enum variant's fields, and so does an error arm on
+  an element of a `[shared view K ! E; n]`. A plain binding of an error is unique, whatever the
+  success's form, and an owned binding of the success has the success's form: `x: shared view K`
+  in a `match move k` arm of a `shared view K ! E` cannot change `x.v` (`'x' is immutable (a
+  'shared view K'; write 'shared K' to change it)`). An arm that owns an error (of a
   temporary, or with `match move`) changes it in the arm, as the variable it is moved into
   would, and no qualifier can be written on it.
 
@@ -1085,8 +1085,8 @@ impl Missing {
 fn main() -> int {
   r: int ! Missing = 1;
   match r {
-    n: inout int { n = n + 41; }      // r now holds 42
-    ! e: inout Missing { e = Missing(e.tries + 1); }
+    n: edit int { n = n + 41; }      // r now holds 42
+    ! e: edit Missing { e = Missing(e.tries + 1); }
   }
   match r {
     n: int { io::println(Str(n)); }
@@ -1313,7 +1313,7 @@ does not implement trait 'Raisable'`, noted `in the result of method 'read' of t
   rule, and a constructor's arguments are owning slots as everywhere (`raise Missing(move
   key)`). A `view` parameter cannot be raised (`'v' is a 'view' parameter; it cannot be
   raised`). A raised error is a unique one, and a `shared` error cannot
-  be (`cannot store a 'shared A' in the raised error, a unique reference: a 'shared' reference
+  be (`cannot store a 'shared view A' in the raised error, a unique reference: a 'shared' reference
   is stored only as 'shared'`).
 - **The operand of `try` is owned.** A call's result is a temporary already; `try r` of a
   variable moves `r` (with `move` when it is move-only) or copies it when it is Copyable. On
@@ -1323,7 +1323,7 @@ does not implement trait 'Raisable'`, noted `in the result of method 'read' of t
   by value.
 - **A `raise` cleans up as a `return` does.** Every scope from the `raise` out to the
   function's releases its variables in reverse order of declaration, `__deinit__`s run where
-  they run for a `return`, and an `inout` arm writes its binding back. `inout` parameters
+  they run for a `return`, and an `edit` arm writes its binding back. `edit` parameters
   keep what was written to them before the `raise`: nothing is rolled back.
 - **A failing `try` cleans up as a `raise` does**, and also releases what its statement holds
   at that point: the arguments already evaluated for a call the `try` sits in, the elements
@@ -1388,7 +1388,7 @@ awaits `t` first and compiles, and `use(try g(), await t)` does not. [Errors in
 tasks](#errors-in-tasks) shows the two ways to write such code.
 
 A result crosses to the task's awaiter when its success and its errors do: `the result of
-'async fn' 'f' (an 'int ! Bad') cannot cross to the task's awaiter: field 's' is 'shared N': a
+'async fn' 'f' (an 'int ! Bad') cannot cross to the task's awaiter: field 's' is 'shared view N': a
 'shared' reference is aliased on its own thread` ([The send
 check](19-concurrency.md#what-crosses-to-a-task-the-send-check)).
 
@@ -1420,7 +1420,7 @@ cannot grow panics (`out of memory: ...`).
 | `the error set of 'int ! Raisable' names trait 'Raisable', which is not a type` | the trait named as a member |
 | `'Raisable' is a builtin trait and cannot be redeclared` | a class, struct, enum, function or trait named `Raisable` |
 | `'load' is public but its error set names the private type '_Bad'; make the function private or the type public` | a public function, field or method whose result names a private error (`... the error set of parameter 'r' names ...` for a parameter) |
-| `a borrowed result cannot fail: return the value ('-> Str ! E')` | `-> view T ! E`, `-> inout T ! E` |
+| `a borrowed result cannot fail: return the value ('-> Str ! E')` | `-> view T ! E`, `-> edit T ! E` |
 | `a 'native fn' cannot fail: C has no error results; return a code, and raise in a Paykan function that calls it` | a `native fn` whose result is written with `!` |
 | `'raise' leaves 'g' with an 'A', which it does not return ('-> int ! B'): declare it ('-> int ! A \| B')` | rule 1: a `raise` of an undeclared error |
 | `'A' from 'f' is not handled, and 'g' does not return it ('-> int'): handle it with 'match', or declare it ('-> int ! A')` | rule 1: a `try`, a `raise` of a set value, or a `return` of a result with undeclared errors |
@@ -1429,7 +1429,7 @@ cannot grow panics (`out of memory: ...`).
 | `'try' covers no result: 'fetch' returns a future ('future int ! A'); write 'try await' before the call` | a `try` of a future |
 | `'try' does not unwrap the variable 'r' ('Str ! A') inside its operand: write '(try move r).len()'` | a method call on a result variable inside a `try`: `(try r)` when the result is Copyable, `(try move r)` at a local's last use, and no code where neither compiles or an argument is not a name or a number (`'match' it, and call 'len' on the value in its success arm`) |
 | `the result of 'f' ('int ! A') is not used: pass its error up with 'try', or handle it with 'match' (a '_ { }' arm drops it)` | rule 2 |
-| `'NotFound' is an error of 'int ! NotFound': raise it, 'raise NotFound();'` (`... (a subclass of 'Base')`; `'A \| B' holds an error of ...` for a set value) | a `return` of an error of the result's set, a subclass of one, or a set value of them: an error leaves only by `raise`. A `=>` body is advised a block (`raise it, which is a statement: write the function with a block, 'fn f() -> int ! NotFound { raise NotFound(); }'`, or the method or the lambda); a place `raise` cannot take as written (a `view` parameter, a field, a `shared` variable, a call's `view` or `inout` result) is advised a copy where its type is Cloneable (`raise a copy of it, 'raise e.clone();'`) and otherwise a new error (`raise a new 'NotFound' ('e' cannot be raised as it is)`). A borrow of what the function owns is ended instead: a `match` binding of a local or by-value parameter that nothing uses after the `match`, in its arms or on a loop's next iteration is advised `match move` (`'e' borrows from 'r'; match with 'match move r' and raise it, 'raise e;'`), and an element of such a tuple is taken out (`'p.0' is part of 'p'; take it out and raise it, 'e, _ = move p; raise e;'`) |
+| `'NotFound' is an error of 'int ! NotFound': raise it, 'raise NotFound();'` (`... (a subclass of 'Base')`; `'A \| B' holds an error of ...` for a set value) | a `return` of an error of the result's set, a subclass of one, or a set value of them: an error leaves only by `raise`. A `=>` body is advised a block (`raise it, which is a statement: write the function with a block, 'fn f() -> int ! NotFound { raise NotFound(); }'`, or the method or the lambda); a place `raise` cannot take as written (a `view` parameter, a field, a `shared` variable, a call's `view` or `edit` result) is advised a copy where its type is Cloneable (`raise a copy of it, 'raise e.clone();'`) and otherwise a new error (`raise a new 'NotFound' ('e' cannot be raised as it is)`). A borrow of what the function owns is ended instead: a `match` binding of a local or by-value parameter that nothing uses after the `match`, in its arms or on a loop's next iteration is advised `match move` (`'e' borrows from 'r'; match with 'match move r' and raise it, 'raise e;'`), and an element of such a tuple is taken out (`'p.0' is part of 'p'; take it out and raise it, 'e, _ = move p; raise e;'`) |
 | `'raise' takes an error, and 'int' does not implement trait 'Raisable'` | rule 3: raising what is not an error |
 | `'raise' takes an error, and 'r' is a result ('int ! A'): 'match' it, and raise in its error arm` | rule 3: raising a result |
 | `'e' may be the value ('int'); 'raise' takes only errors: add an 'int' arm before 'e: _'` | rule 3: raising an `e: _` that may hold the success |
@@ -1440,14 +1440,14 @@ cannot grow panics (`out of memory: ...`).
 | `argument 1 of 'g' has type 'int ! A', but 'view' parameter 'r' has type 'int ! A \| B'` | a borrow takes exactly its type |
 | `'v' is a 'view' parameter; it cannot be raised`; `'e' is a 'match' binding, a borrow of 'r' ('match move r' binds what it owns); it cannot be raised` | raising a borrow |
 | `'r' is a 'view' parameter; 'try' cannot take its value`; `'r' is a 'match' binding, a borrow of 'o' ('match move o' binds what it owns); 'try' cannot take its value` | a `try` of a borrow that is not Copyable |
-| `cannot store a 'shared A' in the raised error, a unique reference: a 'shared' reference is stored only as 'shared'` | raising a `shared` reference |
+| `cannot store a 'shared view A' in the raised error, a unique reference: a 'shared' reference is stored only as 'shared'` | raising a `shared` reference |
 | `the 'match' on 'int ! A \| B' does not handle 'B': add a '! B' arm, or an 'e: _' or '_' arm` (`... add their arms ('int' and '! B'), ...` for several) | a `match` on a result that leaves a case |
 | `'NotFound' is an error of 'int ! NotFound', and an error arm starts with '!': write '! e: NotFound'` (`'A \| B' is a set of errors of ...` for a type parameter that stands for a set value, `'Sub' is a subclass of 'Base', an error of ...` for a strict subclass, `'Animal' is a superclass of 'Cat' and 'Dog', errors of ...` for a superclass of some) | an unmarked arm naming an error, a set of errors (through a type parameter), a strict subclass of a class error or a superclass of some, not the value |
 | `'C' is neither the value nor an error of 'int ! A \| B': an unmarked arm names the value type ('int'), and a '!' arm one of its errors` (`... neither the success nor an error of '! A \| B': an unmarked arm names 'void' (its success) ...`; `'int ! A' is the whole result, not its value or an error: ...` for the subject's own type) | an unmarked arm naming another type, or a result that is not the value |
 | `unreachable arm: the 'A' arm above already matches it`; `unreachable arm: the arms above match every value of 'int ! A'` | an arm after the cases it names are taken |
-| `'inout' arm 'a' cannot bind 'Cat' and 'Dog' as their superclass 'Animal': an object of 'Animal' written through it need not be one of them; bind it without 'inout'` (`'Dog' as its superclass ... need not be one; ...` for one) | an `inout` arm naming a superclass of errors |
-| `'k' is immutable (a 'K ! A'; write 'mutable K ! A' to change it); it cannot be bound by 'inout' arm 'x'` (`... it cannot be passed to 'inout' parameter 'r'`) | an `inout` arm on a reference success, or an `inout` argument, of a result that is not `mutable` |
-| `'r' is immutable (a '(K ! A) ! B'; write '(mutable K ! A) ! B' to change it); it cannot be bound by 'inout' arm 'inner'` (`'(mutable K ! A)?'` for an optional result) | the same through a nested or an optional result, whose form is its innermost success's |
+| `'edit' arm 'a' cannot bind 'Cat' and 'Dog' as their superclass 'Animal': an object of 'Animal' written through it need not be one of them; bind it without 'edit'` (`'Dog' as its superclass ... need not be one; ...` for one) | an `edit` arm naming a superclass of errors |
+| `'k' is immutable (a 'K ! A'; write 'mutable K ! A' to change it); it cannot be bound by 'edit' arm 'x'` (`... it cannot be passed to 'edit' parameter 'r'`) | an `edit` arm on a reference success, or an `edit` argument, of a result that is not `mutable` |
+| `'r' is immutable (a '(K ! A) ! B'; write '(mutable K ! A) ! B' to change it); it cannot be bound by 'edit' arm 'inner'` (`'(mutable K ! A)?'` for an optional result) | the same through a nested or an optional result, whose form is its innermost success's |
 | `'e' is immutable (an 'N' error, which takes no qualifier; move it into a 'mutable N' variable to change it)` | changing an error an arm owns |
 | `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the error` | a second unmarked arm naming a success type that is also an error, a strict subclass of one (`Sub ! Base`), or a type parameter that stands for a set of errors some of which are left (`T ! A \| B`, `T` an `A \| B`) |
 | `the 'match' on 'A ! A' does not handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm` (`... the value ('A') and the error 'A': add their arms ('A' and '! A'), ...`) | a `match` on a result whose value's type is an error too, leaving that error |

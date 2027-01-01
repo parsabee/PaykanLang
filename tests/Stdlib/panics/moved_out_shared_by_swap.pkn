@@ -8,8 +8,8 @@ class Node {
 
 // `t` still holds what the swap puts in the unique `n`.
 fn main() -> int {
-  let t: shared mutable Node = Node(1);
-  q: shared mutable Node = t;
+  let t: shared Node = Node(1);
+  q: shared Node = t;
   n = Node(2);
   mem::swap<Node>(q, n);
   let g: mutex Node = move n;

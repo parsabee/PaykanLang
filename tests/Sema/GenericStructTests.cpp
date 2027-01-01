@@ -27,7 +27,7 @@ const char *kPair = R"(import ::memory as mem;
 struct Pair<A, B> { a: A; b: B; }
 impl Pair<A, B> {
   view fn first() -> view A { return self.a; }
-  fn swapWith(other: inout Pair<A, B>) { mem::swap(self.a, other.a); }
+  fn swapWith(other: edit Pair<A, B>) { mem::swap(self.a, other.a); }
   view fn flipped() -> Pair<B, A> { return Pair<B, A>(self.b.clone(), self.a.clone()); }
 }
 )";

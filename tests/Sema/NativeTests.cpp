@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Sema tests: the types a `native fn` may take and return (#198), and how:
-// only a scalar crosses by value, anything else as a `view` or an `inout`.
+// only a scalar crosses by value, anything else as a `view` or an `edit`.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -53,13 +53,13 @@ TEST(Native, OtherTypesCannotCross) {
   }
 }
 
-// C borrows a reference (`view`) or changes it in place (`inout`); a call
+// C borrows a reference (`view`) or changes it in place (`edit`); a call
 // never shares one with it.  Only a scalar is passed by value.
 TEST(Native, OnlyScalarsCrossByValue) {
   auto r = semaCheck(R"(
     native fn f(n: int, x: float, b: bool, c: char, k: view int,
-                m: inout int, s: view Str, o: inout Obj) -> int = "pk_f";
-    native fn g<T>(n: int, x: view T, y: inout T) = "pk_g";
+                m: edit int, s: view Str, o: edit Obj) -> int = "pk_f";
+    native fn g<T>(n: int, x: view T, y: edit T) = "pk_g";
     enum Dir { Up, Down }
     native fn h(d: Dir) -> Dir = "pk_h"; // an enum, as its ordinal
     fn main() -> int {
@@ -79,8 +79,7 @@ TEST(Native, OnlyScalarsCrossByValue) {
        }) {
     r = semaCheck(std::string(decl) + "\nfn main() -> int { return 0; }");
     EXPECT_FALSE(r.Ok) << decl;
-    EXPECT_NE(r.Diagnostics.find("must be 'view' or 'inout'"),
-              std::string::npos)
+    EXPECT_NE(r.Diagnostics.find("must be 'view' or 'edit'"), std::string::npos)
         << decl << "\n"
         << r.Diagnostics;
   }
@@ -114,11 +113,11 @@ TEST(Native, SizedTypesCrossByValue) {
       << r.Diagnostics;
 }
 
-// A `view` result is part of a `view` or `inout` parameter.
+// A `view` result is part of a `view` or `edit` parameter.
 TEST(Native, ViewResultNeedsABorrowedParameter) {
   auto r = semaCheck(R"(
     native fn f(s: view Str) -> view Str = "pk_f";
-    native fn g(s: inout Str) -> view Str = "pk_g";
+    native fn g(s: edit Str) -> view Str = "pk_g";
     fn main() -> int { return 0; }
   )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
@@ -129,16 +128,16 @@ TEST(Native, ViewResultNeedsABorrowedParameter) {
        }) {
     r = semaCheck(std::string(decl) + "\nfn main() -> int { return 0; }");
     EXPECT_FALSE(r.Ok) << decl;
-    EXPECT_NE(r.Diagnostics.find("has no 'view' or 'inout' parameter"),
+    EXPECT_NE(r.Diagnostics.find("has no 'view' or 'edit' parameter"),
               std::string::npos)
         << decl << "\n"
         << r.Diagnostics;
   }
 
-  r = semaCheck("native fn f(n: inout int) -> inout int = \"pk_f\";\n"
+  r = semaCheck("native fn f(n: edit int) -> edit int = \"pk_f\";\n"
                 "fn main() -> int { return 0; }");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Diagnostics.find("cannot return 'inout'"), std::string::npos)
+  EXPECT_NE(r.Diagnostics.find("cannot return 'edit'"), std::string::npos)
       << r.Diagnostics;
 }
 
@@ -150,7 +149,7 @@ TEST(Native, GenericInstancesTakeAnyType) {
     class P { x: int; }
     native fn pick<T>(first: bool, a: view T, b: view T) -> T = "pk_pick";
     native fn get<T>(b: view Obj, i: int) -> view T = "pk_get";
-    native fn swap<T>(a: inout T, b: inout T) = "pk_swap";
+    native fn swap<T>(a: edit T, b: edit T) = "pk_swap";
     fn main() -> int {
       p: P = pick<P>(True, P(1), P(2));
       t = pick<(int, Str)>(False, (1, "a"), (2, "b"));
@@ -223,7 +222,7 @@ TEST(Native, OneCSymbolHasOneSignature) {
            "native fn g(x: int) -> int = \"pk_s\";",
            // a value against its address
            "native fn f(x: int) -> int = \"pk_s\";\n"
-           "native fn g(x: inout int) -> int = \"pk_s\";",
+           "native fn g(x: edit int) -> int = \"pk_s\";",
            // another parameter
            "native fn f(x: int) -> int = \"pk_s\";\n"
            "native fn g(x: int, y: int) -> int = \"pk_s\";",
@@ -377,12 +376,12 @@ TEST(Native, EntryAndCPathSymbolsKeepTheirSignature) {
            "native fn hd(x: int) -> int = \"Paykan_heap_dump\";",
            "native fn ts(x: float) = \"Paykan_heap_set_tracking\";",
            "native fn ts(x: int) = \"Paykan_heap_set_tracking\";",
-           "native fn an(n: int, c: inout int) = \"Paykan_args_new\";",
+           "native fn an(n: int, c: edit int) = \"Paykan_args_new\";",
            "native fn af(x: int) -> int = \"Paykan_args_free\";",
            "native fn ge(s: view Str) -> int = \"getenv\";",
-           "native fn mc(d: inout int, n: int) -> int = \"memcpy\";",
-           "native fn mm(d: inout int, s: inout int, n: int) = \"memmove\";",
-           "native fn ms(d: inout int, c: int, n: int) = \"memset\";",
+           "native fn mc(d: edit int, n: int) -> int = \"memcpy\";",
+           "native fn mm(d: edit int, s: edit int, n: int) = \"memmove\";",
+           "native fn ms(d: edit int, c: int, n: int) = \"memset\";",
            "native fn ri(s: view Str) = \"Paykan_retain_inline\";",
            "native fn rl(s: view Str) = \"Paykan_release_inline\";",
        }) {
@@ -406,7 +405,7 @@ TEST(Native, EntryAndCPathSymbolsKeepTheirSignature) {
   r = semaCheck(R"(
     native fn hr() = "Paykan_heap_reset";
     native fn hd() = "Paykan_heap_dump";
-    native fn af(args: inout Str, n: int) = "Paykan_args_free";
+    native fn af(args: edit Str, n: int) = "Paykan_args_free";
     fn main() -> int { return 0; }
   )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;

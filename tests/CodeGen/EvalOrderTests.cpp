@@ -5,14 +5,14 @@
 // (docs/language/02-basics.md, "Evaluation order").  Passed by address, its
 // callee copies it (or reads it where it is) only once the later arguments
 // have run, and `==` compares only once its right operand has; an operand
-// after it that writes its storage, through an `inout` argument, a struct's
+// after it that writes its storage, through an `edit` argument, a struct's
 // method that may change it, or a call given the object it is in or a
 // closure that reaches it, must not change the value used.  Each program
 // runs as the driver runs one (the moves at last use, the lending and the
 // reference-count elimination) and without the passes, under the tracking
 // allocator: the copy the caller takes is released once it is used.  The
-// objects a later call is given are `shared mutable`, so the caller still
-// reads them; a Named's name is a `shared Str`, so a Named copies.
+// objects a later call is given are `shared`, so the caller still
+// reads them; a Named's name is a `shared view Str`, so a Named copies.
 
 #include "CodeGenTestUtils.h"
 #include <gtest/gtest.h>
@@ -27,17 +27,17 @@ namespace {
 /// The declarations every program here shares.
 const std::string kPrelude = R"(import ::io;
 struct P { a: int; }
-struct Named { name: shared Str; n: int; }
+struct Named { name: shared view Str; n: int; }
 class C { p: P; named: Named; n: int; t: (int, int); }
 fn first(p: P, x: int) -> int => p.a;
-fn reset(c: shared mutable C) -> int {
+fn reset(c: shared C) -> int {
   c.p = P(9);
   c.named = Named("z" + Str(9), 9);
   c.t = (9, 9);
   return 0;
 }
-fn bump(p: inout P) -> int { p = P(9); return 0; }
-fn bumpT(t: inout (int, int)) -> int { t = (9, 9); return 0; }
+fn bump(p: edit P) -> int { p = P(9); return 0; }
+fn bumpT(t: edit (int, int)) -> int { t = (9, 9); return 0; }
 fn fresh() -> C => C(P(1), Named("a" + Str(1), 1), 1, (1, 2));
 )";
 
@@ -66,11 +66,11 @@ void expectOutput(const char *label, const std::string &body,
 } // namespace
 
 // The three shapes of the finding: a struct read through an object that a
-// later argument's call replaces, a local a later `inout` argument
+// later argument's call replaces, a local a later `edit` argument
 // replaces, and the left operand of `==`.
 TEST(EvalOrder, MemArgumentIsTheValueRead) {
   expectOutput("field", R"(fn main() -> int {
-  c: shared mutable = fresh();
+  c: shared = fresh();
   io::println(Str(first(c.p, reset(c))));
   p = P(1);
   io::println(Str(first(p, bump(p))));
@@ -85,14 +85,14 @@ TEST(EvalOrder, MemArgumentIsTheValueRead) {
                "1\n1\nFalse\nTrue\nFalse\n");
 }
 
-// A tuple, a fixed-size array and a tagged union, through `inout`.
+// A tuple, a fixed-size array and a tagged union, through `edit`.
 TEST(EvalOrder, EveryValueHeldInMemory) {
   expectOutput("kinds", R"(enum E { A(n: int), B }
 fn firstT(t: (int, int), x: int) -> int => t.0;
 fn firstA(a: [int; 3], x: int) -> int => a[0];
-fn bumpA(a: inout [int; 3]) -> int { a = [9, 9, 9]; return 0; }
+fn bumpA(a: edit [int; 3]) -> int { a = [9, 9, 9]; return 0; }
 fn tag(e: E, x: int) -> Str => e.toString();
-fn bumpE(e: inout E) -> int { e = E::B; return 0; }
+fn bumpE(e: edit E) -> int { e = E::B; return 0; }
 fn main() -> int {
   t = (1, 2);
   io::println(Str(firstT(t, bumpT(t))));
@@ -102,7 +102,7 @@ fn main() -> int {
   io::println(tag(e, bumpE(e)));
   e = E::A(1);
   io::println(Str(e == (if bumpE(e) == 0 then E::B else E::B)));
-  c: shared mutable = fresh();
+  c: shared = fresh();
   io::println(Str(firstT(c.t, reset(c))));
   t = (1, 2);
   io::println(Str(t == (bumpT(t) + 1, 2)));
@@ -118,7 +118,7 @@ TEST(EvalOrder, FunctionValueCalls) {
                R"(fn firstT(t: (int, int), x: int) -> int => t.0;
 class Holder { f: (P, int) -> int; }
 fn main() -> int {
-  c: shared mutable = fresh();
+  c: shared = fresh();
   g = first;
   k = fn() -> int => reset(c);
   io::println(Str(g(c.p, k())));
@@ -138,8 +138,8 @@ fn main() -> int {
 // A method's arguments, a constructor's (of a class and of a struct, which
 // take a value held in memory by address), `__super__`'s, and the receiver
 // of a struct's `view fn`, which a later call writes through the object it
-// is in (an `inout` argument writing it is an error); a method that may
-// change `self` runs on the receiver's storage, as an `inout` argument
+// is in (an `edit` argument writing it is an error); a method that may
+// change `self` runs on the receiver's storage, as an `edit` argument
 // does.
 TEST(EvalOrder, MethodsConstructorsAndReceivers) {
   expectOutput("methods", R"(class Reader {
@@ -151,16 +151,16 @@ impl Counter {
   view fn get(x: int) -> int => self.k;
   fn take(x: int) -> int => self.k;
 }
-fn bumpCounter(c: inout Counter) -> int { c = Counter(9); return 0; }
+fn bumpCounter(c: edit Counter) -> int { c = Counter(9); return 0; }
 class Counted { k: Counter; }
-fn recount(c: shared mutable Counted) -> int { c.k = Counter(9); return 0; }
+fn recount(c: shared Counted) -> int { c.k = Counter(9); return 0; }
 class Shown { p: P; x: int; }
 struct Made { p: P; x: int; }
 class Base { p: P; }
 impl Base { fn __init__(p: P, x: int) { self.p = p; } }
 class Derived extn Base { y: int; }
 impl Derived {
-  fn __init__(c: shared mutable C) {
+  fn __init__(c: shared C) {
     __super__(c.p, reset(c));
     self.y = 0;
   }
@@ -169,9 +169,9 @@ struct Pair { p: P; q: P; }
 impl Pair { fn bumpQ() -> int { self.q = P(7); return 0; } }
 fn main() -> int {
   r = Reader(0);
-  c: shared mutable = fresh();
+  c: shared = fresh();
   io::println(Str(r.first(c.p, reset(c))));
-  counted: shared mutable = Counted(Counter(1));
+  counted: shared = Counted(Counter(1));
   io::println(Str(counted.k.get(recount(counted))));
   k = Counter(1);
   io::println(Str(k.take(bumpCounter(k))));
@@ -189,21 +189,21 @@ fn main() -> int {
 }
 
 // A `view` parameter and a slice are given the value read, when a later
-// call writes it through the object it is in (an `inout` argument writing
+// call writes it through the object it is in (an `edit` argument writing
 // it is an error), and so is an argument nested in another call's
-// arguments, or given through an `inout` result.
+// arguments, or given through an `edit` result.
 TEST(EvalOrder, ViewsSlicesAndNesting) {
   expectOutput("views", R"(fn look(p: view P, x: int) -> int => p.a;
 fn total(xs: view [int], x: int) -> int => xs[0] + xs[2];
 class Arr { a: [int; 3]; }
-fn resetArr(h: shared mutable Arr) -> int { h.a = [9, 9, 9]; return 0; }
+fn resetArr(h: shared Arr) -> int { h.a = [9, 9, 9]; return 0; }
 fn apply(f: () -> int) -> int => f();
 struct Slot { p: P; q: P; }
-impl Slot { fn slot() -> inout P { return self.p; } }
+impl Slot { fn slot() -> edit P { return self.p; } }
 fn main() -> int {
-  c: shared mutable = fresh();
+  c: shared = fresh();
   io::println(Str(look(c.p, reset(c))));
-  h: shared mutable = Arr([1, 2, 3]);
+  h: shared = Arr([1, 2, 3]);
   io::println(Str(total(h.a, resetArr(h))));
   c = fresh();
   io::println(Str(first(c.p, first(c.p, reset(c)))));
@@ -230,22 +230,22 @@ class Kept { s: Str; }
 impl Kept { fn __init__(ss: view [Str], x: int) { self.s = ss[1] + ""; } }
 fn total(xs: view [int], x: int) -> int => xs[0] + xs[1] + xs[2];
 fn names(ss: view [Str], x: int) -> Str => ss[0] + ss[2];
-fn resetA(a: shared mutable A) -> int {
+fn resetA(a: shared A) -> int {
   a.xs = [9, 9, 9];
   a.ss = ["z" + Str(1), "z" + Str(2), "z" + Str(3)];
   return 0;
 }
-fn ints(xs: view [int], a: shared mutable A) -> int => total(xs, resetA(a));
-fn strs(ss: view [Str], a: shared mutable A) -> Str => names(ss, resetA(a));
-fn method(ss: view [Str], a: shared mutable A) -> Str => K(0).pick(ss, resetA(a));
-fn made(ss: view [Str], a: shared mutable A) -> Str => Kept(ss, resetA(a)).s;
-fn value(ss: view [Str], a: shared mutable A) -> Str {
+fn ints(xs: view [int], a: shared A) -> int => total(xs, resetA(a));
+fn strs(ss: view [Str], a: shared A) -> Str => names(ss, resetA(a));
+fn method(ss: view [Str], a: shared A) -> Str => K(0).pick(ss, resetA(a));
+fn made(ss: view [Str], a: shared A) -> Str => Kept(ss, resetA(a)).s;
+fn value(ss: view [Str], a: shared A) -> Str {
   f = names;
   return f(ss, resetA(a));
 }
 fn freshA() -> A => A([1, 2, 3], ["a" + Str(1), "b", "c" + Str(3)]);
 fn main() -> int {
-  a: shared mutable = freshA();
+  a: shared = freshA();
   io::println(Str(ints(a.xs, a)));
   a = freshA();
   io::println(strs(a.ss, a));
@@ -266,9 +266,9 @@ fn main() -> int {
 TEST(EvalOrder, CopyKeepsItsReferences) {
   expectOutput("references",
                R"(fn label(v: Named, x: int) -> Str => v.name + Str(v.n);
-fn bumpNamed(v: inout Named) -> int { v = Named("y" + Str(8), 8); return 0; }
+fn bumpNamed(v: edit Named) -> int { v = Named("y" + Str(8), 8); return 0; }
 fn main() -> int {
-  c: shared mutable = fresh();
+  c: shared = fresh();
   io::println(label(c.named, reset(c)));
   v = Named("b" + Str(2), 2);
   io::println(label(v, bumpNamed(v)));
@@ -287,9 +287,9 @@ fn main() -> int {
 TEST(EvalOrder, ControlsThatAlreadyWorked) {
   expectOutput("controls", R"(class D { c: C; }
 fn firstN(n: int, x: int) -> int => n;
-fn shout(s: inout Str) -> Str { s = s + "!"; return s.clone(); }
-fn swapIn(d: shared mutable D) -> int { d.c = fresh(); d.c.p = P(5); return 0; }
-fn bumpN(n: inout int) -> int { n = 9; return 0; }
+fn shout(s: edit Str) -> Str { s = s + "!"; return s.clone(); }
+fn swapIn(d: shared D) -> int { d.c = fresh(); d.c.p = P(5); return 0; }
+fn bumpN(n: edit int) -> int { n = 9; return 0; }
 fn reads(c: view C) -> int => c.p.a;
 struct Pair { p: P; q: P; }
 fn main() -> int {
@@ -297,7 +297,7 @@ fn main() -> int {
   io::println(Str(firstN(c.n, bumpN(c.n))));
   s = "hi";
   io::println(s + shout(s));
-  d: shared mutable = D(fresh());
+  d: shared = D(fresh());
   io::println(Str(first(d.c.p, swapIn(d))));
   pair = Pair(P(1), P(2));
   io::println(Str(first(pair.q, bump(pair.p))));
@@ -348,16 +348,16 @@ class Cell { n: int; s: Str; }
 struct Qy { y: int; }
 struct Pt { x: int; q: Qy; }
 class Holder {
-  a: shared mutable Cell;
-  b: shared mutable Cell;
+  a: shared Cell;
+  b: shared Cell;
   calls: int;
-  fn get(i: int) -> shared mutable Cell {
+  fn get(i: int) -> shared Cell {
     self.calls = self.calls + 1;
     return if i == 0 then self.a else self.b;
   }
 }
-fn mk(c: inout int) -> Pt { c = c + 1; return Pt(1, Qy(5)); }
-fn mkCell(c: inout int) -> Cell { c = c + 1; return Cell(c, "x"); }
+fn mk(c: edit int) -> Pt { c = c + 1; return Pt(1, Qy(5)); }
+fn mkCell(c: edit int) -> Cell { c = c + 1; return Cell(c, "x"); }
 fn main() -> int {
   c = Counter(0);
   xs: [int; 3] = [100, 200, 300];
@@ -413,7 +413,7 @@ TEST(EvalOrder, AReadBeforeAMoveOfItsVariableKeepsItsValue) {
 }
 fn drop(s: Str) -> Str { return "|"; }
 fn same(s: Str) -> Str { return "12xyz"; }
-fn dropShared(s: shared Str) -> Str { return "|"; }
+fn dropShared(s: shared view Str) -> Str { return "|"; }
 fn dropOpt(s: Str?) -> Str? { return "12xyz"; }
 fn keep(j: Job) -> Str { return "|"; }
 fn twin(j: Job) -> Job { return Job("12xyz"); }
@@ -426,7 +426,7 @@ fn main() -> int {
   x = Str(12) + "xyz";
   x += drop(move x);
   io::println(x);
-  let s: shared Str = Str(12) + "xyz";
+  let s: shared view Str = Str(12) + "xyz";
   io::println(s + dropShared(move s));
   io::println(param(Str(12) + "xyz"));
   let o: Str? = Str(12) + "xyz";
@@ -477,8 +477,8 @@ fn main() -> int {
 // agree, and so do a string field of a struct and of an object, read
 // through the variable moved or through the field moved.  Where nothing is
 // moved, a read names the string a later change is made to, as before (an
-// `inout` argument, a method changing its object's field); so does an
-// `inout` argument whose variable a later operand moves.
+// `edit` argument, a method changing its object's field); so does an
+// `edit` argument whose variable a later operand moves.
 TEST(EvalOrder, AReadBeforeAMoveIsNotChangedByTheCallee) {
   expectOutput("changed", R"(struct S { name: Str; }
 class Job { name: Str; }
@@ -489,7 +489,7 @@ fn own(s: Str) -> Str { s.concat("~"); return s; }
 fn lit() -> Str { return "lit"; }
 fn rename(s: S) -> Str { s.name.concat("!"); return "|"; }
 fn renameJ(j: Job) -> Job { j.name.concat("!"); return j; }
-fn grow(s: inout Str) -> Str { s.concat("+"); return "|"; }
+fn grow(s: edit Str) -> Str { s.concat("+"); return "|"; }
 fn show(j: Job) -> Str { return j.name.clone(); }
 fn main() -> int {
   let a = lit();

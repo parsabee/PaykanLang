@@ -66,7 +66,7 @@ iface:
     field w: int
     field h: int
     method area() -> float flags 0x0
-    method __scale(inout float) -> void flags 0x1
+    method __scale(edit float) -> void flags 0x1
     method __init__(int, view int) -> void flags 0x0
   class Vec super "Shape" [imported from "geometry::vec"]
   func Point(int, int) -> Point

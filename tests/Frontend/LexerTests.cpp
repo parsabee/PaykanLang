@@ -123,29 +123,30 @@ TEST(Lexer, NotIsAKeyword) {
 }
 
 TEST(Lexer, ParamModeAndLetKeywords) {
-  auto d = dump("view inout viewer _inout let lets");
-  ASSERT_EQ(d.Lines.size(), 7u);
+  auto d = dump("view edit viewer _edit inout let lets");
+  ASSERT_EQ(d.Lines.size(), 8u);
   EXPECT_EQ(d.Lines[0], "1:1-1:5 KW_VIEW view");
-  EXPECT_EQ(d.Lines[1], "1:6-1:11 KW_INOUT inout");
-  EXPECT_EQ(d.Lines[2], "1:12-1:18 IDENT viewer");
-  EXPECT_EQ(d.Lines[3], "1:19-1:25 IDENT _inout");
-  EXPECT_EQ(d.Lines[4], "1:26-1:29 KW_LET let");
-  EXPECT_EQ(d.Lines[5], "1:30-1:34 IDENT lets");
+  EXPECT_EQ(d.Lines[1], "1:6-1:10 KW_EDIT edit");
+  EXPECT_EQ(d.Lines[2], "1:11-1:17 IDENT viewer");
+  EXPECT_EQ(d.Lines[3], "1:18-1:23 IDENT _edit");
+  EXPECT_EQ(d.Lines[4], "1:24-1:29 IDENT inout");
+  EXPECT_EQ(d.Lines[5], "1:30-1:33 KW_LET let");
+  EXPECT_EQ(d.Lines[6], "1:34-1:38 IDENT lets");
 }
 
-// The qualifiers of the concurrency prototype are keywords, `mutable` among
-// them; a word that starts with one is an identifier, and `mut` and `const`
-// are identifiers.
+// The qualifiers of the concurrency prototype are keywords; a word that
+// starts with one is an identifier, and `mutable`, `mut` and `const` are
+// identifiers.
 TEST(Lexer, QualifierKeywords) {
-  auto d = dump("mutable shared mutex atomic mutables mut const");
+  auto d = dump("mutable shared mutex atomic shareds mut const");
   ASSERT_EQ(d.Lines.size(), 8u);
-  EXPECT_EQ(d.Lines[0], "1:1-1:8 KW_MUTABLE mutable");
+  EXPECT_EQ(d.Lines[0], "1:1-1:8 IDENT mutable");
   EXPECT_EQ(d.Lines[1], "1:9-1:15 KW_SHARED shared");
   EXPECT_EQ(d.Lines[2], "1:16-1:21 KW_MUTEX mutex");
   EXPECT_EQ(d.Lines[3], "1:22-1:28 KW_ATOMIC atomic");
-  EXPECT_EQ(d.Lines[4], "1:29-1:37 IDENT mutables");
-  EXPECT_EQ(d.Lines[5], "1:38-1:41 IDENT mut");
-  EXPECT_EQ(d.Lines[6], "1:42-1:47 IDENT const");
+  EXPECT_EQ(d.Lines[4], "1:29-1:36 IDENT shareds");
+  EXPECT_EQ(d.Lines[5], "1:37-1:40 IDENT mut");
+  EXPECT_EQ(d.Lines[6], "1:41-1:46 IDENT const");
 }
 
 // `raise` and `try` are keywords (docs/language/20-errors.md); `errors`

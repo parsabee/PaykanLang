@@ -14,7 +14,7 @@
 //   * its methods are the functions `S.m(self: ptr, ...)`, called directly:
 //     `self` is the address of the receiver's storage (a variable's, a
 //     field's, an element's, or a temporary's), so a method that is not a
-//     `view fn` changes the receiver itself, as an `inout` parameter does;
+//     `view fn` changes the receiver itself, as an `edit` parameter does;
 //   * its constructor is the function `S(..., out: ptr)`: it zeroes the
 //     value at `out`, where the caller's temporary is (a result held in
 //     memory, as for any function), and runs `S.__init__` on it.
@@ -35,7 +35,7 @@ using pir::Type;
 pir::Signature ModuleLowering::structMethodSignature(ast::MethodDecl *md) {
   // The receiver's address first; the parameters as a class method's (a
   // reference consumed as a box); a result held in memory written where a
-  // last parameter points, an `inout` one its storage's address.
+  // last parameter points, an `edit` one its storage's address.
   pir::Signature sig;
   sig.Params.push_back(Type::Ptr);
   for (size_t i = 0; i < md->getNumParams(); ++i) {
@@ -119,7 +119,7 @@ void ModuleLowering::lowerStructMethod(ast::StructDecl *sd, ast::StructType *st,
       StructInit, funcDecl->getName() == kMethodInit ? fn : StructInit);
   {
     ScopeGuard guard(*this);
-    // `self` names the receiver's storage, as an `inout` parameter of the
+    // `self` names the receiver's storage, as an `edit` parameter of the
     // struct's type names its caller's.
     declareMemParam(kSelf, fn->Params[0], st, ast::ParamMode::Inout);
     size_t at = 1;
@@ -458,8 +458,8 @@ Val ModuleLowering::ExprEmitter::emitValueMethodCall(ast::MethodCallExpr *node,
   }
   std::vector<Val> args;
   std::vector<ExprValue> ownedArgs;
-  // An `inout` result may be in an object the receiver's storage holds, as
-  // in one an `inout` argument's does.
+  // An `edit` result may be in an object the receiver's storage holds, as
+  // in one an `edit` argument's does.
   InoutPlaces places;
   if (node->isInoutResult())
     places.emplace_back(self, owner);
@@ -477,7 +477,7 @@ Val ModuleLowering::ExprEmitter::emitValueMethodCall(ast::MethodCallExpr *node,
   for (const auto &ev : ownedArgs)
     L.releaseIfOwned(ev);
   if (result && result.Ty == Type::Ptr &&
-      !ast::isa<ast::TaskType>(node->getResolvedType())) // an `inout` result
+      !ast::isa<ast::TaskType>(node->getResolvedType())) // an `edit` result
     return L.takeInoutResult(result, node, wantAddress, keep, mark, places);
   // Awaited here, the task reads the receiver until then.
   if (L.AwaitedCall == node &&
