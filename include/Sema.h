@@ -1987,6 +1987,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
       if (ty) {
         e->setResolvedType(ty);
         S.noteMovedFrom(e);
+        S.noteStringReachedElsewhere(e);
       }
       return ty;
     }
@@ -2846,6 +2847,11 @@ private:
   /// first place it may move that value out of that is not on an owned
   /// path (Expr::getMovedFrom): the lowering checks the value there (#368).
   void noteMovedFrom(ast::Expr *e);
+  /// Mark @p e, a read of a string, when other names may reach the string
+  /// it reads (ast::Expr::isStringReachedElsewhere): it is not on an owned
+  /// path, as onOwnedPath has it, read in one walk outward from the
+  /// variable, as a chain may be thousands of links long.
+  void noteStringReachedElsewhere(ast::Expr *e);
   /// In the body of `mem::replace` or `mem::take`.
   bool inMemoryModuleTake() const;
   /// The call @p e has a borrowed and an owned `edit` place of one

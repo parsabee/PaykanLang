@@ -602,9 +602,14 @@ private:
   /// or moves it (#425).  Such a read takes a reference of its own,
   /// released once it is used: a box, retained (exprProducesFreshBox), or
   /// a value held in memory, copied into a temporary (emitMemValue).  A
-  /// string read from a variable the statement moves is a string of its
-  /// own (DetachedReads).
+  /// string read from a variable the statement moves, or gives a call to
+  /// change, is a string of its own (DetachedReads).
   void noteHeldReads(ast::Stmt *s);
+  /// Note the string reads among @p exprs, a statement's, whose user takes
+  /// their value before a later call of the statement given what they are
+  /// read from may append to it in place (Effect::ChangesStrings): each is
+  /// a string of its own (DetachedReads), held where it is read.
+  void noteStringsChangedInPlace(const std::vector<ast::Expr *> &exprs);
   /// Note the reads among statement @p s's own expressions of storage the
   /// function does not own (an object's, or what an `edit` parameter, a
   /// value passed by address or a struct method's `self` names) that a call
@@ -645,11 +650,13 @@ private:
   std::unordered_map<const ast::Expr *, SnapshotRead> SnapshotReads;
   /// The reads of a string (`Str`, `Str?`) used once a later operand of
   /// their statement has moved what they were read from (`b + f(move b)`,
-  /// `j.name + f(move j)`; noteHeldReads, noteBorrowedReads): each is a
-  /// string of its own, a copy made where it is read (ExprEmitter::visit),
-  /// as the callee owns the moved string and may change it in place
-  /// (#425).  The left operand keeps the value it read
-  /// (docs/language/02-basics.md, "Evaluation order").
+  /// `j.name + f(move j)`) or run a call that may append to it in place
+  /// (`s + grow(s)`, `o.name + touch(o)`, Effect::ChangesStrings;
+  /// noteHeldReads, noteBorrowedReads): each is a string of its own, a copy
+  /// made where it is read (ExprEmitter::visit), as the callee owns the
+  /// moved string, or may change the one it is given, in place (#425).  The
+  /// left operand keeps the value it read (docs/language/02-basics.md,
+  /// "Evaluation order").
   std::unordered_set<const ast::Expr *> DetachedReads;
   /// The elements of a tuple literal being destructured whose targets are
   /// `weak` variables (visitDestructureStmt), each with the local its weak
@@ -795,8 +802,15 @@ private:
     /// ones it may store into, and every one an object or a value it lets
     /// go of may hold (whose dying may let them go).
     std::unordered_set<const ast::Type *> Types;
+    /// It may change in place a string its caller may be reading
+    /// (`s.concat(t)` of one it does not own alone), which a read of the
+    /// string made before the call then sees changed unless it is a string
+    /// of its own (BorrowedReads::call, DetachedReads).
+    bool ChangesStrings = false;
 
-    static Effect unknown() { return {true, true, true, {}, {}, true, {}}; }
+    static Effect unknown() {
+      return {true, true, true, {}, {}, true, {}, true};
+    }
     void add(const Effect &other);
   };
   /// What a call of @p fn does: Unknown for null or a function without a
@@ -869,6 +883,10 @@ private:
   /// nothing but through an `edit` argument, as one of this module's.
   Effect calleeEffect(const std::string &name,
                       const std::vector<ast::Expr *> &args);
+  /// What the call @p call does: its function's or method's body, a native
+  /// function's interface; not known for a function value, a field's, or a
+  /// call of no body found.
+  Effect callEffect(ast::Expr *call);
   /// The type of the values the private `Obj` field @p field of the struct
   /// @p st holds when that field is a runtime buffer: every store to it in
   /// the struct's methods is a new buffer of that type (PaykanBuffer_new)
@@ -890,6 +908,11 @@ private:
     /// The names of the fields a template stores into, whose types are not
     /// resolved in its body.
     std::unordered_set<std::string> Names;
+    /// The string fields `concat` is called on where they are
+    /// (`o.f.concat(t)`), as Fields and Names are: each keeps its string,
+    /// whose text changes.
+    std::unordered_set<std::string> TextFields;
+    std::unordered_set<std::string> TextNames;
   };
   FieldStores StoredFields;
   struct FieldStoreScan;
@@ -911,6 +934,11 @@ private:
   /// the caller keeps `self` alive for the call, so no call it makes can
   /// let go of what the read finds.
   bool isFixedRead(const ast::Expr *read);
+  /// Whether the string read @p read is a fixed read (isFixedRead) of a
+  /// field whose string no code appends to in place: a unique one (no other
+  /// name may share its string) that `concat` is called on nowhere.  No
+  /// call changes the text it reads.
+  bool isFixedTextRead(const ast::Expr *read);
   /// The element @p elem of @p node, read in place from storage whose
   /// temporaries and holds MemTemps has past @p mark, which are released
   /// now: a box retained first when @p node is a +1 one

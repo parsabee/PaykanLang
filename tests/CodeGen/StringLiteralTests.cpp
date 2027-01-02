@@ -182,8 +182,9 @@ fn main() -> int {
 
 // What a program prints does not depend on whether a string came from a
 // literal: this program's output is the one it had when every literal made
-// a string.  An earlier read of a place names the string a later change is
-// made to; an argument may replace the receiver's place; a receiver's chain
+// a string.  An earlier read of a string is the text it had there, whatever
+// a later call appends to it; an argument may replace the receiver's place;
+// a receiver's chain
 // is evaluated once and leaks nothing; a temporary receiver, and a literal
 // in a conditional one, is changed as a string of its own; and a string
 // that a native function, an `edit` binding or a payload stores is one.
@@ -208,7 +209,7 @@ fn pair() -> (Str, int) { return (lit(), 1); }
 fn next(n: edit int) -> int { n = n + 1; return 0; }
 fn main() -> int {
   for round in 0..2 {
-    // an earlier read of a place names the string a later change is made to
+    // an earlier read of a string is the text it had there
     s: Str = lit();
     io::println(s + grow(s));
     c = C(lit());
@@ -257,10 +258,10 @@ fn main() -> int {
 }
 )pkn");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "lit+|\nlit!|\na-new-and-rather-long-name-1\nreplaced-by-"
+  EXPECT_EQ(r.StdOut, "lit|\nlit|\na-new-and-rather-long-name-1\nreplaced-by-"
                       "the-argument-2\nlit+a lit+b lit+arg 1\nlit+b! lit+~ "
                       "replaced-by-the-argument-2 2\nlit set$ new!# "
-                      "just%\nlit+|\nlit!|\na-new-and-rather-long-name-"
+                      "just%\nlit|\nlit|\na-new-and-rather-long-name-"
                       "1\nreplaced-by-the-argument-2\nlit+a lit+b lit+arg "
                       "1\nlit+b lit+ replaced-by-the-argument-2~ 1\nlit set$ "
                       "new!# just%\nlit new set just other\n");

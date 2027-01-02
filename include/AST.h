@@ -305,6 +305,10 @@ class Expr : public ASTNode {
   // reads it where it is for the whole call (a value held in memory is
   // passed by its address and not copied).
   bool ViewedByCall = false;
+  // Set by Sema on a read of a string (`Str`, `Str?`) that is on no owned
+  // path (Sema::onOwnedPath): other names may reach the same string, an
+  // object's field, a `shared` one's, what an `edit` name names.
+  bool StringReachedElsewhere = false;
   // Set by Sema when a unique value flows into a `mutex` or `atomic` slot
   // (the concurrency prototype): the lowering makes a cell of it, or
   // freezes it, at this use.
@@ -389,6 +393,11 @@ public:
 
   void setViewedByCall(bool viewed) { ViewedByCall = viewed; }
   bool isViewedByCall() const { return ViewedByCall; }
+
+  void setStringReachedElsewhere(bool reached = true) {
+    StringReachedElsewhere = reached;
+  }
+  bool isStringReachedElsewhere() const { return StringReachedElsewhere; }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() >= NK_IntegerLiteral && N->getKind() <= NK_LambdaExpr;

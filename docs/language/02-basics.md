@@ -1082,6 +1082,11 @@ write through an `edit` argument or a method that may change it
 ([Exclusivity](03-functions.md#exclusivity)): what they are given is the value read when a
 later call writes it through the object it is in, or through a function value.
 
+A string is the text it had where it was read, whatever a later call appends to it with
+`concat`: `s + grow(s)`, where `grow` is given `s` to change, joins the string `s` was and
+what `grow` returns. The string `concat` is called on, like an `edit` argument, is changed
+where it is.
+
 ```pkn
 import ::io;
 

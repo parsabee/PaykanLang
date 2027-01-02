@@ -186,6 +186,21 @@ bool heldAcross(const std::string &f, const std::string &value,
          f.find("release " + value + "\n", c) != std::string::npos;
 }
 
+/// Whether @p f copies the string @p value before the first @p call of it
+/// and releases the copy after the call: a string read before a call that
+/// may append to it in place (docs/language/02-basics.md, "Evaluation
+/// order").
+bool copiedAcross(const std::string &f, const std::string &value,
+                  const std::string &call) {
+  const size_t c = f.find(call);
+  const std::string obj = defined(f, "unbox " + value + "\n");
+  if (value.empty() || obj.empty() || c == std::string::npos)
+    return false;
+  const std::string copy = defined(f, "vcall " + obj + " : ");
+  return copy.starts_with("%clone.") && f.find(copy + " = vcall ") < c &&
+         f.find("release " + copy + "\n", c) != std::string::npos;
+}
+
 } // namespace
 
 // -- Variables, scope cleanup, strings
@@ -1028,7 +1043,9 @@ TEST(Lowering, AReadACallMayReplaceHasAReferenceOfItsOwn) {
 // `+=`).  A call given nothing that reaches an object replaces nothing, so
 // the reads around it stay in place (docs/pir.md §7, "Reads a call may
 // replace").  The `H` a call is given is a `shared` alias of the one
-// read, or a `view` of it.
+// read, or a `view` of it.  A string is a copy of its own: g lets go of a
+// `B`, and the `__deinit__` of a class derived from it, which no code here
+// knows, may append to the string in place.
 TEST(Lowering, AReadThroughAnObjectACallMayReplaceIsHeld) {
   auto l = lower(R"(
     class B { s: Str; a: [int; 3]; view fn m(h: view H) -> Str { return self.s.clone(); } }
@@ -1057,17 +1074,20 @@ TEST(Lowering, AReadThroughAnObjectACallMayReplaceIsHeld) {
   for (const Case &c : {
            Case{"receiver", ", H.b", "vcall "},
            Case{"H.drop", ", H.b", "vcall "},
-           Case{"operand", ", B.s", "call @g("},
-           Case{"equal", ", B.s", "call @g("},
            Case{"target", ", H.b", "call @g("},
        }) {
     std::string f = function(l.Text, c.Fn);
     EXPECT_TRUE(heldAcross(f, defined(f, c.Read), c.Call)) << c.Fn << "\n" << f;
   }
+  for (const char *fn : {"operand", "equal"}) {
+    std::string f = function(l.Text, fn);
+    EXPECT_TRUE(copiedAcross(f, defined(f, ", B.s"), "call @g(")) << fn << "\n"
+                                                                  << f;
+  }
   // `h.b.s = h.b.s + g(h)`: the object written to and the string joined.
   std::string f = function(l.Text, "compound");
   EXPECT_TRUE(heldAcross(f, defined(f, ", H.b"), "call @g(")) << f;
-  EXPECT_TRUE(heldAcross(f, defined(f, ", B.s"), "call @g(")) << f;
+  EXPECT_TRUE(copiedAcross(f, defined(f, ", B.s"), "call @g(")) << f;
   // shout is given a string and gi is called after the element is read:
   // the only retain is gi's argument.
   f = function(l.Text, "inPlace");
@@ -1083,7 +1103,10 @@ TEST(Lowering, AReadThroughAnObjectACallMayReplaceIsHeld) {
 // method a subclass may override (an `Obj`'s too) still holds it
 // (docs/pir.md §7, "Reads a call may replace").  The reads here are rooted
 // in a parameter the function may hand on, which keeps the rule without the
-// types: `h.b` is held across `B.reset`, which lets go of a `Str` only.
+// types: `h.b` is held across `B.reset`, which lets go of a `Str` only.  A
+// call that lets go of a `B` may run the `__deinit__` of a class derived
+// from it, which may append to a string in place: the string read before
+// it is a copy of its own.
 TEST(Lowering, ACallOfAFunctionThatReleasesNothingHoldsNoRead) {
   auto l = lower(R"(
     class B {
@@ -1174,11 +1197,17 @@ TEST(Lowering, ACallOfAFunctionThatReleasesNothingHoldsNoRead) {
            Case{"byVirt", ", H.b", "call @B.viaVirt("},
            Case{"byObj", ", H.b", "call @B.viaObj("},
            Case{"bySet", ", B.s", "call @B.setIt("},
+       }) {
+    std::string f = function(l.Text, c.Fn);
+    EXPECT_TRUE(heldAcross(f, defined(f, c.Read), c.Call)) << c.Fn << "\n" << f;
+  }
+  for (const Case &c : {
            Case{"byStruct", ", B.s", "call @S.reset("},
            Case{"byDrop", ", B.s", "call @drop("},
        }) {
     std::string f = function(l.Text, c.Fn);
-    EXPECT_TRUE(heldAcross(f, defined(f, c.Read), c.Call)) << c.Fn << "\n" << f;
+    EXPECT_TRUE(copiedAcross(f, defined(f, c.Read), c.Call)) << c.Fn << "\n"
+                                                             << f;
   }
   std::string f = function(l.Text, "operand");
   EXPECT_FALSE(heldAcross(f, defined(f, ", B.s"), "call @peek(")) << f;
@@ -1200,7 +1229,9 @@ TEST(Lowering, ACallOfAFunctionThatReleasesNothingHoldsNoRead) {
 // in use at no such call (`self.s` across `setN`, which lets go of nothing)
 // is read as before.  A call handed an object for good (`move k`) may run
 // the `__deinit__` of a class derived from the object's, which no module
-// that may be imported knows: `byView`'s read is held (#378).
+// that may be imported knows: `byView`'s read is held (#378).  So may one
+// letting go of a `B?`, and such code may append to a string in place:
+// `anything`'s string is a copy of its own.
 TEST(Lowering, ACallHoldsOnlyTheReadsOfTheClassesItMayLetGo) {
   auto l = lower(R"(
     final class Box<T is Copyable> { v: T; view fn at(k: int) -> T { return self.v; } }
@@ -1319,8 +1350,11 @@ TEST(Lowering, ACallHoldsOnlyTheReadsOfTheClassesItMayLetGo) {
            Case{"byLocal", ", H.b", "call @B.setS(", true, false},
        }) {
     std::string f = function(l.Text, c.Fn);
-    EXPECT_EQ(heldAcross(f, defined(f, c.Read), c.Call), c.Held) << c.Fn << "\n"
-                                                                 << f;
+    const bool copied = std::string(c.Fn) == "H.anything";
+    const std::string read = defined(f, c.Read);
+    EXPECT_EQ(heldAcross(f, read, c.Call), c.Held && !copied) << c.Fn << "\n"
+                                                              << f;
+    EXPECT_EQ(copiedAcross(f, read, c.Call), copied) << c.Fn << "\n" << f;
     EXPECT_EQ(stableLoad(f, c.Read), c.Stable) << c.Fn << "\n" << f;
   }
 }
@@ -1357,6 +1391,100 @@ TEST(Lowering, AReadBeforeAMoveOfWhatItReadsIsHeld) {
   f = function(l.Text, "other");
   EXPECT_EQ(count(f, "clone"), 0u) << f;
   EXPECT_EQ(count(f, "retain "), 0u) << f;
+}
+
+// A string read before a call that may append to it in place is a string
+// of its own (`clone`), copied before the call: one given to an `edit`
+// parameter, or in an object a call given it appends to (Effect::
+// ChangesStrings), directly or through a `shared` name of its own, and one
+// another name may reach (Expr::isStringReachedElsewhere) before a call
+// given anything that may reach it.  A call that appends only to strings of
+// its own (a variable's, assigned or declared: `build`), or only reads,
+// copies nothing, nor does `Str(s)`, a slice's `len`, one given only numbers
+// (`fmt` appends to its own object's string), the place `concat` or an
+// `edit` parameter is given, a call that only replaces the string, a read
+// after the call, a read whose user is done before it, what a `shared`
+// parameter is given, the call's own `view` argument (a function value's,
+// whose effect is not known), and a unique variable the call is not given.
+TEST(Lowering, AStringReadBeforeACallThatChangesItInPlaceIsCopied) {
+  auto l = lower(R"(
+    class O { name: Str; }
+    class S { name: shared Str; }
+    fn app(s: edit Str) -> Str { s.concat("!"); return "x"; }
+    fn repl(s: edit Str) -> Str { s = "n"; return "x"; }
+    fn touch(o: shared O) -> Str { o.name.concat("!"); return "x"; }
+    fn look(o: shared O) -> Str { return "x"; }
+    fn build(o: shared O) -> Str { out = ""; out.concat("q"); return out; }
+    fn buildDecl(o: shared O) -> Str {
+      out: Str = "";
+      out.concat("q");
+      return out;
+    }
+    fn alias(o: shared S) -> Str { t = o.name; t.concat("!"); return "x"; }
+    fn viaParam(s: shared Str) -> Str { s.concat("!"); return "x"; }
+    fn put(s: edit Str, t: Str) { s.concat(move t); }
+    fn keep(x: shared Str, y: Str) -> Str { x.concat(move y); return "k"; }
+    fn cat(a: view Str) -> Str { return a + ""; }
+    fn own(s: edit Str) -> Str { return s + app(s); }
+    fn obj(o: shared O) -> Str { return o.name + touch(o); }
+    fn viaAlias(o: shared S) -> Str { return o.name + alias(o); }
+    fn viaShared(a: shared Str, b: shared Str) -> Str {
+      return a + viaParam(b);
+    }
+    fn fresh(o: shared O) -> Str { return o.name + build(o); }
+    fn freshDecl(o: shared O) -> Str { return o.name + buildDecl(o); }
+    fn ident(s: edit Str) -> Str { return s + Str(s); }
+    fn counted(s: edit Str, xs: view [int]) -> Str { return s + Str(xs.len()); }
+    fn idx(o: shared S) -> char { return o.name[cat(viaParam(o.name)).len()]; }
+    struct QS { name: shared Str; }
+    impl QS {
+      fn grow() -> int {
+        self.name.concat("!");
+        return 0;
+      }
+    }
+    fn idxSelf(o: shared S, q: QS) -> char { return o.name[q.grow()]; }
+    fn fmt(k: int) -> Str {
+      t = O("t");
+      t.name.concat("!");
+      return Str(k);
+    }
+    fn numbers(o: shared O) -> Str { return o.name + fmt(3); }
+    fn reads(o: shared O) -> Str { return o.name + look(o); }
+    fn inPlace(o: shared O) { o.name.concat(touch(o)); }
+    fn place(o: shared O) { put(o.name, touch(o)); }
+    fn replaced(s: edit Str) -> Str { return s + repl(s); }
+    fn after(s: edit Str) -> Str { return app(s) + s; }
+    fn done(s: edit Str) -> Str { return cat(s) + app(s); }
+    fn hand(a: shared Str) -> Str { return keep(a, viaParam(a)); }
+    fn lent(o: shared O, f: (view Str) -> Str) -> Str { return f(o.name); }
+    fn unique(n: int) -> Str {
+      s = "a" + Str(n);
+      t = "b" + Str(n);
+      return s + app(t);
+    }
+    fn main() -> int { return 0; }
+  )");
+  ASSERT_TRUE(l.Ok) << l.Error;
+  for (auto [fn, callee] :
+       {std::pair{"own", "call @app("}, std::pair{"obj", "call @touch("},
+        std::pair{"viaAlias", "call @alias("},
+        std::pair{"viaShared", "call @viaParam("}}) {
+    std::string f = function(l.Text, fn);
+    EXPECT_EQ(count(f, "vcall %clone.obj."), 1u) << fn << "\n" << f;
+    EXPECT_LT(f.find("vcall %clone.obj."), f.find(callee)) << fn << "\n" << f;
+  }
+  // A subscript's base, in use across the call its index makes.
+  std::string f = function(l.Text, "idx");
+  EXPECT_TRUE(copiedAcross(f, defined(f, ", S.name"), "call @viaParam(")) << f;
+  f = function(l.Text, "idxSelf"); // a struct's method, given what shares it
+  EXPECT_TRUE(copiedAcross(f, defined(f, ", S.name"), "call @QS.grow(")) << f;
+  for (const char *fn : {"fresh", "freshDecl", "numbers", "reads", "inPlace",
+                         "place", "replaced", "after", "done", "hand", "lent",
+                         "unique", "ident", "counted"}) {
+    std::string f = function(l.Text, fn);
+    EXPECT_EQ(count(f, "clone"), 0u) << fn << "\n" << f;
+  }
 }
 
 // An object that dies runs its `__deinit__`, the program's code: one that
@@ -1485,7 +1613,10 @@ TEST(Lowering, ARaiseAndATryLetGoOfNothingTheirErrorDoesNotHold) {
 // parameter the function may hand on across any call that may let go of a
 // reference (the counterexamples of the analysis of these holds).  So they
 // are in the main module of a program, which knows that a `Base` that dies
-// may be a `Plain` or a `Derived<int>`.
+// may be a `Plain` or a `Derived<int>`.  A `Node` that dies in a module
+// that may be imported may be of a class derived from it, whose
+// `__deinit__` may append to a string in place: the string `local` reads
+// there is a copy of its own.
 TEST(Lowering, AReadACallMayReplaceThroughANarrowedArmIsHeld) {
   const std::string source = R"(
     class Base { n: int; }
@@ -1549,8 +1680,11 @@ TEST(Lowering, AReadACallMayReplaceThroughANarrowedArmIsHeld) {
              Case{"local", ", Node.name", "call @touchOther("},
          }) {
       std::string f = function(l.Text, c.Fn);
-      EXPECT_TRUE(heldAcross(f, defined(f, c.Read), c.Call)) << c.Fn << "\n"
-                                                             << f;
+      const bool copied =
+          world == lowering::World::Open && std::string(c.Fn) == "local";
+      const std::string read = defined(f, c.Read);
+      EXPECT_EQ(heldAcross(f, read, c.Call), !copied) << c.Fn << "\n" << f;
+      EXPECT_EQ(copiedAcross(f, read, c.Call), copied) << c.Fn << "\n" << f;
       EXPECT_FALSE(stableLoad(f, c.Read)) << c.Fn << "\n" << f;
     }
   }
@@ -1817,17 +1951,37 @@ TEST(Lowering, TheMainModuleOfAProgramKnowsItsClassesOverrides) {
 // Outside a program's main module, where an importer may name `Holder`,
 // only a private field's stores are all known: one no template of the
 // module stores into either, as `spoil`, which an importer's copy may run,
-// does `_spoiled`.
+// does `_spoiled`.  What is read is a string, which the function value may
+// append to in place: a read needing a hold is a copy of its own instead,
+// as is a fixed field's string that other code appends to (`Note.text`, a
+// conditional's `Memo.text`; a template's `_loud`, by its name, outside a
+// program's main module) or that other names may share (a `shared` field).
+// An append to another class's field of that name (`Tag.text`), or to a
+// struct's (`P.name`), changes no fixed field's string.
 TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
   const std::string source = R"(
     class Item { name: Str; }
     class Special extn Item;
     impl Special { fn __init__(n: Str) { __super__(move n); } }
     struct P { name: Str; }
+    class Note { text: Str; }
+    class Memo { text: Str; }
+    class Tag { text: Str; }
+    class Poked { other: Str; }
+    fn poke(o: shared Poked) -> int {
+      o.other.concat("!");
+      return 1;
+    }
+    fn loud(n: Note) { n.text.concat("!"); }
+    fn shoutP(p: edit P) { p.name.concat("!"); }
     fn bump(s: edit Str) { s = s + "!"; }
     fn setTag<T>(x: T) { x.generic = "g"; }
     class Holder {
       fixed: Item;
+      noted: Note;
+      memo: Memo;
+      tag: Tag;
+      aliased: shared Str;
       assigned: Str;
       compound: Str;
       byArg: Str;
@@ -1845,6 +1999,11 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
       }
       fn grow() { self.compound += "x"; }
       view fn fixedRead(f: () -> int) -> Str { return self.fixed.name + Str(f()); }
+      view fn fixedPoke(o: shared Poked) -> Str { return self.fixed.name + Str(poke(o)); }
+      view fn notedRead(f: () -> int) -> Str { return self.noted.text + Str(f()); }
+      view fn aliasedRead(f: () -> int) -> Str { return self.aliased + Str(f()); }
+      view fn memoRead(f: () -> int) -> Str { return self.memo.text + Str(f()); }
+      view fn tagRead(f: () -> int) -> Str { return self.tag.text + Str(f()); }
       view fn assignedRead(f: () -> int) -> Str { return self.assigned + Str(f()); }
       view fn compoundRead(f: () -> int) -> Str { return self.compound + Str(f()); }
       view fn byArgRead(f: () -> int) -> Str { return self.byArg + Str(f()); }
@@ -1861,6 +2020,10 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
     impl Holder {
       fn __init__(f: () -> int) {
         self.fixed = Item("f");
+        self.noted = Note("n");
+        self.memo = Memo("m");
+        self.tag = Tag("t");
+        self.aliased = "s";
         self.assigned = "a";
         self.compound = "c";
         self.byArg = "b";
@@ -1889,6 +2052,9 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
       fn __init__(f: () -> int) { __super__(move f); self.childInit = "child"; }
     }
     fn outside(h: Holder, f: () -> int) -> Str { return h.fixed.name + Str(f()); }
+    fn pick(h: Holder, m: Memo, c: bool) {
+      (if c then m.text else h.memo.text).concat("!");
+    }
     fn stores(h: Holder) {
       h.assigned = "x";
       bump(h.byArg);
@@ -1905,6 +2071,8 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
       _shared: Str;
       open: Str;
       _spoiled: Str;
+      _loud: Str;
+      view fn loudRead(f: () -> int) -> Str { return self._loud + Str(f()); }
       view fn secretRead(f: () -> int) -> Str { return self.__secret + Str(f()); }
       view fn sharedRead(f: () -> int) -> Str { return self._shared + Str(f()); }
       view fn openRead(f: () -> int) -> Str { return self.open + Str(f()); }
@@ -1916,9 +2084,11 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
         self._shared = "m";
         self.open = "o";
         self._spoiled = "p";
+        self._loud = "l";
       }
     }
     fn spoil<T>(v: T) { v._spoiled = "t"; }
+    fn loudly<T>(v: T) { v._loud.concat("!"); }
     class Link {
       tag: Str;
       view fn tagRead(f: () -> int) -> Str { return self.tag + Str(f()); }
@@ -1958,6 +2128,11 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
       {"Vault.sharedRead", ", Vault._shared", true, true},
       {"Vault.openRead", ", Vault.open", true, false},
       {"Vault.spoiledRead", ", Vault._spoiled", true, false},
+      {"Vault.loudRead", ", Vault._loud", true, false},
+      {"Holder.notedRead", ", Note.text", false, false},
+      {"Holder.memoRead", ", Memo.text", false, false},
+      {"Holder.tagRead", ", Tag.text", true, false},
+      {"Holder.aliasedRead", ", Holder.aliased", false, false},
       {"Link.tagRead", ", Link.tag", false, false},
   };
   for (lowering::World world :
@@ -1968,11 +2143,19 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
       const bool fixed = world == lowering::World::Closed ? c.Closed : c.Open;
       std::string f = function(l.Text, c.Fn);
       ASSERT_FALSE(f.empty()) << c.Fn << "\n" << l.Text;
-      EXPECT_EQ(heldAcross(f, defined(f, c.Read), "icall "), !fixed)
-          << c.Fn << "\n"
-          << f;
+      const std::string read = defined(f, c.Read);
+      EXPECT_FALSE(heldAcross(f, read, "icall ")) << c.Fn << "\n" << f;
+      EXPECT_EQ(copiedAcross(f, read, "icall "), !fixed) << c.Fn << "\n" << f;
       EXPECT_EQ(stableLoad(f, c.Read), fixed) << c.Fn << "\n" << f;
     }
+    // A call that appends to a string and lets go of nothing: the read of a
+    // field whose string it cannot change is in place (no `stable` load).
+    std::string f = function(l.Text, "Holder.fixedPoke");
+    const std::string read = defined(f, ", Item.name");
+    EXPECT_FALSE(heldAcross(f, read, "call @poke(")) << f;
+    EXPECT_EQ(copiedAcross(f, read, "call @poke("),
+              world == lowering::World::Open)
+        << f;
   }
 }
 
@@ -2498,8 +2681,10 @@ TEST(Lowering, AHiddenHeapCopyOfASliceIsWarnedAboutOncePerPlace) {
 }
 
 // A string's character: the string is read before its index is computed,
-// with a reference of its own across a call there that may replace it, and
-// in place across one that cannot.
+// with a copy of its own across a call there that may replace it (g lets go
+// of a `B`, whose derived class's `__deinit__` may append to the string in
+// place) or append to it (grow), and in place across one that can do
+// neither.
 TEST(Lowering, AStringIsReadBeforeTheIndexOfItsCharacter) {
   auto l = lower(R"(
     class B { s: Str; }
@@ -2509,13 +2694,20 @@ TEST(Lowering, AStringIsReadBeforeTheIndexOfItsCharacter) {
       return 0;
     }
     fn n(k: int) -> int { return k; }
+    fn grow(h: shared H) -> int {
+      h.b.s.concat("!");
+      return 0;
+    }
     fn held(h: shared H) -> char { return h.b.s[g(h)]; }
+    fn appended(h: shared H) -> char { return h.b.s[grow(h)]; }
     fn inPlace(h: H) -> char { return h.b.s[n(1)]; }
     fn main() -> int { return 0; }
   )");
   ASSERT_TRUE(l.Ok) << l.Error;
   std::string f = function(l.Text, "held");
-  EXPECT_TRUE(heldAcross(f, defined(f, ", B.s"), "call @g(")) << f;
+  EXPECT_TRUE(copiedAcross(f, defined(f, ", B.s"), "call @g(")) << f;
+  f = function(l.Text, "appended");
+  EXPECT_TRUE(copiedAcross(f, defined(f, ", B.s"), "call @grow(")) << f;
   f = function(l.Text, "inPlace");
   EXPECT_LT(f.find(", B.s"), f.find("call @n(")) << f;
   EXPECT_EQ(count(f, "retain "), 0u) << f;
@@ -4967,8 +5159,11 @@ TEST(LoweringMoves, AFieldReadInUseAcrossALaterCallKeepsTheCopy) {
         << fn << "\n"
         << f;
   }
+  // A `Named` that dies may be of a derived class, whose `__deinit__` may
+  // append to the string in place: the name read is a copy of its own.
   f = function(l.Text, "held");
-  EXPECT_TRUE(heldAcross(f, defined(f, ", Named.name"), "call @replace(")) << f;
+  EXPECT_TRUE(copiedAcross(f, defined(f, ", Named.name"), "call @replace("))
+      << f;
 }
 
 TEST(LoweringMoves, AMethodKeepsACopyWhileItStillUsesSelf) {
@@ -5127,8 +5322,11 @@ TEST(LoweringMoves, AReadRootedInAParameterKeepsTheHandOffBeforeIt) {
     fn main() -> int { return f(Pair(Lbl("l"), Gen<int>(1))).len(); }
   )");
   ASSERT_TRUE(l.Ok) << l.Error;
+  // The name is a copy of its own: a `Gen<int>` that dies may be of a
+  // derived class, whose `__deinit__` may append to it in place.
   std::string f = function(l.Text, "f");
-  EXPECT_TRUE(heldAcross(f, defined(f, ", Lbl.name"), "call @touchGen(")) << f;
+  EXPECT_TRUE(copiedAcross(f, defined(f, ", Lbl.name"), "call @touchGen("))
+      << f;
   EXPECT_FALSE(stableLoad(f, ", Lbl.name")) << f;
   // `x` is handed on: no retain before take().
   const size_t take = f.find("call @take(");

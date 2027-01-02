@@ -1058,6 +1058,14 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- A string read before a call that appends to it in place is the text it had where it was
+  read (docs/language/02-basics.md, "Evaluation order"). `s + grow(s)`, `s == grow(s)` and
+  `o.name + touch(o)`, where `grow` is given `s` to change and `touch` the object, used
+  the string after the call's `concat`: `"a" + grow(s)` with a `grow` that appends `"!"`
+  and returns `"x"` printed `a!x`, not `ax`. The same was true of a struct's field, an
+  element, an argument passed to a `view` parameter, and a string a callee appends to
+  through a `shared` name of its own. What `concat` is called on and what an `edit`
+  parameter is given are still changed where they are.
 - A fixed-size array was a value only as a local, a parameter, a result and a class's
   field (#521): a struct's or a variant's field was refused as "cannot be a fixed-size
   array yet", and a tuple element, an optional (`[int; 3]?`), a result's value (`[int; 3] !

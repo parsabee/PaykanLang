@@ -53,6 +53,7 @@
 #include "Names.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace paykan::lowering {
 
@@ -64,6 +65,9 @@ struct ModuleLowering::BorrowedReads {
   /// The reads in use at this point of the statement, each one's hold
   /// keeping a value or the storage of one alive.
   std::vector<const ast::Expr *> Live;
+  /// The strings `concat` is called on, which it changes where they are:
+  /// never a string of their own (call).
+  std::unordered_set<const ast::Expr *> ChangedInPlace;
 
   /// What an evaluated expression leaves to its user.
   struct Use {
@@ -191,8 +195,10 @@ private:
   /// (isStableRead).  A read of LentReads already has a reference of its own,
   /// its argument's copy, which the callee is not lent if the call may let go
   /// of it.  When it is given what reaches an object (@p reaches), it may also
-  /// store into what a pending read reads (writesThroughObjects).
-  void call(const Effect &does, const ast::Expr *by, bool reaches = true) {
+  /// store into what a pending read reads (writesThroughObjects).  The reads
+  /// in use from @p ownArgs on are the call's own arguments.
+  void call(const Effect &does, const ast::Expr *by, bool reaches = true,
+            size_t ownArgs = std::numeric_limits<size_t>::max()) {
     // And what the `__deinit__`s do of the values that may die in it
     // (handedOver): they are given what those values reach.
     Effect effect = does;
@@ -203,7 +209,10 @@ private:
     }
     if (reaches)
       writesThroughObjects(effect, by);
-    for (const ast::Expr *read : Live)
+    for (size_t i = 0; i < Live.size(); ++i) {
+      const ast::Expr *read = Live[i];
+      if (detaches(effect, i, ownArgs))
+        continue;
       if (L.LentReads.count(read)) {
         if (replaces(effect, read, /*forLending=*/true))
           L.NotLendable.insert(read);
@@ -212,9 +221,30 @@ private:
       } else if (effect.Releases) {
         L.StableReads.insert(read);
       }
+    }
   }
   bool replaces(const Effect &effect, const ast::Expr *read,
                 bool forLending = false) const;
+  /// Whether the read in use Live[@p i] is a string a call doing @p effect
+  /// may change in place (Effect::ChangesStrings), used as its value: then
+  /// a string of its own, the text it had where it was read (DetachedReads),
+  /// held where it is read.  An operand, a `view` argument (lent or not);
+  /// not the string itself, an `edit` argument's, a `shared` one's or what
+  /// `concat` changes, nor the call's own `view` argument (from @p ownArgs
+  /// on), a borrow of the string the callee changes, nor a field's whose
+  /// text no code changes (isFixedTextRead).
+  bool detaches(const Effect &effect, size_t i, size_t ownArgs) {
+    const ast::Expr *read = Live[i];
+    const bool lent = L.LentReads.count(read) > 0;
+    if ((!effect.Unknown && !effect.ChangesStrings) || i >= ownArgs ||
+        !L.isStringRead(read) || L.isFixedTextRead(read) ||
+        ChangedInPlace.count(read) || (lent && !read->isViewedByCall()))
+      return false;
+    // Held, it is not lent either (isLentRead).
+    L.DetachedReads.insert(read);
+    L.HeldReads.insert(read);
+    return true;
+  }
   /// `move @p place`: a read in use of what the place holds, or of what
   /// that reaches, is let go of with it once the callee given it lets go of
   /// it, and takes a reference of its own; a string read, a string of its
@@ -843,8 +873,17 @@ std::vector<const ast::Expr *> ModuleLowering::BorrowedReads::arguments(
     for (const ast::Expr *place : changed)
       writes(place, site);
   within(through, [&] {
-    if (mayReplace)
-      call(effect, site, reaches);
+    if (mayReplace) {
+      call(effect, site, reaches, /*ownArgs=*/n);
+    } else if (self || std::any_of(args.begin(), args.end(), [](ast::Expr *a) {
+                 const ast::Type *ty = a->getResolvedType();
+                 return !ty || !ast::isa<ast::BuiltinType>(ty);
+               })) {
+      // It may append to a string it is given to share, or one a value it
+      // is given shares, whatever else it does (a number shares none).
+      for (size_t i = 0; i < n; ++i)
+        detaches(effect, i, n);
+    }
   });
   return places;
 }
@@ -990,6 +1029,8 @@ ModuleLowering::BorrowedReads::methodCall(ast::MethodCallExpr *mc, bool place) {
   Use r = eval(recv);
   auto *ct = ast::dyn_cast<ast::ClassType>(rt);
   std::vector<const ast::Expr *> owners = holds(r);
+  if (name == names::kMethodConcat && ct == L.ASTCtx.getStrTy())
+    ChangedInPlace.insert(recv);
   within(holds(r), [&] {
     std::vector<const ast::Expr *> places = arguments(
         mc, mc->getArguments(),
@@ -1183,6 +1224,7 @@ void ModuleLowering::Effect::add(const Effect &other) {
   StoredParts.insert(other.StoredParts.begin(), other.StoredParts.end());
   StoresElsewhere = StoresElsewhere || other.StoresElsewhere;
   Types.insert(other.Types.begin(), other.Types.end());
+  ChangesStrings = ChangesStrings || other.ChangesStrings;
 }
 
 /// The read of a function's body for effectOf.
@@ -1208,6 +1250,21 @@ struct ModuleLowering::EffectScan {
   /// place it stood for (the scan does not follow scopes).
   std::unordered_map<std::string, std::vector<Place>> NotOwned;
   Effect Out;
+  /// The names of strings the function may hold alone: its variables and
+  /// its parameters without a mode, unless declared `shared`, and a name
+  /// assigned a string of its own.  A name also bound otherwise (a `shared`
+  /// one, an `edit` one, a destructured or a `match` arm's, one assigned
+  /// what another name may share) is in Shares, as the scan does not follow
+  /// scopes.
+  std::unordered_set<std::string> Owns;
+  std::unordered_set<std::string> Shares;
+  /// Whether @p place is a string only the function holds: one of Owns,
+  /// nowhere else bound.  A part of a value or an object may be a `shared`
+  /// field's string, or the caller's.
+  bool ownString(const ast::Expr *place) const {
+    const auto *id = ast::dyn_cast<ast::Identifier>(place);
+    return id && Owns.count(id->getName()) && !Shares.count(id->getName());
+  }
 
   void unknown() { Out.add(Effect::unknown()); }
   /// A call that does @p effect.
@@ -1431,10 +1488,25 @@ void ModuleLowering::EffectScan::stmt(ast::Stmt *s) {
     if (vd->getMode() == ast::ParamMode::Inout)
       NotOwned[vd->getName()].push_back(
           {vd->getType(), vd->getType(), vd->getInitExpr()});
+    if (vd->getMode() != ast::ParamMode::Value || vd->isShared())
+      Shares.insert(vd->getName());
+    else
+      Owns.insert(vd->getName());
     expr(vd->getInitExpr());
   } else if (auto *x = ast::dyn_cast<ast::AssignStmt>(s)) {
     if (NotOwned.count(x->getVarName()))
       store(x->getVarName());
+    // A string of its own (a literal, a join, a clone, a moved one), or
+    // one another name may share: what a place or a call gives.
+    ast::Expr *v = x->getValue();
+    const auto *u = ast::dyn_cast<ast::UnaryExpr>(v);
+    const auto *mc = ast::dyn_cast<ast::MethodCallExpr>(v);
+    if (ast::isa<ast::StringLiteral>(v) || ast::isa<ast::BinaryExpr>(v) ||
+        (u && u->getOpcode() == ast::UnaryOpcode::Move) ||
+        (mc && mc->getMethodName() == names::kMethodClone))
+      Owns.insert(x->getVarName());
+    else
+      Shares.insert(x->getVarName());
     expr(x->getValue());
   } else if (auto *x = ast::dyn_cast<ast::MemberAssignStmt>(s)) {
     storeField(x->getReceiver(), x->getFieldName());
@@ -1459,11 +1531,14 @@ void ModuleLowering::EffectScan::stmt(ast::Stmt *s) {
     expr(x->getIndex());
     expr(x->getValue());
   } else if (auto *x = ast::dyn_cast<ast::DestructureStmt>(s)) {
-    for (const ast::DestructureStmt::Target &t : x->getTargets())
+    for (const ast::DestructureStmt::Target &t : x->getTargets()) {
+      if (!t.isSkip())
+        Shares.insert(t.getName());
       if (!t.isSkip() && NotOwned.count(t.getName())) {
         Out.Releases = true;
         store(t.getName());
       }
+    }
     expr(x->getValue());
   } else if (auto *x = ast::dyn_cast<ast::IfStmt>(s)) {
     expr(x->getCondition());
@@ -1483,6 +1558,8 @@ void ModuleLowering::EffectScan::stmt(ast::Stmt *s) {
   } else if (auto *x = ast::dyn_cast<ast::MatchStmt>(s)) {
     expr(x->getSubject());
     for (ast::MatchArm *arm : x->getArms()) {
+      if (arm->hasBinding())
+        Shares.insert(arm->getBinding());
       // A store through the binding replaces the bound value (the arm's
       // copy, of its binding's type), and its write-back replaces whatever
       // the subject's slot holds then, of the subject's type.
@@ -1671,6 +1748,11 @@ void ModuleLowering::EffectScan::methodCall(ast::MethodCallExpr *mc) {
   exprs(mc->getArguments());
   changes(mc->getArguments());
   Out.add(L.handedOver(mc)); // the `__deinit__`s it may run
+  // `s.concat(t)`, the one method of Str that changes its string in place,
+  // of a string the function does not hold alone.
+  if (name == names::kMethodConcat && typeOf(recv) == L.ASTCtx.getStrTy() &&
+      !ownString(recv))
+    Out.ChangesStrings = true;
   // A struct's method that may change `self` changes the receiver.
   if (recv->isChangedByCall() && !ownPlace(recv)) {
     Out.Stores = true;
@@ -1778,15 +1860,20 @@ ModuleLowering::effectOf(const ast::FuncDecl *fn) {
     return it->second;
   Effects[fn] = Effect::unknown(); // while it is read: a call of it from
                                    // another one
-  EffectScan scan{*this, fn, {}, {}};
+  EffectScan scan{*this, fn, {}, {}, {}, {}};
   auto owner = BodyOwners.find(fn);
   auto *st = owner == BodyOwners.end()
                  ? nullptr
                  : ast::dyn_cast<ast::StructType>(owner->second);
   scan.NotOwned[names::kSelf].push_back({st, st, nullptr});
-  for (const ast::Param &p : fn->getParams())
+  for (const ast::Param &p : fn->getParams()) {
     if (p.Mode == ast::ParamMode::Inout)
       scan.NotOwned[p.getName()].push_back({p.ParamType, p.ParamType, nullptr});
+    if (p.Mode != ast::ParamMode::Value || p.Qual.Form == ast::QualForm::Shared)
+      scan.Shares.insert(p.getName());
+    else
+      scan.Owns.insert(p.getName());
+  }
   scan.stmt(fn->getBody());
   Effect &effect = Effects[fn];
   effect = std::move(scan.Out);
@@ -1813,6 +1900,67 @@ ModuleLowering::calleeEffect(const std::string &name,
   // Functions").
   if (SemaCtx.ImportedNatives.contains(name))
     return changesAnArgument(args) ? Effect::unknown() : Effect();
+  return Effect::unknown();
+}
+
+ModuleLowering::Effect ModuleLowering::callEffect(ast::Expr *call) {
+  // As BorrowedReads reads the call (callExpr, methodCall).
+  if (auto *ce = ast::dyn_cast<ast::CallExpr>(call)) {
+    if (ast::MethodCallExpr *show = showCallOf(ce))
+      return callEffect(show);
+    const std::string &name = ce->getCalleeName();
+    const std::vector<ast::Expr *> &args = ce->getArguments();
+    if (IdentityCtors.count(name) && args.size() == 1)
+      return Effect();
+    ast::Type *target = nullptr;
+    ast::Type *source = nullptr;
+    if (ce->getVariantEnum() || FunctionTable.count(name) ||
+        conversionTypes(name, target, source)) {
+      Effect e;
+      for (ast::Expr *a : args)
+        if (ast::Type *ty = a->getResolvedType();
+            ty && FunctionTable.count(name) &&
+            callsOwnSlot(ty, names::kMethodToString))
+          e.add(valueMethodEffect(ty, names::kMethodToString));
+      return e;
+    }
+    if (ce->calleeIsValue() || name == names::kMethodSuper)
+      return Effect::unknown();
+    if (const ast::FuncDecl *native = localNative(name))
+      return nativeEffect(*native, args);
+    return calleeEffect(name, args);
+  }
+  auto *mc = ast::dyn_cast<ast::MethodCallExpr>(call);
+  if (!mc || mc->isFieldCall())
+    return Effect::unknown();
+  const std::string &name = mc->getMethodName();
+  ast::Expr *recv = mc->getReceiver();
+  ast::Type *rt = recv->getResolvedType();
+  if (!rt)
+    return Effect::unknown();
+  ast::BuiltinType::Kind parsed = ast::BuiltinType::Void;
+  if (ast::dyn_cast<ast::SliceType>(rt) ||
+      ast::dyn_cast<ast::FixedArrayType>(rt) ||
+      (name == names::kMethodHash &&
+       (ast::isa<ast::BuiltinType>(rt) || !reachesObject(rt))) ||
+      (rt == ASTCtx.getStrTy() && ast::strParseKind(name, parsed)) ||
+      (builtinKind(rt) == ast::BuiltinType::U64 &&
+       name == names::kMethodToInt) ||
+      isBufferReadInPlace(mc))
+    return Effect();
+  if (ast::StructType *st = getExprStructType(recv);
+      st && (name != names::kMethodToString ||
+             ownSlotMethod(st, names::kMethodToString)))
+    return effectOf(bodyOf(st->getName() + names::kNameSep + name));
+  if (auto *et = ast::dyn_cast<ast::EnumType>(rt); et && et->findMethod(name))
+    return effectOf(bodyOf(et->getName() + names::kNameSep + name));
+  if (name == names::kMethodToString &&
+      (ast::isa<ast::OptionalType>(rt) || ast::isa<ast::TupleType>(rt) ||
+       ast::isa<ast::EnumType>(rt) || ast::isa<ast::BuiltinType>(rt) ||
+       ast::isa<ast::StructType>(rt)))
+    return valueMethodEffect(rt, names::kMethodToString);
+  if (auto *ct = ast::dyn_cast<ast::ClassType>(rt))
+    return methodEffect(ct, name);
   return Effect::unknown();
 }
 
@@ -2482,6 +2630,11 @@ void ModuleLowering::BufferUses::expr(ast::Expr *e) {
 // another module's template cannot either), stored by none of the module's
 // code and none of its templates, which may run in an importer's copy, and
 // whose fields are known there by name only.
+//
+// A string field that is not `shared` keeps its text too when no code calls
+// `concat` on it where it is: no other name shares its string (a `weak` one
+// names a `shared` object), and the other ways to name it to change it (an
+// `edit` argument, local or arm, an `-> edit` result) are stores.
 
 struct ModuleLowering::FieldStoreScan {
   ModuleLowering &L;
@@ -2522,6 +2675,8 @@ struct ModuleLowering::FieldStoreScan {
   void place(ast::Expr *e);
   /// The field @p name of what @p recv evaluates to is stored into.
   void field(const ast::Expr *recv, const std::string &name);
+  /// The string @p recv names is changed where it is (`concat`).
+  void text(ast::Expr *recv);
   /// A field of what @p recv evaluates to is stored into: an object's is
   /// in the object, and a struct's part of where the struct is held.
   void holder(ast::Expr *recv) {
@@ -2549,6 +2704,28 @@ void ModuleLowering::FieldStoreScan::field(const ast::Expr *recv,
         return;
       }
   L.StoredFields.Names.insert(name);
+}
+
+void ModuleLowering::FieldStoreScan::text(ast::Expr *recv) {
+  if (auto *x = ast::dyn_cast<ast::TernaryExpr>(recv)) {
+    text(x->getTrueExpr());
+    return text(x->getFalseExpr());
+  }
+  // A variable's string is its own or a `shared` one, an element's is no
+  // field's, and a call's `edit` result is stored into where it is returned.
+  auto *x = ast::dyn_cast<ast::MemberAccessExpr>(recv);
+  if (!x)
+    return;
+  ast::Type *ty = Template ? nullptr : typeOf(x->getReceiver());
+  if (ast::dyn_cast<ast::StructType>(ty))
+    return; // a struct's field: no fixed read is part of a struct
+  for (auto *c = ast::dyn_cast<ast::ClassType>(ty); c; c = c->getSuperClass())
+    for (const auto &[f, fieldTy] : c->getFields())
+      if (f == x->getFieldName()) {
+        L.StoredFields.TextFields.insert(c->getName() + names::kNameSep + f);
+        return;
+      }
+  L.StoredFields.TextNames.insert(x->getFieldName());
 }
 
 void ModuleLowering::FieldStoreScan::place(ast::Expr *e) {
@@ -2692,7 +2869,11 @@ void ModuleLowering::FieldStoreScan::parts(ast::Expr *e) {
     arguments(x->getArguments());
   } else if (auto *x = ast::dyn_cast<ast::MethodCallExpr>(e)) {
     // A call on a box field cannot replace it; one on a value held in
-    // memory may change it, and is marked so (isChangedByCall).
+    // memory may change it, and is marked so (isChangedByCall).  A string's
+    // `concat` changes its text.
+    if (x->getMethodName() == names::kMethodConcat &&
+        (Template || typeOf(x->getReceiver()) == L.ASTCtx.getStrTy()))
+      text(x->getReceiver());
     expr(x->getReceiver());
     arguments(x->getArguments());
   } else if (auto *x = ast::dyn_cast<ast::CallValueExpr>(e)) {
@@ -2759,6 +2940,24 @@ bool ModuleLowering::isFixedField(ast::ClassType *ct,
                                         field) &&
              !StoredFields.Names.count(field);
     }
+  return false;
+}
+
+bool ModuleLowering::isFixedTextRead(const ast::Expr *read) {
+  const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(read);
+  if (!ma || !isFixedRead(read))
+    return false;
+  const std::string &field = ma->getFieldName();
+  auto *ct = ast::dyn_cast<ast::ClassType>(
+      canonicalizeDeclType(ma->getReceiver()->getResolvedType()));
+  if (!ct || !ct->findFieldQualifier(field).isUnique() ||
+      StoredFields.TextNames.count(field))
+    return false;
+  for (ast::ClassType *c = ct; c; c = c->getSuperClass())
+    for (const auto &[f, fieldTy] : c->getFields())
+      if (f == field)
+        return !StoredFields.TextFields.count(c->getName() + names::kNameSep +
+                                              field);
   return false;
 }
 
