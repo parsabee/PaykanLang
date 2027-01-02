@@ -1029,10 +1029,8 @@ ModuleLowering::BorrowedReads::methodCall(ast::MethodCallExpr *mc, bool place) {
   Use r = eval(recv);
   auto *ct = ast::dyn_cast<ast::ClassType>(rt);
   std::vector<const ast::Expr *> owners = holds(r);
-  if (name == names::kMethodConcat && ct == L.ASTCtx.getStrTy()) {
+  if (name == names::kMethodConcat && ct == L.ASTCtx.getStrTy())
     ChangedInPlace.insert(recv);
-    ChangedInPlace.insert(owners.begin(), owners.end());
-  }
   within(holds(r), [&] {
     std::vector<const ast::Expr *> places = arguments(
         mc, mc->getArguments(),

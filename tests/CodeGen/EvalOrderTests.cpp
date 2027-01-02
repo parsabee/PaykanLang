@@ -593,8 +593,9 @@ fn main() -> int {
 // an array or a tuple of `shared` strings (or a name the callee gives its
 // element, by destructuring or in a `match` arm, as a name of its own
 // elsewhere too), read through an element, a field or a call's result, a
-// callee appending through one it calls, a `view` argument, an optional
-// string, and a function value appending to a field its object's
+// callee appending through one it calls, a `view` argument or parameter,
+// an optional string, a struct a call returns or names (`-> edit`), and a
+// function value appending to a field its object's
 // `__init__` alone stores.  A compound assignment's target, `Str(s)` and a
 // conditional's branch are read before the call too.  What a `shared`
 // parameter is given is the string itself, which the callee appends to.
@@ -631,6 +632,17 @@ fn viaTwice(s: shared SF, c: bool) -> Str {
   return "x";
 }
 fn pairV(a: view Str, b: Str) -> Str { return a + b; }
+fn viewed(s: view Str, o: shared O) -> Str { return s + touch(o); }
+fn viewedIf(s: view Str, o: shared O, c: bool) -> Str {
+  return (if c then s else "z") + touch(o);
+}
+fn mkQF(q: QF) -> QF { return q; }
+struct QE { name: Str; }
+class HE {
+  q: QE;
+  fn slot() -> edit QE { return self.q; }
+}
+fn touchE(h: shared HE) -> Str { h.q.name.concat("!"); return "x"; }
 fn viaOpt(s: shared Str?) -> Str? {
   match s {
     v: shared Str { v.concat("!"); }
@@ -724,8 +736,17 @@ fn main() -> int {
   let x1: shared Str? = "q" + "";
   let x2: shared = x1;
   io::println(Str(x1 == viaOpt(x2)));
+  let o4: shared = O("s");
+  io::println(viewed(o4.name, o4));
+  let o5: shared = O("t");
+  io::println(viewedIf(o5.name, o5, o5.name.len() > 0));
+  let g5: shared = SF("u" + "");
+  qf2 = QF(g5.name);
+  io::println(mkQF(qf2).name + viaParam(g5.name));
+  let he: shared = HE(QE("v"));
+  io::println(he.slot().name + touchE(he));
   return 0;
 })",
                "ax\na!x\nax\nax\nax\nax\nax\nax\nk w!x\nex\ne!x\ne!!x\n"
-               "e!!!x\ne!!!!x\nmx m!\nn1 n!\nTrue\nk f!y\ngx\nhx\nix\njx\nkx\nTrue\nnx\nTrue\n");
+               "e!!!x\ne!!!!x\nmx m!\nn1 n!\nTrue\nk f!y\ngx\nhx\nix\njx\nkx\nTrue\nnx\nTrue\nsx\ntx\nux\nvx\n");
 }

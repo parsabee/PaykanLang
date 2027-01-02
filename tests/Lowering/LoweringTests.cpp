@@ -1436,6 +1436,14 @@ TEST(Lowering, AStringReadBeforeACallThatChangesItInPlaceIsCopied) {
     fn ident(s: edit Str) -> Str { return s + Str(s); }
     fn counted(s: edit Str, xs: view [int]) -> Str { return s + Str(xs.len()); }
     fn idx(o: shared S) -> char { return o.name[cat(viaParam(o.name)).len()]; }
+    struct QS { name: shared Str; }
+    impl QS {
+      fn grow() -> int {
+        self.name.concat("!");
+        return 0;
+      }
+    }
+    fn idxSelf(o: shared S, q: QS) -> char { return o.name[q.grow()]; }
     fn fmt(k: int) -> Str {
       t = O("t");
       t.name.concat("!");
@@ -1469,6 +1477,8 @@ TEST(Lowering, AStringReadBeforeACallThatChangesItInPlaceIsCopied) {
   // A subscript's base, in use across the call its index makes.
   std::string f = function(l.Text, "idx");
   EXPECT_TRUE(copiedAcross(f, defined(f, ", S.name"), "call @viaParam(")) << f;
+  f = function(l.Text, "idxSelf"); // a struct's method, given what shares it
+  EXPECT_TRUE(copiedAcross(f, defined(f, ", S.name"), "call @QS.grow(")) << f;
   for (const char *fn : {"fresh", "freshDecl", "numbers", "reads", "inPlace",
                          "place", "replaced", "after", "done", "hand", "lent",
                          "unique", "ident", "counted"}) {
