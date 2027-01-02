@@ -1399,7 +1399,8 @@ TEST(Lowering, AReadBeforeAMoveOfWhatItReadsIsHeld) {
 // ChangesStrings), directly or through a `shared` name of its own, and one
 // another name may reach (Expr::isStringReachedElsewhere) before a call
 // given anything that may reach it.  A call that appends only to strings of
-// its own, or only reads, copies nothing, nor does one given only numbers
+// its own (a variable's, assigned or declared: `build`), or only reads,
+// copies nothing, nor does `Str(s)`, a slice's `len`, one given only numbers
 // (`fmt` appends to its own object's string), the place `concat` or an
 // `edit` parameter is given, a call that only replaces the string, a read
 // after the call, a read whose user is done before it, what a `shared`
@@ -1413,7 +1414,12 @@ TEST(Lowering, AStringReadBeforeACallThatChangesItInPlaceIsCopied) {
     fn repl(s: edit Str) -> Str { s = "n"; return "x"; }
     fn touch(o: shared O) -> Str { o.name.concat("!"); return "x"; }
     fn look(o: shared O) -> Str { return "x"; }
-    fn build() -> Str { out = ""; out.concat("q"); return out; }
+    fn build(o: shared O) -> Str { out = ""; out.concat("q"); return out; }
+    fn buildDecl(o: shared O) -> Str {
+      out: Str = "";
+      out.concat("q");
+      return out;
+    }
     fn alias(o: shared S) -> Str { t = o.name; t.concat("!"); return "x"; }
     fn viaParam(s: shared Str) -> Str { s.concat("!"); return "x"; }
     fn put(s: edit Str, t: Str) { s.concat(move t); }
@@ -1425,7 +1431,11 @@ TEST(Lowering, AStringReadBeforeACallThatChangesItInPlaceIsCopied) {
     fn viaShared(a: shared Str, b: shared Str) -> Str {
       return a + viaParam(b);
     }
-    fn fresh(o: shared O) -> Str { return o.name + build(); }
+    fn fresh(o: shared O) -> Str { return o.name + build(o); }
+    fn freshDecl(o: shared O) -> Str { return o.name + buildDecl(o); }
+    fn ident(s: edit Str) -> Str { return s + Str(s); }
+    fn counted(s: edit Str, xs: view [int]) -> Str { return s + Str(xs.len()); }
+    fn idx(o: shared S) -> char { return o.name[cat(viaParam(o.name)).len()]; }
     fn fmt(k: int) -> Str {
       t = O("t");
       t.name.concat("!");
@@ -1456,9 +1466,12 @@ TEST(Lowering, AStringReadBeforeACallThatChangesItInPlaceIsCopied) {
     EXPECT_EQ(count(f, "vcall %clone.obj."), 1u) << fn << "\n" << f;
     EXPECT_LT(f.find("vcall %clone.obj."), f.find(callee)) << fn << "\n" << f;
   }
-  for (const char *fn : {"fresh", "numbers", "reads", "inPlace", "place",
-                         "replaced", "after", "done", "hand", "lent",
-                         "unique"}) {
+  // A subscript's base, in use across the call its index makes.
+  std::string f = function(l.Text, "idx");
+  EXPECT_TRUE(copiedAcross(f, defined(f, ", S.name"), "call @viaParam(")) << f;
+  for (const char *fn : {"fresh", "freshDecl", "numbers", "reads", "inPlace",
+                         "place", "replaced", "after", "done", "hand", "lent",
+                         "unique", "ident", "counted"}) {
     std::string f = function(l.Text, fn);
     EXPECT_EQ(count(f, "clone"), 0u) << fn << "\n" << f;
   }
@@ -1944,6 +1957,11 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
     class Note { text: Str; }
     class Memo { text: Str; }
     class Tag { text: Str; }
+    class Poked { other: Str; }
+    fn poke(o: shared Poked) -> int {
+      o.other.concat("!");
+      return 1;
+    }
     fn loud(n: Note) { n.text.concat("!"); }
     fn shoutP(p: edit P) { p.name.concat("!"); }
     fn bump(s: edit Str) { s = s + "!"; }
@@ -1971,6 +1989,7 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
       }
       fn grow() { self.compound += "x"; }
       view fn fixedRead(f: () -> int) -> Str { return self.fixed.name + Str(f()); }
+      view fn fixedPoke(o: shared Poked) -> Str { return self.fixed.name + Str(poke(o)); }
       view fn notedRead(f: () -> int) -> Str { return self.noted.text + Str(f()); }
       view fn aliasedRead(f: () -> int) -> Str { return self.aliased + Str(f()); }
       view fn memoRead(f: () -> int) -> Str { return self.memo.text + Str(f()); }
@@ -2119,6 +2138,14 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
       EXPECT_EQ(copiedAcross(f, read, "icall "), !fixed) << c.Fn << "\n" << f;
       EXPECT_EQ(stableLoad(f, c.Read), fixed) << c.Fn << "\n" << f;
     }
+    // A call that appends to a string and lets go of nothing: the read of a
+    // field whose string it cannot change is in place (no `stable` load).
+    std::string f = function(l.Text, "Holder.fixedPoke");
+    const std::string read = defined(f, ", Item.name");
+    EXPECT_FALSE(heldAcross(f, read, "call @poke(")) << f;
+    EXPECT_EQ(copiedAcross(f, read, "call @poke("),
+              world == lowering::World::Open)
+        << f;
   }
 }
 

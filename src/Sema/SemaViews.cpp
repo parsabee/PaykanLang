@@ -441,7 +441,6 @@ void Sema::noteStringReachedElsewhere(ast::Expr *e) {
     if (const auto *id = ast::dyn_cast<ast::Identifier>(p)) {
       const VarKind kind = varKind(id->getName());
       if (id->isFunctionRef() || id->getName() == names::kSelf ||
-          isViewBindingSubject(id->getName()) ||
           (kind != VarKind::Plain && kind != VarKind::Let) ||
           !unique(qualifierOfVar(id->getName())))
         e->setStringReachedElsewhere();

@@ -240,10 +240,9 @@ private:
         !L.isStringRead(read) || L.isFixedTextRead(read) ||
         ChangedInPlace.count(read) || (lent && !read->isViewedByCall()))
       return false;
+    // Held, it is not lent either (isLentRead).
     L.DetachedReads.insert(read);
     L.HeldReads.insert(read);
-    if (lent)
-      L.NotLendable.insert(read);
     return true;
   }
   /// `move @p place`: a read in use of what the place holds, or of what
@@ -1254,9 +1253,11 @@ struct ModuleLowering::EffectScan {
   std::unordered_map<std::string, std::vector<Place>> NotOwned;
   Effect Out;
   /// The names of strings the function may hold alone: its variables and
-  /// its parameters without a mode, unless declared `shared`.  A name also
-  /// bound otherwise (a `shared` one, a destructured or a `match` arm's) is
-  /// in Shares, as the scan does not follow scopes.
+  /// its parameters without a mode, unless declared `shared`, and a name
+  /// assigned a string of its own.  A name also bound otherwise (a `shared`
+  /// one, an `edit` one, a destructured or a `match` arm's, one assigned
+  /// what another name may share) is in Shares, as the scan does not follow
+  /// scopes.
   std::unordered_set<std::string> Owns;
   std::unordered_set<std::string> Shares;
   /// Whether @p place is a string only the function holds: one of Owns,
@@ -1264,8 +1265,7 @@ struct ModuleLowering::EffectScan {
   /// field's string, or the caller's.
   bool ownString(const ast::Expr *place) const {
     const auto *id = ast::dyn_cast<ast::Identifier>(place);
-    return id && Owns.count(id->getName()) && !Shares.count(id->getName()) &&
-           !NotOwned.count(id->getName());
+    return id && Owns.count(id->getName()) && !Shares.count(id->getName());
   }
 
   void unknown() { Out.add(Effect::unknown()); }
@@ -1498,6 +1498,17 @@ void ModuleLowering::EffectScan::stmt(ast::Stmt *s) {
   } else if (auto *x = ast::dyn_cast<ast::AssignStmt>(s)) {
     if (NotOwned.count(x->getVarName()))
       store(x->getVarName());
+    // A string of its own (a literal, a join, a clone, a moved one), or
+    // one another name may share: what a place or a call gives.
+    ast::Expr *v = x->getValue();
+    const auto *u = ast::dyn_cast<ast::UnaryExpr>(v);
+    const auto *mc = ast::dyn_cast<ast::MethodCallExpr>(v);
+    if (ast::isa<ast::StringLiteral>(v) || ast::isa<ast::BinaryExpr>(v) ||
+        (u && u->getOpcode() == ast::UnaryOpcode::Move) ||
+        (mc && mc->getMethodName() == names::kMethodClone))
+      Owns.insert(x->getVarName());
+    else
+      Shares.insert(x->getVarName());
     expr(x->getValue());
   } else if (auto *x = ast::dyn_cast<ast::MemberAssignStmt>(s)) {
     storeField(x->getReceiver(), x->getFieldName());

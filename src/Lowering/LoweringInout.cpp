@@ -298,9 +298,12 @@ void ModuleLowering::noteStringsChangedInPlace(
   while (!work.empty()) {
     auto [x, taken] = work.back();
     work.pop_back();
-    if (taken && isStringRead(x))
-      if (const ast::Identifier *root = rootOf(x))
-        rootOfRead[x] = root->getName();
+    // (A read of a call's result has no variable: only the strings other
+    // names may reach are what it reads.)
+    if (taken && isStringRead(x)) {
+      const ast::Identifier *root = rootOf(x);
+      rootOfRead[x] = root ? root->getName() : std::string();
+    }
     const auto *ce = ast::dyn_cast<ast::CallExpr>(x);
     const bool identity = ce && IdentityCtors.count(ce->getCalleeName()) &&
                           ce->getNumArguments() == 1;
@@ -395,12 +398,11 @@ void ModuleLowering::noteStringsChangedInPlace(
     const Effect effect = callEffect(x);
     if (!effect.Unknown && !effect.ChangesStrings)
       continue;
-    // A reference of its own, held where it is read (the variable's, of
-    // which a part is read out of the held copy), that the copy replaces.
+    // A reference of its own, held where it is read, that the copy
+    // replaces.
     for (const ast::Expr *read : reached) {
       DetachedReads.insert(read);
       HeldReads.insert(read);
-      HeldReads.insert(rootOf(read));
     }
   }
 }
