@@ -426,6 +426,53 @@ bool Sema::onOwnedPath(const ast::Expr *e) {
   }
 }
 
+void Sema::noteStringReachedElsewhere(ast::Expr *e) {
+  if (!ast::isa<ast::Identifier>(e) && !ast::isa<ast::MemberAccessExpr>(e) &&
+      !ast::isa<ast::SubscriptExpr>(e) && !ast::isa<ast::TupleIndexExpr>(e))
+    return;
+  if (ast::stripOptional(e->getResolvedType()) != Ctx.getStrTy())
+    return;
+  // Unique all the way: fields of values and elements of fixed-size arrays
+  // and tuples, held uniquely, of a variable or a by-value parameter.
+  const auto unique = [](const ast::Qualifier &q) {
+    return q.Form == ast::QualForm::Unique;
+  };
+  for (const ast::Expr *p = e;;) {
+    if (const auto *id = ast::dyn_cast<ast::Identifier>(p)) {
+      const VarKind kind = varKind(id->getName());
+      if (id->isFunctionRef() || id->getName() == names::kSelf ||
+          isViewBindingSubject(id->getName()) ||
+          (kind != VarKind::Plain && kind != VarKind::Let) ||
+          !unique(qualifierOfVar(id->getName())))
+        e->setStringReachedElsewhere();
+      return;
+    }
+    if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(p)) {
+      const auto *st = ast::dyn_cast<ast::StructType>(ast::stripOptional(
+          const_cast<ast::Expr *>(ma->getReceiver())->getResolvedType()));
+      if (!st || !unique(st->findFieldQualifier(ma->getFieldName())))
+        break; // an object's field, or a `shared` one
+      p = ma->getReceiver();
+    } else if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(p)) {
+      const auto *ft = ast::dyn_cast<ast::FixedArrayType>(
+          const_cast<ast::Expr *>(se->getArray())->getResolvedType());
+      if (!ft || !unique(ft->getElemQual()))
+        break; // a slice's element is another's
+      p = se->getArray();
+    } else if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(p)) {
+      const auto *tt = ast::dyn_cast<ast::TupleType>(
+          const_cast<ast::Expr *>(ti->getTuple())->getResolvedType());
+      if (!tt || ti->getIndex() >= tt->getArity() ||
+          !unique(tt->getElemQual(ti->getIndex())))
+        break; // a `shared` element
+      p = ti->getTuple();
+    } else {
+      break; // a temporary's, which a call may have shared
+    }
+  }
+  e->setStringReachedElsewhere();
+}
+
 bool Sema::isViewBindingSubject(const std::string &name) const {
   for (const Scope *s = CurrentScope; s; s = s->Parent)
     for (const auto &[binding, subject] : s->ViewSubjects)

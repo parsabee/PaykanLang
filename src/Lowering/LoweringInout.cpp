@@ -219,6 +219,7 @@ void ModuleLowering::noteHeldReads(ast::Stmt *s) {
   for (ast::Expr *e : exprs)
     forEachEvaluated(e, findChanges);
   HeldVars = changed;
+  noteStringsChangedInPlace(exprs);
   if (changed.empty())
     return;
   for (ast::Expr *t : targets)
@@ -276,6 +277,131 @@ void ModuleLowering::noteHeldReads(ast::Stmt *s) {
       if (root && moved.count(root->getName()))
         DetachedReads.insert(operand);
     });
+  }
+}
+
+void ModuleLowering::noteStringsChangedInPlace(
+    const std::vector<ast::Expr *> &exprs) {
+  // The string reads whose user takes their value: an operand of `+` or
+  // `==`, an argument of a `view` parameter or of `Str(s)`, what `equals`
+  // is called on (`s.equals(t)` is `s == t`), a branch of a conditional so
+  // used.  What an `edit` or a `shared` parameter is given, an element of a
+  // literal and what `concat` is called on are the string itself.
+  // Each is in use until its user is done with it: the operator or the
+  // call, through `Str(s)` and a conditional, which pass it on.
+  std::unordered_map<const ast::Expr *, std::string> rootOfRead;
+  std::unordered_map<const ast::Expr *, const ast::Expr *> userOf;
+  std::vector<std::pair<ast::Expr *, bool>> work;
+  work.reserve(exprs.size());
+  for (ast::Expr *e : exprs)
+    work.emplace_back(e, false);
+  while (!work.empty()) {
+    auto [x, taken] = work.back();
+    work.pop_back();
+    if (taken && isStringRead(x))
+      if (const ast::Identifier *root = rootOf(x))
+        rootOfRead[x] = root->getName();
+    const auto *ce = ast::dyn_cast<ast::CallExpr>(x);
+    const bool identity = ce && IdentityCtors.count(ce->getCalleeName()) &&
+                          ce->getNumArguments() == 1;
+    const bool call = ce || ast::isa<ast::MethodCallExpr>(x) ||
+                      ast::isa<ast::CallValueExpr>(x);
+    const auto *mc = ast::dyn_cast<ast::MethodCallExpr>(x);
+    const auto *te = ast::dyn_cast<ast::TernaryExpr>(x);
+    forEachOperand(x, [&](ast::Expr *o) {
+      bool value = false;
+      const bool passesOn = identity || (te && o != te->getCondition());
+      if (ast::isa<ast::BinaryExpr>(x))
+        value = true;
+      else if (passesOn)
+        value = taken;
+      else if (mc && o == mc->getReceiver())
+        value = mc->getMethodName() != names::kMethodConcat;
+      else if (call)
+        value = o->isViewedByCall();
+      if (passesOn) {
+        auto it = userOf.find(x);
+        userOf[o] = it == userOf.end() ? nullptr : it->second;
+      } else {
+        userOf[o] = x;
+      }
+      work.emplace_back(o, value);
+    });
+  }
+  if (rootOfRead.empty())
+    return;
+  // In the order the operands are evaluated, each expression once what it
+  // evaluates is: a call that may append to a string in place
+  // (Effect::ChangesStrings) given a variable, or what it holds, in any of
+  // its operands changes what a read of the variable made before the call
+  // reads, which is a string of its own, the text it had there.  (A
+  // worklist, as an operator chain may be thousands of operands deep.)
+  struct Step {
+    ast::Expr *E;
+    bool OperandsDone;
+    size_t ReadsBefore;
+  };
+  std::vector<const ast::Expr *> reads;
+  std::vector<Step> order;
+  std::unordered_set<const ast::Expr *> open; // begun, not yet done
+  for (auto it = exprs.rbegin(); it != exprs.rend(); ++it)
+    order.push_back({*it, false, 0});
+  while (!order.empty()) {
+    Step step = order.back();
+    order.pop_back();
+    ast::Expr *x = step.E;
+    if (!step.OperandsDone) {
+      open.insert(x);
+      order.push_back({x, true, reads.size()});
+      std::vector<ast::Expr *> operands;
+      forEachOperand(x, [&](ast::Expr *o) { operands.push_back(o); });
+      for (auto it = operands.rbegin(); it != operands.rend(); ++it)
+        order.push_back({*it, false, 0});
+      continue;
+    }
+    open.erase(x);
+    if (rootOfRead.count(x)) {
+      reads.push_back(x);
+      continue;
+    }
+    if (step.ReadsBefore == 0 ||
+        (!ast::isa<ast::CallExpr>(x) && !ast::isa<ast::MethodCallExpr>(x) &&
+         !ast::isa<ast::CallValueExpr>(x)))
+      continue;
+    // The variables it is given, and whether it is given anything that may
+    // reach a string another name reaches too.
+    std::unordered_set<std::string> given;
+    bool givesAny = false;
+    forEachOperand(x, [&](ast::Expr *o) {
+      const ast::Type *ty = o->getResolvedType();
+      givesAny = givesAny || !ty || !ast::isa<ast::BuiltinType>(ty);
+      forEachEvaluated(o, [&](ast::Expr *e) {
+        if (const auto *id = ast::dyn_cast<ast::Identifier>(e);
+            id && !id->isFunctionRef())
+          given.insert(id->getName());
+      });
+    });
+    // (A read whose user is done was used before the call.)
+    std::vector<const ast::Expr *> reached;
+    for (size_t i = 0; i < step.ReadsBefore; ++i)
+      if (const ast::Expr *user = userOf[reads[i]];
+          user && open.count(user) &&
+          (given.count(rootOfRead.at(reads[i])) ||
+           (givesAny && reads[i]->isStringReachedElsewhere())) &&
+          !isFixedTextRead(reads[i]))
+        reached.push_back(reads[i]);
+    if (reached.empty())
+      continue;
+    const Effect effect = callEffect(x);
+    if (!effect.Unknown && !effect.ChangesStrings)
+      continue;
+    // A reference of its own, held where it is read (the variable's, of
+    // which a part is read out of the held copy), that the copy replaces.
+    for (const ast::Expr *read : reached) {
+      DetachedReads.insert(read);
+      HeldReads.insert(read);
+      HeldReads.insert(rootOf(read));
+    }
   }
 }
 

@@ -475,10 +475,11 @@ fn main() -> int {
 // The read before the move is a value of its own, whatever the callee does
 // to what it was given (#425): a literal's string and one made at run time
 // agree, and so do a string field of a struct and of an object, read
-// through the variable moved or through the field moved.  Where nothing is
-// moved, a read names the string a later change is made to, as before (an
-// `edit` argument, a method changing its object's field); so does an
-// `edit` argument whose variable a later operand moves.
+// through the variable moved or through the field moved.  So is a read
+// before a call given the string to change (an `edit` argument, a method
+// changing its object's field, AStringReadIsNotChangedInPlaceByALaterCall).
+// An `edit` argument whose variable a later operand moves names the string
+// the move hands on.
 TEST(EvalOrder, AReadBeforeAMoveIsNotChangedByTheCallee) {
   expectOutput("changed", R"(struct S { name: Str; }
 class Job { name: Str; }
@@ -513,5 +514,156 @@ fn main() -> int {
   return 0;
 })",
                "litlit~\n12x12x~\n12xyz|\n12xyz12xyz!\n12xyz12xyz!\n"
-               "12xyz12xyz!\n|12xyz+\nlit+|\nlit!|\n");
+               "12xyz12xyz!\n|12xyz+\nlit|\nlit|\n");
+}
+
+// A string read before a call that may append to it in place (`concat`) is
+// the text it had where it was read (docs/language/02-basics.md,
+// "Evaluation order"): an operand of `+` or `==` (or what `equals` is
+// called on), or an argument, read from
+// a variable, a struct's field, an element or an object's field, whether
+// the call is given it to change, the value or object it is in, or reaches
+// it through a `shared` name of its own.  What `concat` is called on, and
+// what an `edit` parameter is given, are places, changed where they are.
+// A read after the call sees the change.
+TEST(EvalOrder, AStringReadIsNotChangedInPlaceByALaterCall) {
+  expectOutput("in place", R"(struct Q { x: int; name: Str; }
+impl Q {
+  fn grow() -> Str { self.name.concat("!"); return "x"; }
+}
+class O { name: Str; }
+class S { name: shared Str; }
+fn app(s: edit Str) -> Str { s.concat("!"); return "x"; }
+fn same(s: edit Str) -> Str { s.concat("!"); return "a"; }
+fn bumpQ(q: edit Q) -> int { q.name.concat("!"); return 1; }
+fn viaParam(s: edit Str) -> Str { return s + app(s); }
+fn touch(o: shared O) -> Str { o.name.concat("!"); return "x"; }
+fn touchA(o: shared O) -> Str { o.name.concat("!"); return "a"; }
+fn alias(o: shared S) -> Str { t = o.name; t.concat("!"); return "x"; }
+fn put(s: edit Str, t: Str) { s.concat(move t); }
+fn pair(a: view Str, b: Str) -> Str { return a + b; }
+fn main() -> int {
+  s = "a";
+  io::println(s + app(s));
+  s = "a";
+  io::println(Str(s == same(s)));
+  q = Q(1, "a");
+  io::println(q.name + app(q.name));
+  q = Q(1, "a");
+  io::println(q.name + Str(bumpQ(q)));
+  xs: [Str; 2] = ["a", "b"];
+  io::println(xs[0] + app(xs[0]) + xs[1]);
+  s = "a";
+  io::println(viaParam(s) + " " + s);
+  o = O("a");
+  io::println(o.name + app(o.name));
+  r = Q(1, "a");
+  io::println(r.name + r.grow());
+  s = "a";
+  io::println(s + app(s) + s);
+  let so: shared = O("a");
+  io::println(so.name + touch(so));
+  io::println(pair(so.name, touch(so)));
+  let sa: shared = S("a");
+  io::println(sa.name + alias(sa));
+  let ip: shared = O("a");
+  ip.name.concat(touch(ip));
+  io::println(ip.name);
+  let ep: shared = O("a");
+  put(ep.name, touch(ep));
+  io::println(ep.name);
+  s = "a";
+  io::println(Str(s.equals(same(s))));
+  let eq: shared = O("a");
+  io::println(Str(eq.name.equals(touchA(eq))));
+  return 0;
+})",
+               "ax\nTrue\nax\na1\naxb\nax a!\nax\nax\naxa!\nax\na!x\n"
+               "ax\na!x\na!x\nTrue\nTrue\n");
+}
+
+// The same when the call reaches the string through another name: a
+// `shared` parameter given the string or a `shared` name for it, a copy of
+// a struct whose field shares it, another name for the object it is in, an
+// object it is given while the string is what an `edit` parameter names,
+// an array or a tuple of `shared` strings (or a name the callee gives its
+// element, by destructuring or in a `match` arm), read through an element
+// or a field, and a function value appending to a field its object's
+// `__init__` alone stores.  A compound assignment's target, `Str(s)` and a
+// conditional's branch are read before the call too.  What a `shared`
+// parameter is given is the string itself, which the callee appends to.
+TEST(EvalOrder, AStringReadIsNotChangedInPlaceThroughAnotherName) {
+  expectOutput("another name", R"(class O { name: Str; }
+struct Q { name: shared Str; }
+fn app(s: edit Str) -> Str { s.concat("!"); return "x"; }
+fn viaParam(s: shared Str) -> Str { s.concat("!"); return "x"; }
+fn viaC(s: shared Str) -> Str { s.concat("!"); return "c"; }
+fn viaQ(q: Q) -> Str { q.name.concat("!"); return "x"; }
+fn touch(o: shared O) -> Str { o.name.concat("!"); return "x"; }
+fn both(s: edit Str, o: shared O) -> Str { return s + touch(o); }
+fn keep(x: shared Str, y: Str) -> Str { x.concat(move y); return "k"; }
+fn viaArr(xs: [shared Str; 2]) -> Str { xs[0].concat("!"); return "x"; }
+fn viaTup(t: (shared Str, int)) -> Str { t.0.concat("!"); return "x"; }
+fn viaDes(t: (shared Str, int)) -> Str { e, n = t; e.concat("!"); return "x"; }
+class SF { name: shared Str; }
+fn touchF(o: shared SF) -> Str { o.name.concat("!"); return "y"; }
+class Note { text: Str; }
+class Pad {
+  note: Note;
+  view fn read(f: () -> int) -> Str { return self.note.text + Str(f()); }
+}
+class M { name: shared Str?; }
+fn viaArm(m: shared M) -> Str {
+  match m.name {
+    v: shared Str { v.concat("!"); }
+    None { }
+  }
+  return "x";
+}
+fn main() -> int {
+  let a: shared = "a" + "";
+  io::println(a + viaParam(a));
+  let b: shared = a;
+  io::println(b + viaParam(a));
+  q = Q("a" + "");
+  q2 = q;
+  io::println(q.name + viaQ(q2));
+  let o: shared = O("a");
+  let o2: shared = o;
+  io::println(o.name + touch(o2));
+  let p: shared = O("a");
+  io::println(both(p.name, p));
+  s = "a";
+  s += app(s);
+  io::println(s);
+  s = "a";
+  io::println(Str(s) + app(s));
+  let c = s.len() > 0;
+  s = "a";
+  t = "t";
+  io::println((if c then s else t) + app(s));
+  let w: shared = "w" + "";
+  io::println(keep(w, viaParam(w)) + " " + w);
+  let e: shared = "e" + "";
+  xs: [shared Str; 2] = [e, e];
+  io::println(xs[0] + viaParam(e));
+  io::println(xs[1] + viaArr(xs));
+  u = (e, 1);
+  io::println(u.0 + viaTup(u));
+  io::println(u.0 + viaDes(u));
+  io::println(u.0 + viaParam(e));
+  let m: shared = M("m" + "");
+  io::println(Str(m.name) + viaArm(m) + " " + Str(m.name));
+  let pad: shared = Pad(Note("n"));
+  k = fn() -> int { pad.note.text.concat("!"); return 1; };
+  io::println(pad.read(k) + " " + pad.note.text);
+  let c1: shared = "c" + "";
+  let c2: shared = c1;
+  io::println(Str(c2.equals(viaC(c1))));
+  let sf: shared = SF("f" + "");
+  io::println(keep(sf.name, touchF(sf)) + " " + sf.name);
+  return 0;
+})",
+               "ax\na!x\nax\nax\nax\nax\nax\nax\nk w!x\nex\ne!x\ne!!x\n"
+               "e!!!x\ne!!!!x\nmx m!\nn1 n!\nTrue\nk f!y\n");
 }

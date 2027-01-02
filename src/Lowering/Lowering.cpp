@@ -3077,6 +3077,13 @@ Val ModuleLowering::emitAsSharedRaw(ast::Expr *expr, bool lend) {
                  lend && !expr->isUnshared() &&
                      (inout ? isLentRead(id) : !isHeldRead(id)),
                  id->getResolvedType());
+      // A string of its own, as ExprEmitter::visit makes one
+      // (DetachedReads): the copy replaces the reference.
+      if (DetachedReads.count(id) && isHeldRead(id)) {
+        Val copy = emitCloneBox(sharedPtr, id->getResolvedType());
+        emitRelease(sharedPtr);
+        return copy;
+      }
       return ownIfUnshared(expr, sharedPtr);
     }
   }

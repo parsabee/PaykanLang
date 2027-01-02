@@ -69,10 +69,11 @@ Val ModuleLowering::ExprEmitter::visit(ast::Expr *node) {
     if (fresh)
       L.emitRelease(cell);
   }
-  // A string read that a later operand moves what it was read from: a
-  // string of its own, copied where it is read, as the callee owns the
-  // moved one (DetachedReads, #425).  The read is a reference of its own
-  // here (noteHeldReads, noteBorrowedReads), which the copy replaces.
+  // A string read that a later operand moves what it was read from, or
+  // gives a call that may append to it in place: a string of its own,
+  // copied where it is read, as the callee owns the moved one or may change
+  // the one it is given (DetachedReads, #425).  The read is a reference of its
+  // own here (noteHeldReads, noteBorrowedReads), which the copy replaces.
   if (v && v.Ty == Type::Box && L.DetachedReads.count(node) &&
       L.exprProducesFreshBox(node)) {
     Val copy = L.emitCloneBox(v, node->getResolvedType());
